@@ -1,0 +1,344 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! The Smithy engine.
+//!
+//! One SQLite database, always encrypted with SQLCipher (AES-256, a raw
+//! 256-bit key the caller keeps in the Keychain or a key file). The same
+//! engine runs on the host server, which orders events, and on every client
+//! replica, which applies the host's events in the same order, so every copy
+//! computes the same comment paths, bumps and branches.
+
+mod activity;
+mod apply;
+pub mod ical;
+pub mod memory;
+mod query;
+mod schema;
+
+use anyhow::{bail, ensure, Context, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use smithy_proto::{AccountInfo, DeviceInfo, PublicDeviceKey, Signed};
+use std::path::Path;
+
+pub use activity::*;
+pub use apply::{Applied, Mode};
+pub use query::*;
+
+pub struct Store {
+    pub(crate) conn: Connection,
+}
+
+fn key_pragma(key: &[u8; 32]) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(format!("\"x'{}'\"", hex::encode(key)))
+}
+
+impl Store {
+    /// Open (or create) the database at `path` with a 256-bit key. Errors
+    /// starting "locked:" mean the key is wrong.
+    pub fn open(path: &Path, key: &[u8; 32]) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        Self::init(conn, key)
+    }
+
+    /// An encrypted in-memory database, for tests.
+    pub fn memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, &[7u8; 32])
+    }
+
+    fn init(conn: Connection, key: &[u8; 32]) -> Result<Self> {
+        conn.execute_batch("PRAGMA cipher_log_level = NONE;").ok();
+        conn.execute_batch(&format!("PRAGMA key = {};", key_pragma(key).as_str()))?;
+        let cipher: Option<String> = conn
+            .query_row("PRAGMA cipher_version", [], |r| r.get(0))
+            .optional()?;
+        ensure!(
+            cipher.is_some(),
+            "this build of SQLite has no encryption; refusing to store data in the clear"
+        );
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(|_| {
+            anyhow::anyhow!("locked: the database key is wrong, or the file is damaged")
+        })?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;
+             PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000;",
+        )?;
+        let s = Self { conn };
+        schema::migrate(&s.conn)?;
+        Ok(s)
+    }
+
+    /// Re-encrypt the database under a new key.
+    pub fn rekey(&self, key: &[u8; 32]) -> Result<()> {
+        self.conn
+            .execute_batch(&format!("PRAGMA rekey = {};", key_pragma(key).as_str()))?;
+        Ok(())
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn meta_get(&self, k: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT v FROM meta WHERE k = ?1", [k], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn meta_set(&self, k: &str, v: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+            params![k, v],
+        )?;
+        Ok(())
+    }
+
+    pub fn meta_delete(&self, k: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM meta WHERE k = ?1", [k])?;
+        Ok(())
+    }
+
+    // ---- Directory: accounts and devices ----
+
+    pub fn upsert_account(&self, a: &AccountInfo) -> Result<()> {
+        smithy_proto::check_id(&a.id)?;
+        ensure!(valid_handle(&a.handle), "bad handle");
+        self.conn.execute(
+            "INSERT INTO accounts(id, handle, name, agent) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET handle = excluded.handle, name = excluded.name, agent = excluded.agent",
+            params![a.id, a.handle.to_lowercase(), a.name, a.agent],
+        )?;
+        Ok(())
+    }
+
+    pub fn account(&self, id: &str) -> Result<Option<AccountInfo>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, handle, name, agent FROM accounts WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(AccountInfo {
+                        id: r.get(0)?,
+                        handle: r.get(1)?,
+                        name: r.get(2)?,
+                        agent: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn account_by_handle(&self, handle: &str) -> Result<Option<AccountInfo>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, handle, name, agent FROM accounts WHERE handle = ?1",
+                [handle.trim_start_matches('@').to_lowercase()],
+                |r| {
+                    Ok(AccountInfo {
+                        id: r.get(0)?,
+                        handle: r.get(1)?,
+                        name: r.get(2)?,
+                        agent: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, handle, name, agent FROM accounts ORDER BY handle")?;
+        let rows = st.query_map([], |r| {
+            Ok(AccountInfo {
+                id: r.get(0)?,
+                handle: r.get(1)?,
+                name: r.get(2)?,
+                agent: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn upsert_device(&self, d: &DeviceInfo) -> Result<()> {
+        let pk = PublicDeviceKey::from_b64(&d.public)?;
+        ensure!(pk.id() == d.id, "device id does not match its key");
+        // A device's key can never move to another account, and a revoked
+        // device stays revoked.
+        if let Some(existing) = self.device(&d.id)? {
+            ensure!(
+                existing.account == d.account,
+                "device belongs to another account"
+            );
+        }
+        self.conn.execute(
+            "INSERT INTO devices(id, account, public, name, revoked) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, revoked = max(devices.revoked, excluded.revoked)",
+            params![d.id, d.account, d.public, d.name, d.revoked],
+        )?;
+        Ok(())
+    }
+
+    pub fn device(&self, id: &str) -> Result<Option<DeviceInfo>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, account, public, name, revoked FROM devices WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(DeviceInfo {
+                        id: r.get(0)?,
+                        account: r.get(1)?,
+                        public: r.get(2)?,
+                        name: r.get(3)?,
+                        revoked: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn devices_of(&self, account: &str) -> Result<Vec<DeviceInfo>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, account, public, name, revoked FROM devices WHERE account = ?1 ORDER BY id",
+        )?;
+        let rows = st.query_map([account], |r| {
+            Ok(DeviceInfo {
+                id: r.get(0)?,
+                account: r.get(1)?,
+                public: r.get(2)?,
+                name: r.get(3)?,
+                revoked: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Check an event's signature against the device directory: the device
+    /// must exist, belong to the author and not be revoked.
+    pub fn verify(&self, s: &Signed) -> Result<()> {
+        let Some(d) = self.device(&s.event.device)? else {
+            bail!("unknown device {}", s.event.device);
+        };
+        ensure!(
+            d.account == s.event.author,
+            "device does not belong to the author"
+        );
+        ensure!(!d.revoked, "device has been revoked");
+        s.verify(&PublicDeviceKey::from_b64(&d.public)?)
+    }
+
+    /// Highest sequence number applied.
+    pub fn last_seq(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT coalesce(max(seq), 0) FROM events", [], |r| r.get(0))?)
+    }
+
+    pub fn has_event(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT count(*) FROM events WHERE id = ?1", [id], |r| {
+                r.get::<_, i64>(0)
+            })?
+            > 0)
+    }
+
+    /// Events in spaces `account` belongs to, after `since`, oldest first.
+    pub fn events_for(&self, account: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
+        let mut st = self.conn.prepare(
+            "SELECT e.seq, e.json, e.redacted FROM events e
+             WHERE e.seq > ?2 AND (
+                 e.space IN (SELECT space FROM members WHERE account = ?1)
+                 -- the event that removed you, so your replica knows
+                 OR (e.kind = 'member_remove' AND json_extract(e.json, '$.event.op.account') = ?1))
+             ORDER BY e.seq LIMIT ?3",
+        )?;
+        let out = collect_log(st.query(params![account, since, limit])?);
+        out
+    }
+
+    /// All events of one space after `since` (for a new member's backfill).
+    pub fn space_events(&self, space: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT seq, json, redacted FROM events WHERE space = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")?;
+        let out = collect_log(st.query(params![space, since, limit])?);
+        out
+    }
+}
+
+impl Store {
+    /// Drop everything a replica holds about a space (after you leave it or
+    /// are removed), so its content doesn't linger on this device.
+    pub fn forget_space(&self, space: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let posts: Vec<String> = tx
+            .prepare("SELECT id FROM posts WHERE space = ?1")?
+            .query_map([space], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for p in &posts {
+            let comments: Vec<String> = tx
+                .prepare("SELECT id FROM comments WHERE post = ?1")?
+                .query_map([p], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            for c in comments.iter().chain(std::iter::once(p)) {
+                tx.execute("DELETE FROM reactions WHERE target = ?1", [c])?;
+                tx.execute("DELETE FROM versions WHERE target = ?1", [c])?;
+                tx.execute("DELETE FROM mentions WHERE source = ?1", [c])?;
+            }
+            for t in ["comments", "participants", "readstate", "runs", "branches"] {
+                let col = if t == "branches" { "new_post" } else { "post" };
+                tx.execute(&format!("DELETE FROM {t} WHERE {col} = ?1"), [p])?;
+            }
+        }
+        tx.execute("DELETE FROM fts WHERE space = ?1", [space])?;
+        for t in ["posts", "tasks", "members", "events"] {
+            tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
+        }
+        tx.execute("DELETE FROM spaces WHERE id = ?1", [space])?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// One entry of the host's log, as it is sent to replicas.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LogEntry {
+    pub seq: i64,
+    pub event: Signed,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub redacted: bool,
+}
+
+fn collect_log(mut rows: rusqlite::Rows<'_>) -> Result<Vec<LogEntry>> {
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let json: String = r.get(1)?;
+        out.push(LogEntry {
+            seq: r.get(0)?,
+            event: serde_json::from_str(&json)?,
+            redacted: r.get(2)?,
+        });
+    }
+    Ok(out)
+}
+
+pub fn valid_handle(h: &str) -> bool {
+    (2..=40).contains(&h.len())
+        && h.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && h.as_bytes()[0].is_ascii_alphanumeric()
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,19 @@
+<!-- Copy into your IDE's settings folder under tools/ (e.g.
+     ~/Library/Application Support/JetBrains/<IDE><version>/tools/Smithy.xml),
+     then use Tools ▸ External Tools ▸ Smithy. -->
+<toolSet name="Smithy">
+  <tool name="Send Selection to Smithy" showInMainMenu="true" showInEditor="true" showInProject="false" showInSearchPopup="false" disabled="false" useConsole="true" showConsoleOnStdOut="false" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="smithy" />
+      <option name="PARAMETERS" value="share file=&quot;$FilePath$&quot; start=$SelectionStartLine$ end=$SelectionEndLine$" />
+      <option name="WORKING_DIRECTORY" value="$ProjectFileDir$" />
+    </exec>
+  </tool>
+  <tool name="Send File to Smithy" showInMainMenu="true" showInEditor="true" showInProject="true" showInSearchPopup="false" disabled="false" useConsole="true" showConsoleOnStdOut="false" showConsoleOnStdErr="true" synchronizeAfterRun="false">
+    <exec>
+      <option name="COMMAND" value="smithy" />
+      <option name="PARAMETERS" value="share file=&quot;$FilePath$&quot;" />
+      <option name="WORKING_DIRECTORY" value="$ProjectFileDir$" />
+    </exec>
+  </tool>
+</toolSet>

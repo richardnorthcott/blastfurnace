@@ -1,0 +1,8 @@
+# Secret scanning (gitleaks). The prompt firewall's tests hold made-up keys
+# on purpose, to check that they're caught.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake secrets in the prompt firewall's tests"
+paths = ['''crates/smithy-proto/src/firewall\.rs''']

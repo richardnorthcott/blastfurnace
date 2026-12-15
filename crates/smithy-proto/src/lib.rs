@@ -1,0 +1,863 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Smithy protocol types.
+//!
+//! Every change to a space is an [`Event`]: who made it, from which device,
+//! when, and one [`Op`]. Events are serialised as canonical JSON (keys sorted,
+//! no whitespace), hashed with SHA-256 to give the event id, and signed by the
+//! author's device with a hybrid Ed25519 + ML-DSA-65 signature, so a server
+//! can't forge a member's words and history is tamper-evident even against a
+//! future quantum attacker.
+//!
+//! The host server orders the events of a space with a sequence number. Every
+//! replica (server or client) applies events in that order with the same
+//! engine, so all copies agree.
+
+pub mod anchor;
+pub mod canonical;
+pub mod dht;
+pub mod firewall;
+pub mod keys;
+pub mod seclog;
+pub mod text;
+
+use anyhow::{bail, ensure, Context, Result};
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub use keys::{DeviceKey, PublicDeviceKey};
+
+/// Protocol version carried by every event and advertised at `/.well-known/smithy`.
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Context string for event signatures (FIPS 204 context; prefixed for Ed25519).
+pub const EVENT_CTX: &[u8] = b"smithy-event-v1";
+/// Largest body we accept for a post or comment, in bytes.
+pub const MAX_BODY: usize = 256 * 1024;
+/// Largest title, in bytes.
+pub const MAX_TITLE: usize = 300;
+
+pub fn b64(v: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v)
+}
+
+pub fn unb64(s: &str) -> Result<Vec<u8>> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('='))
+        .context("bad base64")
+}
+
+/// A new random id with a one-letter kind prefix, e.g. `p_3f9c…` for a post.
+/// 96 random bits: collisions are not a practical concern.
+pub fn new_id(prefix: &str) -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    format!("{prefix}_{}", hex::encode(b))
+}
+
+/// 256 random bits from the OS, for database keys.
+pub fn random_key() -> zeroize::Zeroizing<[u8; 32]> {
+    use rand::RngCore;
+    let mut k = zeroize::Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng.fill_bytes(&mut k[..]);
+    k
+}
+
+/// An id derived from other ids (used when branching copies comments, so
+/// every replica derives the same ids).
+pub fn derived_id(prefix: &str, parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update([0]);
+    }
+    format!("{prefix}_{}", hex::encode(&h.finalize()[..12]))
+}
+
+/// Ids are short ASCII tokens; refusing anything else keeps them safe in
+/// paths, URLs and SQL LIKE patterns.
+/// A memory note's path: relative, Markdown, no climbing out of the folder.
+/// "MEMORY.md", "people/aiko.md", "Projects/Butter 1.5.md".
+pub fn check_memory_path(path: &str) -> Result<()> {
+    ensure!(
+        !path.is_empty()
+            && path.len() <= 200
+            && path.ends_with(".md")
+            && !path.starts_with('/')
+            && !path.contains('\\')
+            && path
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != ".." && !seg.starts_with('.'))
+            && !path.chars().any(|c| c.is_control()),
+        "invalid: a note is a relative path ending in .md"
+    );
+    Ok(())
+}
+
+pub fn check_id(id: &str) -> Result<()> {
+    ensure!(
+        (3..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+        "bad id: {id:?}"
+    );
+    Ok(())
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceKind {
+    /// Anyone on the server can find and join.
+    #[default]
+    Open,
+    /// Listed, members only.
+    Closed,
+    /// Not listed; members only.
+    Secret,
+    /// Direct message: comments show flat.
+    Dm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Guest,
+    Agent,
+    Member,
+    /// Checks work: resolves posts, accepts answers, approves or stops
+    /// agents' runs. Shown as "Artisan".
+    Reviewer,
+    Admin,
+    Owner,
+}
+
+impl Role {
+    pub fn can_manage(self) -> bool {
+        matches!(self, Role::Admin | Role::Owner)
+    }
+
+    /// Reviewers and above sign off on other people's work.
+    pub fn can_check(self) -> bool {
+        self >= Role::Reviewer
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PostType {
+    #[default]
+    Discussion,
+    Question,
+    Decision,
+    Announcement,
+    Incident,
+    Request,
+    /// A pull request / merge request / patch from a forge.
+    Change,
+    Release,
+    /// An idea thrown out to see if it catches: a spark that can become a
+    /// flame and then a wildfire.
+    Idea,
+}
+
+impl PostType {
+    /// Ranking weight: incidents above questions above discussions.
+    pub fn weight(self) -> i64 {
+        match self {
+            PostType::Incident => 40,
+            PostType::Request | PostType::Question => 15,
+            PostType::Change | PostType::Release | PostType::Decision => 10,
+            PostType::Announcement => 5,
+            PostType::Idea | PostType::Discussion => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PostState {
+    #[default]
+    Open,
+    Resolved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CommentKind {
+    #[default]
+    Comment,
+    Decision,
+    Task,
+    Question,
+    RunResult,
+    /// Left behind when a branch was moved to another post.
+    Moved,
+    /// An event from a forge or other integration (CI result, merge, push).
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    #[default]
+    Todo,
+    Doing,
+    Done,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    #[default]
+    Queued,
+    Running,
+    NeedsApproval,
+    Done,
+    Failed,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchMode {
+    #[default]
+    Copy,
+    Move,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineAnchor {
+    /// Index of the code block in the parent's body, from 0.
+    pub block: u32,
+    pub from_line: u32,
+    pub to_line: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStep {
+    pub text: String,
+    #[serde(default)]
+    pub state: RunState,
+}
+
+/// A column of a list (a tracker): its own id so renaming keeps the values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListColumn {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub ty: ColumnType,
+    /// The choices of a status or select column, in board order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnType {
+    #[default]
+    Text,
+    /// One of `options`; the board groups by it.
+    Status,
+    Select,
+    /// An account id.
+    Person,
+    /// YYYY-MM-DD.
+    Date,
+    Number,
+    Check,
+    /// A post, task, issue, PR or any URL.
+    Link,
+}
+
+/// One change to a space.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Op {
+    SpaceCreate {
+        name: String,
+        #[serde(default)]
+        topic: String,
+        #[serde(default)]
+        space_kind: SpaceKind,
+        /// A project space: goals, tasks board, milestones.
+        #[serde(default)]
+        project: bool,
+    },
+    SpaceUpdate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        topic: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
+    },
+    MemberSet {
+        account: String,
+        role: Role,
+    },
+    MemberRemove {
+        account: String,
+    },
+    PostCreate {
+        post: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        post_type: PostType,
+        #[serde(default)]
+        no_bump: bool,
+    },
+    PostEdit {
+        post: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
+    PostSetState {
+        post: String,
+        state: PostState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
+    },
+    CommentCreate {
+        comment: String,
+        post: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        body: String,
+        #[serde(default)]
+        comment_kind: CommentKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<LineAnchor>,
+    },
+    CommentEdit {
+        comment: String,
+        body: String,
+    },
+    /// Make a new post in this event's space from a comment and its replies.
+    Branch {
+        new_post: String,
+        from_post: String,
+        from_comment: String,
+        title: String,
+        #[serde(default)]
+        mode: BranchMode,
+    },
+    TaskSet {
+        task: String,
+        post: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comment: Option<String>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due: Option<i64>,
+        #[serde(default)]
+        status: TaskStatus,
+        #[serde(default)]
+        priority: u8,
+        #[serde(default)]
+        labels: Vec<String>,
+    },
+    React {
+        target: String,
+        emoji: String,
+        on: bool,
+    },
+    RunSet {
+        run: String,
+        post: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_comment: Option<String>,
+        agent: String,
+        state: RunState,
+        #[serde(default)]
+        steps: Vec<RunStep>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_comment: Option<String>,
+        /// The node (a device id) the run is placed on. Moving a run to
+        /// another node hands it off; only that node may then report progress.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+    },
+    /// This device offers to run agents in the space (or stops offering).
+    /// Any app, the server, or a headless `smithy worker` can be a node.
+    NodeSet {
+        name: String,
+        /// What it can run: names like "claude-code", "shell", "ollama".
+        #[serde(default)]
+        runners: Vec<String>,
+        accepting: bool,
+    },
+    /// Create or change a list (a tracker of items with columns), like a
+    /// spreadsheet the team and agents keep. Pinned to posts, calendar
+    /// events or the space itself ("space").
+    ListSet {
+        list: String,
+        name: String,
+        #[serde(default)]
+        columns: Vec<ListColumn>,
+        /// table, list or board.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        view: String,
+        /// The column a board groups by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_by: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pinned: Vec<String>,
+        #[serde(default)]
+        archived: bool,
+    },
+    /// Add or change an item: only the values given change ("" clears one),
+    /// so people and agents can edit different cells at once.
+    ListItemSet {
+        item: String,
+        list: String,
+        #[serde(default)]
+        values: std::collections::BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<i64>,
+        #[serde(default)]
+        removed: bool,
+    },
+    /// Tombstone a post or comment: its content is erased on every replica.
+    Delete {
+        target: String,
+    },
+}
+
+impl Op {
+    /// Every piece of free text in the op, for the firewall.
+    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Op::SpaceCreate { name, topic, .. } => vec![name, topic],
+            Op::SpaceUpdate { name, topic, .. } => {
+                name.iter_mut().chain(topic.iter_mut()).collect()
+            }
+            Op::PostCreate { title, body, .. } => vec![title, body],
+            Op::PostEdit { title, body, .. } => title.iter_mut().chain(body.iter_mut()).collect(),
+            Op::CommentCreate { body, .. } | Op::CommentEdit { body, .. } => vec![body],
+            Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
+            Op::RunSet { steps, summary, .. } => steps
+                .iter_mut()
+                .map(|x| &mut x.text)
+                .chain(summary.iter_mut())
+                .collect(),
+            Op::ListSet { name, columns, .. } => std::iter::once(name)
+                .chain(columns.iter_mut().map(|c| &mut c.name))
+                .collect(),
+            Op::ListItemSet { values, .. } => values.values_mut().collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Secrets anywhere in the op's text.
+    pub fn secrets(&self) -> Vec<firewall::Finding> {
+        let mut c = self.clone();
+        c.texts_mut()
+            .into_iter()
+            .flat_map(|t| firewall::scan(t))
+            .collect()
+    }
+
+    /// Replaces every secret in the op's text with a marker; returns what it found.
+    pub fn redact_secrets(&mut self) -> Vec<firewall::Finding> {
+        let mut all = Vec::new();
+        for t in self.texts_mut() {
+            let (r, f) = firewall::redact(t);
+            if !f.is_empty() {
+                *t = r;
+                all.extend(f);
+            }
+        }
+        all
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Op::SpaceCreate { .. } => "space_create",
+            Op::SpaceUpdate { .. } => "space_update",
+            Op::MemberSet { .. } => "member_set",
+            Op::MemberRemove { .. } => "member_remove",
+            Op::PostCreate { .. } => "post_create",
+            Op::PostEdit { .. } => "post_edit",
+            Op::PostSetState { .. } => "post_set_state",
+            Op::CommentCreate { .. } => "comment_create",
+            Op::CommentEdit { .. } => "comment_edit",
+            Op::Branch { .. } => "branch",
+            Op::TaskSet { .. } => "task_set",
+            Op::React { .. } => "react",
+            Op::RunSet { .. } => "run_set",
+            Op::NodeSet { .. } => "node_set",
+            Op::ListSet { .. } => "list_set",
+            Op::ListItemSet { .. } => "list_item_set",
+            Op::Delete { .. } => "delete",
+        }
+    }
+
+    /// Size and shape checks that don't need any state.
+    pub fn validate(&self) -> Result<()> {
+        fn title(t: &str) -> Result<()> {
+            ensure!(!t.trim().is_empty(), "title is empty");
+            ensure!(t.len() <= MAX_TITLE, "title is too long");
+            Ok(())
+        }
+        fn body(b: &str) -> Result<()> {
+            ensure!(b.len() <= MAX_BODY, "body is too long");
+            Ok(())
+        }
+        match self {
+            Op::SpaceCreate { name, topic, .. } => {
+                title(name)?;
+                body(topic)
+            }
+            Op::SpaceUpdate { name, topic, .. } => {
+                if let Some(n) = name {
+                    title(n)?;
+                }
+                body(topic.as_deref().unwrap_or(""))
+            }
+            Op::MemberSet { account, .. } | Op::MemberRemove { account } => check_id(account),
+            Op::NodeSet { name, runners, .. } => {
+                ensure!(
+                    !name.trim().is_empty() && name.len() <= 100,
+                    "a node needs a short name"
+                );
+                ensure!(
+                    runners.len() <= 32 && runners.iter().all(|r| !r.is_empty() && r.len() <= 64),
+                    "bad runners"
+                );
+                Ok(())
+            }
+            Op::PostCreate {
+                post,
+                title: t,
+                body: b,
+                ..
+            } => {
+                check_id(post)?;
+                title(t)?;
+                body(b)
+            }
+            Op::PostEdit {
+                post,
+                title: t,
+                body: b,
+            } => {
+                check_id(post)?;
+                if let Some(t) = t {
+                    title(t)?;
+                }
+                body(b.as_deref().unwrap_or(""))
+            }
+            Op::PostSetState { post, answer, .. } => {
+                check_id(post)?;
+                answer.as_deref().map(check_id).transpose().map(|_| ())
+            }
+            Op::CommentCreate {
+                comment,
+                post,
+                parent,
+                body: b,
+                anchor,
+                ..
+            } => {
+                check_id(comment)?;
+                check_id(post)?;
+                if let Some(p) = parent {
+                    check_id(p)?;
+                }
+                ensure!(!b.trim().is_empty(), "comment is empty");
+                if let Some(a) = anchor {
+                    ensure!(a.from_line <= a.to_line, "bad line range");
+                }
+                body(b)
+            }
+            Op::CommentEdit { comment, body: b } => {
+                check_id(comment)?;
+                ensure!(!b.trim().is_empty(), "comment is empty");
+                body(b)
+            }
+            Op::Branch {
+                new_post,
+                from_post,
+                from_comment,
+                title: t,
+                ..
+            } => {
+                check_id(new_post)?;
+                check_id(from_post)?;
+                check_id(from_comment)?;
+                title(t)
+            }
+            Op::TaskSet {
+                task,
+                post,
+                comment,
+                title: t,
+                owner,
+                priority,
+                labels,
+                ..
+            } => {
+                check_id(task)?;
+                check_id(post)?;
+                if let Some(c) = comment {
+                    check_id(c)?;
+                }
+                if let Some(o) = owner {
+                    check_id(o)?;
+                }
+                title(t)?;
+                ensure!(*priority <= 3, "priority is 0 to 3");
+                ensure!(
+                    labels.len() <= 20 && labels.iter().all(|l| l.len() <= 40),
+                    "too many labels"
+                );
+                Ok(())
+            }
+            Op::ListSet {
+                list,
+                name,
+                columns,
+                view,
+                group_by,
+                pinned,
+                ..
+            } => {
+                check_id(list)?;
+                title(name)?;
+                ensure!(columns.len() <= 50, "a list has at most 50 columns");
+                let mut ids = std::collections::HashSet::new();
+                for c in columns {
+                    ensure!(
+                        !c.id.is_empty()
+                            && c.id.len() <= 40
+                            && c.id.chars().all(|x| x.is_ascii_alphanumeric() || x == '_'),
+                        "bad column id"
+                    );
+                    ensure!(ids.insert(c.id.as_str()), "two columns share an id");
+                    ensure!(
+                        !c.name.trim().is_empty() && c.name.len() <= 80,
+                        "a column needs a short name"
+                    );
+                    ensure!(
+                        c.options.len() <= 50
+                            && c.options.iter().all(|o| !o.is_empty() && o.len() <= 80),
+                        "bad column choices"
+                    );
+                }
+                ensure!(
+                    matches!(view.as_str(), "" | "table" | "list" | "board"),
+                    "view is table, list or board"
+                );
+                if let Some(g) = group_by {
+                    ensure!(ids.contains(g.as_str()), "group by an existing column");
+                }
+                ensure!(
+                    pinned.len() <= 20 && pinned.iter().all(|p| !p.is_empty() && p.len() <= 120),
+                    "bad pins"
+                );
+                Ok(())
+            }
+            Op::ListItemSet {
+                item, list, values, ..
+            } => {
+                check_id(item)?;
+                check_id(list)?;
+                ensure!(values.len() <= 50, "too many values");
+                ensure!(
+                    values
+                        .iter()
+                        .all(|(k, v)| k.len() <= 40 && v.len() <= 10_000),
+                    "a value is too long"
+                );
+                Ok(())
+            }
+            Op::React { target, emoji, .. } => {
+                check_id(target)?;
+                ensure!(
+                    !emoji.is_empty() && emoji.chars().count() <= 16,
+                    "bad reaction"
+                );
+                Ok(())
+            }
+            Op::RunSet {
+                run,
+                post,
+                agent,
+                steps,
+                summary,
+                ..
+            } => {
+                check_id(run)?;
+                check_id(post)?;
+                check_id(agent)?;
+                ensure!(steps.len() <= 500, "too many steps");
+                body(summary.as_deref().unwrap_or(""))
+            }
+            Op::Delete { target } => check_id(target),
+        }
+    }
+}
+
+/// An unsigned event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub v: u32,
+    pub space: String,
+    pub author: String,
+    pub device: String,
+    /// Author's clock, milliseconds since 1970. Ordering uses the host's
+    /// sequence number, not this.
+    pub ts: i64,
+    pub op: Op,
+}
+
+impl Event {
+    pub fn new(space: &str, author: &str, device: &str, op: Op) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            space: space.to_string(),
+            author: author.to_string(),
+            device: device.to_string(),
+            ts: now_ms(),
+            op,
+        }
+    }
+
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        canonical::to_vec(&serde_json::to_value(self).expect("event serialises"))
+    }
+
+    pub fn id(&self) -> String {
+        format!("e_{}", b64(&Sha256::digest(self.canonical_bytes())))
+    }
+
+    pub fn sign(self, key: &DeviceKey) -> Signed {
+        let bytes = self.canonical_bytes();
+        let sig = key.sign(EVENT_CTX, &bytes);
+        Signed {
+            id: format!("e_{}", b64(&Sha256::digest(&bytes))),
+            event: self,
+            sig: b64(&sig),
+        }
+    }
+}
+
+/// A signed event, as it travels between devices and servers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Signed {
+    pub id: String,
+    pub event: Event,
+    pub sig: String,
+}
+
+impl Signed {
+    /// Checks the id, shape and the hybrid signature against `key`, which the
+    /// caller must have looked up from `event.device` and checked belongs to
+    /// `event.author`.
+    pub fn verify(&self, key: &PublicDeviceKey) -> Result<()> {
+        if self.event.v != PROTOCOL_VERSION {
+            bail!("unsupported protocol version {}", self.event.v);
+        }
+        check_id(&self.event.space)?;
+        check_id(&self.event.author)?;
+        ensure!(
+            key.id() == self.event.device,
+            "event names a different device"
+        );
+        let bytes = self.event.canonical_bytes();
+        let id = format!("e_{}", b64(&Sha256::digest(&bytes)));
+        ensure!(id == self.id, "event id does not match its content");
+        self.event.op.validate()?;
+        key.verify(EVENT_CTX, &bytes, &unb64(&self.sig)?)
+    }
+}
+
+/// What a client sees of an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub id: String,
+    pub handle: String,
+    pub name: String,
+    #[serde(default)]
+    pub agent: bool,
+}
+
+/// A device key registered to an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub account: String,
+    pub public: String,
+    pub name: String,
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_and_verify() {
+        let k = DeviceKey::generate();
+        let pk = k.public();
+        let ev = Event::new(
+            "s_space1",
+            "a_alice",
+            &pk.id(),
+            Op::PostCreate {
+                post: "p_one".into(),
+                title: "Build fails".into(),
+                body: "日本語も".into(),
+                post_type: PostType::Question,
+                no_bump: false,
+            },
+        );
+        let s = ev.sign(&k);
+        s.verify(&pk).unwrap();
+        // Round-trips through JSON and still verifies.
+        let j = serde_json::to_string(&s).unwrap();
+        let back: Signed = serde_json::from_str(&j).unwrap();
+        back.verify(&pk).unwrap();
+        // Tampering breaks it.
+        let mut t = back.clone();
+        if let Op::PostCreate { title, .. } = &mut t.event.op {
+            *title = "Build works".into();
+        }
+        assert!(t.verify(&pk).is_err());
+        // Recomputing the id isn't enough without the key.
+        t.id = t.event.id();
+        assert!(t.verify(&pk).is_err());
+        // A different device's key fails.
+        assert!(back.verify(&DeviceKey::generate().public()).is_err());
+    }
+
+    #[test]
+    fn ids() {
+        let id = new_id("p");
+        check_id(&id).unwrap();
+        assert!(check_id("p_../x").is_err());
+        assert_eq!(derived_id("c", &["a", "b"]), derived_id("c", &["a", "b"]));
+        assert_ne!(derived_id("c", &["a", "b"]), derived_id("c", &["ab", ""]));
+    }
+}

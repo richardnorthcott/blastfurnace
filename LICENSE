@@ -1,0 +1,40 @@
+Blastfurnace
+Copyright (C) 2026 Enfour, Inc.
+
+This repository is under more than one licence. Each source file says which
+in its SPDX-License-Identifier line; files without one are covered by
+REUSE.toml. The full texts are in the LICENSES folder.
+
+  crates/smithy-server
+      GNU Affero General Public License v3.0 or later
+      LICENSES/AGPL-3.0-or-later.txt
+
+  crates/smithy-proto, smithy-engine, smithy-search, smithy-client,
+  smithy-ffi, smithy-cli, and editors/
+      GNU General Public License v3.0 or later, with the additional
+      permission in LICENSES/AdditionRef-Blastfurnace-app-store-exception.txt
+      LICENSES/GPL-3.0-or-later.txt
+
+  docs/ (the protocol specification and other documentation)
+      Creative Commons Attribution 4.0 International
+      LICENSES/CC-BY-4.0.txt
+
+What this means in practice (a summary, not legal advice; the licence texts
+govern):
+
+  - You may run, study, change and share all of it.
+  - If you run a modified server for other people over a network, you must
+    offer them the source of your modified server (AGPL section 13).
+  - If you build an app on the client core and distribute it, the app's
+    source must be available under the GPL. The additional permission lets
+    you distribute it through app stores whose terms would otherwise
+    conflict with the GPL.
+  - Anyone may write their own client or server from the specification in
+    docs/ under any licence they like.
+
+Enfour, Inc. also offers this code under a commercial licence. Contributions
+are accepted under the Contributor Licence Agreement in CLA.md so that both
+remain possible.
+
+The names "Blastfurnace" and "Smithy" are not licensed by any of the above;
+see TRADEMARKS.md.

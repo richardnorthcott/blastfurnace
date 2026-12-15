@@ -1,0 +1,121 @@
+# Security
+
+Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
+
+## Identity and signatures
+
+- Each device has its own key pair: **Ed25519 and ML-DSA-65** (FIPS 204)
+  together. An event is valid only if *both* signatures verify, so it
+  stays safe if either algorithm falls, including to a future quantum
+  computer.
+- Signatures cover the canonical JSON of the event (sorted keys, no
+  whitespace) with a domain-separation context (`smithy-event-v1`). The
+  event id is the SHA-256 of the same bytes, so ids can't be reused for
+  different content.
+- The device id is derived from its public keys. The **safety number**
+  (Settings ▸ Security) is a fingerprint of them that people can compare
+  in person.
+- Device private keys are stored only inside the encrypted library and
+  are zeroized in memory when dropped. Revoking a device (Settings ▸
+  Security) ends its sign-in and the server stops accepting its events.
+
+## At rest
+
+- The server's database and every client library are **SQLCipher**
+  (AES-256) with a random 256-bit key. The engine refuses to open an
+  unencrypted database.
+- The server's key is `SMITHY_DB_KEY` (hex) or `<data>/db.key`, which
+  must be mode 0600 or the server won't start. Back it up: without it
+  the data can't be read.
+- Apps keep the library key in the platform's secure store (on Apple
+  platforms a Keychain item, this device only, not synchronised).
+- `secure_delete` is on, so deleted pages are overwritten.
+- Signing out can erase the library from the device.
+
+## In transit
+
+- The server speaks **TLS 1.3 only** (rustls with aws-lc-rs) and
+  prefers the hybrid **X25519MLKEM768** key exchange. `--pq-only`
+  refuses clients that don't offer it.
+- Plain HTTP is refused on anything but loopback unless
+  `--insecure-http` is given (for use behind a TLS proxy only).
+- The client refuses `http://` servers other than loopback, prefers
+  post-quantum key exchange and checks certificates with the platform
+  verifier (so the Mac's trust settings apply).
+
+## Accounts
+
+- Passwords: at least 10 characters, hashed with **Argon2id** (19 MiB,
+  2 passes). Failed sign-ins take the same time whether or not the
+  account exists.
+- Sessions: random bearer tokens, stored only as SHA-256, 90-day sliding
+  expiry. Changing a password signs out every device.
+- Registration: the first account becomes the admin; after that only by
+  one-time invite (7 days) unless the server runs with
+  `--open-registration`.
+- Sign-in is rate limited to 20 attempts per address per 5 minutes.
+- Every account and security change goes into an **audit log** whose
+  entries are hash-chained; `smithy-server audit-verify` checks the chain.
+
+## Forge webhooks
+
+Each hook has its own random secret. Deliveries must carry a valid
+HMAC-SHA256 signature (Gitea/Forgejo `X-Gitea-Signature`, GitHub
+`X-Hub-Signature-256`), compared in constant time. Events created from
+webhooks are signed by the server's own agent account (`@smithy`).
+
+## The prompt firewall
+
+Keys, tokens and passwords are found by pattern (with placeholder checks)
+in posts, comments, code, agent prompts and output, the Library, memory,
+file-store cards, workflow text and AI calls. Master Smiths choose block,
+redact or warn for what people post; anything sent to an AI, an agent's
+command, the Library or memory always has secrets taken out. Tools made
+with "Make me a tool" are refused outright if their files hold one.
+
+## Logs (PLE1)
+
+Agent runs and the server's AI calls are logged in the Pancake Log
+Envelope: each segment has its own AES-256-GCM key, wrapped with HPKE
+X-Wing (ML-KEM-768 + X25519) to the device's or server's log key and to
+any FrontierStack escrow holders, and closed with a hybrid signature.
+Working files are logged, then shredded. Wiping a segment destroys its
+key. Retention: 30 days on devices, 90 on servers, by default.
+
+## The second lock
+
+Chosen spaces and posts can be hidden on a device behind a passcode
+(Argon2id-checked), Touch ID, or a 12-word recovery phrase shown once.
+Locked content is masked in feeds, search and lanes and refused when
+opened, for the app, the terminal app and agents using `smithy mcp`; it
+locks again after 5 idle minutes. This guards an open, signed-in device.
+It doesn't hide anything from other members, and the library underneath
+is already encrypted. Hardware keys (FIDO2) are not supported yet.
+
+## Public pages and webhooks
+
+- The Counter's public page: proof-of-work stamps (HMAC challenge, single
+  use, 10 minutes), a honeypot, per-address and per-email rate limits, a
+  strict Content-Security-Policy, and the firewall on everything posted.
+  Ticket links carry their token in the URL fragment, which isn't sent to
+  servers.
+- Mail into The Counter and webhook workflows must be signed with
+  HMAC-SHA256 using their own secrets.
+- Workflows run as @smithy and act only in their own space (or a space
+  their maker also runs); events by @smithy never trigger one; 60 runs an
+  hour each.
+- File stores are read-only; their tokens stay in the server's encrypted
+  database and never reach devices. OAuth sign-in uses a signed state that
+  expires in 15 minutes.
+
+## Threat model and known gaps
+
+- **The server can read content.** It must, to enforce rules and search.
+  End-to-end encrypted spaces (MLS, with a post-quantum cipher suite) are
+  planned for secret spaces and DMs.
+- The server orders events and could withhold some; it can't forge them
+  without a device key.
+- Behind a reverse proxy, every sign-in comes from the proxy's address,
+  so the rate limit is shared. Forwarded-address support is to do.
+- Read state is not synced, so it leaks nothing, but also doesn't follow you.
+- There is no third-party audit yet. Do one before a public launch.

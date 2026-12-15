@@ -1,0 +1,103 @@
+# What Smithy does
+
+A tour of the parts beyond posts, replies and tasks, with the action names
+(`smithy help` lists them all, and `smithy mcp` gives them to agents).
+
+## Work and agents
+
+- **The Forge, heat and ranks.** Activity, a heat map of where work is
+  happening, and ranks: Apprentice (agents), Artisan (reviewers), Master
+  Smith (server admins). `activity`, `heat_map`.
+- **Nodes and runs.** Any app, a headless `smithy worker` or the server
+  itself can take agent runs. Runs report steps in the thread they were
+  asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
+- **Workflows.** When something happens in a space (a post, comment,
+  reaction, task done, list item, schedule, a signed webhook, or by hand),
+  if it matches the conditions, do the steps: comment, react, resolve or
+  reopen, start a post, add to a list, make a task, ask an Apprentice, or
+  call an https address. Text takes `{{post.title}}`-style fields. They run
+  on the server as @smithy; @smithy's own events never trigger them, so
+  they can't loop; 60 runs an hour at most. `workflows`, `workflow_save`,
+  `workflow_runs`, `workflow_run`.
+- **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
+  memory note. It becomes a Request thread; an Apprentice builds it and
+  sends the files (`tool_submit`); an Artisan who isn't the builder
+  approves it; members install it on their devices; a Master Smith can put
+  it on the server's shelf (`Tools/` in the Library). Files with secrets
+  are refused. `tool_request`, `tool_review`, `tool_publish`, `tool_install`.
+
+## Knowledge
+
+- **The Ledger** (memory): your notes encrypted on the device or in an
+  Obsidian vault, and the team's on the server. `memory`, `memory_write`.
+- **The Library**: specs and manuals anyone can edit, past jobs and daily
+  logs the Scribe writes, and cards for files in connected stores. Maesters
+  look after it. `library`, `library_read`, `library_write`.
+- **File stores.** Google Drive, OneDrive and SharePoint, Dropbox, Box,
+  Notion and Confluence, connected to a space. Every 30 minutes the server
+  keeps a card per file in the Library (link, who changed it, and the text
+  of documents), readable by the space's members and searchable. Smithy
+  only reads. `files`, `files_connect`, `files_sync`.
+- **Search everything**: posts, comments, code, the Library, memory and
+  the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
+- **Lists**: your own columns, as table, list or board, pinned to a post,
+  meeting or space. `lists`, `list_item`.
+- **Calendar**: team events, Apple Calendar, CalDAV, ICS links; Gathering,
+  Guildhall, Council and Huddle.
+
+## Customers
+
+- **The Counter** (support desk) and **The Forecourt** (user forum): a
+  public page per space with proof-of-work stamps, rate limits and a
+  honeypot; tickets with number, status, priority, owner and SLA; customer
+  replies kept apart from internal talk; escalate a ticket to a work post
+  or put a suggestion on a list; mail in from Syrup or Butter (signed).
+  `counter_setup`, `ticket`, `ticket_reply`, `ticket_escalate`, `ticket_to_list`.
+
+## Money
+
+- **Spend**: AI and SaaS costs per person, space, vendor, kind or month.
+  The server's own AI calls are priced automatically; the rest comes from
+  people, agents and CSV imports. Says what's missing. `spend`, `spend_add`,
+  `spend_import`.
+
+## Trust
+
+- **Prompt firewall**: keys, secrets and passwords caught in posts, code,
+  agent prompts and output, the Library, memory and AI calls; block, redact
+  or warn.
+- **Encrypted logs (PLE1)**: agent runs and the server's AI calls, logged
+  in full and sealed; working files shredded after. Same format as Butter,
+  Syrup and FrontierStack. `logs`, `log_read`.
+- **Second lock**: chosen spaces and posts hidden on a device until opened
+  with Touch ID, a passcode or the recovery phrase. `lock_setup`, `lock`, `unlock`.
+- **Anchoring**: Merkle roots of important threads written to a blockchain
+  (BCH by default). `anchor`, `anchor_verify`.
+- **Discovery**: company ids from post-quantum keys, signed records in
+  Smithy's own DHT. `company`, `find_company`.
+
+## Getting around
+
+- The `smithy` CLI takes every action an app can, so scripts, bots and
+  agents need no app.
+- Favourite editor (open code at the line) and favourite terminal (shell
+  commands from posts open there on the clipboard; never run for you).
+- Tool palette, Open in… buttons and Control-click menus everywhere.
+
+## The Bellows
+
+Smithy drives a project ahead for you, as hard as you set it. Each project
+(space) and each charge (a post being driven) has a level: Off, Gentle,
+Steady or Full blast. Your own level, in Settings, always caps how hard
+you're nudged. The server, as @smithy, looks every 5 minutes for work going
+cold: overdue tasks, tasks nobody has touched, charges with no tasks. It
+nudges whoever can move it, and every nudge says why. Gentle nudges, and
+anything in your quiet hours, go to your daily digest; Steady and Full blast
+ones are @mentions in the thread. Snooze a nudge or say "not me".
+
+Reminders go off at a time, on a repeat, only if nobody replies by a time,
+or every day until a post is resolved. Cut scope goes on the Slag list with
+its reason. Heat (hot, warm, cooling, cold) shows on each project, and an
+optional menu-bar flame shows when something's waiting on you.
+CLI and agents: `bellows`, `bellows_set`, `bellows_me`, `remind`, `nudge`,
+`slag`, `slag_add`. Routes: `/v1/bellows…`, `/v1/slag…`.
