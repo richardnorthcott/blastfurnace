@@ -233,7 +233,12 @@ fn server_addresses() {
 
 #[test]
 fn every_action_is_documented() {
-    let src = include_str!("actions.rs");
+    // Ignore line breaks and indentation, so rustfmt's layout doesn't matter.
+    let src: String = include_str!("actions.rs")
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ");
     for (a, _) in ACTIONS {
         assert!(
             src.contains(&format!("\"{a}\" =>"))
