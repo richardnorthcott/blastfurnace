@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>The Counter</title>
+<style>
+:root{color-scheme:light dark;--bg:#1b1714;--card:#26201b;--ink:#efe6dc;--dim:#a89a8c;--ember:#e8762c;--line:#3a312a}
+@media (prefers-color-scheme:light){:root{--bg:#f6f1ea;--card:#fffaf4;--ink:#2a221c;--dim:#6f6257;--line:#e2d6c8}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 -apple-system,system-ui,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:720px;margin:0 auto;padding:32px 20px 64px}h1{margin:0 0 4px;font-size:28px}h2{font-size:19px;margin:28px 0 10px}
+.dim{color:var(--dim)}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:12px 0}
+nav button{background:none;border:0;color:var(--dim);font:inherit;padding:6px 10px;border-radius:8px;cursor:pointer}nav button.on{color:var(--ink);background:var(--card)}
+label{display:block;margin:10px 0 4px;font-weight:600;font-size:14px}input,select,textarea{width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+textarea{min-height:150px;resize:vertical}.go{margin-top:14px;background:var(--ember);color:#fff;border:0;border-radius:9px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}.go[disabled]{opacity:.5}
+.hp{position:absolute;left:-9999px;height:0;overflow:hidden}.msg{border-left:3px solid var(--line);padding:4px 12px;margin:10px 0;white-space:pre-wrap}.msg.team{border-color:var(--ember)}
+.topic{cursor:pointer}.err{color:#d9534f}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
+</style></head><body><main>
+<h1 id="name">The Counter</h1><p class="dim" id="welcome">Ask a question, report a bug, or suggest something.</p>
+<nav><button id="t-ask" class="on">Ask</button><button id="t-forum" hidden>The Forecourt</button><button id="t-mine" hidden>Your ticket</button></nav>
+<section id="ask"><div class="card">
+<label for="kind">What is it?</label><select id="kind"><option value="question">A question</option><option value="bug">Something's broken</option><option value="suggestion">A suggestion</option><option value="other">Something else</option></select>
+<label for="nm">Your name</label><input id="nm" autocomplete="name" maxlength="80">
+<label for="em">Email, so we can answer</label><input id="em" type="email" autocomplete="email" maxlength="200" required>
+<label for="sj">Subject</label><input id="sj" maxlength="200" required>
+<label for="bd">What happened, or what you'd like</label><textarea id="bd" maxlength="20000" required></textarea>
+<div class="hp" aria-hidden="true"><label for="website">Website</label><input id="website" tabindex="-1" autocomplete="off"></div>
+<p class="dim" style="font-size:13px">Don't include passwords or keys; anything that looks like one is removed.</p>
+<button class="go" id="send">Send</button> <span id="status" class="dim"></span></div></section>
+<section id="forum" hidden></section>
+<section id="mine" hidden></section>
+</main><script>
+const slug="{{SLUG}}",api="/v1/public/desk/"+slug,$=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
+async function hex(b){return[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(b)))]}
+function zeros(h){let n=0;for(const b of h){if(b===0){n+=8;continue}return n+Math.clz32(b)-24}return n}
+async function stamp(){const s=await j(api+"/stamp");for(let i=0;;i++){if(zeros(await hex(s.stamp+":"+i))>=s.bits)return{stamp:s.stamp,nonce:String(i)}}}
+function tab(t){for(const x of["ask","forum","mine"]){$(x).hidden=x!==t;$("t-"+x).classList.toggle("on",x===t)}}
+$("t-ask").onclick=()=>tab("ask");$("t-forum").onclick=()=>{tab("forum");forum()};$("t-mine").onclick=()=>{tab("mine");mine()};
+j(api).then(d=>{$("name").textContent=d.name;document.title=d.name;if(d.welcome)$("welcome").textContent=d.welcome;$("t-forum").hidden=!d.forum;if(!d.open){$("send").disabled=true;$("status").textContent="The Counter is closed right now."}}).catch(e=>{$("welcome").textContent=e.message});
+const tok=new URLSearchParams(location.hash.slice(1)).get("t");if(tok){$("t-mine").hidden=false;tab("mine");mine()}
+$("send").onclick=async()=>{const b=$("send");b.disabled=true;$("status").textContent="Sending…";$("status").className="dim";
+try{const p=await stamp();const d=await j(api+"/tickets",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({kind:$("kind").value,name:$("nm").value,email:$("em").value,subject:$("sj").value,body:$("bd").value,website:$("website").value,...p})});
+location.hash="t="+encodeURIComponent(d.token);$("status").textContent="";$("t-mine").hidden=false;tab("mine");mine(d.number)}
+catch(e){$("status").textContent=e.message;$("status").className="err"}finally{b.disabled=false}};
+async function mine(n){const t=new URLSearchParams(location.hash.slice(1)).get("t");if(!t)return;
+try{const d=await j(api+"/ticket?token="+encodeURIComponent(t));
+$("mine").innerHTML=`<div class="card"><h2>#${d.number} ${esc(d.subject)}<span class="pill">${esc(d.status)}</span></h2>${n?'<p class="dim">Thanks. Bookmark this page to follow your ticket; it is the only way back to it.</p>':""}
+${d.messages.map(m=>`<div class="msg ${m.customer?"":"team"}"><b>${esc(m.author)}</b> <span class="dim">${new Date(m.at).toLocaleString()}</span>\n${esc(m.body)}</div>`).join("")}
+${d.status==="closed"?"":`<label for="rp">Add to your ticket</label><textarea id="rp" maxlength="20000"></textarea><button class="go" id="rps">Send</button> <span id="rst" class="dim"></span>`}</div>`;
+const b=$("rps");if(b)b.onclick=async()=>{b.disabled=true;try{const p=await stamp();await j(api+"/ticket",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({token:t,body:$("rp").value,...p})});mine()}catch(e){$("rst").textContent=e.message;b.disabled=false}}}
+catch(e){$("mine").innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+async function forum(n){try{const d=await j(api+"/forum"+(n?"?number="+n:""));
+$("forum").innerHTML=n?d.topics.map(t=>`<div class="card"><p><a href="#" id="back">← The Forecourt</a></p><h2>#${t.number} ${esc(t.subject)}<span class="pill">${esc(t.status)}</span></h2>${t.messages.map(m=>`<div class="msg ${m.customer?"":"team"}"><b>${esc(m.author)}</b>\n${esc(m.body)}</div>`).join("")}</div>`).join("")
+:(d.topics.length?d.topics.map(t=>`<div class="card topic" data-n="${t.number}"><b>${esc(t.subject)}</b><span class="pill">${esc(t.kind)}</span><span class="pill">${esc(t.status)}</span></div>`).join(""):'<p class="dim">Nothing here yet.</p>');
+document.querySelectorAll(".topic").forEach(x=>x.onclick=()=>forum(x.dataset.n));const bk=$("back");if(bk)bk.onclick=e=>{e.preventDefault();forum()}}
+catch(e){$("forum").innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+</script></body></html>

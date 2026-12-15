@@ -1,0 +1,8 @@
+/target
+.DS_Store
+/dev-data
+*.db
+*.db-wal
+*.db-shm
+db.key
+.env

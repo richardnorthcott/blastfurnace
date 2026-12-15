@@ -1,0 +1,5 @@
+[env]
+# Apple-platform apps built on the client core support macOS 15 and iOS 18; C code in dependencies (aws-lc, SQLCipher)
+# must be built for it too, not for the build machine's macOS.
+MACOSX_DEPLOYMENT_TARGET = "15.0"
+IPHONEOS_DEPLOYMENT_TARGET = "18.0"

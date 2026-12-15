@@ -1,0 +1,87 @@
+# Blastfurnace
+
+Blastfurnace is an open protocol and server for teams to talk and get work
+done: posts with threaded replies instead of a chat firehose, tasks and
+boards inside the discussion, agents that report back in the thread they
+were asked in, and code, diffs, pull requests, issues and releases as
+first-class posts. Every change is a signed event, so a server can't forge
+what a member said, and history is tamper-evident.
+
+This repository holds the protocol, the engine every server and client
+shares, the reference server, the client core and the `smithy` command line
+client. Smithy is Enfour's app for it; any app
+can be built on the client core here.
+
+> **Status: pre-release (0.x).** The protocol and the HTTP API can still
+> change between versions. Don't run it for anything you can't afford to
+> lose yet. See [ROADMAP.md](ROADMAP.md) for what 1.0 will hold.
+
+## What is here
+
+| Path | What it is | Licence |
+| --- | --- | --- |
+| `crates/smithy-proto` | The protocol: operations, signed events, hybrid Ed25519 + ML-DSA-65 device keys, canonical JSON | GPL-3.0-or-later + app store permission |
+| `crates/smithy-engine` | Applies events to an encrypted SQLite (SQLCipher) store and answers every query (feed, lanes, comment tree, tasks) | GPL-3.0-or-later + app store permission |
+| `crates/smithy-search` | Full-text search over posts, comments, code, tasks, runs and the Library | GPL-3.0-or-later + app store permission |
+| `crates/smithy-client` | The client core: sign-in, sync, offline outbox, and one JSON action API for every app | GPL-3.0-or-later + app store permission |
+| `crates/smithy-ffi` | C interface to the client core (`smithy.h`) for apps in Swift, Kotlin, C and others | GPL-3.0-or-later + app store permission |
+| `crates/smithy-cli` | `smithy`, the command line client (scripts, bots, agents) | GPL-3.0-or-later + app store permission |
+| `crates/smithy-server` | The reference server: accounts, the ordered event log, long-poll sync, invites, audit log, forge webhooks, post-quantum TLS | AGPL-3.0-or-later |
+| `editors/` | Add-ons that send code from your editor to a thread | GPL-3.0-or-later + app store permission |
+| `docs/` | Architecture, protocol, security and running notes | CC BY 4.0 |
+
+See [LICENSE](LICENSE) for what the licences mean in practice.
+
+## Quick start
+
+You need Rust (stable) and a C compiler. On Linux you also need OpenSSL's
+development headers (`libssl-dev` or `openssl-devel`) for SQLCipher.
+
+```bash
+cargo test --workspace
+```
+
+```bash
+cargo build -p smithy-server -p smithy-cli
+```
+
+```bash
+./target/debug/smithy-server --data ./dev-data serve --listen 127.0.0.1:8640 --name "Dev"
+```
+
+Register the first account (it becomes the server admin):
+
+```bash
+SMITHY_PASSWORD='a long passphrase' ./target/debug/smithy register server=http://127.0.0.1:8640 handle=me name="Me"
+```
+
+On a machine short of memory, add `-j2` to the cargo commands.
+
+## Documentation
+
+- [docs/FEATURES.md](docs/FEATURES.md): a tour of what it does
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit, the data model, sync
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): events, operations and the HTTP API
+- [docs/SECURITY.md](docs/SECURITY.md): keys, encryption, transport, threat model, known gaps
+- [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core
+- [docs/RELEASING.md](docs/RELEASING.md): versions and how releases are made
+
+## Getting involved
+
+- Questions and ideas: open an issue.
+- Bugs: open an issue with the bug template.
+- Security problems: **don't open an issue**; follow [SECURITY.md](SECURITY.md).
+- Code: read [CONTRIBUTING.md](CONTRIBUTING.md) first. Contributions need a
+  signed [Contributor Licence Agreement](CLA.md).
+
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). How
+decisions are made is in [GOVERNANCE.md](GOVERNANCE.md), and what changed in
+each version is in [CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+Copyright © 2026 Enfour, Inc. The server is AGPL-3.0-or-later; the protocol,
+engine, client core and CLI are GPL-3.0-or-later with an app store
+permission; the documentation is CC BY 4.0. Enfour also offers the code
+under a commercial licence. "Blastfurnace" and "Smithy" are names of Enfour,
+Inc.; see [TRADEMARKS.md](TRADEMARKS.md).

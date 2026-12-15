@@ -1,0 +1,29 @@
+{
+  "name": "smithy",
+  "displayName": "Smithy",
+  "description": "Send code to a Smithy thread.",
+  "version": "0.1.0",
+  "publisher": "enfour",
+  "license": "AGPL-3.0-or-later",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      { "command": "smithy.sendSelection", "title": "Smithy: Send Selection to Thread" },
+      { "command": "smithy.sendSelectionTo", "title": "Smithy: Send Selection to a Thread…" },
+      { "command": "smithy.newPost", "title": "Smithy: New Post from Selection…" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "smithy.sendSelection", "when": "editorHasSelection", "group": "9_smithy" }
+      ]
+    },
+    "configuration": {
+      "title": "Smithy",
+      "properties": {
+        "smithy.path": { "type": "string", "default": "smithy", "description": "The smithy command." }
+      }
+    }
+  }
+}

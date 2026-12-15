@@ -1,0 +1,6 @@
+{
+  "shell_cmd": "smithy share file=\"$file\"",
+  "variants": [
+    { "name": "New Post", "shell_cmd": "smithy share file=\"$file\" space=\"$SMITHY_SPACE\"" }
+  ]
+}

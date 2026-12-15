@@ -1,0 +1,33 @@
+DRAFT: to be approved by Enfour, Inc.'s counsel before the first public
+release. Until then it states Enfour's intent.
+
+Blastfurnace App Store Exception, version 1.0
+
+Additional permission under GNU GPL version 3 section 7
+
+Copyright (C) 2026 Enfour, Inc.
+
+1. If you convey a covered work, or a work based on it, in object code form
+   through an application store or similar distribution service (such as
+   Apple's App Store, Google Play or the Microsoft Store), Enfour, Inc.
+   grants you additional permission to do so even though the service's
+   terms of use, usage rules, digital rights management or limits on the
+   number of devices impose restrictions on recipients that the GNU General
+   Public License would otherwise not allow, provided that:
+
+   a. the Corresponding Source of the work is made available to every
+      recipient, at no charge, under the terms of the GNU General Public
+      License version 3 or later (with this permission), in one of the ways
+      section 6 of that licence allows; and
+
+   b. you impose no further restrictions on recipients beyond those that
+      the service itself imposes and that you cannot waive.
+
+2. This permission applies only to conveying through such a service. It
+   does not change the terms under which the Corresponding Source is
+   licensed, and recipients of the source may use, change and share it
+   under the GNU General Public License.
+
+3. When you modify a covered work, you may extend this permission to your
+   version, or remove it from your version. If you remove it, you must
+   remove it from the whole of each file you change.

@@ -1,0 +1,430 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Talking to the host: sign-in, sending the outbox, pulling the log.
+
+use crate::{normalize_server, Client, Session};
+use anyhow::{anyhow, bail, Context, Result};
+use rusqlite::params;
+use serde_json::{json, Value};
+use smithy_engine::LogEntry;
+use smithy_proto::{AccountInfo, DeviceInfo, Op, Signed};
+use std::time::Duration;
+
+impl Client {
+    fn url(&self, server: &str, path: &str) -> String {
+        format!("{server}{path}")
+    }
+
+    fn send(&self, rb: reqwest::blocking::RequestBuilder) -> Result<Value> {
+        let resp = rb.send().map_err(|e| {
+            if e.is_timeout() || e.is_connect() {
+                anyhow!("offline: can't reach the server")
+            } else {
+                anyhow!("offline: {e}")
+            }
+        })?;
+        let status = resp.status();
+        let body: Value = resp.json().unwrap_or_else(|_| json!({}));
+        if status.is_success() {
+            return Ok(body);
+        }
+        let msg = body["error"]
+            .as_str()
+            .unwrap_or("the server refused")
+            .to_string();
+        match status.as_u16() {
+            401 => {
+                bail!("signed_out: {}", msg.trim_start_matches("unauthorized: "))
+            }
+            403 => bail!("forbidden: {}", msg.trim_start_matches("forbidden: ")),
+            404 => bail!("not found: {msg}"),
+            429 => bail!("{msg}"),
+            _ => bail!("{msg}"),
+        }
+    }
+
+    pub(crate) fn get(&self, sess: &Session, path: &str, timeout: Duration) -> Result<Value> {
+        let r = self.send(
+            self.http
+                .get(self.url(&sess.server, path))
+                .bearer_auth(&sess.token)
+                .timeout(timeout),
+        );
+        self.on_signed_out(r)
+    }
+
+    pub(crate) fn delete(&self, sess: &Session, path: &str) -> Result<Value> {
+        let r = self.send(
+            self.http
+                .delete(self.url(&sess.server, path))
+                .bearer_auth(&sess.token)
+                .timeout(Duration::from_secs(30)),
+        );
+        self.on_signed_out(r)
+    }
+
+    pub(crate) fn put(&self, sess: &Session, path: &str, body: &Value) -> Result<Value> {
+        let r = self.send(
+            self.http
+                .put(self.url(&sess.server, path))
+                .bearer_auth(&sess.token)
+                .json(body)
+                .timeout(Duration::from_secs(30)),
+        );
+        self.on_signed_out(r)
+    }
+
+    pub(crate) fn post(&self, sess: &Session, path: &str, body: &Value) -> Result<Value> {
+        let r = self.send(
+            self.http
+                .post(self.url(&sess.server, path))
+                .bearer_auth(&sess.token)
+                .json(body)
+                .timeout(Duration::from_secs(30)),
+        );
+        self.on_signed_out(r)
+    }
+
+    /// When the server says the session ended, forget the token (keep the
+    /// library and device key so signing in again picks up where it was).
+    fn on_signed_out(&self, r: Result<Value>) -> Result<Value> {
+        if let Err(e) = &r {
+            if e.to_string().starts_with("signed_out:") {
+                let _ = self.with_store(|s| s.meta_delete("session"));
+            }
+        }
+        r
+    }
+
+    pub(crate) fn server_info(&self, server: &str) -> Result<Value> {
+        let server = normalize_server(server)?;
+        self.send(
+            self.http
+                .get(self.url(&server, "/.well-known/smithy"))
+                .timeout(Duration::from_secs(15)),
+        )
+    }
+
+    /// Sign in (or create an account with `register`).
+    pub(crate) fn sign_in(&self, server: &str, body: Value, register: bool) -> Result<Session> {
+        let server = normalize_server(server)?;
+        let info = self.server_info(&server)?;
+        if info["protocol"] != "smithy" {
+            bail!("that address isn't a Smithy server");
+        }
+        let key = self.device_key()?;
+        let mut body = body;
+        body["device"] = json!({ "public": key.public().to_b64(), "name": device_name() });
+        let path = if register {
+            "/v1/register"
+        } else {
+            "/v1/login"
+        };
+        let r = self.send(
+            self.http
+                .post(self.url(&server, path))
+                .json(&body)
+                .timeout(Duration::from_secs(30)),
+        )?;
+        let account: AccountInfo = serde_json::from_value(r["account"].clone())?;
+        let sess = Session {
+            server: server.clone(),
+            token: r["token"].as_str().context("no token")?.to_string(),
+            account: account.id.clone(),
+            handle: account.handle.clone(),
+            name: account.name.clone(),
+            device: r["device"].as_str().context("no device")?.to_string(),
+            admin: r["admin"].as_bool().unwrap_or(false),
+        };
+        anyhow::ensure!(
+            sess.device == key.public().id(),
+            "the server registered a different device key"
+        );
+        self.with_store(|s| {
+            // A different account or server means a different library.
+            if let Some(old) = s.meta_get("session_account")? {
+                if old != format!("{}|{}", sess.server, sess.account) {
+                    bail!("this library belongs to another account; sign out and erase it first");
+                }
+            }
+            s.meta_set(
+                "session_account",
+                &format!("{}|{}", sess.server, sess.account),
+            )?;
+            s.upsert_account(&account)?;
+            s.meta_set("session", &serde_json::to_string(&sess)?)
+        })?;
+        Ok(sess)
+    }
+
+    fn refresh_directory(&self, sess: &Session) -> Result<()> {
+        let d = self.get(sess, "/v1/directory", Duration::from_secs(30))?;
+        let accounts: Vec<AccountInfo> = serde_json::from_value(d["accounts"].clone())?;
+        let devices: Vec<DeviceInfo> = serde_json::from_value(d["devices"].clone())?;
+        self.with_store(|s| {
+            for a in &accounts {
+                s.upsert_account(a)?;
+            }
+            for dv in &devices {
+                // A key the server moves to another account is refused by the store.
+                if let Err(e) = s.upsert_device(dv) {
+                    let n: i64 = s
+                        .meta_get("security_warnings")?
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    s.meta_set("security_warnings", &(n + 1).to_string())?;
+                    s.meta_set("last_security_warning", &format!("device {}: {e}", dv.id))?;
+                }
+            }
+            s.meta_set(
+                "directory_version",
+                &d["version"].as_i64().unwrap_or(0).to_string(),
+            )
+        })
+    }
+
+    /// Send queued events. Returns how many the host accepted.
+    pub(crate) fn push(&self, sess: &Session) -> Result<usize> {
+        let mut sent = 0;
+        loop {
+            let batch: Vec<(String, String)> = self.with_store(|s| {
+                let mut st = s.conn().prepare("SELECT id, json FROM outbox WHERE error IS NULL ORDER BY created_at, rowid LIMIT 100")?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+                Ok(rows)
+            })?;
+            if batch.is_empty() {
+                return Ok(sent);
+            }
+            let events: Vec<Value> = batch
+                .iter()
+                .map(|(_, j)| serde_json::from_str(j))
+                .collect::<Result<_, _>>()?;
+            let r = self.post(sess, "/v1/events", &json!({ "events": events }))?;
+            let results = r["results"].as_array().cloned().unwrap_or_default();
+            self.with_store(|s| {
+                for res in &results {
+                    let id = res["id"].as_str().unwrap_or("");
+                    if res["seq"].is_i64() {
+                        s.conn().execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+                        sent += 1;
+                    } else {
+                        let err = res["error"].as_str().unwrap_or("refused");
+                        s.conn().execute(
+                            "UPDATE outbox SET error = ?2, attempts = attempts + 1 WHERE id = ?1",
+                            params![id, err],
+                        )?;
+                    }
+                }
+                Ok(())
+            })?;
+            if results.len() < batch.len() {
+                return Ok(sent);
+            }
+        }
+    }
+
+    fn apply_entries(
+        &self,
+        sess: &Session,
+        entries: &[LogEntry],
+        notes: &mut Vec<Value>,
+    ) -> Result<usize> {
+        let mut applied = 0;
+        for e in entries {
+            // Newly added to a space: fetch its history first.
+            if let Op::MemberSet { account, .. } = &e.event.event.op {
+                let space = &e.event.event.space;
+                let known = self.with_store(|s| Ok(s.role(space, &sess.account)?.is_some()))?;
+                if account == &sess.account && !known {
+                    self.backfill(sess, space, e.seq, notes)?;
+                }
+            }
+            match self.apply_one(sess, e, notes) {
+                Ok(true) => applied += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    // Keep going, but remember: a replica that can't verify an
+                    // event is something the person should know about.
+                    self.with_store(|s| {
+                        let n: i64 = s
+                            .meta_get("security_warnings")?
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0);
+                        s.meta_set("security_warnings", &(n + 1).to_string())?;
+                        s.meta_set(
+                            "last_security_warning",
+                            &format!("event {} (seq {}): {err}", e.event.id, e.seq),
+                        )
+                    })?;
+                }
+            }
+            if let Op::MemberRemove { account } = &e.event.event.op {
+                if account == &sess.account {
+                    self.with_store(|s| s.forget_space(&e.event.event.space))?;
+                }
+            }
+        }
+        Ok(applied)
+    }
+
+    fn apply_one(&self, sess: &Session, e: &LogEntry, notes: &mut Vec<Value>) -> Result<bool> {
+        let first = self.with_store(|s| s.replica_apply(e.seq, &e.event, e.redacted));
+        let res = match first {
+            Err(err) if err.to_string().starts_with("unknown device") => {
+                self.refresh_directory(sess)?;
+                self.with_store(|s| s.replica_apply(e.seq, &e.event, e.redacted))?
+            }
+            other => other?,
+        };
+        let Some(a) = res else { return Ok(false) };
+        if e.event.event.author != sess.account && !e.redacted {
+            if let Some(n) = self.note_for(sess, &e.event, &a)? {
+                notes.push(n);
+            }
+        }
+        Ok(true)
+    }
+
+    fn backfill(
+        &self,
+        sess: &Session,
+        space: &str,
+        upto: i64,
+        notes: &mut Vec<Value>,
+    ) -> Result<()> {
+        let mut since = 0;
+        loop {
+            let r = self.get(
+                sess,
+                &format!("/v1/spaces/{space}/events?since={since}&limit=2000"),
+                Duration::from_secs(60),
+            )?;
+            let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
+            let before: Vec<LogEntry> = entries.iter().filter(|e| e.seq < upto).cloned().collect();
+            let mut ignore = Vec::new();
+            self.apply_entries(sess, &before, &mut ignore)?;
+            let _ = &notes;
+            if !r["more"].as_bool().unwrap_or(false)
+                || entries.last().map(|e| e.seq >= upto).unwrap_or(true)
+            {
+                return Ok(());
+            }
+            since = entries.last().map(|e| e.seq).unwrap_or(since);
+        }
+    }
+
+    /// A notification for an event that concerns this person, if any.
+    fn note_for(
+        &self,
+        sess: &Session,
+        ev: &Signed,
+        a: &smithy_engine::Applied,
+    ) -> Result<Option<Value>> {
+        let Some(post) = &a.post else { return Ok(None) };
+        self.with_store(|s| {
+            let who = s.person(&ev.event.author)?;
+            let title: String = s
+                .conn()
+                .query_row("SELECT title FROM posts WHERE id = ?1", [post], |r| r.get(0))
+                .unwrap_or_default();
+            let text = |op: &Op| -> String {
+                match op {
+                    Op::CommentCreate { body, .. } | Op::CommentEdit { body, .. } => smithy_proto::text::preview(body, 160),
+                    Op::PostCreate { body, .. } => smithy_proto::text::preview(body, 160),
+                    Op::RunSet { summary, .. } => summary.clone().unwrap_or_default(),
+                    Op::TaskSet { title, .. } => title.clone(),
+                    _ => String::new(),
+                }
+            };
+            let reason = if a.mentions.iter().any(|h| h == &sess.handle) {
+                Some(format!("{} mentioned you", who.name))
+            } else if a.reply_to.as_deref() == Some(&sess.account) {
+                Some(match &ev.event.op {
+                    Op::TaskSet { .. } => format!("{} gave you a task", who.name),
+                    Op::RunSet { state, .. } => format!("{} {}", who.name, serde_json::to_value(state)?.as_str().unwrap_or("").replace('_', " ")),
+                    _ => format!("{} replied to you", who.name),
+                })
+            } else {
+                None
+            };
+            Ok(reason.map(|r| {
+                json!({ "post": post, "space": a.space, "title": r, "subtitle": title, "body": text(&ev.event.op), "seq": a.seq })
+            }))
+        })
+    }
+
+    /// Push the outbox, then pull new events, waiting up to `wait` seconds
+    /// for some to arrive. Returns what changed and notifications to show.
+    pub fn sync(&self, wait: u64) -> Result<Value> {
+        let _guard = self
+            .sync_lock
+            .lock()
+            .map_err(|_| anyhow!("sync lock poisoned"))?;
+        self.sync_locked(wait)
+    }
+
+    /// Sync now unless a sync is already running (then it will pick changes up).
+    pub fn sync_if_idle(&self) -> Result<Option<Value>> {
+        match self.sync_lock.try_lock() {
+            Ok(_guard) => self.sync_locked(0).map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn sync_locked(&self, wait: u64) -> Result<Value> {
+        let sess = self.require_session()?;
+        let pushed = self.push(&sess)?;
+        let mut applied = 0;
+        let mut notes = Vec::new();
+        let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
+        loop {
+            let (cursor, dirv) = self.with_store(|s| {
+                Ok((
+                    s.meta_get("cursor")?
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(0),
+                    s.meta_get("directory_version")?
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(-1),
+                ))
+            })?;
+            let r = self.get(
+                &sess,
+                &format!("/v1/events?since={cursor}&wait={wait}&limit=500"),
+                Duration::from_secs(wait + 20),
+            )?;
+            if r["directory_version"].as_i64().unwrap_or(0) != dirv {
+                self.refresh_directory(&sess)?;
+            }
+            let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
+            applied += self.apply_entries(&sess, &entries, &mut notes)?;
+            let next = r["next"].as_i64().unwrap_or(cursor);
+            self.with_store(|s| {
+                s.meta_set("cursor", &next.max(cursor).to_string())?;
+                s.meta_set("last_sync", &smithy_proto::now_ms().to_string())
+            })?;
+            if !r["more"].as_bool().unwrap_or(false) {
+                break;
+            }
+            wait = 0;
+        }
+        let (pending, failed) = self.pending_count()?;
+        Ok(
+            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed }),
+        )
+    }
+}
+
+fn device_name() -> String {
+    let host = std::process::Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .unwrap_or_else(|| "This device".into());
+    format!("Smithy on {host}")
+}
