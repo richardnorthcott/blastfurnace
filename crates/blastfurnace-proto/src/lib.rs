@@ -320,6 +320,9 @@ pub enum Op {
         post_type: PostType,
         #[serde(default)]
         no_bump: bool,
+        /// A server-driven card shown with the post (feature `cards`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Card>,
     },
     PostEdit {
         post: String,
@@ -327,6 +330,9 @@ pub enum Op {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// Replaces the post's card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Card>,
     },
     PostSetState {
         post: String,
@@ -344,6 +350,9 @@ pub enum Op {
         comment_kind: CommentKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         anchor: Option<LineAnchor>,
+        /// A server-driven card shown with the comment (feature `cards`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Card>,
     },
     CommentEdit {
         comment: String,
@@ -444,6 +453,95 @@ pub enum Op {
     },
 }
 
+/// A server-driven card: structured facts and buttons shown with a post or
+/// comment, so an app can show something it has no special screen for.
+/// Each action names a client action and its parameters; an app shows the
+/// buttons whose action it knows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    /// What the card is about, such as `pull_request`, `build` or `digest`.
+    pub kind: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<CardField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<CardAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardField {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardAction {
+    /// Unique within the card.
+    pub id: String,
+    pub label: String,
+    /// A client action, such as `forge_action` or `resolve`.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub params: serde_json::Value,
+}
+
+impl Card {
+    pub fn validate(&self) -> Result<()> {
+        let word = |w: &str, max: usize| {
+            !w.is_empty()
+                && w.len() <= max
+                && w.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+        };
+        ensure!(word(&self.kind, 40), "card: bad kind");
+        ensure!(
+            !self.title.trim().is_empty() && self.title.len() <= 200,
+            "card: title is empty or too long"
+        );
+        ensure!(self.fields.len() <= 20, "card: at most 20 fields");
+        for f in &self.fields {
+            ensure!(
+                !f.label.trim().is_empty() && f.label.len() <= 60 && f.value.len() <= 500,
+                "card: a field's label is empty or too long, or its value is too long"
+            );
+        }
+        ensure!(self.actions.len() <= 8, "card: at most 8 actions");
+        let mut ids = std::collections::HashSet::new();
+        for a in &self.actions {
+            ensure!(
+                word(&a.id, 40) && ids.insert(&a.id),
+                "card: bad or repeated action id"
+            );
+            ensure!(word(&a.action, 60), "card: bad action name");
+            ensure!(
+                !a.label.trim().is_empty() && a.label.len() <= 60,
+                "card: an action's label is empty or too long"
+            );
+            ensure!(
+                a.params.is_null() || a.params.is_object(),
+                "card: action params are an object"
+            );
+            ensure!(
+                a.params.to_string().len() <= 2_000,
+                "card: action params are too big"
+            );
+        }
+        Ok(())
+    }
+
+    /// The card's free text, for the firewall.
+    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+        std::iter::once(&mut self.title)
+            .chain(
+                self.fields
+                    .iter_mut()
+                    .flat_map(|f| [&mut f.label, &mut f.value]),
+            )
+            .chain(self.actions.iter_mut().map(|a| &mut a.label))
+            .collect()
+    }
+}
+
 impl Op {
     /// Every piece of free text in the op, for the firewall.
     pub fn texts_mut(&mut self) -> Vec<&mut String> {
@@ -452,9 +550,26 @@ impl Op {
             Op::SpaceUpdate { name, topic, .. } => {
                 name.iter_mut().chain(topic.iter_mut()).collect()
             }
-            Op::PostCreate { title, body, .. } => vec![title, body],
-            Op::PostEdit { title, body, .. } => title.iter_mut().chain(body.iter_mut()).collect(),
-            Op::CommentCreate { body, .. } | Op::CommentEdit { body, .. } => vec![body],
+            Op::PostCreate {
+                title, body, card, ..
+            } => {
+                let mut v = vec![title, body];
+                v.extend(card.iter_mut().flat_map(Card::texts_mut));
+                v
+            }
+            Op::PostEdit {
+                title, body, card, ..
+            } => title
+                .iter_mut()
+                .chain(body.iter_mut())
+                .chain(card.iter_mut().flat_map(Card::texts_mut))
+                .collect(),
+            Op::CommentCreate { body, card, .. } => {
+                let mut v = vec![body];
+                v.extend(card.iter_mut().flat_map(Card::texts_mut));
+                v
+            }
+            Op::CommentEdit { body, .. } => vec![body],
             Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
             Op::RunSet { steps, summary, .. } => steps
                 .iter_mut()
@@ -551,18 +666,22 @@ impl Op {
                 post,
                 title: t,
                 body: b,
+                card,
                 ..
             } => {
                 check_id(post)?;
                 title(t)?;
+                card.as_ref().map(Card::validate).transpose()?;
                 body(b)
             }
             Op::PostEdit {
                 post,
                 title: t,
                 body: b,
+                card,
             } => {
                 check_id(post)?;
+                card.as_ref().map(Card::validate).transpose()?;
                 if let Some(t) = t {
                     title(t)?;
                 }
@@ -578,10 +697,12 @@ impl Op {
                 parent,
                 body: b,
                 anchor,
+                card,
                 ..
             } => {
                 check_id(comment)?;
                 check_id(post)?;
+                card.as_ref().map(Card::validate).transpose()?;
                 if let Some(p) = parent {
                     check_id(p)?;
                 }
@@ -832,6 +953,7 @@ mod tests {
                 body: "日本語も".into(),
                 post_type: PostType::Question,
                 no_bump: false,
+                card: None,
             },
         );
         let s = ev.sign(&k);

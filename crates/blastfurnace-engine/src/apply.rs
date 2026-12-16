@@ -398,43 +398,59 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             body,
             post_type,
             no_bump,
+            card,
         } => {
             need(can_write, "you can't post in this space")?;
             ensure!(post_row(c, post)?.is_none(), "post already exists");
+            let card_json = card.as_ref().map(serde_json::to_string).transpose()?;
             c.execute(
                 "INSERT INTO posts(id, space, author, title, body, post_type, no_bump, created_at, seq,
-                                   activity_at, activity_seq, bump_kind, bump_author)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9, 'new', ?3)",
-                params![post, space, me, title, body, enum_str(post_type), no_bump, ts, seq],
+                                   activity_at, activity_seq, bump_kind, bump_author, card)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9, 'new', ?3, ?10)",
+                params![post, space, me, title, body, enum_str(post_type), no_bump, ts, seq, card_json],
             )?;
             participate(c, post, me)?;
             out.mentions = set_mentions(c, post, post, me, seq, &format!("{title}\n{body}"))?;
             fts_set(c, post, post, space, title, body)?;
             out.post = Some(post.clone());
         }
-        Op::PostEdit { post, title, body } => {
+        Op::PostEdit {
+            post,
+            title,
+            body,
+            card,
+        } => {
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
             need(
                 p.author == me || can_manage,
                 "only the author can edit a post",
             )?;
-            let (old_title, old_body): (String, String) =
-                c.query_row("SELECT title, body FROM posts WHERE id = ?1", [post], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            c.execute(
-                "INSERT OR IGNORE INTO versions(target, seq, title, body, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![post, seq, old_title, old_body, ts],
-            )?;
-            let t = title.clone().unwrap_or(old_title);
-            let b = body.clone().unwrap_or(old_body);
-            c.execute(
-                "UPDATE posts SET title = ?2, body = ?3, edited_at = ?4 WHERE id = ?1",
-                params![post, t, b, ts],
-            )?;
-            out.mentions = set_mentions(c, post, post, me, seq, &format!("{t}\n{b}"))?;
-            fts_set(c, post, post, space, &t, &b)?;
+            if let Some(card) = card {
+                c.execute(
+                    "UPDATE posts SET card = ?2 WHERE id = ?1",
+                    params![post, serde_json::to_string(card)?],
+                )?;
+            }
+            // A card-only edit isn't an edit of the text.
+            if title.is_some() || body.is_some() {
+                let (old_title, old_body): (String, String) =
+                    c.query_row("SELECT title, body FROM posts WHERE id = ?1", [post], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                c.execute(
+                    "INSERT OR IGNORE INTO versions(target, seq, title, body, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![post, seq, old_title, old_body, ts],
+                )?;
+                let t = title.clone().unwrap_or(old_title);
+                let b = body.clone().unwrap_or(old_body);
+                c.execute(
+                    "UPDATE posts SET title = ?2, body = ?3, edited_at = ?4 WHERE id = ?1",
+                    params![post, t, b, ts],
+                )?;
+                out.mentions = set_mentions(c, post, post, me, seq, &format!("{t}\n{b}"))?;
+                fts_set(c, post, post, space, &t, &b)?;
+            }
             out.post = Some(post.clone());
         }
         Op::PostSetState {
@@ -479,6 +495,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             body,
             comment_kind,
             anchor,
+            card,
         } => {
             need(member, "you're not a member of this space")?;
             ensure!(
@@ -516,10 +533,11 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                 }
             };
             let anchor_json = anchor.as_ref().map(serde_json::to_string).transpose()?;
+            let card_json = card.as_ref().map(serde_json::to_string).transpose()?;
             c.execute(
-                "INSERT INTO comments(id, post, parent, path, depth, author, body, kind, anchor, created_at, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![comment, post, parent, path, depth, me, body, enum_str(comment_kind), anchor_json, ts, seq],
+                "INSERT INTO comments(id, post, parent, path, depth, author, body, kind, anchor, created_at, seq, card)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![comment, post, parent, path, depth, me, body, enum_str(comment_kind), anchor_json, ts, seq, card_json],
             )?;
             c.execute(
                 "UPDATE posts SET comment_count = comment_count + 1 WHERE id = ?1",
@@ -662,7 +680,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                 if *bmode == BranchMode::Move {
                     for (id, ..) in &rows {
                         c.execute(
-                            "UPDATE comments SET deleted = 2, body = '' WHERE id = ?1",
+                            "UPDATE comments SET deleted = 2, body = '', card = NULL WHERE id = ?1",
                             [id],
                         )?;
                         c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
@@ -986,7 +1004,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     "only the author or an admin can delete a post",
                 )?;
                 c.execute(
-                    "UPDATE posts SET deleted = 1, title = '', body = '' WHERE id = ?1",
+                    "UPDATE posts SET deleted = 1, title = '', body = '', card = NULL WHERE id = ?1",
                     [target],
                 )?;
                 let ids: Vec<String> = c
@@ -997,7 +1015,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     erase(c, id)?;
                 }
                 c.execute(
-                    "UPDATE comments SET deleted = 1, body = '' WHERE post = ?1",
+                    "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE post = ?1",
                     [target],
                 )?;
                 c.execute(
@@ -1013,7 +1031,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     "only the author or an admin can delete a comment",
                 )?;
                 c.execute(
-                    "UPDATE comments SET deleted = 1, body = '' WHERE id = ?1",
+                    "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE id = ?1",
                     [target],
                 )?;
                 erase(c, target)?;

@@ -773,3 +773,93 @@ fn act_on_a_pull_request_from_its_post() {
     assert_eq!(s[1]["body"], json!({"state": "closed"}));
     assert_eq!(s[2]["body"], json!({"labels": ["search", "perf"]}));
 }
+
+#[test]
+fn cards_on_posts_and_forge_changes() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Anyone (an agent, say) can post a card; a bad one is refused before it's signed.
+    let card = json!({"kind": "deploy", "title": "Staging deploy",
+        "fields": [{"label": "Version", "value": "0.6.0"}],
+        "actions": [{"id": "ok", "label": "Looks good", "action": "react", "params": {"emoji": "👍"}}]});
+    let p = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Deploying", "card": card}),
+    );
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    assert_eq!(feed[0]["id"], p["post"]);
+    assert_eq!(feed[0]["card"], card);
+    err(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "x", "card": {"kind": "bad kind!", "title": "x"}}),
+    );
+    let c = ok(
+        &aiko,
+        json!({"action": "comment", "post": p["post"], "body": "Done", "card": {"kind": "build", "title": "Build 12 passed"}}),
+    );
+    let tree = ok(&aiko, json!({"action": "tree", "post": p["post"]}));
+    assert_eq!(tree["comments"][0]["id"], c["comment"]);
+    assert_eq!(tree["comments"][0]["card"]["title"], "Build 12 passed");
+
+    // A pull request's post gets a card whose buttons act on the forge.
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea"}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap(),
+        hook["secret"].as_str().unwrap(),
+    );
+    let pr = |action: &str| {
+        json!({"action": action, "number": 9, "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ken"},
+            "pull_request": {"number": 9, "title": "Threads", "html_url": "https://git.example/enfour/butter/pulls/9", "merged": false,
+                "user": {"login": "ken"}, "head": {"ref": "threads", "sha": "abc"}, "base": {"ref": "main"}}})
+    };
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "pull_request", &pr("opened")),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let post = feed[0]["id"].as_str().unwrap().to_string();
+    let card = &feed[0]["card"];
+    assert_eq!(card["kind"], "pull_request");
+    assert_eq!(card["title"], "enfour/butter#9");
+    assert_eq!(
+        card["fields"][0],
+        json!({"label": "State", "value": "Open"})
+    );
+    let ids: Vec<&str> = card["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["comment", "label", "close"]);
+    assert_eq!(
+        card["actions"][2]["params"],
+        json!({"do": "close", "post": post})
+    );
+
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "pull_request", &pr("closed")),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    let card = &tree["card"]["card"];
+    assert_eq!(card["fields"][0]["value"], "Closed", "{tree}");
+    assert_eq!(card["actions"][1]["id"], "reopen");
+    // Updating the card isn't an edit of the post's text.
+    assert!(tree["edited_at"].is_null(), "{tree}");
+}

@@ -16,6 +16,15 @@ All notable changes are recorded here. The format follows
 - Forge write-back: comment, close, reopen and label a pull request or
   issue on Gitea, Forgejo or GitHub from its post, with your own token or
   the connection's (`forge.write`).
+- Cards on posts and comments: kind, title, labelled fields and buttons
+  that run client actions (`cards`). Pull request and issue posts get one
+  with forge buttons, kept current as the forge reports changes.
+
+### Changed
+
+- `post_create`, `post_edit` and `comment_create` take an optional `card`.
+  Apps from 0.5.0 can't verify events that carry one.
+- A `post_edit` that only changes the card no longer marks the post edited.
 
 ## [0.5.0] - 2026-12-16
 

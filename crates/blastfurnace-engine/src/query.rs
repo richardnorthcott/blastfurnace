@@ -96,6 +96,9 @@ pub struct PostCard {
     pub followed: bool,
     pub deleted: bool,
     pub heat: crate::Heat,
+    /// A server-driven card (feature `cards`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,6 +131,9 @@ pub struct CommentNode {
     /// Replies below the depth limit, opened as a focused view.
     pub hidden_replies: i64,
     pub replies: i64,
+    /// A server-driven card (feature `cards`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -495,7 +501,15 @@ impl Store {
             [&raw.id],
             |r| r.get(0),
         )?;
+        let card: Option<String> = self
+            .conn
+            .query_row("SELECT card FROM posts WHERE id = ?1", [&raw.id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
         Ok(PostCard {
+            card: card.and_then(|c| serde_json::from_str(&c).ok()),
             author: self.person(&raw.author)?,
             preview: text::preview(&raw.body, 280),
             unread: raw.activity_seq > seen
@@ -810,7 +824,22 @@ impl Store {
                 unread: cseq > seen && author != viewer,
                 hidden_replies: 0,
                 replies,
+                card: None,
             });
+        }
+        {
+            let mut st = self.conn.prepare(
+                "SELECT id, card FROM comments WHERE post = ?1 AND card IS NOT NULL AND deleted = 0",
+            )?;
+            let rows = st.query_map([post], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, card) = row?;
+                if let Some(&i) = index.get(&id) {
+                    comments[i].card = serde_json::from_str(&card).ok();
+                }
+            }
         }
 
         let mut branches = Vec::new();

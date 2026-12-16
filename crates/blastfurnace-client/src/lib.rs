@@ -53,6 +53,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("bellows.when_build", 1),
     ("branching", 1),
     ("calendar", 1),
+    ("cards", 1),
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),

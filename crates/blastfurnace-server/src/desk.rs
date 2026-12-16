@@ -339,6 +339,7 @@ pub fn open_ticket(
             body: text,
             post_type,
             no_bump: false,
+            card: None,
         },
     )?;
     s.conn().execute(
@@ -401,6 +402,7 @@ pub fn customer_reply(srv: &crate::Server, s: &mut Store, token: &str, body: &st
             body: format!("**{name}** wrote:\n\n{body}"),
             comment_kind: CommentKind::Comment,
             anchor: None,
+            card: None,
         },
     )?;
     let now = now_ms();
@@ -762,6 +764,7 @@ pub fn link(
             body: note,
             comment_kind: CommentKind::System,
             anchor: None,
+            card: None,
         },
     )?;
     Ok(json!({ "ok": true }))

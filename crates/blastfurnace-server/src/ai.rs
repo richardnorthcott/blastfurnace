@@ -340,6 +340,7 @@ impl crate::Server {
                             },
                             anchor: None,
                             comment_kind: Default::default(),
+                            card: None,
                         },
                     )?;
                     self.apply_as_bot(&space, set(RunState::Done, "Done", Some(comment)))?;

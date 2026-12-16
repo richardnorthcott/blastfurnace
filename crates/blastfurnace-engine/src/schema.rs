@@ -258,6 +258,11 @@ CREATE TABLE list_items(
 );
 CREATE INDEX list_items_list ON list_items(list, removed, position);
 "#,
+    // 4: server-driven cards on posts and comments.
+    r#"
+ALTER TABLE posts ADD COLUMN card TEXT;
+ALTER TABLE comments ADD COLUMN card TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

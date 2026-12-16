@@ -35,9 +35,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("feed", "{space?, before?, limit?, unread_only?}"),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
-    ("post", "{space, title, body?, type?, no_bump?}"),
-    ("comment", "{post, parent?, body, kind?, anchor?}"),
-    ("edit_post", "{post, title?, body?}"),
+    ("post", "{space, title, body?, type?, no_bump?, card?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post"),
+    ("comment", "{post, parent?, body, kind?, anchor?, card?}"),
+    ("edit_post", "{post, title?, body?, card?}: card replaces the post's card"),
     ("edit_comment", "{comment, body}"),
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
@@ -208,6 +208,19 @@ fn enum_from<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> Result<Optio
         Some(x) => Ok(Some(
             serde_json::from_value(x.clone()).map_err(|_| anyhow!("bad {k}: {x}"))?,
         )),
+    }
+}
+
+/// A card from a request's `card` field, checked before it's signed.
+fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
+    match r.get("card") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let c: blastfurnace_proto::Card =
+                serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: card: {e}"))?;
+            c.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            Ok(Some(c))
+        }
     }
 }
 
@@ -640,6 +653,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 body: r["body"].as_str().unwrap_or("").to_string(),
                 post_type: enum_from(r, "type")?.unwrap_or_default(),
                 no_bump: r["no_bump"].as_bool().unwrap_or(false),
+                card: card_of(r)?,
             };
             let mut out = c.submit_now(s(r, "space")?, op)?;
             out["post"] = json!(post);
@@ -656,6 +670,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 body: s(r, "body")?.to_string(),
                 comment_kind: enum_from(r, "kind")?.unwrap_or_default(),
                 anchor: enum_from(r, "anchor")?,
+                card: card_of(r)?,
             };
             let mut out = c.submit_now(&space, op)?;
             out["comment"] = json!(comment);
@@ -664,7 +679,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "edit_post" => {
             let post = s(r, "post")?;
             let space = c.space_of_post(post)?;
-            c.submit_now(&space, Op::PostEdit { post: post.into(), title: os(r, "title"), body: r["body"].as_str().map(str::to_string) })
+            c.submit_now(&space, Op::PostEdit { post: post.into(), title: os(r, "title"), body: r["body"].as_str().map(str::to_string), card: card_of(r)? })
         }
         "edit_comment" => {
             let comment = s(r, "comment")?;
@@ -984,6 +999,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                         body,
                         comment_kind: Default::default(),
                         anchor: None,
+                        card: None,
                     })?;
                     c.with_store(|st| st.meta_set("share_target", &post))?;
                     v["post"] = json!(post);
@@ -999,6 +1015,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                         body,
                         post_type: Default::default(),
                         no_bump: false,
+                        card: None,
                     })?;
                     c.with_store(|st| st.meta_set("share_target", &post))?;
                     v["post"] = json!(post);

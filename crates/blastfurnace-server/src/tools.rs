@@ -79,6 +79,7 @@ impl Server {
                 body,
                 comment_kind: CommentKind::Comment,
                 anchor: None,
+                card: None,
             },
         )
     }
@@ -130,6 +131,7 @@ pub fn request(
             body: brief(kind, &name, &description),
             post_type: PostType::Request,
             no_bump: false,
+            card: None,
         },
     )?;
     s.conn().execute(
@@ -169,6 +171,7 @@ pub fn request(
                 ),
                 comment_kind: CommentKind::Comment,
                 anchor: None,
+                card: None,
             },
         )?;
         srv.wf_apply(

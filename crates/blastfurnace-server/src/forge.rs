@@ -12,7 +12,9 @@
 use crate::db::Bot;
 use anyhow::{bail, Context, Result};
 use blastfurnace_engine::Store;
-use blastfurnace_proto::{new_id, CommentKind, Event, Op, PostState, PostType};
+use blastfurnace_proto::{
+    new_id, Card, CardAction, CardField, CommentKind, Event, Op, PostState, PostType,
+};
 use hmac::{Hmac, Mac};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
@@ -62,6 +64,70 @@ fn clip(t: &str, max: usize) -> String {
         end -= 1;
     }
     format!("{}…", &t[..end])
+}
+
+/// The card on a pull request's or issue's post: what it is, and buttons
+/// that act on it through forge write-back (`forge_action`).
+fn forge_card(kind: &str, key: &str, url: &str, fields: Vec<(&str, String)>, open: bool) -> Card {
+    let mut fields: Vec<CardField> = fields
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(l, v)| CardField {
+            label: l.to_string(),
+            value: clip(&v, 500),
+        })
+        .collect();
+    if !url.is_empty() {
+        fields.push(CardField {
+            label: "Link".into(),
+            value: clip(url, 500),
+        });
+    }
+    let mut c = Card {
+        kind: kind.into(),
+        title: clip(key, 200),
+        fields,
+        actions: vec![],
+    };
+    set_open(&mut c, if open { "Open" } else { "Closed" }, open);
+    c
+}
+
+/// Sets the card's State field and the buttons that fit it. The post id
+/// goes into each button's params when the card is stored (see `stamp`).
+fn set_open(c: &mut Card, state: &str, open: bool) {
+    c.fields.retain(|f| f.label != "State");
+    c.fields.insert(
+        0,
+        CardField {
+            label: "State".into(),
+            value: state.into(),
+        },
+    );
+    let act = |id: &str, label: &str| CardAction {
+        id: id.into(),
+        label: label.into(),
+        action: "forge_action".into(),
+        params: serde_json::json!({ "do": id }),
+    };
+    c.actions = if open {
+        vec![
+            act("comment", "Comment"),
+            act("label", "Label"),
+            act("close", "Close"),
+        ]
+    } else {
+        vec![act("comment", "Comment"), act("reopen", "Reopen")]
+    };
+}
+
+/// Puts the post id into each forge_action button's params.
+fn stamp(c: &mut Card, post: &str) {
+    for a in &mut c.actions {
+        if a.action == "forge_action" {
+            a.params["post"] = serde_json::json!(post);
+        }
+    }
 }
 
 struct Ctx<'a> {
@@ -164,9 +230,11 @@ impl Ctx<'_> {
             body,
             comment_kind: CommentKind::System,
             anchor: None,
+            card: None,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create(
         &mut self,
         kind: &str,
@@ -175,17 +243,44 @@ impl Ctx<'_> {
         title: String,
         body: String,
         sha: Option<&str>,
+        card: Option<Card>,
     ) -> Result<String> {
         let post = new_id("p");
+        let card = card.map(|mut c| {
+            stamp(&mut c, &post);
+            c
+        });
         self.apply(Op::PostCreate {
             post: post.clone(),
             title: clip(&title, 290),
             body: clip(&body, 60_000),
             post_type,
             no_bump: false,
+            card,
         })?;
         self.set_link(kind, key, &post, sha)?;
         Ok(post)
+    }
+
+    /// Updates the State on a post's card (if it has one) and its buttons.
+    fn card_state(&mut self, post: &str, label: &str, open: bool) -> Result<()> {
+        let raw: Option<String> = self
+            .store
+            .conn()
+            .query_row("SELECT card FROM posts WHERE id = ?1", [post], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let Some(mut card) = raw.and_then(|r| serde_json::from_str::<Card>(&r).ok()) else {
+            return Ok(());
+        };
+        set_open(&mut card, label, open);
+        stamp(&mut card, post);
+        self.apply(Op::PostEdit {
+            post: post.to_string(),
+            title: None,
+            body: None,
+            card: Some(card),
+        })
     }
 
     fn state(&mut self, post: &str, state: PostState) -> Result<()> {
@@ -254,6 +349,24 @@ pub fn handle(
                         s(pr, &["base", "ref"]),
                         s(pr, &["body"])
                     );
+                    let card = forge_card(
+                        "pull_request",
+                        &key,
+                        url,
+                        vec![
+                            ("Repository", repo.clone()),
+                            ("Author", s(pr, &["user", "login"]).to_string()),
+                            (
+                                "Branch",
+                                format!(
+                                    "{} → {}",
+                                    s(pr, &["head", "ref"]),
+                                    s(pr, &["base", "ref"])
+                                ),
+                            ),
+                        ],
+                        true,
+                    );
                     let post = cx.create(
                         "pr",
                         &key,
@@ -261,6 +374,7 @@ pub fn handle(
                         title.clone(),
                         body,
                         Some(&sha),
+                        Some(card),
                     )?;
                     if action == "opened" {
                         return Ok(Handled {
@@ -283,14 +397,17 @@ pub fn handle(
                         ),
                     )?;
                     cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Merged", false)?;
                 }
                 "closed" => {
                     cx.note(&post, format!("Closed without merging by {sender}"))?;
                     cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Closed", false)?;
                 }
                 "reopened" => {
                     cx.note(&post, format!("Reopened by {sender}"))?;
                     cx.state(&post, PostState::Open)?;
+                    cx.card_state(&post, "Open", true)?;
                 }
                 "synchronize" | "synchronized" => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
@@ -306,6 +423,7 @@ pub fn handle(
                     post: post.clone(),
                     title: Some(clip(&title, 290)),
                     body: None,
+                    card: None,
                 })?,
                 "review_requested" => {
                     let who = s(&p, &["requested_reviewer", "login"]);
@@ -357,20 +475,41 @@ pub fn handle(
                         s(is, &["html_url"]),
                         s(is, &["body"])
                     );
-                    cx.create("issue", &key, PostType::Request, title, body, None)?;
+                    let card = forge_card(
+                        "issue",
+                        &key,
+                        s(is, &["html_url"]),
+                        vec![
+                            ("Repository", repo.clone()),
+                            ("Author", s(is, &["user", "login"]).to_string()),
+                        ],
+                        true,
+                    );
+                    cx.create(
+                        "issue",
+                        &key,
+                        PostType::Request,
+                        title,
+                        body,
+                        None,
+                        Some(card),
+                    )?;
                 }
                 (Some(post), "closed") => {
                     cx.note(&post, format!("Closed by {sender}"))?;
                     cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Closed", false)?;
                 }
                 (Some(post), "reopened") => {
                     cx.note(&post, format!("Reopened by {sender}"))?;
                     cx.state(&post, PostState::Open)?;
+                    cx.card_state(&post, "Open", true)?;
                 }
                 (Some(post), "edited") => cx.apply(Op::PostEdit {
                     post,
                     title: Some(clip(&title, 290)),
                     body: None,
+                    card: None,
                 })?,
                 (Some(post), other) if !other.is_empty() => {
                     cx.note(&post, format!("{sender}: {}", other.replace('_', " ")))?
@@ -486,7 +625,7 @@ pub fn handle(
                         s(r, &["html_url"]),
                         s(r, &["body"])
                     );
-                    cx.create("release", &key, PostType::Release, title, body, None)?;
+                    cx.create("release", &key, PostType::Release, title, body, None, None)?;
                 }
             }
         }

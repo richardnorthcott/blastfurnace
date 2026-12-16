@@ -775,6 +775,7 @@ impl Server {
                         body,
                         comment_kind: CommentKind::Comment,
                         anchor: None,
+                        card: None,
                     },
                 )?;
                 sent += 1;
@@ -878,6 +879,7 @@ impl Server {
                         body,
                         post_type: blastfurnace_proto::PostType::Discussion,
                         no_bump: false,
+                        card: None,
                     },
                 )?;
                 sent += 1;

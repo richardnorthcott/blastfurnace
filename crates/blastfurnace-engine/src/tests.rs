@@ -46,6 +46,7 @@ fn post(id: &str, title: &str) -> Op {
         body: String::new(),
         post_type: PostType::Discussion,
         no_bump: false,
+        card: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn comment(id: &str, post: &str, parent: Option<&str>, body: &str) -> Op {
         body: body.into(),
         comment_kind: CommentKind::Comment,
         anchor: None,
+        card: None,
     }
 }
 
@@ -333,7 +335,8 @@ fn tasks_runs_and_permissions() {
             Op::PostEdit {
                 post: "p_1".into(),
                 title: Some("x".into()),
-                body: None
+                body: None,
+                card: None,
             }
         ))
         .is_err());
@@ -430,6 +433,7 @@ fn heat_ideas_and_activity() {
         body: String::new(),
         post_type: PostType::Idea,
         no_bump: false,
+        card: None,
     };
     s.host_apply(&aiko.ev("s_x", idea)).unwrap();
     s.host_apply(&aiko.ev("s_x", post("p_quiet", "Quiet post")))

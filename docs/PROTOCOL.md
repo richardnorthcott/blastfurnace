@@ -39,16 +39,38 @@ reference types are in `crates/blastfurnace-proto`.
 | `space_create` | name, topic, space_kind (open, closed, secret, dm), project |
 | `space_update` | name?, topic?, archived? |
 | `member_set` / `member_remove` | account, role? (guest, agent, member, admin, owner) |
-| `post_create` | post, title, body, post_type, no_bump |
-| `post_edit` | post, title?, body? |
+| `post_create` | post, title, body, post_type, no_bump, card? |
+| `post_edit` | post, title?, body?, card? (replaces the card; a card-only edit doesn't mark the text edited) |
 | `post_set_state` | post, state (open, resolved, closed), answer? |
-| `comment_create` | comment, post, parent?, body, comment_kind, anchor? |
+| `comment_create` | comment, post, parent?, body, comment_kind, anchor?, card? |
 | `comment_edit` | comment, body |
 | `branch` | new_post, from_post, from_comment, title, mode (copy, move) |
 | `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels |
 | `react` | target, emoji, on |
 | `run_set` | run, post, agent, state, steps, summary?, request_comment?, result_comment? |
 | `delete` | target (post or comment) |
+
+### Cards (feature `cards`)
+
+A card is structured content shown with a post or comment, so an app can
+show something it has no special screen for, and offer the right buttons:
+
+```json
+{
+  "kind": "pull_request",
+  "title": "enfour/butter#9",
+  "fields": [{ "label": "State", "value": "Open" }, { "label": "Branch", "value": "threads → main" }],
+  "actions": [{ "id": "close", "label": "Close", "action": "forge_action", "params": { "post": "p_…", "do": "close" } }]
+}
+```
+
+`kind` and action ids are letters, digits, `_`, `-` and `.`; up to 20
+fields and 8 actions. Each action names a client action and its
+parameters; an app shows the buttons whose action it knows and may ask
+for missing input (a comment's text, say) before running it. The server
+puts cards on posts it makes from pull requests and issues, and keeps their
+State and buttons current. Cards are part of the signed event: an app
+from before `cards` (0.5.0) can't verify an event that carries one.
 
 ## Versions and capabilities
 

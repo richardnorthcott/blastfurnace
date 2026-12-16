@@ -556,6 +556,7 @@ impl Server {
                                 body,
                                 comment_kind: CommentKind::Comment,
                                 anchor: None,
+                                card: None,
                             },
                         )
                     })?;
@@ -637,6 +638,7 @@ impl Server {
                                 body,
                                 post_type,
                                 no_bump: false,
+                                card: None,
                             },
                         )
                     })?;
@@ -729,6 +731,7 @@ impl Server {
                                 body: format!("@{handle} {prompt}"),
                                 comment_kind: CommentKind::Comment,
                                 anchor: None,
+                                card: None,
                             },
                         )?;
                         self.wf_apply(
