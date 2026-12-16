@@ -92,6 +92,9 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## Getting around
 
+- **Web client.** Read and post from a browser at `/web`, no app needed.
+  The browser is one more device: it makes its own key and signs what you
+  post, so the server still can't post as you.
 - **Read state on every device.** What you've read, follow and snoozed is
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature

@@ -76,6 +76,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("spend", 1),
     ("tasks", 1),
     ("tools", 1),
+    ("view", 1),
     ("workflows", 1),
 ];
 

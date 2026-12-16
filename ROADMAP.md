@@ -12,7 +12,6 @@ compatible. Before it:
 - The protocol specification as its own versioned document, with a
   conformance suite any client or server can run.
 - Federation between servers, and end-to-end encrypted spaces (MLS).
-- A basic web client served by the server, so it can be used with no app.
 - Server-driven cards and a capability list, so apps keep working as
   servers gain features.
 - Forge adapters for Gitea, GitHub, GitLab and Radicle, including writing

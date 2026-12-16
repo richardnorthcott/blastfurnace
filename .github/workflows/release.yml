@@ -39,9 +39,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},wasm32-unknown-unknown
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }} -p blastfurnace-server -p blastfurnace-cli
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p blastfurnace-server -p blastfurnace-cli
+          scripts/build-web.sh --locked
       - name: Package
         shell: bash
         run: |
@@ -50,6 +52,7 @@ jobs:
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/blastfurnace-server" "target/${{ matrix.target }}/release/blastfurnace" "$name/"
           cp -R LICENSE LICENSES README.md CHANGELOG.md "$name/"
+          mkdir "$name/web" && cp web/blastfurnace.wasm "$name/web/"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - name: Build provenance

@@ -8,6 +8,7 @@ members = [
     "crates/blastfurnace-ffi",
     "crates/blastfurnace-cli",
     "crates/blastfurnace-search",
+    "crates/blastfurnace-wasm",
 ]
 
 [workspace.package]

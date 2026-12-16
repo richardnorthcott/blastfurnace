@@ -121,7 +121,7 @@ logs, the second lock, anchoring and discovery.
 
 ## What is not built yet
 
-- Reference apps and a basic web client served by the server
+- Reference apps (a basic web client is at `/web`)
 - Federation between servers (events are self-certifying and discovery is built; server-to-server sync is not)
 - End-to-end encrypted spaces (MLS); today the server can read content
 - Push notifications (APNs, FCM, Web Push)

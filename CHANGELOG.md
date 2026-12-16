@@ -21,6 +21,10 @@ All notable changes are recorded here. The format follows
   with forge buttons, kept current as the forge reports changes.
 - Read state across devices: read, follow and snooze sync through the
   server on every sync, latest change per part wins (`readstate`).
+- A web client at `/web`. The browser makes its own device key and signs
+  every event itself, with the signing code compiled to WebAssembly
+  (`blastfurnace-wasm`, built by `scripts/build-web.sh`); the server never
+  sees the secret half. Reads go through new views (`view`).
 
 ### Changed
 

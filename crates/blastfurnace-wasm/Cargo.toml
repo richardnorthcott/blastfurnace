@@ -1,0 +1,24 @@
+[package]
+name = "blastfurnace-wasm"
+description = "Blastfurnace device keys and event signing for web browsers, as WebAssembly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+zeroize.workspace = true
+blastfurnace-proto.workspace = true
+
+# The browser supplies randomness (crypto.getRandomValues) through an import;
+# see `random_fill` in lib.rs.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom02 = { package = "getrandom", version = "0.2", features = ["custom"] }

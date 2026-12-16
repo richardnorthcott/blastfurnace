@@ -84,6 +84,25 @@ BLASTFURNACE_PASSWORD='a long passphrase' ./target/debug/blastfurnace register s
 
 On a machine short of memory, add `-j2` to the cargo commands.
 
+### The web client
+
+The server serves a web client at `/web`. The browser makes its own
+signing key, so posts from the web are signed by their author like posts
+from the apps. It needs the signing code built as WebAssembly, which the
+release archives include; from source:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+scripts/build-web.sh
+```
+
+Then start the server from the repository folder, or set
+`BLASTFURNACE_WEB_DIR` to the `web` folder, and open
+http://127.0.0.1:8640/web.
+
 ## Documentation
 
 - [docs/FEATURES.md](docs/FEATURES.md): a tour of what it does

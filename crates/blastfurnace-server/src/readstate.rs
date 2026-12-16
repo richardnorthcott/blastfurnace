@@ -112,6 +112,20 @@ pub fn put(s: &Store, account: &str, marks: &[Mark]) -> Result<usize> {
         }
         if n > 0 {
             changed += 1;
+            // Mirror into the server's own read state, which the web
+            // client's views (`/v1/view`) read.
+            s.conn().execute(
+                "INSERT OR IGNORE INTO readstate(account, post) VALUES (?1, ?2)",
+                params![account, m.post],
+            )?;
+            s.conn().execute(
+                "UPDATE readstate SET
+                    seen_seq = (SELECT CASE WHEN seen_at > 0 THEN seen_seq ELSE readstate.seen_seq END FROM srv_readmarks WHERE account = ?1 AND post = ?2),
+                    followed = (SELECT CASE WHEN followed_at > 0 THEN followed ELSE readstate.followed END FROM srv_readmarks WHERE account = ?1 AND post = ?2),
+                    snoozed_until = (SELECT CASE WHEN snoozed_at > 0 THEN snoozed_until ELSE readstate.snoozed_until END FROM srv_readmarks WHERE account = ?1 AND post = ?2)
+                 WHERE account = ?1 AND post = ?2",
+                params![account, m.post],
+            )?;
         }
     }
     Ok(changed)

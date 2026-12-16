@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Enfour, Inc. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blastfurnace</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script type="module" src="/web/app.js"></script>
+</head>
+<body>
+  <main id="signin" hidden>
+    <form id="signin-form" class="card">
+      <h1>Blastfurnace</h1>
+      <p class="muted" id="server-name"></p>
+      <label>Handle <input name="handle" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in</button>
+      <p class="error" id="signin-error"></p>
+      <p class="muted small">This browser makes its own signing key and keeps it here. Everything you post is signed with it, so the server can't post as you.</p>
+    </form>
+  </main>
+  <div id="app" hidden>
+    <nav id="spaces">
+      <div class="me"><span id="me"></span> <button id="signout" class="link">Sign out</button></div>
+      <h2>Spaces</h2>
+      <ul id="space-list"></ul>
+    </nav>
+    <section id="feed">
+      <header><h2 id="feed-title">All spaces</h2> <button id="new-post" hidden>New post</button></header>
+      <form id="compose" class="card" hidden>
+        <input name="title" placeholder="Title" maxlength="290" required>
+        <textarea name="body" placeholder="Write in Markdown" rows="6"></textarea>
+        <div class="row"><button>Post</button> <button type="button" id="cancel-post" class="link">Cancel</button></div>
+      </form>
+      <ul id="post-list"></ul>
+    </section>
+    <article id="post" hidden>
+      <button id="back" class="link">← Back</button>
+      <h1 id="post-title"></h1>
+      <p class="muted" id="post-meta"></p>
+      <div id="post-card"></div>
+      <div id="post-body" class="body"></div>
+      <ol id="comments"></ol>
+      <form id="reply" class="card">
+        <textarea name="body" placeholder="Comment" rows="3" required></textarea>
+        <button>Comment</button>
+      </form>
+    </article>
+    <p id="status" class="muted small"></p>
+  </div>
+</body>
+</html>

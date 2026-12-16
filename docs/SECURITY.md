@@ -117,5 +117,15 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   without a device key.
 - Behind a reverse proxy, every sign-in comes from the proxy's address,
   so the rate limit is shared. Forwarded-address support is to do.
-- Read state is not synced, so it leaks nothing, but also doesn't follow you.
+- Read state (what you've read, follow and snoozed) is synced through the
+  server so it follows you between devices. Only you can fetch yours, but
+  the server can see it.
+- **The web client trusts the server for its code.** The browser makes and
+  keeps its own key (in IndexedDB, encrypted with a non-extractable
+  WebCrypto key) and the server never receives it, but the page and its
+  WebAssembly come from the server, so a server that was taken over could
+  serve a page that misuses the key. The apps don't have this exposure.
+  The page runs under a strict Content-Security-Policy and only ever sets
+  text from the server as text. Signing out forgets the key; the device
+  stays listed on your account until removed.
 - There is no third-party audit yet. Do one before a public launch.

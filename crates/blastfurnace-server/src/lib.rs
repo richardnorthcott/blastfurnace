@@ -28,6 +28,7 @@ pub mod signpost;
 pub mod spend;
 pub mod tls;
 pub mod tools;
+pub mod web;
 pub mod workflow;
 
 use anyhow::{Context, Result};
@@ -255,6 +256,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(readstate::routes())
+        .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
 }
@@ -292,6 +294,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("spend", 1),
     ("tasks", 1),
     ("tools", 1),
+    ("view", 1),
     ("workflows", 1),
 ];
 

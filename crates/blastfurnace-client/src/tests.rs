@@ -945,3 +945,124 @@ fn read_state_follows_you_across_devices() {
     let r = ken.with_store(|s| s.meta_get("readstate_rev")).unwrap();
     assert!(r.is_none() || r.as_deref() == Some("0"), "{r:?}");
 }
+
+#[test]
+fn a_browser_signs_its_own_posts_and_reads_through_views() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let mac = client(&dir, "aiko-mac");
+    let ken = client(&dir, "ken");
+    ok(
+        &mac,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(
+        &mac,
+        json!({"action": "create_space", "name": "Kiln", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The browser: its own key, from the same code the page runs as WebAssembly.
+    let web = |r: serde_json::Value| blastfurnace_wasm::call(&r).unwrap();
+    let key = web(json!({"fn": "generate"}));
+    let http = reqwest::blocking::Client::new();
+    let login: serde_json::Value = http
+        .post(format!("{url}/v1/login"))
+        .json(
+            &json!({"handle": "aiko", "password": "correct horse battery",
+            "device": {"public": key["public"], "name": "Web browser"}}),
+        )
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(login["device"], key["device"]);
+    let token = login["token"].as_str().unwrap().to_string();
+    let account = login["account"]["id"].as_str().unwrap().to_string();
+    let get = |path: &str, token: &str| -> (u16, serde_json::Value) {
+        let r = http
+            .get(format!("{url}{path}"))
+            .bearer_auth(token)
+            .send()
+            .unwrap();
+        (r.status().as_u16(), r.json().unwrap_or_default())
+    };
+
+    let post = web(json!({"fn": "new_id", "prefix": "p"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ev = web(
+        json!({"fn": "sign", "secret": key["secret"], "event": {"space": space, "author": account,
+        "ts": blastfurnace_proto::now_ms(),
+        "op": {"kind": "post_create", "post": post, "title": "From the web", "body": "Signed in the browser"}}}),
+    );
+    let sent: serde_json::Value = http
+        .post(format!("{url}/v1/events"))
+        .bearer_auth(&token)
+        .json(&json!({"events": [ev]}))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert!(sent["results"][0]["seq"].is_i64(), "{sent}");
+
+    // The Mac checks the browser's signature like any other device's.
+    ok(&mac, json!({"action": "sync"}));
+    let feed = ok(&mac, json!({"action": "feed", "space": space}));
+    assert_eq!(feed[0]["title"], "From the web");
+
+    // The browser reads through the views.
+    let (code, spaces) = get("/v1/view/spaces", &token);
+    assert_eq!(code, 200);
+    assert_eq!(spaces["spaces"][0]["name"], "Kiln");
+    let (_, f) = get(&format!("/v1/view/feed?space={space}"), &token);
+    assert_eq!(f["posts"][0]["id"], post);
+    let (code, t) = get(&format!("/v1/view/post/{post}"), &token);
+    assert_eq!(code, 200);
+    assert_eq!(t["body"], "Signed in the browser");
+
+    // Someone outside the space sees nothing of it.
+    let ken_key = web(json!({"fn": "generate"}));
+    let kl: serde_json::Value = http
+        .post(format!("{url}/v1/login"))
+        .json(
+            &json!({"handle": "ken", "password": "another long password",
+            "device": {"public": ken_key["public"], "name": "Web browser"}}),
+        )
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let kt = kl["token"].as_str().unwrap();
+    let (code, _) = get(&format!("/v1/view/post/{post}"), kt);
+    assert_eq!(code, 404);
+    let (_, f) = get("/v1/view/feed", kt);
+    assert_eq!(f["posts"].as_array().map(|a| a.len()), Some(0));
+    let (code, _) = get("/v1/view/feed", "not-a-token");
+    assert_eq!(code, 401);
+
+    // A browser can't sign as someone else's device.
+    let ev = web(
+        json!({"fn": "sign", "secret": key["secret"], "event": {"space": space, "author": "a_someone_else",
+        "ts": 1, "op": {"kind": "react", "target": post, "emoji": "👍", "on": true}}}),
+    );
+    let sent: serde_json::Value = http
+        .post(format!("{url}/v1/events"))
+        .bearer_auth(&token)
+        .json(&json!({"events": [ev]}))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert!(sent["results"][0]["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("forbidden"));
+}
