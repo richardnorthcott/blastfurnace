@@ -38,7 +38,7 @@ On macOS or Linux, Homebrew installs the server (`blastfurnace-server`) and
 the command line client (`blastfurnace`):
 
 ```bash
-brew install enfour/tap/blastfurnace
+brew install richardnorthcott/tap/blastfurnace
 ```
 
 Run the server in the background, starting again at login:

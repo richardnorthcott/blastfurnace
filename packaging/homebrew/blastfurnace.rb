@@ -1,19 +1,19 @@
 # Homebrew formula for the Blastfurnace server and command line client.
 #
-# It lives in Enfour's tap (a repository named homebrew-tap):
-#   brew install enfour/tap/blastfurnace
+# It lives in the tap github.com/richardnorthcott/homebrew-tap:
+#   brew install richardnorthcott/tap/blastfurnace
 #   brew services start blastfurnace
 #
-# This is the template for the public tap. The GitHub address and sha256 are
-# placeholders until the repository is public; each release sets url and
+# This is the template for the public tap. The url and sha256 are
+# placeholders until the first release; each release sets url and
 # sha256 to that release's source archive.
 class Blastfurnace < Formula
   desc "Open protocol and server for team posts, tasks and agents"
-  homepage "https://github.com/enfour/blastfurnace"
-  url "https://github.com/enfour/blastfurnace/archive/refs/tags/v0.5.0.tar.gz"
+  homepage "https://github.com/richardnorthcott/blastfurnace"
+  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v0.5.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license all_of: ["AGPL-3.0-or-later", "GPL-3.0-or-later"]
-  head "https://github.com/enfour/blastfurnace.git", branch: "main"
+  head "https://github.com/richardnorthcott/blastfurnace.git", branch: "main"
 
   depends_on "rust" => :build
 
