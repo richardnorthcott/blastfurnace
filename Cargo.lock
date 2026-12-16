@@ -3001,7 +3001,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
-name = "smithy-cli"
+name = "blastfurnace-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3010,14 +3010,14 @@ dependencies = [
  "hex",
  "ratatui",
  "serde_json",
- "smithy-client",
- "smithy-proto",
+ "blastfurnace-client",
+ "blastfurnace-proto",
  "unicode-width 0.2.0",
  "zeroize",
 ]
 
 [[package]]
-name = "smithy-client"
+name = "blastfurnace-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3032,17 +3032,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smithy-engine",
- "smithy-proto",
- "smithy-search",
- "smithy-server",
+ "blastfurnace-engine",
+ "blastfurnace-proto",
+ "blastfurnace-search",
+ "blastfurnace-server",
  "tempfile",
  "tokio",
  "zeroize",
 ]
 
 [[package]]
-name = "smithy-engine"
+name = "blastfurnace-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3050,23 +3050,23 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "smithy-proto",
+ "blastfurnace-proto",
  "tempfile",
  "zeroize",
 ]
 
 [[package]]
-name = "smithy-ffi"
+name = "blastfurnace-ffi"
 version = "0.1.0"
 dependencies = [
  "serde_json",
- "smithy-client",
- "smithy-proto",
+ "blastfurnace-client",
+ "blastfurnace-proto",
  "zeroize",
 ]
 
 [[package]]
-name = "smithy-proto"
+name = "blastfurnace-proto"
 version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
@@ -3087,7 +3087,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "smithy-search"
+name = "blastfurnace-search"
 version = "0.1.0"
 dependencies = [
  "aes-gcm 0.10.3",
@@ -3101,7 +3101,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "smithy-server"
+name = "blastfurnace-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3123,9 +3123,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "smithy-engine",
- "smithy-proto",
- "smithy-search",
+ "blastfurnace-engine",
+ "blastfurnace-proto",
+ "blastfurnace-search",
  "subtle",
  "tempfile",
  "tokio",

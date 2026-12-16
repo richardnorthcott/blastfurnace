@@ -9,10 +9,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
-- First open-source tree: the protocol (`smithy-proto`), engine
-  (`smithy-engine`), search (`smithy-search`), client core
-  (`smithy-client`), C interface (`smithy-ffi`), command line client
-  (`smithy-cli`) and reference server (`smithy-server`).
+- First open-source tree: the protocol (`blastfurnace-proto`), engine
+  (`blastfurnace-engine`), search (`blastfurnace-search`), client core
+  (`blastfurnace-client`), C interface (`blastfurnace-ffi`), command line client
+  (`blastfurnace-cli`) and reference server (`blastfurnace-server`).
 - Posts, threaded comments, branching and bumping; spaces and roles;
   tasks, boards and the calendar; agent runs and nodes; workflows; the
   Library, memory and file-store cards; the Counter and the Forecourt;

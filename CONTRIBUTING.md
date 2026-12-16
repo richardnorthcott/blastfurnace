@@ -66,9 +66,9 @@ files in the same crate use, for example:
 ## Rules of the code base
 
 - New client actions go in the `ACTIONS` list in
-  `crates/smithy-client/src/actions.rs` with a one-line description; a test
+  `crates/blastfurnace-client/src/actions.rs` with a one-line description; a test
   checks that every action is documented.
-- Rules about who may do what belong in `smithy-engine` (`apply.rs`), never
+- Rules about who may do what belong in `blastfurnace-engine` (`apply.rs`), never
   only in an app or the server, so every replica enforces the same rules.
 - Any change to the event format or an operation is a protocol change:
   update [docs/PROTOCOL.md](docs/PROTOCOL.md) and keep old events readable.

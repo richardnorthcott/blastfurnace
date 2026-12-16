@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/smithy-proto",
-    "crates/smithy-engine",
-    "crates/smithy-server",
-    "crates/smithy-client",
-    "crates/smithy-ffi",
-    "crates/smithy-cli",
-    "crates/smithy-search",
+    "crates/blastfurnace-proto",
+    "crates/blastfurnace-engine",
+    "crates/blastfurnace-server",
+    "crates/blastfurnace-client",
+    "crates/blastfurnace-ffi",
+    "crates/blastfurnace-cli",
+    "crates/blastfurnace-search",
 ]
 
 [workspace.package]
@@ -15,7 +15,7 @@ version = "0.1.0"
 edition = "2021"
 # Client-side crates: GPL-3.0-or-later with the app store permission in
 # LICENSES/AdditionRef-Blastfurnace-app-store-exception.txt.
-# smithy-server overrides this with AGPL-3.0-or-later.
+# blastfurnace-server overrides this with AGPL-3.0-or-later.
 license = "GPL-3.0-or-later"
 authors = ["Enfour, Inc."]
 publish = false
@@ -36,10 +36,10 @@ ml-dsa = "0.1.2"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 argon2 = { version = "0.5", features = ["std"] }
 tempfile = "3"
-smithy-proto = { path = "crates/smithy-proto" }
-smithy-engine = { path = "crates/smithy-engine" }
-smithy-search = { path = "crates/smithy-search" }
-smithy-client = { path = "crates/smithy-client" }
+blastfurnace-proto = { path = "crates/blastfurnace-proto" }
+blastfurnace-engine = { path = "crates/blastfurnace-engine" }
+blastfurnace-search = { path = "crates/blastfurnace-search" }
+blastfurnace-client = { path = "crates/blastfurnace-client" }
 
 [profile.release]
 lto = "thin"

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Sends the selection (or the file) to Smithy through the `smithy` command.
+// Sends the selection (or the file) to Smithy through the `blastfurnace` command.
 const vscode = require('vscode');
 const { execFile } = require('child_process');
 const path = require('path');
 
 function share(args) {
-  const bin = vscode.workspace.getConfiguration('smithy').get('path') || 'smithy';
+  const bin = vscode.workspace.getConfiguration('smithy').get('path') || 'blastfurnace';
   return new Promise((resolve, reject) => {
     execFile(bin, ['share', ...args], (err, stdout) => {
       let out = {};
       try { out = JSON.parse(stdout); } catch (_) {}
-      if (err || out.ok !== true) reject(new Error(out.error || (err && err.message) || 'smithy failed'));
+      if (err || out.ok !== true) reject(new Error(out.error || (err && err.message) || 'blastfurnace failed'));
       else resolve(out.result);
     });
   });
@@ -46,7 +46,7 @@ function activate(context) {
       if (post) run([`post=${post.replace('smithy://post/', '')}`]);
     }),
     vscode.commands.registerCommand('smithy.newPost', async () => {
-      const space = await vscode.window.showInputBox({ prompt: 'Space id (smithy spaces lists them)' });
+      const space = await vscode.window.showInputBox({ prompt: 'Space id (blastfurnace spaces lists them)' });
       if (!space) return;
       const title = await vscode.window.showInputBox({ prompt: 'Title' });
       run([`space=${space}`, ...(title ? [`title=${title}`] : [])]);

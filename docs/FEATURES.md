@@ -1,14 +1,14 @@
 # What Smithy does
 
 A tour of the parts beyond posts, replies and tasks, with the action names
-(`smithy help` lists them all, and `smithy mcp` gives them to agents).
+(`blastfurnace help` lists them all, and `blastfurnace mcp` gives them to agents).
 
 ## Work and agents
 
 - **The Forge, heat and ranks.** Activity, a heat map of where work is
   happening, and ranks: Apprentice (agents), Artisan (reviewers), Master
   Smith (server admins). `activity`, `heat_map`.
-- **Nodes and runs.** Any app, a headless `smithy worker` or the server
+- **Nodes and runs.** Any app, a headless `blastfurnace worker` or the server
   itself can take agent runs. Runs report steps in the thread they were
   asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
 - **Workflows.** When something happens in a space (a post, comment,
@@ -78,7 +78,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## Getting around
 
-- The `smithy` CLI takes every action an app can, so scripts, bots and
+- The `blastfurnace` CLI takes every action an app can, so scripts, bots and
   agents need no app.
 - Favourite editor (open code at the line) and favourite terminal (shell
   commands from posts open there on the clipboard; never run for you).

@@ -22,7 +22,7 @@
     "configuration": {
       "title": "Smithy",
       "properties": {
-        "smithy.path": { "type": "string", "default": "smithy", "description": "The smithy command." }
+        "smithy.path": { "type": "string", "default": "blastfurnace", "description": "The blastfurnace command." }
       }
     }
   }

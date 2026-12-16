@@ -3,20 +3,20 @@
 ## The shape
 
 ```
-Apps (Swift, Kotlin, C…)     smithy CLI / bots / agents
-        │  smithy.h (C)                │
-        ▼                              ▼
- ┌──────────────── smithy-client ────────────────┐
- │ JSON action API · outbox · sync · sign-in     │
- │ local replica: smithy-engine on SQLCipher     │
- └───────────────────────┬───────────────────────┘
-                         │ HTTPS (TLS 1.3, X25519MLKEM768 preferred)
-                         ▼
- ┌──────────────── smithy-server ────────────────┐
- │ accounts · tokens · invites · audit chain     │
- │ host: smithy-engine on SQLCipher (the order)  │
- │ forge webhooks (Gitea, Forgejo, GitHub)       │
- └───────────────────────────────────────────────┘
+Apps (Swift, Kotlin, C…)        blastfurnace CLI / bots / agents
+        │  smithy.h (C)                   │
+        ▼                                 ▼
+ ┌────────────── blastfurnace-client ───────────────┐
+ │ JSON action API · outbox · sync · sign-in        │
+ │ local replica: blastfurnace-engine on SQLCipher  │
+ └────────────────────────┬─────────────────────────┘
+                          │ HTTPS (TLS 1.3, X25519MLKEM768 preferred)
+                          ▼
+ ┌────────────── blastfurnace-server ───────────────┐
+ │ accounts · tokens · invites · audit chain        │
+ │ host: blastfurnace-engine on SQLCipher (order)   │
+ │ forge webhooks (Gitea, Forgejo, GitHub)          │
+ └──────────────────────────────────────────────────┘
 ```
 
 Every change anyone makes is an **event**: an operation (create a post,
@@ -27,7 +27,7 @@ the next sequence number, and stores it. Clients keep a **replica**: they
 apply the same events, in the host's order, with the same engine code, so
 a client's library is exactly the server's state for the spaces it is in.
 
-The same `smithy-engine` crate runs on both sides. `Mode::Host` enforces
+The same `blastfurnace-engine` crate runs on both sides. `Mode::Host` enforces
 the rules; `Mode::Replica` checks signatures and trusts the host's order.
 Because the rules live in one place, the apps can't drift from the server.
 
@@ -99,14 +99,14 @@ Every app talks to the client core through one call: a JSON request
 `{"action": "...", ...}` in, `{"ok": true, "result": ...}` or
 `{"ok": false, "error": "...", "code": "..."}` out. Error codes are
 `signed_out`, `offline`, `locked`, `forbidden`, `not_found` and
-`invalid`. `smithy help` lists every action. The CLI and every app built on the
+`invalid`. `blastfurnace help` lists every action. The CLI and every app built on the
 client core use exactly the same list, and a test fails if an
 action isn't documented.
 
 ## Apps
 
 Apps link the client core through the C interface in
-`crates/smithy-ffi/smithy.h`: one function takes a JSON action and returns
+`crates/blastfurnace-ffi/smithy.h`: one function takes a JSON action and returns
 a JSON answer, and a second runs the long-poll sync on its own thread. The
 app keeps the library key in the platform's secure store (Keychain,
 Android Keystore, DPAPI, Secret Service) and passes it in when it opens

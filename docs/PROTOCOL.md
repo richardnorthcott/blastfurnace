@@ -1,7 +1,7 @@
 # Protocol (draft, v1)
 
 The protocol is open: anyone may write a server or client for it. The
-reference types are in `crates/smithy-proto`.
+reference types are in `crates/blastfurnace-proto`.
 
 ## Events
 

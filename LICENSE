@@ -5,12 +5,12 @@ This repository is under more than one licence. Each source file says which
 in its SPDX-License-Identifier line; files without one are covered by
 REUSE.toml. The full texts are in the LICENSES folder.
 
-  crates/smithy-server
+  crates/blastfurnace-server
       GNU Affero General Public License v3.0 or later
       LICENSES/AGPL-3.0-or-later.txt
 
-  crates/smithy-proto, smithy-engine, smithy-search, smithy-client,
-  smithy-ffi, smithy-cli, and editors/
+  crates/blastfurnace-proto, blastfurnace-engine, blastfurnace-search,
+  blastfurnace-client, blastfurnace-ffi, blastfurnace-cli, and editors/
       GNU General Public License v3.0 or later, with the additional
       permission in LICENSES/AdditionRef-Blastfurnace-app-store-exception.txt
       LICENSES/GPL-3.0-or-later.txt

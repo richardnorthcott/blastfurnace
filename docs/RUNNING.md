@@ -3,11 +3,11 @@
 ## Server
 
 ```bash
-cargo build --release -j2 -p smithy-server
+cargo build --release -j2 -p blastfurnace-server
 ```
 
 ```bash
-./target/release/smithy-server --data /var/lib/smithy serve \
+./target/release/blastfurnace-server --data /var/lib/smithy serve \
   --listen 0.0.0.0:443 --tls-cert fullchain.pem --tls-key privkey.pem \
   --public-url https://smithy.example.com --name "Example"
 ```
@@ -24,21 +24,21 @@ Accounts from the command line (the password comes from
 `SMITHY_PASSWORD` or the first line of standard input):
 
 ```bash
-smithy-server --data /var/lib/smithy user add --handle aiko --name "Aiko Tanaka" --admin
+blastfurnace-server --data /var/lib/smithy user add --handle aiko --name "Aiko Tanaka" --admin
 ```
 
 ```bash
-smithy-server --data /var/lib/smithy invite
+blastfurnace-server --data /var/lib/smithy invite
 ```
 
 ```bash
-smithy-server --data /var/lib/smithy audit-verify
+blastfurnace-server --data /var/lib/smithy audit-verify
 ```
 
 ### More server commands
 
 ```bash
-smithy-server --data /var/lib/smithy serve … --dht-peer https://smithy.other.example
+blastfurnace-server --data /var/lib/smithy serve … --dht-peer https://smithy.other.example
 ```
 
 `--signpost` also publishes a signpost to this server on BitTorrent's
@@ -46,15 +46,15 @@ public DHT (it makes the address public, so it's off by default), and
 `--signpost-key <hex>` finds Smithy nodes through someone else's.
 
 ```bash
-smithy-server --data /var/lib/smithy anchor --chain bch --command /usr/local/bin/bch-op-return --every 60
+blastfurnace-server --data /var/lib/smithy anchor --chain bch --command /usr/local/bin/bch-op-return --every 60
 ```
 
 ```bash
-smithy-server --data /var/lib/smithy logs --retention 90 --escrow frontierstack-escrow.json
+blastfurnace-server --data /var/lib/smithy logs --retention 90 --escrow frontierstack-escrow.json
 ```
 
 ```bash
-smithy-server --data /var/lib/smithy ai --provider claude
+blastfurnace-server --data /var/lib/smithy ai --provider claude
 ```
 
 ### File stores
@@ -67,7 +67,7 @@ and Confluence an API token with the account's email.
 
 ### Connecting Gitea, Forgejo or GitHub
 
-A space admin runs `connect_forge` (`smithy connect_forge space=s_… forge=gitea`). It returns a URL
+A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL
 and secret. In the repository's webhook settings, set the URL, the
 secret, content type `application/json`, and the events: pull requests,
 issues, issue comments, reviews, statuses and releases.
@@ -75,24 +75,24 @@ issues, issue comments, reviews, statuses and releases.
 ## CLI
 
 ```bash
-cargo build --release -j2 -p smithy-cli
+cargo build --release -j2 -p blastfurnace-cli
 ```
 
 ```bash
-SMITHY_PASSWORD='…' smithy sign_in server=https://smithy.example.com handle=aiko
+SMITHY_PASSWORD='…' blastfurnace sign_in server=https://smithy.example.com handle=aiko
 ```
 
 ```bash
-smithy lanes
+blastfurnace lanes
 ```
 
 ```bash
-smithy post space=s_… title="Nightly build failed" type=incident body="See the log"
+blastfurnace post space=s_… title="Nightly build failed" type=incident body="See the log"
 ```
 
 Arguments are `key=value` pairs (numbers, `true`/`false` and JSON lists
 or objects are parsed), a JSON object, or `-` to read JSON from standard
-input. `smithy help` lists every action. The library is kept in
+input. `blastfurnace help` lists every action. The library is kept in
 `~/Library/Application Support/Smithy CLI` (or `SMITHY_HOME`), encrypted
 with the key in `key` there (or `SMITHY_KEY`).
 
@@ -102,9 +102,9 @@ report with `run` (steps can be plain strings or `{text, state}`).
 ## Linking the client core into an app
 
 ```bash
-cargo build --release -j2 -p smithy-ffi
+cargo build --release -j2 -p blastfurnace-ffi
 ```
 
-This gives `target/release/libsmithy_ffi.a` and the header
-`crates/smithy-ffi/smithy.h`. For a local server, sign in with
+This gives `target/release/libblastfurnace_ffi.a` and the header
+`crates/blastfurnace-ffi/smithy.h`. For a local server, sign in with
 `http://127.0.0.1:8640` (plain HTTP is allowed only on loopback).

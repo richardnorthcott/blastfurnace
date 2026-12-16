@@ -1,13 +1,13 @@
 [
   {
     "label": "Smithy: send selection",
-    "command": "smithy",
+    "command": "blastfurnace",
     "args": ["share", "text=$ZED_SELECTED_TEXT", "name=$ZED_FILENAME", "note=From $ZED_RELATIVE_FILE line $ZED_ROW"],
     "reveal": "never"
   },
   {
     "label": "Smithy: send file",
-    "command": "smithy",
+    "command": "blastfurnace",
     "args": ["share", "file=$ZED_FILE"],
     "reveal": "never"
   }
