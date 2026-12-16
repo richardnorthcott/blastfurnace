@@ -69,6 +69,7 @@ fn api_base(forge: &str, web: &str) -> String {
     match forge {
         "github" if host_of(web) == "github.com" => "https://api.github.com".into(),
         "github" => format!("{web}/api/v3"),
+        "gitlab" => format!("{web}/api/v4"),
         _ => format!("{web}/api/v1"),
     }
 }
@@ -106,8 +107,54 @@ pub fn plan(api: &str, repo: &str, number: i64, action: &str, b: &Value) -> Resu
     })
 }
 
+/// The same on GitLab, where merge requests (`!`) and issues (`#`) are
+/// separate, projects are named by their URL-encoded path, and labels are
+/// added with a PUT.
+pub fn plan_gitlab(
+    api: &str,
+    repo: &str,
+    mr: bool,
+    iid: i64,
+    action: &str,
+    b: &Value,
+) -> Result<Call> {
+    let project: String = repo
+        .bytes()
+        .map(|c| match c {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (c as char).to_string(),
+            _ => format!("%{c:02X}"),
+        })
+        .collect();
+    let item = format!(
+        "{api}/projects/{project}/{}/{iid}",
+        if mr { "merge_requests" } else { "issues" }
+    );
+    Ok(match action {
+        "comment" => Call {
+            method: "POST",
+            url: format!("{item}/notes"),
+            body: json!({ "body": b["body"] }),
+        },
+        "close" | "reopen" => Call {
+            method: "PUT",
+            url: item,
+            body: json!({ "state_event": action }),
+        },
+        "label" => Call {
+            method: "PUT",
+            url: item,
+            body: json!({ "add_labels": b["labels"].as_array().map(|l| {
+                l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")
+            }) }),
+        },
+        other => bail!("invalid: action is comment, close, reopen or label, not {other}"),
+    })
+}
+
 struct Target {
     hook: String,
+    /// A GitLab merge request (`!`), not an issue.
+    mr: bool,
     forge: String,
     repo: String,
     number: i64,
@@ -144,8 +191,9 @@ fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
         matches!(role.as_str(), "member" | "reviewer" | "admin" | "owner"),
         "forbidden: guests and agents can't act on the forge"
     );
+    let mr = forge == "gitlab" && key.contains('!');
     let (repo, number) = key
-        .rsplit_once('#')
+        .rsplit_once(if mr { '!' } else { '#' })
         .and_then(|(r, n)| Some((r.to_string(), n.parse::<i64>().ok()?)))
         .context("invalid: that link has no issue number")?;
     let repo_url = repo_url.context(
@@ -171,6 +219,7 @@ fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
     let who = s.person(actor).map(|p| p.name).unwrap_or_default();
     Ok(Target {
         hook,
+        mr,
         api: api_base(&forge, &web),
         forge,
         repo,
@@ -235,7 +284,11 @@ async fn post_action(
                 }
                 _ => {}
             }
-            let call = plan(&t.api, &t.repo, t.number, &action, &req)?;
+            let call = if t.forge == "gitlab" {
+                plan_gitlab(&t.api, &t.repo, t.mr, t.number, &action, &req)?
+            } else {
+                plan(&t.api, &t.repo, t.number, &action, &req)?
+            };
             Ok((t, call))
         })
     })
@@ -247,7 +300,7 @@ async fn post_action(
         .build()
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let method = reqwest::Method::from_bytes(call.method.as_bytes()).expect("known method");
-    let auth_header = if t.forge == "github" {
+    let auth_header = if t.forge == "github" || t.forge == "gitlab" {
         format!("Bearer {}", t.token)
     } else {
         format!("token {}", t.token)
@@ -287,7 +340,7 @@ async fn post_action(
         b.action.clone(),
         post.clone(),
     );
-    let target_name = format!("{}#{}", t.repo, t.number);
+    let target_name = format!("{}{}{}", t.repo, if t.mr { "!" } else { "#" }, t.number);
     let personal = t.personal;
     let tn = target_name.clone();
     blocking(move || {
@@ -315,7 +368,7 @@ async fn post_action(
         "target": target_name,
         "action": b.action,
         "as": if t.personal { "you" } else { "the connection" },
-        "url": out["html_url"],
+        "url": if out["html_url"].is_null() { out["web_url"].clone() } else { out["html_url"].clone() },
     })))
 }
 

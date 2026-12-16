@@ -15,7 +15,7 @@ Apps (Swift, Kotlin, C…)        blastfurnace CLI / bots / agents
  ┌────────────── blastfurnace-server ───────────────┐
  │ accounts · tokens · invites · audit chain        │
  │ host: blastfurnace-engine on SQLCipher (order)   │
- │ forge webhooks (Gitea, Forgejo, GitHub)          │
+ │ forge webhooks (Gitea, Forgejo, GitHub, GitLab)  │
  └──────────────────────────────────────────────────┘
 ```
 

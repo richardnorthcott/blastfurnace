@@ -12,10 +12,8 @@ compatible. Before it:
 - The protocol specification as its own versioned document, with a
   conformance suite any client or server can run.
 - Federation between servers, and end-to-end encrypted spaces (MLS).
-- Server-driven cards and a capability list, so apps keep working as
-  servers gain features.
-- Forge adapters for Gitea, GitHub, GitLab and Radicle, including writing
-  back to them.
+- A Radicle forge adapter (Gitea, Forgejo, GitHub and GitLab are done,
+  with write-back).
 - Channel adapters (email, Matrix, Telegram, Discord, SMS and others) and
   connectors for project management tools.
 - Importers from other team tools.

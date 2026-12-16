@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Forge webhooks: Gitea/Forgejo first, GitHub too (same payload shapes).
+//! Forge webhooks: Gitea/Forgejo first, GitHub too (same payload shapes),
+//! and GitLab (its own shapes; see `gitlab`).
 //!
 //! A pull request becomes a Change post; later events (new commits, CI,
 //! reviews, merge) are system comments in that post's tree, so the
@@ -18,7 +19,7 @@ use blastfurnace_proto::{
 use hmac::{Hmac, Mac};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 pub struct Delivery<'a> {
     pub event: &'a str,
@@ -29,8 +30,22 @@ pub struct Delivery<'a> {
 
 /// Check the HMAC-SHA256 signature (Gitea: hex in X-Gitea-Signature;
 /// GitHub: `sha256=` hex in X-Hub-Signature-256), in constant time.
+/// GitLab sends the secret itself in X-Gitlab-Token rather than a
+/// signature; that is compared in constant time.
 pub fn verify(secret: &str, d: &Delivery) -> Result<()> {
     let sig = d.signature.context("forbidden: unsigned webhook")?;
+    if d.forge == "gitlab" {
+        use subtle::ConstantTimeEq;
+        let (a, b) = (
+            Sha256::digest(sig.as_bytes()),
+            Sha256::digest(secret.as_bytes()),
+        );
+        anyhow::ensure!(
+            bool::from(a.ct_eq(&b)),
+            "forbidden: webhook token does not match"
+        );
+        return Ok(());
+    }
     let hexsig = sig.strip_prefix("sha256=").unwrap_or(sig);
     let want = hex::decode(hexsig.trim()).context("forbidden: bad signature")?;
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
@@ -309,6 +324,21 @@ pub fn handle(
     d: &Delivery,
 ) -> Result<Handled> {
     let p: Value = serde_json::from_slice(d.body).context("webhook body is not JSON")?;
+    if d.forge == "gitlab" {
+        let mut cx = Ctx {
+            store,
+            bot,
+            hook,
+            space,
+            applied: Vec::new(),
+            woke: 0,
+        };
+        gitlab(&mut cx, hook, d.event, &p)?;
+        return Ok(Handled {
+            applied: cx.applied,
+            woke: cx.woke,
+        });
+    }
     let forge = if d.forge == "github" {
         "GitHub"
     } else {
@@ -636,4 +666,251 @@ pub fn handle(
         applied: cx.applied,
         woke: cx.woke,
     })
+}
+
+/// The repository's path and web address in a delivery, whichever forge sent it.
+pub fn repo_of(p: &Value) -> (Option<&str>, Option<&str>) {
+    if p["project"].is_object() {
+        (
+            p["project"]["path_with_namespace"].as_str(),
+            p["project"]["web_url"].as_str(),
+        )
+    } else {
+        (
+            p["repository"]["full_name"].as_str(),
+            p["repository"]["html_url"].as_str(),
+        )
+    }
+}
+
+/// GitLab: merge requests (`group/project!12`) become Change posts, issues
+/// (`group/project#3`) Request posts, releases Release posts; pipelines and
+/// comments land in the post's tree as on the other forges.
+fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
+    let repo = s(p, &["project", "path_with_namespace"]).to_string();
+    let sender = s(p, &["user", "username"]).to_string();
+    let o = &p["object_attributes"];
+    // Release deliveries carry their fields at the top level.
+    let action = if o.is_object() {
+        s(o, &["action"])
+    } else {
+        s(p, &["action"])
+    };
+    match event {
+        "Merge Request Hook" => {
+            let key = format!("{repo}!{}", n(o, &["iid"]));
+            let sha = s(o, &["last_commit", "id"]).to_string();
+            let url = s(o, &["url"]);
+            let title = format!("{key}: {}", s(o, &["title"]));
+            let post = match cx.link("pr", &key)? {
+                Some(post) => post,
+                None => {
+                    let body = format!(
+                        "**{sender}** opened [{key}]({url}) on GitLab · `{}` → `{}`\n\n{}",
+                        s(o, &["source_branch"]),
+                        s(o, &["target_branch"]),
+                        s(o, &["description"])
+                    );
+                    let card = forge_card(
+                        "pull_request",
+                        &key,
+                        url,
+                        vec![
+                            ("Repository", repo.clone()),
+                            ("Author", sender.clone()),
+                            (
+                                "Branch",
+                                format!(
+                                    "{} → {}",
+                                    s(o, &["source_branch"]),
+                                    s(o, &["target_branch"])
+                                ),
+                            ),
+                        ],
+                        true,
+                    );
+                    let post = cx.create(
+                        "pr",
+                        &key,
+                        PostType::Change,
+                        title.clone(),
+                        body,
+                        Some(&sha),
+                        Some(card),
+                    )?;
+                    if action == "open" {
+                        return Ok(());
+                    }
+                    post
+                }
+            };
+            match action {
+                "merge" => {
+                    cx.note(
+                        &post,
+                        format!("Merged into `{}` by {sender}", s(o, &["target_branch"])),
+                    )?;
+                    cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Merged", false)?;
+                }
+                "close" => {
+                    cx.note(&post, format!("Closed without merging by {sender}"))?;
+                    cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Closed", false)?;
+                }
+                "reopen" => {
+                    cx.note(&post, format!("Reopened by {sender}"))?;
+                    cx.state(&post, PostState::Open)?;
+                    cx.card_state(&post, "Open", true)?;
+                }
+                "update" if !sha.is_empty() && p["object_attributes"]["oldrev"].is_string() => {
+                    cx.set_link("pr", &key, &post, Some(&sha))?;
+                    cx.note(
+                        &post,
+                        format!(
+                            "{sender} pushed new commits; head is now `{}`",
+                            &sha[..sha.len().min(10)]
+                        ),
+                    )?;
+                }
+                "update" if p["changes"]["title"].is_object() => cx.apply(Op::PostEdit {
+                    post: post.clone(),
+                    title: Some(clip(&title, 290)),
+                    body: None,
+                    card: None,
+                })?,
+                "approved" => cx.note(&post, format!("{sender} approved"))?,
+                "unapproved" => cx.note(&post, format!("{sender} withdrew approval"))?,
+                _ => {}
+            }
+        }
+        "Issue Hook" | "Confidential Issue Hook" => {
+            let key = format!("{repo}#{}", n(o, &["iid"]));
+            let title = format!("{key}: {}", s(o, &["title"]));
+            match (cx.link("issue", &key)?, action) {
+                (None, _) => {
+                    let url = s(o, &["url"]);
+                    let body = format!(
+                        "**{sender}** opened [{key}]({url}) on GitLab\n\n{}",
+                        s(o, &["description"])
+                    );
+                    let card = forge_card(
+                        "issue",
+                        &key,
+                        url,
+                        vec![("Repository", repo.clone()), ("Author", sender.clone())],
+                        true,
+                    );
+                    cx.create(
+                        "issue",
+                        &key,
+                        PostType::Request,
+                        title,
+                        body,
+                        None,
+                        Some(card),
+                    )?;
+                }
+                (Some(post), "close") => {
+                    cx.note(&post, format!("Closed by {sender}"))?;
+                    cx.state(&post, PostState::Resolved)?;
+                    cx.card_state(&post, "Closed", false)?;
+                }
+                (Some(post), "reopen") => {
+                    cx.note(&post, format!("Reopened by {sender}"))?;
+                    cx.state(&post, PostState::Open)?;
+                    cx.card_state(&post, "Open", true)?;
+                }
+                (Some(post), "update") if p["changes"]["title"].is_object() => {
+                    cx.apply(Op::PostEdit {
+                        post,
+                        title: Some(clip(&title, 290)),
+                        body: None,
+                        card: None,
+                    })?
+                }
+                _ => {}
+            }
+        }
+        "Note Hook" | "Confidential Note Hook" => {
+            let (kind, key) = match s(o, &["noteable_type"]) {
+                "MergeRequest" => ("pr", format!("{repo}!{}", n(p, &["merge_request", "iid"]))),
+                "Issue" => ("issue", format!("{repo}#{}", n(p, &["issue", "iid"]))),
+                _ => return Ok(()),
+            };
+            let ours = crate::forge_write::sent_by_us(cx.store, hook, n(o, &["id"]))?;
+            if !ours && !o["system"].as_bool().unwrap_or(false) {
+                if let Some(post) = cx.link(kind, &key)? {
+                    cx.note(
+                        &post,
+                        clip(
+                            &format!("**{sender}** on GitLab:\n\n{}", s(o, &["note"])),
+                            60_000,
+                        ),
+                    )?;
+                }
+            }
+        }
+        "Pipeline Hook" => {
+            let sha = s(o, &["sha"]).to_string();
+            let status = s(o, &["status"]);
+            let post = match cx.post_by_sha(&sha)? {
+                Some(post) => Some(post),
+                None => match p["merge_request"]["iid"].as_i64() {
+                    Some(iid) => cx.link("pr", &format!("{repo}!{iid}"))?,
+                    None => None,
+                },
+            };
+            if let (Some(post), true) = (post, matches!(status, "success" | "failed" | "canceled"))
+            {
+                let id = n(o, &["id"]);
+                let url = format!("{}/-/pipelines/{id}", s(p, &["project", "web_url"]));
+                let mark = if status == "success" {
+                    "passed"
+                } else {
+                    status
+                };
+                cx.note(&post, format!("Pipeline [#{id}]({url}): {mark}"))?;
+                let branch = s(o, &["ref"]).to_string();
+                cx.built(
+                    &post,
+                    &sha,
+                    &branch,
+                    status == "success",
+                    &format!("pipeline #{id}"),
+                )?;
+            }
+        }
+        "Release Hook" => {
+            if action == "create" {
+                let tag = s(p, &["tag"]);
+                let name = s(p, &["name"]);
+                let key = format!("{repo}@{tag}");
+                if cx.link("release", &key)?.is_none() {
+                    let title = if name.is_empty() || name == tag {
+                        format!("{repo} {tag}")
+                    } else {
+                        format!("{repo} {tag}: {name}")
+                    };
+                    let body = format!(
+                        "[{tag}]({}) published\n\n{}",
+                        s(p, &["url"]),
+                        s(p, &["description"])
+                    );
+                    cx.create("release", &key, PostType::Release, title, body, None, None)?;
+                }
+            }
+        }
+        "Push Hook"
+        | "Tag Push Hook"
+        | "Job Hook"
+        | "Wiki Page Hook"
+        | "Deployment Hook"
+        | "Feature Flag Hook"
+        | "Emoji Hook"
+        | "Member Hook"
+        | "Resource Access Token Hook" => {}
+        other => bail!("unsupported event: {other}"),
+    }
+    Ok(())
 }

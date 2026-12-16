@@ -25,6 +25,10 @@ All notable changes are recorded here. The format follows
   every event itself, with the signing code compiled to WebAssembly
   (`blastfurnace-wasm`, built by `scripts/build-web.sh`); the server never
   sees the secret half. Reads go through new views (`view`).
+- GitLab: merge requests, issues, comments, pipelines and releases arrive
+  as posts and notes like the other forges, pipelines wake build
+  reminders, and write-back (comment, close, reopen, label) uses GitLab's
+  API (`connect_forge` with `forge=gitlab`).
 
 ### Changed
 

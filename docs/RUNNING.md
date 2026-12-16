@@ -82,12 +82,18 @@ with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
 
-### Connecting Gitea, Forgejo or GitHub
+### Connecting Gitea, Forgejo, GitHub or GitLab
 
 A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL
 and secret. In the repository's webhook settings, set the URL, the
 secret, content type `application/json`, and the events: pull requests,
 issues, issue comments, reviews, statuses and releases.
+
+For GitLab use `forge=gitlab`. In the project's Settings → Webhooks, set
+the URL, put the secret in "Secret token", and tick merge request,
+issue, confidential issue, comment, pipeline and release events.
+Write-back uses GitLab's API at `/api/v4` with a personal, project or
+group access token that has the `api` scope.
 
 ## CLI
 

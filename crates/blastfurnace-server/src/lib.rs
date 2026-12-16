@@ -728,7 +728,7 @@ async fn create_hook(
         s2.with_store(|s| {
             let role = s.role(&space, &a.account)?.context("not found")?;
             anyhow::ensure!(role == "owner" || role == "admin", "forbidden: only space admins can connect a forge");
-            anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo"), "forge is gitea, forgejo or github");
+            anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo" | "gitlab"), "forge is gitea, forgejo, github or gitlab");
             anyhow::ensure!(
                 s.role(&space, &s2.bot.account)?.is_some(),
                 "add @furnace to the space as an agent first; it signs the forge's posts"
@@ -754,7 +754,12 @@ async fn create_hook(
                 "url": format!("{}/hooks/{id}", s2.config.public_url.trim_end_matches('/')),
                 "secret": secret,
                 "content_type": "application/json",
-                "events": ["pull_request", "issues", "issue_comment", "pull_request_review", "status", "release"],
+                "events": if req.forge == "gitlab" {
+                    json!(["merge_requests", "issues", "confidential_issues", "note", "pipeline", "releases"])
+                } else {
+                    json!(["pull_request", "issues", "issue_comment", "pull_request_review", "status", "release"])
+                },
+                "secret_header": if req.forge == "gitlab" { "Secret token (sent as X-Gitlab-Token)" } else { "Secret (HMAC-SHA256 signature)" },
             }))
         })
     })
@@ -772,9 +777,11 @@ async fn webhook(
     let (event, forge) = match (
         hv("x-gitea-event").or(hv("x-forgejo-event")),
         hv("x-github-event"),
+        hv("x-gitlab-event"),
     ) {
-        (Some(e), _) => (e, "gitea"),
-        (None, Some(e)) => (e, "github"),
+        (Some(e), _, _) => (e, "gitea"),
+        (None, Some(e), _) => (e, "github"),
+        (None, None, Some(e)) => (e, "gitlab"),
         _ => {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
@@ -784,7 +791,8 @@ async fn webhook(
     };
     let sig = hv("x-gitea-signature")
         .or(hv("x-forgejo-signature"))
-        .or(hv("x-hub-signature-256"));
+        .or(hv("x-hub-signature-256"))
+        .or(hv("x-gitlab-token"));
     let s2 = srv.clone();
     let n = blocking(move || {
         let bot = &s2.bot;
@@ -802,8 +810,7 @@ async fn webhook(
             }
             let applied = handled.applied;
             if let Ok(p) = serde_json::from_slice::<serde_json::Value>(&body) {
-                let repo = p["repository"]["full_name"].as_str();
-                let url = p["repository"]["html_url"].as_str();
+                let (repo, url) = forge::repo_of(&p);
                 s.conn().execute(
                     "UPDATE srv_hooks SET repo = coalesce(?2, repo), repo_url = coalesce(?3, repo_url), last_delivery_at = ?4 WHERE id = ?1",
                     rusqlite::params![id, repo, url, blastfurnace_proto::now_ms()],

@@ -1066,3 +1066,183 @@ fn a_browser_signs_its_own_posts_and_reads_through_views() {
         .unwrap()
         .starts_with("forbidden"));
 }
+
+/// Sends a GitLab delivery (GitLab sends the secret itself as a token).
+fn deliver_gitlab(
+    base: &str,
+    hook_url: &str,
+    token: &str,
+    event: &str,
+    body: &serde_json::Value,
+) -> u16 {
+    let path = &hook_url[hook_url.find("/hooks/").unwrap()..];
+    reqwest::blocking::Client::new()
+        .post(format!("{base}{path}"))
+        .header("x-gitlab-event", event)
+        .header("x-gitlab-token", token)
+        .json(body)
+        .send()
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+#[test]
+fn gitlab_merge_requests_pipelines_and_write_back() {
+    let (url, _sd) = start_server();
+    let (forge, seen) = mock_forge();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitlab"}),
+    );
+    let (hook_id, hook_url, secret) = (
+        hook["id"].as_str().unwrap().to_string(),
+        hook["url"].as_str().unwrap().to_string(),
+        hook["secret"].as_str().unwrap().to_string(),
+    );
+    assert!(hook["events"].to_string().contains("merge_requests"));
+    let project = json!({"path_with_namespace": "enfour/apps/butter", "web_url": format!("{forge}/enfour/apps/butter")});
+    let mr = |action: &str, extra: serde_json::Value| {
+        let mut o = json!({"iid": 12, "title": "Threads", "action": action, "url": format!("{forge}/enfour/apps/butter/-/merge_requests/12"),
+            "source_branch": "threads", "target_branch": "main", "description": "Adds threads", "last_commit": {"id": "c0ffee1234567"}});
+        for (k, v) in extra.as_object().unwrap() {
+            o[k] = v.clone();
+        }
+        json!({"object_kind": "merge_request", "user": {"username": "ken"}, "project": project, "object_attributes": o})
+    };
+
+    // A wrong token is refused.
+    assert_eq!(
+        deliver_gitlab(
+            &url,
+            &hook_url,
+            "wrong",
+            "Merge Request Hook",
+            &mr("open", json!({}))
+        ),
+        403
+    );
+    assert_eq!(
+        deliver_gitlab(
+            &url,
+            &hook_url,
+            &secret,
+            "Merge Request Hook",
+            &mr("open", json!({}))
+        ),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let post = feed[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(feed[0]["title"], "enfour/apps/butter!12: Threads");
+    assert_eq!(feed[0]["post_type"], "change");
+    assert_eq!(feed[0]["card"]["fields"][0]["value"], "Open");
+
+    // A reminder for when the pipeline finishes; it fails.
+    ok(
+        &aiko,
+        json!({"action": "remind", "post": post, "kind": "when_build", "text": "check the threads MR"}),
+    );
+    let pipeline = json!({"object_kind": "pipeline", "user": {"username": "ken"}, "project": project,
+        "object_attributes": {"id": 901, "ref": "threads", "sha": "c0ffee1234567", "status": "failed"}});
+    assert_eq!(
+        deliver_gitlab(&url, &hook_url, &secret, "Pipeline Hook", &pipeline),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    let notes: Vec<&str> = tree["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap())
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Pipeline [#901]") && n.contains("failed")),
+        "{notes:?}"
+    );
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    assert!(
+        b["nudges"]
+            .to_string()
+            .contains("build failed: pipeline #901"),
+        "{b}"
+    );
+
+    // Write-back goes to GitLab's API, with the project path encoded.
+    ok(
+        &aiko,
+        json!({"action": "forge_connection_token", "hook": hook_id, "token": "gl-token"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "comment", "body": "On it"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "label", "labels": ["bug", "ui"]}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "close"}),
+    );
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0]["method"], "POST");
+        assert_eq!(
+            s[0]["path"],
+            "/api/v4/projects/enfour%2Fapps%2Fbutter/merge_requests/12/notes"
+        );
+        assert_eq!(s[0]["auth"], "Bearer gl-token");
+        assert_eq!(s[1]["method"], "PUT");
+        assert_eq!(s[1]["body"], json!({"add_labels": "bug,ui"}));
+        assert_eq!(s[2]["body"], json!({"state_event": "close"}));
+    }
+    // GitLab reports our note back; it isn't duplicated.
+    let note = json!({"object_kind": "note", "user": {"username": "aiko"}, "project": project,
+        "merge_request": {"iid": 12}, "object_attributes": {"id": 555, "note": "On it", "noteable_type": "MergeRequest"}});
+    assert_eq!(
+        deliver_gitlab(&url, &hook_url, &secret, "Note Hook", &note),
+        200
+    );
+    // Someone else's note is.
+    let note = json!({"object_kind": "note", "user": {"username": "ken"}, "project": project,
+        "merge_request": {"iid": 12}, "object_attributes": {"id": 556, "note": "Thanks", "noteable_type": "MergeRequest"}});
+    assert_eq!(
+        deliver_gitlab(&url, &hook_url, &secret, "Note Hook", &note),
+        200
+    );
+
+    // Merged: resolved, and the card says so.
+    assert_eq!(
+        deliver_gitlab(
+            &url,
+            &hook_url,
+            &secret,
+            "Merge Request Hook",
+            &mr("merge", json!({}))
+        ),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    let bodies = tree["comments"].to_string();
+    assert!(!bodies.contains("**aiko** on GitLab"), "{bodies}");
+    assert!(bodies.contains("**ken** on GitLab"));
+    assert!(bodies.contains("Merged into `main` by ken"));
+    assert_eq!(tree["card"]["card"]["fields"][0]["value"], "Merged");
+    assert_eq!(tree["card"]["state"], "resolved");
+}

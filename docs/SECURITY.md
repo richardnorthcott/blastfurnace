@@ -61,7 +61,9 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 
 Each hook has its own random secret. Deliveries must carry a valid
 HMAC-SHA256 signature (Gitea/Forgejo `X-Gitea-Signature`, GitHub
-`X-Hub-Signature-256`), compared in constant time. Events created from
+`X-Hub-Signature-256`), compared in constant time. GitLab sends the
+secret itself (`X-Gitlab-Token`) rather than a signature, so a GitLab hook
+must be reached over HTTPS; the token is compared in constant time. Events created from
 webhooks are signed by the server's own agent account (`@furnace`).
 
 ## The prompt firewall

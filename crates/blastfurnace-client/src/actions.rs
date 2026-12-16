@@ -148,7 +148,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("follow", "{post, on?}"),
     ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
     ("versions", "{target}: earlier versions of a post or comment"),
-    ("connect_forge", "{space, forge: gitea|forgejo|github, repo_url?}: webhook URL and secret, and where to paste them"),
+    ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
     ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub); comments go through the secret firewall"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
