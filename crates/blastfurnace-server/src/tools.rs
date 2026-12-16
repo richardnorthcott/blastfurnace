@@ -116,7 +116,7 @@ pub fn request(
     ensure!(!description.trim().is_empty(), "say what it should do");
     ensure!(
         s.role(space, &srv.bot.account)?.is_some(),
-        "add @smithy to the space as an agent first"
+        "add @furnace to the space as an agent first"
     );
     let description = crate::guard::clean(s, description)?;
     let id = new_id("tl");

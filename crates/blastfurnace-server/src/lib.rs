@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The Smithy reference server.
+//! The Blastfurnace reference server.
 //!
 //! It hosts spaces: it checks and orders every event, keeps the encrypted
 //! log, and hands each member's devices the events of their spaces with a
@@ -36,7 +36,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
-use blastfurnace_proto::{Signed, PROTOCOL_VERSION};
+use blastfurnace_proto::capabilities::Capabilities;
+use blastfurnace_proto::Signed;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -59,11 +60,11 @@ pub struct Config {
     pub library_vault: Option<std::path::PathBuf>,
     /// Publish a signpost to this server on BitTorrent's public DHT.
     pub signpost: bool,
-    /// Signpost keys (hex) to find Smithy nodes through.
+    /// Signpost keys (hex) to find Blastfurnace nodes through.
     pub signpost_keys: Vec<String>,
     /// Where the server keeps its files (encrypted logs go in logs/).
     pub data_dir: Option<std::path::PathBuf>,
-    /// Smithy nodes to join the discovery table through.
+    /// Blastfurnace nodes to join the discovery table through.
     pub dht_peers: Vec<String>,
 }
 
@@ -74,6 +75,8 @@ pub struct Server {
     pub config: Config,
     limiter: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     pub(crate) dht: Mutex<Option<dht::State>>,
+    /// What this server speaks, sent at `/.well-known/blastfurnace`.
+    pub capabilities: Capabilities,
 }
 
 pub type Shared = Arc<Server>;
@@ -85,6 +88,7 @@ impl Server {
         let last = store.last_seq()?;
         let _ = &mut store;
         let (seq, _) = watch::channel(last);
+        let capabilities = server_capabilities(&config);
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             bot,
@@ -92,6 +96,7 @@ impl Server {
             config,
             limiter: Mutex::new(HashMap::new()),
             dht: Mutex::new(None),
+            capabilities,
         }))
     }
 
@@ -192,7 +197,7 @@ pub(crate) async fn auth(srv: &Shared, h: &HeaderMap) -> Result<Authed, ApiError
 
 pub fn router(srv: Shared) -> Router {
     Router::new()
-        .route("/.well-known/smithy", get(well_known))
+        .route("/.well-known/blastfurnace", get(well_known))
         .route("/v1/register", post(register))
         .route("/v1/login", post(login))
         .route("/v1/logout", post(logout))
@@ -250,16 +255,64 @@ pub fn router(srv: Shared) -> Router {
         .with_state(srv)
 }
 
+/// Features this server offers, each with its version. Raise a feature's
+/// number when it gains requests or fields (old requests must keep working);
+/// add a name for something new. See `blastfurnace_proto::capabilities`.
+pub const FEATURES: &[(&str, u32)] = &[
+    ("anchoring", 1),
+    ("audit", 1),
+    ("bellows", 1),
+    ("branching", 1),
+    ("calendar", 1),
+    ("comments", 1),
+    ("counter", 1),
+    ("dht", 1),
+    ("files", 1),
+    ("forecourt", 1),
+    ("forge_webhooks", 1),
+    ("invites", 1),
+    ("library", 1),
+    ("lists", 1),
+    ("logs", 1),
+    ("memory", 1),
+    ("nodes", 1),
+    ("posts", 1),
+    ("reminders", 1),
+    ("runs", 1),
+    ("search", 1),
+    ("spend", 1),
+    ("tasks", 1),
+    ("tools", 1),
+    ("workflows", 1),
+];
+
+/// This server's capabilities: the fixed features, plus those its host
+/// switched on.
+pub fn server_capabilities(config: &Config) -> Capabilities {
+    let mut f: Vec<(&str, u32)> = FEATURES.to_vec();
+    if config.signpost {
+        f.push(("signpost", 1));
+    }
+    if config.open_registration {
+        f.push(("open_registration", 1));
+    }
+    Capabilities::new(
+        concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")),
+        f,
+    )
+}
+
 async fn well_known(State(srv): State<Shared>) -> Json<Value> {
-    Json(json!({
-        "protocol": "smithy",
-        "version": PROTOCOL_VERSION,
-        "server": srv.config.name,
-        "software": concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")),
-        "registration": if srv.config.open_registration { "open" } else { "invite" },
-        "bot": srv.bot.account,
-        "signatures": "ed25519+ml-dsa-65",
-    }))
+    let mut v = serde_json::to_value(&srv.capabilities).unwrap_or_else(|_| json!({}));
+    v["server"] = json!(srv.config.name);
+    v["registration"] = json!(if srv.config.open_registration {
+        "open"
+    } else {
+        "invite"
+    });
+    v["bot"] = json!(srv.bot.account);
+    v["signatures"] = json!("ed25519+ml-dsa-65");
+    Json(v)
 }
 
 #[derive(Deserialize)]
@@ -487,6 +540,7 @@ async fn get_events(
                 "next": next,
                 "more": entries.len() as i64 == limit,
                 "directory_version": dir,
+                "capabilities": srv.capabilities.digest,
             })));
         }
         rx.borrow_and_update();
@@ -665,7 +719,7 @@ async fn create_hook(
             anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo"), "forge is gitea, forgejo or github");
             anyhow::ensure!(
                 s.role(&space, &s2.bot.account)?.is_some(),
-                "add @smithy to the space as an agent first; it signs the forge's posts"
+                "add @furnace to the space as an agent first; it signs the forge's posts"
             );
             let repo_url = match req.repo_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
                 Some(u) => {

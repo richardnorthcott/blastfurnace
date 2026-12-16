@@ -15,12 +15,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// What goes on the chain: a tag and the root.
-pub const TAG: &[u8; 7] = b"SMITHY1";
+pub const TAG: &[u8; 13] = b"BLASTFURNACE1";
 
 /// The hash of a thread: its event ids in host order.
 pub fn thread_hash(event_ids: &[String]) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"smithy-thread-v1\0");
+    h.update(b"blastfurnace-thread-v1\0");
     for id in event_ids {
         h.update(id.as_bytes());
         h.update([0]);
@@ -132,6 +132,6 @@ mod tests {
             wrong[0] ^= 1;
             assert!(!verify(&wrong, &proofs[0], &root) || n == 0);
         }
-        assert_eq!(payload(&[7; 32]).len(), 39);
+        assert_eq!(payload(&[7; 32]).len(), 45);
     }
 }

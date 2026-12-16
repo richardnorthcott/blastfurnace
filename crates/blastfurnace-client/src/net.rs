@@ -3,9 +3,10 @@
 
 //! Talking to the host: sign-in, sending the outbox, pulling the log.
 
-use crate::{normalize_server, Client, Session};
+use crate::{client_capabilities, normalize_server, Client, Session};
 use anyhow::{anyhow, bail, Context, Result};
 use blastfurnace_engine::LogEntry;
+use blastfurnace_proto::capabilities::{negotiate, Capabilities};
 use blastfurnace_proto::{AccountInfo, DeviceInfo, Op, Signed};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -101,18 +102,57 @@ impl Client {
         let server = normalize_server(server)?;
         self.send(
             self.http
-                .get(self.url(&server, "/.well-known/smithy"))
+                .get(self.url(&server, "/.well-known/blastfurnace"))
                 .timeout(Duration::from_secs(15)),
         )
+    }
+
+    /// Fetch the server's capabilities, check we can still talk to it, and
+    /// keep them (for `capabilities`, and to notice upgrades during sync).
+    pub(crate) fn refresh_capabilities(&self, server: &str) -> Result<Value> {
+        let info = self.server_info(server)?;
+        let caps = Capabilities::from_json(&info)?;
+        negotiate(&client_capabilities(), &caps)?;
+        self.with_store(|s| {
+            s.meta_set("server_capabilities", &info.to_string())?;
+            s.meta_set("capabilities_digest", &caps.digest)
+        })?;
+        Ok(info)
+    }
+
+    /// What this client and its server can use together: refreshed from the
+    /// server when it can be reached, otherwise as last seen.
+    pub(crate) fn capabilities(&self) -> Result<Value> {
+        let sess = self.require_session()?;
+        let (info, fresh) = match self.refresh_capabilities(&sess.server) {
+            Ok(v) => (v, true),
+            Err(e) if e.to_string().starts_with("offline") => {
+                let cached = self.with_store(|s| s.meta_get("server_capabilities"))?;
+                let v: Value = cached
+                    .and_then(|c| serde_json::from_str(&c).ok())
+                    .ok_or(e)?;
+                (v, false)
+            }
+            Err(e) => return Err(e),
+        };
+        let server = Capabilities::from_json(&info)?;
+        let client = client_capabilities();
+        let agreement = negotiate(&client, &server)?;
+        Ok(json!({
+            "server": info,
+            "client": client,
+            "agreement": agreement,
+            "fresh": fresh,
+        }))
     }
 
     /// Sign in (or create an account with `register`).
     pub(crate) fn sign_in(&self, server: &str, body: Value, register: bool) -> Result<Session> {
         let server = normalize_server(server)?;
         let info = self.server_info(&server)?;
-        if info["protocol"] != "smithy" {
-            bail!("that address isn't a Smithy server");
-        }
+        // Check we can talk before sending a password.
+        let caps = Capabilities::from_json(&info)?;
+        negotiate(&client_capabilities(), &caps)?;
         let key = self.device_key()?;
         let mut body = body;
         body["device"] = json!({ "public": key.public().to_b64(), "name": device_name() });
@@ -153,6 +193,8 @@ impl Client {
                 &format!("{}|{}", sess.server, sess.account),
             )?;
             s.upsert_account(&account)?;
+            s.meta_set("server_capabilities", &info.to_string())?;
+            s.meta_set("capabilities_digest", &caps.digest)?;
             s.meta_set("session", &serde_json::to_string(&sess)?)
         })?;
         Ok(sess)
@@ -377,6 +419,7 @@ impl Client {
         let pushed = self.push(&sess)?;
         let mut applied = 0;
         let mut notes = Vec::new();
+        let mut caps_changed = false;
         let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
         loop {
             let (cursor, dirv) = self.with_store(|s| {
@@ -397,6 +440,13 @@ impl Client {
             if r["directory_version"].as_i64().unwrap_or(0) != dirv {
                 self.refresh_directory(&sess)?;
             }
+            if let Some(d) = r["capabilities"].as_str() {
+                let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;
+                if known.as_deref() != Some(d) {
+                    self.refresh_capabilities(&sess.server)?;
+                    caps_changed = true;
+                }
+            }
             let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
             applied += self.apply_entries(&sess, &entries, &mut notes)?;
             let next = r["next"].as_i64().unwrap_or(cursor);
@@ -411,7 +461,7 @@ impl Client {
         }
         let (pending, failed) = self.pending_count()?;
         Ok(
-            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed }),
+            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed }),
         )
     }
 }
@@ -426,5 +476,5 @@ fn device_name() -> String {
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("HOSTNAME").ok())
         .unwrap_or_else(|| "This device".into());
-    format!("Smithy on {host}")
+    format!("Blastfurnace on {host}")
 }

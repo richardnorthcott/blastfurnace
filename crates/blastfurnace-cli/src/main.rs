@@ -12,7 +12,7 @@
 //!
 //! Every action of the client core is available; output is the JSON
 //! envelope, so agents can call it as a tool. The library is encrypted with
-//! a key from SMITHY_KEY (64 hex digits) or `key` in the library folder
+//! a key from BLASTFURNACE_KEY (64 hex digits) or `key` in the library folder
 //! (owner-only), made on first use.
 
 use anyhow::{bail, ensure, Context, Result};
@@ -27,13 +27,13 @@ mod worker;
 
 #[derive(Parser)]
 #[command(
-    name = "smithy",
+    name = "blastfurnace",
     version,
     about = "Blastfurnace from the terminal. `blastfurnace help` lists actions."
 )]
 struct Cli {
     /// Library folder.
-    #[arg(long, env = "SMITHY_HOME")]
+    #[arg(long, env = "BLASTFURNACE_HOME")]
     home: Option<PathBuf>,
     /// Pretty-print the result.
     #[arg(long, short)]
@@ -47,15 +47,15 @@ fn default_home() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     if cfg!(target_os = "macos") {
-        base.join("Library/Application Support/Smithy CLI")
+        base.join("Library/Application Support/Blastfurnace CLI")
     } else {
-        base.join(".local/share/smithy")
+        base.join(".local/share/blastfurnace")
     }
 }
 
 fn key(home: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
     let mut k = zeroize::Zeroizing::new([0u8; 32]);
-    let hexkey = match std::env::var("SMITHY_KEY") {
+    let hexkey = match std::env::var("BLASTFURNACE_KEY") {
         Ok(v) => v,
         Err(_) => {
             let path = home.join("key");
@@ -129,7 +129,7 @@ fn request(args: &[String]) -> Result<Value> {
     }
     // Read a password from the environment rather than the command line.
     if matches!(first.as_str(), "sign_in" | "register") && !m.contains_key("password") {
-        if let Ok(p) = std::env::var("SMITHY_PASSWORD") {
+        if let Ok(p) = std::env::var("BLASTFURNACE_PASSWORD") {
             m.insert("password".into(), json!(p));
         }
     }

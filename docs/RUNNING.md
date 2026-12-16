@@ -1,19 +1,37 @@
-# Running Smithy
+# Running Blastfurnace
 
 ## Server
+
+### With Homebrew (macOS and Linux)
+
+```bash
+brew install enfour/tap/blastfurnace
+```
+
+```bash
+brew services start blastfurnace
+```
+
+The server then starts at login on 127.0.0.1:8640, keeping its data in
+`$(brew --prefix)/var/blastfurnace` and its log in
+`$(brew --prefix)/var/log/blastfurnace.log`. The formula is
+`packaging/homebrew/blastfurnace.rb`; the tap is published when the
+repository is.
+
+### From source
 
 ```bash
 cargo build --release -j2 -p blastfurnace-server
 ```
 
 ```bash
-./target/release/blastfurnace-server --data /var/lib/smithy serve \
+./target/release/blastfurnace-server --data /var/lib/blastfurnace serve \
   --listen 0.0.0.0:443 --tls-cert fullchain.pem --tls-key privkey.pem \
-  --public-url https://smithy.example.com --name "Example"
+  --public-url https://blastfurnace.example.com --name "Example"
 ```
 
 - The first start creates `<data>/db.key`. Back it up somewhere safe and
-  separate from the database. Or pass the key as `SMITHY_DB_KEY` (64 hex
+  separate from the database. Or pass the key as `BLASTFURNACE_DB_KEY` (64 hex
   characters) from a secrets manager.
 - Add `--pq-only` once every client supports post-quantum key exchange
   (the client core does).
@@ -21,46 +39,46 @@ cargo build --release -j2 -p blastfurnace-server
   `--insecure-http` if the proxy is on another host.
 
 Accounts from the command line (the password comes from
-`SMITHY_PASSWORD` or the first line of standard input):
+`BLASTFURNACE_PASSWORD` or the first line of standard input):
 
 ```bash
-blastfurnace-server --data /var/lib/smithy user add --handle aiko --name "Aiko Tanaka" --admin
+blastfurnace-server --data /var/lib/blastfurnace user add --handle aiko --name "Aiko Tanaka" --admin
 ```
 
 ```bash
-blastfurnace-server --data /var/lib/smithy invite
+blastfurnace-server --data /var/lib/blastfurnace invite
 ```
 
 ```bash
-blastfurnace-server --data /var/lib/smithy audit-verify
+blastfurnace-server --data /var/lib/blastfurnace audit-verify
 ```
 
 ### More server commands
 
 ```bash
-blastfurnace-server --data /var/lib/smithy serve … --dht-peer https://smithy.other.example
+blastfurnace-server --data /var/lib/blastfurnace serve … --dht-peer https://blastfurnace.other.example
 ```
 
 `--signpost` also publishes a signpost to this server on BitTorrent's
 public DHT (it makes the address public, so it's off by default), and
-`--signpost-key <hex>` finds Smithy nodes through someone else's.
+`--signpost-key <hex>` finds Blastfurnace nodes through someone else's.
 
 ```bash
-blastfurnace-server --data /var/lib/smithy anchor --chain bch --command /usr/local/bin/bch-op-return --every 60
+blastfurnace-server --data /var/lib/blastfurnace anchor --chain bch --command /usr/local/bin/bch-op-return --every 60
 ```
 
 ```bash
-blastfurnace-server --data /var/lib/smithy logs --retention 90 --escrow frontierstack-escrow.json
+blastfurnace-server --data /var/lib/blastfurnace logs --retention 90 --escrow frontierstack-escrow.json
 ```
 
 ```bash
-blastfurnace-server --data /var/lib/smithy ai --provider claude
+blastfurnace-server --data /var/lib/blastfurnace ai --provider claude
 ```
 
 ### File stores
 
 To connect Google Drive, OneDrive and SharePoint, Dropbox, Box or Notion
-by OAuth, register Smithy as an app with the provider (read-only scopes),
+by OAuth, register Blastfurnace as an app with the provider (read-only scopes),
 with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
@@ -79,7 +97,7 @@ cargo build --release -j2 -p blastfurnace-cli
 ```
 
 ```bash
-SMITHY_PASSWORD='…' blastfurnace sign_in server=https://smithy.example.com handle=aiko
+BLASTFURNACE_PASSWORD='…' blastfurnace sign_in server=https://blastfurnace.example.com handle=aiko
 ```
 
 ```bash
@@ -93,8 +111,8 @@ blastfurnace post space=s_… title="Nightly build failed" type=incident body="S
 Arguments are `key=value` pairs (numbers, `true`/`false` and JSON lists
 or objects are parsed), a JSON object, or `-` to read JSON from standard
 input. `blastfurnace help` lists every action. The library is kept in
-`~/Library/Application Support/Smithy CLI` (or `SMITHY_HOME`), encrypted
-with the key in `key` there (or `SMITHY_KEY`).
+`~/Library/Application Support/Blastfurnace CLI` (or `BLASTFURNACE_HOME`), encrypted
+with the key in `key` there (or `BLASTFURNACE_KEY`).
 
 Agents use the CLI the same way: sign in as an agent account, then
 report with `run` (steps can be plain strings or `{text, state}`).
@@ -106,5 +124,5 @@ cargo build --release -j2 -p blastfurnace-ffi
 ```
 
 This gives `target/release/libblastfurnace_ffi.a` and the header
-`crates/blastfurnace-ffi/smithy.h`. For a local server, sign in with
+`crates/blastfurnace-ffi/blastfurnace.h`. For a local server, sign in with
 `http://127.0.0.1:8640` (plain HTTP is allowed only on loopback).

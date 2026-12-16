@@ -9,6 +9,26 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Versions and capabilities: servers list the protocol versions they speak
+  and their features, each with a version; apps and other servers agree on
+  what both support, notice upgrades during sync, and say which side to
+  update when they can't talk. See docs/PROTOCOL.md.
+
+### Changed
+
+- The version is now 0.5.0.
+
+- Renamed everything from Smithy to Blastfurnace: the crates
+  (`blastfurnace-*`), the programs (`blastfurnace-server`, `blastfurnace`),
+  the C interface (`blastfurnace.h`, `blastfurnace_*` functions), settings
+  (`BLASTFURNACE_*`), the discovery address (`/.well-known/blastfurnace`),
+  links (`blastfurnace://`), webhook signatures (`X-Blastfurnace-Signature`),
+  the server's own account (`@furnace`) and the signing labels. Events,
+  stores and anchors made under the old names don't verify or open under the
+  new ones.
+
+### Added
+
 - First open-source tree: the protocol (`blastfurnace-proto`), engine
   (`blastfurnace-engine`), search (`blastfurnace-search`), client core
   (`blastfurnace-client`), C interface (`blastfurnace-ffi`), command line client

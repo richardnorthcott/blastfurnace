@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Smithy client core.
+//! Blastfurnace client core.
 //!
 //! Holds the device's secret key and an encrypted replica of the spaces the
 //! account belongs to. Every change is signed here, queued in an outbox (so
@@ -43,6 +43,44 @@ pub struct Session {
     pub admin: bool,
 }
 
+/// Features this client core understands, each with its version. When the
+/// server lacks one, apps hide what needs it (see the `capabilities` action).
+pub const CLIENT_FEATURES: &[(&str, u32)] = &[
+    ("anchoring", 1),
+    ("audit", 1),
+    ("bellows", 1),
+    ("branching", 1),
+    ("calendar", 1),
+    ("comments", 1),
+    ("counter", 1),
+    ("dht", 1),
+    ("files", 1),
+    ("forecourt", 1),
+    ("forge_webhooks", 1),
+    ("invites", 1),
+    ("library", 1),
+    ("lists", 1),
+    ("logs", 1),
+    ("memory", 1),
+    ("nodes", 1),
+    ("posts", 1),
+    ("reminders", 1),
+    ("runs", 1),
+    ("search", 1),
+    ("spend", 1),
+    ("tasks", 1),
+    ("tools", 1),
+    ("workflows", 1),
+];
+
+/// This client core's capabilities.
+pub fn client_capabilities() -> blastfurnace_proto::capabilities::Capabilities {
+    blastfurnace_proto::capabilities::Capabilities::new(
+        concat!("blastfurnace-client/", env!("CARGO_PKG_VERSION")),
+        CLIENT_FEATURES.iter().copied(),
+    )
+}
+
 pub struct Client {
     dir: PathBuf,
     /// The library key, kept to derive the search index's own key.
@@ -80,7 +118,7 @@ impl Client {
         let store = Store::open(&dir.join("library.db"), key)?;
         store.conn().execute_batch(OUTBOX)?;
         let http = reqwest::blocking::Client::builder()
-            .user_agent(concat!("Smithy/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Blastfurnace/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(80))
             .https_only(false)

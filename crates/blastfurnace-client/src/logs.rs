@@ -52,7 +52,7 @@ impl Client {
     fn writer_keys(&self) -> Result<WriterKeys> {
         let seed = self.log_seed()?;
         Ok(WriterKeys {
-            app: "smithy".into(),
+            app: "blastfurnace".into(),
             host: seclog::host_id(&self.device_key()?.public().id()),
             escrow: self.escrow()?,
             local: Some(seclog::xwing_public(&seed)?),

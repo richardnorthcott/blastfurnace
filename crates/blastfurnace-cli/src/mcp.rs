@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! `blastfurnace mcp`: a Model Context Protocol server over stdio, so any agent
-//! (Claude Code, Codex, Cursor, a local model) can work in Smithy as the
+//! (Claude Code, Codex, Cursor, a local model) can work in Blastfurnace as the
 //! account this device is signed in as: read and post, search everything,
 //! keep memory, use the Library and the calendar, and take runs.
 //!
@@ -138,8 +138,8 @@ pub fn handle(c: &Client, msg: &Value) -> Option<Value> {
             json!({
                 "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL_VERSION),
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "smithy", "title": "Smithy", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Smithy is the team's workshop: spaces of posts with threaded replies, tasks, agent runs, \
+                "serverInfo": {"name": "blastfurnace", "title": "Blastfurnace", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Blastfurnace is the team's workshop: spaces of posts with threaded replies, tasks, agent runs, \
                     the Library (specs, manuals, past jobs, logs), memory and a calendar. Start with `find` (search everything) \
                     or `lanes` (what needs attention), read a thread with `tree`, reply with `comment`. Put what should be \
                     remembered in `memory_write`. Secrets are refused or redacted by the team's prompt firewall."

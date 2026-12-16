@@ -135,7 +135,7 @@ impl Notebook<'_> {
                     std::fs::create_dir_all(dir)?;
                 }
                 // Write then rename, so Obsidian never sees half a note.
-                let tmp = p.with_extension("md.smithy-tmp");
+                let tmp = p.with_extension("md.blastfurnace-tmp");
                 std::fs::write(&tmp, body)?;
                 std::fs::rename(&tmp, &p)?;
                 Ok(())

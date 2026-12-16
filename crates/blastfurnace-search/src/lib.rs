@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Search over everything in Smithy: posts, comments, code, tasks, agent
+//! Search over everything in Blastfurnace: posts, comments, code, tasks, agent
 //! runs, the Library, memory and the calendar.
 //!
 //! The same engine as Butter's mail search: Tantivy with a tokenizer for any
@@ -104,9 +104,9 @@ fn schema() -> (Schema, Fields) {
 }
 
 const INDEX_VERSION: &str = "1";
-const VERSION_FILE: &str = "smithy-index-version";
-const KEY_MARKER: &str = "smithy-index-key";
-const KEY_CHECK: &[u8] = b"smithy-index-key-ok";
+const VERSION_FILE: &str = "blastfurnace-index-version";
+const KEY_MARKER: &str = "blastfurnace-index-key";
+const KEY_CHECK: &[u8] = b"blastfurnace-index-key-ok";
 
 pub struct SearchIndex {
     #[allow(dead_code)]
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn encrypted_on_disk() {
-        let dir = std::env::temp_dir().join(format!("smithy-ix-{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("blastfurnace-ix-{}", now_ms()));
         let key = [7u8; 32];
         {
             let ix = SearchIndex::open(&dir, &key).unwrap();

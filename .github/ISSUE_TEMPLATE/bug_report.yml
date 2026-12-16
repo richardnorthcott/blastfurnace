@@ -19,7 +19,7 @@ body:
       label: How to reproduce it
       placeholder: |
         1. Start the server with …
-        2. Run `smithy …`
+        2. Run `blastfurnace …`
         3. See …
     validations:
       required: true

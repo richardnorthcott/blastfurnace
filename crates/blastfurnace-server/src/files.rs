@@ -10,9 +10,9 @@
 //! and for documents with plain text (Google Docs, Notion pages, Confluence
 //! pages) the first part of the text. So search, agents and the Scribe find
 //! them, and only the space's members can read the cards. The files stay
-//! where they are; Smithy only reads.
+//! where they are; Blastfurnace only reads.
 //!
-//! Sign-in is OAuth (the host registers Smithy as an app with each provider
+//! Sign-in is OAuth (the host registers Blastfurnace as an app with each provider
 //! and gives the client id and secret), or a token for Notion and
 //! Confluence. Tokens are kept in the server's encrypted database and
 //! never sent to devices. Everything written to the Library passes the
@@ -257,7 +257,7 @@ pub fn add(
     Ok(out)
 }
 
-/// The address to open in a browser to give Smithy read access.
+/// The address to open in a browser to give Blastfurnace read access.
 pub fn sign_in_url(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<String> {
     let (space, provider, cfg): (String, String, String) = s
         .conn()
@@ -1028,16 +1028,16 @@ async fn oauth_back(State(srv): State<Shared>, Query(b): Query<Back>) -> Html<St
         return page(
             "Not connected",
             &format!(
-                "The provider said: {e}. You can close this window and try again from Smithy."
+                "The provider said: {e}. You can close this window and try again from Blastfurnace."
             ),
         );
     }
     match (b.state, b.code) {
         (Some(st), Some(code)) => match finish(&srv, &st, &code).await {
-            Ok(name) => page("Connected", &format!("Smithy can now read {name}. Its files will appear in the Library in a minute; you can close this window.")),
+            Ok(name) => page("Connected", &format!("Blastfurnace can now read {name}. Its files will appear in the Library in a minute; you can close this window.")),
             Err(e) => page("Not connected", &format!("{e:#}")),
         },
-        _ => page("Not connected", "Something was missing from the sign-in. Start again from Smithy."),
+        _ => page("Not connected", "Something was missing from the sign-in. Start again from Blastfurnace."),
     }
 }
 

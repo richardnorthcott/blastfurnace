@@ -4,7 +4,7 @@
 //! An encrypted tantivy [`Directory`] (format "BIX1").
 //!
 //! Every index file is stored as `"BIX1" || salt[16] || blocks`. The file key is
-//! HKDF-SHA256(index key, salt, "smithy-index-file-v1"). Plaintext is cut into
+//! HKDF-SHA256(index key, salt, "blastfurnace-index-file-v1"). Plaintext is cut into
 //! 16 KiB blocks, each sealed with AES-256-GCM: nonce = 4 zero bytes || block
 //! number (u64 BE), aad = file name || final-flag. The final flag sits on the last
 //! block only, so a file cut short at a block boundary does not open, and the
@@ -52,7 +52,7 @@ fn bad(msg: &str) -> io::Error {
 fn file_cipher(key: &[u8; 32], salt: &[u8]) -> Aes256Gcm {
     let mut k = [0u8; 32];
     Hkdf::<Sha256>::new(Some(salt), key)
-        .expand(b"smithy-index-file-v1", &mut k)
+        .expand(b"blastfurnace-index-file-v1", &mut k)
         .expect("32 bytes is a valid HKDF length");
     Aes256Gcm::new(&k.into())
 }
@@ -380,7 +380,7 @@ mod tests {
     struct TempDir(std::path::PathBuf);
     impl TempDir {
         fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("smithy-cd-{}", rand::random::<u64>()));
+            let p = std::env::temp_dir().join(format!("blastfurnace-cd-{}", rand::random::<u64>()));
             std::fs::create_dir_all(&p).unwrap();
             TempDir(p)
         }

@@ -22,8 +22,8 @@ reference types are in `crates/blastfurnace-proto`.
 
 - Canonical form: the `event` object as JSON with keys sorted and no
   insignificant whitespace. The id is the SHA-256 of those bytes.
-- Ed25519 signs `smithy-event-v1` ‖ 0x00 ‖ canonical bytes; ML-DSA-65
-  signs the canonical bytes with `smithy-event-v1` as its FIPS 204
+- Ed25519 signs `blastfurnace-event-v1` ‖ 0x00 ‖ canonical bytes; ML-DSA-65
+  signs the canonical bytes with `blastfurnace-event-v1` as its FIPS 204
   context. Both must verify.
 - `ts` is the author's clock. Order comes from the host's sequence number.
 - Ids: `s_` space, `a_` account, `d_` device, `p_` post, `c_` comment,
@@ -50,13 +50,57 @@ reference types are in `crates/blastfurnace-proto`.
 | `run_set` | run, post, agent, state, steps, summary?, request_comment?, result_comment? |
 | `delete` | target (post or comment) |
 
+## Versions and capabilities
+
+Servers, apps and other servers of different ages must work together,
+including another team's server running an older or newer release. So
+before anything else, a client or a peer server reads
+`GET /.well-known/blastfurnace`:
+
+```json
+{
+  "protocol": "blastfurnace",
+  "version": 1,
+  "min_version": 1,
+  "software": "blastfurnace-server/0.5.0",
+  "features": { "posts": 1, "tasks": 1, "bellows": 1, "anchoring": 1, "…": 1 },
+  "digest": "3f1c0a9e5b7d2c44",
+  "server": "Example",
+  "registration": "invite"
+}
+```
+
+- **Protocol versions** are whole numbers; the event field `v` carries
+  one. Each side speaks every version from `min_version` to `version`, and
+  the two use the highest version both speak. With no overlap they stop,
+  and the error says which side is too old.
+- **Features** each have their own version number. A feature only one
+  side has is left unused, never an error; apps hide what needs it. A
+  newer version of a feature still answers every older version's
+  requests, so both sides use the lower of their two numbers.
+- **`software`** is for people and bug reports. Decisions use `version`
+  and `features`, never the software version.
+- **Unknown fields are ignored**, so the document can grow without a new
+  protocol version.
+- **Upgrades while connected:** every `GET /v1/events` answer carries
+  `capabilities`, the server's current `digest`. When it changes, the
+  client reads the document again; the `sync` action reports
+  `capabilities_changed`.
+- **Between servers:** before a server talks to a peer (discovery today,
+  federation later) it reads the peer's document and agrees on a version
+  and features the same way. A peer it can't talk to is left out.
+
+The rules are implemented once, in `blastfurnace_proto::capabilities`,
+for every client and server. The `capabilities` action gives an app the
+server's document, its own, and what they agreed.
+
 ## HTTP API
 
 All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /.well-known/smithy` | Server name, version, protocol, registration policy |
+| `GET /.well-known/blastfurnace` | What the server is: protocol versions, software version, features (see below), name, registration policy |
 | `POST /v1/register` | handle, name, password, invite?, device key → token |
 | `POST /v1/login` | handle, password, device key → token |
 | `POST /v1/logout` | End this token |
@@ -64,7 +108,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/password` | Change password (ends every session) |
 | `POST /v1/devices/{id}/revoke` | Revoke one of your devices |
 | `GET /v1/directory` | Accounts and device keys, with a version |
-| `GET /v1/events?since&wait&limit` | Long-poll for events you may see (wait ≤ 55 s) |
+| `GET /v1/events?since&wait&limit` | Long-poll for events you may see (wait ≤ 55 s); carries the `capabilities` digest |
 | `POST /v1/events` | Submit up to 200 signed events |
 | `GET /v1/spaces/joinable` | Open spaces you aren't in |
 | `GET /v1/spaces/{id}/events` | A space's history (backfill on join) |
@@ -84,7 +128,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `/v1/public/desk/{slug}…`, `GET /desk/{slug}` | The Counter and The Forecourt, for the public (stamps, tickets, forum, mail in) |
 | `GET/POST /v1/spend`, `GET /v1/spend/lines`, `POST /v1/spend/import`, `GET/PUT /v1/spend/prices`, `DELETE /v1/spend/line/{id}` | Spend |
 | `GET/PUT /v1/workflows`, `GET/POST/DELETE /v1/workflows/{id}` | Workflows: list, save, runs, run now, remove |
-| `POST /v1/workflow-hook/{id}` | Start a webhook workflow (HMAC-SHA256 of the body in `X-Smithy-Signature`) |
+| `POST /v1/workflow-hook/{id}` | Start a webhook workflow (HMAC-SHA256 of the body in `X-Blastfurnace-Signature`) |
 | `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
 
@@ -92,22 +136,22 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 
 A company's id is `c_` + SHA-256 of its hybrid (Ed25519 + ML-DSA-65)
 public key. Its record (name, URL, key, time) is signed with the context
-`smithy-company-record-v1` and kept in Smithy's own Kademlia table (K=20,
+`blastfurnace-company-record-v1` and kept in Blastfurnace's own Kademlia table (K=20,
 α=3) over `POST /v1/dht`. Any lookup result is checked against the id and
 signature on the device, so a node can't lie about where a company is. A
-public DHT or a DNS TXT record (`v=smithy1 id=c_… url=…`) is only a signpost.
+public DHT or a DNS TXT record (`v=blastfurnace1 id=c_… url=…`) is only a signpost.
 
 The signpost on BitTorrent's DHT is a BEP 44 mutable item, salt
-`smithy-bootstrap-v1`, value `{"v":1,"nodes":["https://…"]}` (under 1000
+`blastfurnace-bootstrap-v1`, value `{"v":1,"nodes":["https://…"]}` (under 1000
 bytes), signed with an Ed25519 key derived from the company key for this
-use alone (HMAC-SHA256 of the key with `smithy-signpost-v1`). `seq` is the
+use alone (HMAC-SHA256 of the key with `blastfurnace-signpost-v1`). `seq` is the
 time in seconds. A server publishes it only with `--signpost`; others read
 it with `--signpost-key <hex>` (the key is in `GET /v1/company`).
 
 ## Anchoring
 
 Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed
-`SMITHY1`, is written to a chain by the host's own command. Proofs are kept,
+`BLASTFURNACE1`, is written to a chain by the host's own command. Proofs are kept,
 so any device can recheck a thread against the root on chain.
 
 ## Federation (planned)

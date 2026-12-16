@@ -1,24 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Finding a company's Smithy servers with no central directory.
+//! Finding a company's Blastfurnace servers with no central directory.
 //!
 //! A company is named by a hash of its post-quantum key: `c_` and the hex of
 //! SHA-256 over the hybrid (Ed25519 + ML-DSA-65) public key. Its record says
 //! where its servers are and is signed with that key, so anyone can check a
 //! record against the name alone; there is nothing to trust in between.
 //!
-//! Records live in Smithy's own Kademlia table (the same design as
+//! Records live in Blastfurnace's own Kademlia table (the same design as
 //! BitTorrent's): every server is a node, ids are 256 bits, distance is XOR,
 //! and a record is kept by the K nodes closest to the company id. Records
 //! have no size limit, so post-quantum signatures fit.
 //!
-//! The public BitTorrent DHT is only a signpost to get into Smithy's table
-//! (see [`Signpost`]): a BEP 44 mutable item listing some Smithy nodes,
+//! The public BitTorrent DHT is only a signpost to get into Blastfurnace's table
+//! (see [`Signpost`]): a BEP 44 mutable item listing some Blastfurnace nodes,
 //! signed with plain Ed25519. It is never trusted for anything else: a
 //! forged signpost can at worst point at nodes that don't help, because
 //! every record found through them is checked against the company's
-//! post-quantum key. DNS (`_smithy.example.com TXT "v=smithy1 id=c_… url=…"`)
+//! post-quantum key. DNS (`_blastfurnace.example.com TXT "v=blastfurnace1 id=c_… url=…"`)
 //! and the peers each node meets (peer exchange) are the other ways in.
 
 use crate::keys::{DeviceKey, PublicDeviceKey};
@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 
 pub const K: usize = 20;
 pub const ALPHA: usize = 3;
-const RECORD_CTX: &[u8] = b"smithy-company-record-v1";
+const RECORD_CTX: &[u8] = b"blastfurnace-company-record-v1";
 /// Records last a day unless republished.
 pub const RECORD_TTL_MS: i64 = 24 * 3600 * 1000;
 
@@ -233,14 +233,14 @@ pub struct Reply {
 }
 
 /// The signpost kept on the public BitTorrent DHT (BEP 44 mutable item under
-/// a well-known Ed25519 key and salt): a few Smithy nodes to start from.
+/// a well-known Ed25519 key and salt): a few Blastfurnace nodes to start from.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Signpost {
     pub v: u32,
     pub nodes: Vec<String>,
 }
 
-pub const SIGNPOST_SALT: &[u8] = b"smithy-bootstrap-v1";
+pub const SIGNPOST_SALT: &[u8] = b"blastfurnace-bootstrap-v1";
 
 impl Signpost {
     /// Compact enough for BEP 44's 1000-byte value limit.
@@ -251,10 +251,10 @@ impl Signpost {
     }
 }
 
-/// A `_smithy` DNS TXT record: "v=smithy1 id=c_… url=https://…".
+/// A `_blastfurnace` DNS TXT record: "v=blastfurnace1 id=c_… url=https://…".
 pub fn parse_dns(txt: &str) -> Option<(String, Vec<String>)> {
     let mut parts = txt.split_whitespace();
-    if parts.next()? != "v=smithy1" {
+    if parts.next()? != "v=blastfurnace1" {
         return None;
     }
     let (mut id, mut urls) = (None, vec![]);
@@ -278,7 +278,7 @@ mod tests {
         let r = CompanyRecord::new(
             &k,
             "Enfour",
-            vec!["https://smithy.example.com".into()],
+            vec!["https://blastfurnace.example.com".into()],
             1,
             1_000,
         );
@@ -300,7 +300,7 @@ mod tests {
         assert!(swapped.verify(2_000).is_err());
         assert!(r.verify(1_000 + RECORD_TTL_MS + 1).is_err(), "expired");
         assert_eq!(
-            parse_dns("v=smithy1 id=c_ab url=https://x"),
+            parse_dns("v=blastfurnace1 id=c_ab url=https://x"),
             Some(("c_ab".into(), vec!["https://x".into()]))
         );
     }

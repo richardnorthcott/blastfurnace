@@ -13,7 +13,8 @@ use std::time::Duration;
 /// Every action, for `help` and for tests that check the docs stay complete.
 pub const ACTIONS: &[(&str, &str)] = &[
     ("status", "Who is signed in, sync state, device fingerprint"),
-    ("server_info", "{server}: what a server is"),
+    ("server_info", "{server}: what a server is: its protocol versions, software version and features"),
+    ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has"),
     ("sign_in", "{server, handle, password}"),
     ("register", "{server, handle, name, password, invite?}"),
     ("sign_out", "{erase?}: end the session; erase deletes the local library"),
@@ -98,7 +99,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("log_retention", "{days}: how long logs are kept before they're shredded"),
     ("log_escrow", "{cert?}: add a FrontierStack escrow holder's certificate (JSON), or list them"),
     ("bellows", "{space?}: the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders"),
-    ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Smithy drives a project or a charge (Artisans and space admins; a post's author for their post)"),
+    ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post)"),
     ("bellows_me", "{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}: your own Bellows, which caps how hard you're nudged"),
     ("remind", "{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved, every_minutes?}: a reminder; no_reply fires only if nobody else has replied by then"),
     ("remind_cancel", "{id}"),
@@ -112,7 +113,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_submit", "{id, files?: {path: text}, dir?}: send the built files (an agent's working folder by default); secrets are refused"),
     ("tool_review", "{id, approve, note?}: an Artisan (reviewer) approves or sends back; not the builder"),
     ("tool_publish", "{id}: a Master Smith puts an approved tool on the server's shelf (Tools/<name>.md in the Library)"),
-    ("tool_install", "{id, dest?}: install an approved tool on this device: CLIs and MCP servers to ~/.smithy/tools/<name>, skills to ~/.claude/skills/<name>, memory into your notes"),
+    ("tool_install", "{id, dest?}: install an approved tool on this device: CLIs and MCP servers to ~/.blastfurnace/tools/<name>, skills to ~/.claude/skills/<name>, memory into your notes"),
     ("files", "{space?}: file stores connected to spaces (Google Drive, OneDrive and SharePoint, Dropbox, Box, Notion, Confluence); their files are cards in the Library under Files/"),
     ("files_connect", "{space, provider: google|microsoft|dropbox|box|notion|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, drive?}: connect one (space admins); returns a sign-in address for OAuth providers"),
     ("files_sign_in", "{id}: a fresh sign-in address"),
@@ -137,7 +138,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("ticket_escalate", "{ticket, space, title?, note?, type?}: turn a report into a work post in a team space, linked both ways"),
     ("ticket_to_list", "{ticket, list, values?}: add a suggestion to a list, linked back to the ticket"),
     ("company", "This server's company id (a hash of its post-quantum key) and its signed record"),
-    ("find_company", "{id: c_…}: find a company's servers through Smithy's discovery table, checked against its key"),
+    ("find_company", "{id: c_…}: find a company's servers through Blastfurnace's discovery table, checked against its key"),
     ("anchor", "{post}: snapshot an important thread for anchoring on the host's blockchain (space admins and checkers)"),
     ("anchors", "{post}: a thread's anchors: batch, Merkle proof, chain and transaction"),
     ("anchor_verify", "{post}: check the anchored snapshots against this device's own copy of the thread"),
@@ -493,6 +494,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             }))
         }
         "server_info" => c.server_info(s(r, "server")?),
+        "capabilities" => c.capabilities(),
         "sign_in" => {
             let sess = c.sign_in(
                 s(r, "server")?,
@@ -1196,7 +1198,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "tool_submit" => {
             let sess = c.require_session()?;
-            let files: serde_json::Map<String, Value> = match (r.get("files").and_then(Value::as_object), os(r, "dir").or_else(|| std::env::var("SMITHY_WORKDIR").ok())) {
+            let files: serde_json::Map<String, Value> = match (r.get("files").and_then(Value::as_object), os(r, "dir").or_else(|| std::env::var("BLASTFURNACE_WORKDIR").ok())) {
                 (Some(f), _) => f.clone(),
                 (None, Some(dir)) => crate::tools::read_dir(std::path::Path::new(&dir))?,
                 _ => bail!("invalid: give files {{path: text}} or a dir to send"),
@@ -1331,7 +1333,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let body = format!(
                 "{}
 
-From The Counter, ticket #{} (smithy://post/{}). The customer's report:
+From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
 
 > {}",
                 os(r, "note").unwrap_or_default(),
@@ -1413,7 +1415,7 @@ From The Counter, ticket #{} (smithy://post/{}). The customer's report:
                             (false, _, _) => "This device's copy of the thread differs from what was anchored.".to_string(),
                             (true, false, Some("queued")) => "Matches; waiting for the next batch.".to_string(),
                             (true, false, _) => "The proof doesn't reach the root.".to_string(),
-                            (true, true, Some("anchored")) => format!("Matches the root written on {} in transaction {}. Check the transaction carries SMITHY1{}.",
+                            (true, true, Some("anchored")) => format!("Matches the root written on {} in transaction {}. Check the transaction carries BLASTFURNACE1{}.",
                                 a["chain"].as_str().unwrap_or("the chain"), a["txid"].as_str().unwrap_or(""), a["root"].as_str().unwrap_or("")),
                             (true, true, _) => "Matches the batch's root; not yet written on chain.".to_string(),
                         },
@@ -1603,7 +1605,7 @@ From The Counter, ticket #{} (smithy://post/{}). The customer's report:
             let sess = c.require_session()?;
             let space = s(r, "space")?;
             let forge = s(r, "forge")?;
-            let bot = c.with_store(|st| Ok(st.account_by_handle("smithy")?.map(|a| a.id)))?.unwrap_or_else(|| "a_smithy".into());
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
             let is_member = c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))?;
             if !is_member {
                 c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;

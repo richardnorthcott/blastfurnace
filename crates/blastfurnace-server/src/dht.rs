@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! This server as a node of Smithy's own discovery table (blastfurnace_proto::dht).
+//! This server as a node of Blastfurnace's own discovery table (blastfurnace_proto::dht).
 //!
 //! It answers other nodes at POST /v1/dht, keeps records near its id, and
 //! publishes its own company record to the nodes closest to its company id.
@@ -11,8 +11,10 @@
 use crate::{Server, Shared};
 use anyhow::{ensure, Result};
 use blastfurnace_engine::Store;
+use blastfurnace_proto::capabilities::{negotiate, Agreement, Capabilities};
 use blastfurnace_proto::dht::{self, CompanyRecord, Contact, Message, Reply, Request, Table};
 use blastfurnace_proto::keys::DeviceKey;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -244,6 +246,27 @@ pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> 
     })
 }
 
+/// Read a peer's capabilities and agree on what both servers speak.
+pub async fn check_peer(
+    http: &reqwest::Client,
+    here: &Capabilities,
+    url: &str,
+) -> Result<(Capabilities, Agreement)> {
+    let v: Value = http
+        .get(format!(
+            "{}/.well-known/blastfurnace",
+            url.trim_end_matches('/')
+        ))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await?
+        .json()
+        .await?;
+    let there = Capabilities::from_json(&v)?;
+    let agreed = negotiate(here, &there)?;
+    Ok((there, agreed))
+}
+
 async fn ask(http: &reqwest::Client, to: &Contact, m: &Message) -> Result<Reply> {
     let r = http
         .post(format!("{}/v1/dht", to.url.trim_end_matches('/')))
@@ -419,7 +442,22 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
     })
     .await??;
     let http = reqwest::Client::new();
+    let mut seen_caps = serde_json::Map::new();
     for p in &peers {
+        // Another team's server may run another version: agree on what both
+        // speak first, and leave out a peer this server can't talk to.
+        match check_peer(&http, &srv.capabilities, p).await {
+            Ok((caps, agreed)) => {
+                seen_caps.insert(
+                    p.clone(),
+                    serde_json::json!({ "capabilities": caps, "agreement": agreed }),
+                );
+            }
+            Err(e) => {
+                seen_caps.insert(p.clone(), serde_json::json!({ "error": e.to_string() }));
+                continue;
+            }
+        }
         let c = Contact {
             id: String::new(),
             url: p.clone(),
@@ -441,6 +479,11 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
             }
         }
     }
+    let s2 = srv.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        s2.with_store(|s| s.meta_set("peer_capabilities", &Value::Object(seen_caps).to_string()))
+    })
+    .await;
     let Some(rec) = rec else { return Ok(0) };
     let my_node = me_c.map(|c| c.id).unwrap_or_default();
     let _ = lookup(srv, &my_node, false).await;

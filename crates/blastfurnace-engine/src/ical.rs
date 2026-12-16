@@ -522,12 +522,12 @@ pub fn to_ics(name: &str, events: &[(String, Occurrence, String)]) -> String {
         }
     }
     let mut s = format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Smithy//Calendar//EN\r\nX-WR-CALNAME:{}\r\n",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Blastfurnace//Calendar//EN\r\nX-WR-CALNAME:{}\r\n",
         esc(name)
     );
     for (kind, e, notes) in events {
         s.push_str("BEGIN:VEVENT\r\n");
-        s.push_str(&format!("UID:{}@smithy\r\n", e.uid));
+        s.push_str(&format!("UID:{}@furnace\r\n", e.uid));
         s.push_str(&format!("DTSTART{}\r\n", stamp(&e.start, e.all_day, &e.tz)));
         s.push_str(&format!("DTEND{}\r\n", stamp(&e.end, e.all_day, &e.tz)));
         s.push_str(&format!("SUMMARY:{}\r\n", esc(&e.title)));

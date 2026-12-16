@@ -429,7 +429,7 @@ pub async fn refresh(srv: &Shared, only: Option<String>) {
     let Ok(http) = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("Smithy calendar")
+        .user_agent("Blastfurnace calendar")
         .build()
     else {
         return;
@@ -518,5 +518,8 @@ pub fn feed_for(srv: &Server, s: &Store, token: &str) -> Result<String> {
             )
         })
         .collect();
-    Ok(ical::to_ics(&format!("{} (Smithy)", srv.config.name), &evs))
+    Ok(ical::to_ics(
+        &format!("{} (Blastfurnace)", srv.config.name),
+        &evs,
+    ))
 }

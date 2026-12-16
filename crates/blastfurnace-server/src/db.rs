@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS srv_cal_cache(
 
 /// Session tokens last 90 days from their last use.
 pub const TOKEN_TTL_MS: i64 = 90 * 24 * 3600 * 1000;
-pub const BOT_HANDLE: &str = "smithy";
+pub const BOT_HANDLE: &str = "furnace";
 
 pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
@@ -175,7 +175,7 @@ pub fn random_token() -> String {
 
 pub fn account_count(s: &Store) -> Result<i64> {
     Ok(s.conn().query_row(
-        "SELECT count(*) FROM srv_accounts WHERE id != 'a_smithy'",
+        "SELECT count(*) FROM srv_accounts WHERE id != 'a_furnace'",
         [],
         |r| r.get(0),
     )?)
@@ -205,7 +205,7 @@ pub fn create_account(
         name.trim().chars().take(80).collect()
     };
     let id = if handle == BOT_HANDLE {
-        "a_smithy".to_string()
+        "a_furnace".to_string()
     } else {
         new_id("a")
     };
@@ -480,12 +480,12 @@ pub fn bot(s: &Store) -> Result<Bot> {
             k
         }
     };
-    if s.account("a_smithy")?.is_none() {
-        create_account(s, BOT_HANDLE, "Smithy", None, false, true)?;
+    if s.account("a_furnace")?.is_none() {
+        create_account(s, BOT_HANDLE, "Furnace", None, false, true)?;
     }
-    register_device(s, "a_smithy", &key.public().to_b64(), "server")?;
+    register_device(s, "a_furnace", &key.public().to_b64(), "server")?;
     Ok(Bot {
-        account: "a_smithy".into(),
+        account: "a_furnace".into(),
         key,
     })
 }

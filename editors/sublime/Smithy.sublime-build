@@ -1,6 +1,0 @@
-{
-  "shell_cmd": "blastfurnace share file=\"$file\"",
-  "variants": [
-    { "name": "New Post", "shell_cmd": "blastfurnace share file=\"$file\" space=\"$SMITHY_SPACE\"" }
-  ]
-}

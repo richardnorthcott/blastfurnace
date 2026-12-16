@@ -1,7 +1,7 @@
 {
-  "name": "smithy",
-  "displayName": "Smithy",
-  "description": "Send code to a Smithy thread.",
+  "name": "blastfurnace",
+  "displayName": "Blastfurnace",
+  "description": "Send code to a Blastfurnace thread.",
   "version": "0.1.0",
   "publisher": "enfour",
   "license": "AGPL-3.0-or-later",
@@ -10,19 +10,19 @@
   "activationEvents": [],
   "contributes": {
     "commands": [
-      { "command": "smithy.sendSelection", "title": "Smithy: Send Selection to Thread" },
-      { "command": "smithy.sendSelectionTo", "title": "Smithy: Send Selection to a Thread…" },
-      { "command": "smithy.newPost", "title": "Smithy: New Post from Selection…" }
+      { "command": "blastfurnace.sendSelection", "title": "Blastfurnace: Send Selection to Thread" },
+      { "command": "blastfurnace.sendSelectionTo", "title": "Blastfurnace: Send Selection to a Thread…" },
+      { "command": "blastfurnace.newPost", "title": "Blastfurnace: New Post from Selection…" }
     ],
     "menus": {
       "editor/context": [
-        { "command": "smithy.sendSelection", "when": "editorHasSelection", "group": "9_smithy" }
+        { "command": "blastfurnace.sendSelection", "when": "editorHasSelection", "group": "9_blastfurnace" }
       ]
     },
     "configuration": {
-      "title": "Smithy",
+      "title": "Blastfurnace",
       "properties": {
-        "smithy.path": { "type": "string", "default": "blastfurnace", "description": "The blastfurnace command." }
+        "blastfurnace.path": { "type": "string", "default": "blastfurnace", "description": "The blastfurnace command." }
       }
     }
   }

@@ -1,6 +1,6 @@
 [package]
 name = "blastfurnace-proto"
-description = "Smithy protocol: signed events, operations and the hybrid post-quantum device keys"
+description = "Blastfurnace protocol: signed events, operations and the hybrid post-quantum device keys"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

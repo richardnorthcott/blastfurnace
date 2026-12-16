@@ -1,6 +1,6 @@
 [package]
 name = "blastfurnace-engine"
-description = "Smithy engine: encrypted store, comment trees, bumping, branching, tasks, ranking and search"
+description = "Blastfurnace engine: encrypted store, comment trees, bumping, branching, tasks, ranking and search"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
