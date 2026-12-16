@@ -55,7 +55,7 @@ jobs:
       - name: Build provenance
         # Attestations need a public repository (or GitHub Enterprise).
         continue-on-error: ${{ github.event.repository.private }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: blastfurnace-*.tar.gz
       - uses: actions/upload-artifact@v4
