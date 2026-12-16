@@ -17,7 +17,8 @@
 //! sends them a direct message with the nudges that waited for the digest.
 //!
 //! Reminders are explicit: at a time, on a repeat, or on a condition (no
-//! reply by a time, or until the post is resolved). Cut scope goes on the
+//! reply by a time, until the post is resolved, or when the build for a
+//! pull request turns green or red). Cut scope goes on the
 //! Slag list with a reason. Todos are Blastfurnace's tasks, on posts or comments.
 
 use crate::{db, Server, Shared};
@@ -77,6 +78,11 @@ CREATE TABLE IF NOT EXISTS srv_nudges(
     done INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS srv_nudges_who ON srv_nudges(account, at);
+CREATE TABLE IF NOT EXISTS srv_build_watch(
+    reminder TEXT PRIMARY KEY,
+    ref TEXT NOT NULL DEFAULT '',
+    outcome TEXT
+);
 CREATE TABLE IF NOT EXISTS srv_bot_dm(
     account TEXT PRIMARY KEY,
     space TEXT NOT NULL
@@ -98,6 +104,56 @@ CREATE TABLE IF NOT EXISTS srv_slag(
 
 pub const LEVELS: [&str; 4] = ["off", "gentle", "steady", "full"];
 const DAY: i64 = 86_400_000;
+/// The `at` of a reminder that waits for an event rather than a time.
+const WAITING: i64 = i64::MAX / 4;
+
+/// A build finished for a commit linked to `post`: wakes the post's
+/// when_build reminders whose ref matches (empty, the pull request's key
+/// such as `owner/repo#12`, a branch name, or the start of the commit
+/// sha). Each reminder fires once, on the first result it hears. Returns
+/// how many reminders are now due.
+pub fn build_finished(
+    s: &Store,
+    post: &str,
+    sha: &str,
+    branch: &str,
+    pr_key: Option<&str>,
+    green: bool,
+    what: &str,
+) -> Result<usize> {
+    let mut q = s.conn().prepare(
+        "SELECT r.id, w.ref FROM srv_reminders r JOIN srv_build_watch w ON w.reminder = r.id
+         WHERE r.post = ?1 AND r.kind = 'when_build' AND r.status = 'active' AND w.outcome IS NULL",
+    )?;
+    let rows: Vec<(String, String)> = q
+        .query_map([post], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut due = 0;
+    for (id, r) in rows {
+        let matches = r.is_empty()
+            || pr_key == Some(r.as_str())
+            || (!branch.is_empty() && r == branch)
+            || (r.len() >= 7 && sha.starts_with(&r));
+        if !matches {
+            continue;
+        }
+        let outcome = if green {
+            format!("passed: {what}")
+        } else {
+            format!("failed: {what}")
+        };
+        s.conn().execute(
+            "UPDATE srv_build_watch SET outcome = ?2 WHERE reminder = ?1",
+            params![id, outcome],
+        )?;
+        s.conn().execute(
+            "UPDATE srv_reminders SET at = ?2 WHERE id = ?1",
+            params![id, now_ms()],
+        )?;
+        due += 1;
+    }
+    Ok(due)
+}
 
 pub fn level_num(s: &str) -> Result<i64> {
     let s = if s == "full blast" { "full" } else { s };
@@ -314,11 +370,17 @@ pub fn remind(
     at: i64,
     every: Option<i64>,
     text: &str,
+    forge_ref: Option<&str>,
 ) -> Result<Value> {
     ensure!(
-        matches!(kind, "at" | "repeat" | "no_reply" | "until_resolved"),
-        "a reminder is at, repeat, no_reply or until_resolved"
+        matches!(
+            kind,
+            "at" | "repeat" | "no_reply" | "until_resolved" | "when_build"
+        ),
+        "a reminder is at, repeat, no_reply, until_resolved or when_build"
     );
+    // when_build waits for the forge, not the clock.
+    let at = if kind == "when_build" { WAITING } else { at };
     ensure!(
         text.chars().count() <= 500,
         "keep a reminder under 500 characters"
@@ -335,7 +397,7 @@ pub fn remind(
         }
         None => {
             ensure!(
-                !matches!(kind, "no_reply" | "until_resolved"),
+                !matches!(kind, "no_reply" | "until_resolved" | "when_build"),
                 "that kind of reminder needs a post"
             );
             None
@@ -373,6 +435,14 @@ pub fn remind(
         "INSERT INTO srv_reminders(id, space, post, comment, account, created_by, kind, at, every_minutes, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![id, space, post, comment, account, actor, kind, at, every, text, now_ms()],
     )?;
+    if kind == "when_build" {
+        let r = forge_ref.unwrap_or("").trim().trim_start_matches('@');
+        ensure!(r.len() <= 200, "that ref is too long");
+        s.conn().execute(
+            "INSERT INTO srv_build_watch(reminder, ref) VALUES (?1, ?2)",
+            params![id, r],
+        )?;
+    }
     Ok(json!({ "id": id }))
 }
 
@@ -557,6 +627,10 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
             Ok(())
         };
         let fire = match kind.as_str() {
+            "when_build" => {
+                next(s, true)?;
+                true
+            }
             "no_reply" => {
                 // Fires only if nobody but its setter has replied since it was set.
                 let replied: bool = s.conn().query_row(
@@ -590,6 +664,22 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
         };
         if fire {
             let why = match kind.as_str() {
+                "when_build" => {
+                    let outcome: String = s
+                        .conn()
+                        .query_row(
+                            "SELECT coalesce(outcome, 'finished') FROM srv_build_watch WHERE reminder = ?1",
+                            [&id],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or_else(|_| "finished".into());
+                    let mark = if outcome.starts_with("passed") {
+                        "✅"
+                    } else {
+                        "❌"
+                    };
+                    format!("{mark} build {outcome}: {text}")
+                }
                 "no_reply" => format!("no reply yet: {text}"),
                 "until_resolved" => format!("still open: {text}"),
                 _ => format!("reminder: {text}"),
@@ -615,6 +705,21 @@ impl Server {
         let now = now_ms();
         let mut plans = due_reminders(s, now)?;
         plans.extend(cold_work(s, now)?);
+        self.deliver(s, plans, now)
+    }
+
+    /// Fires reminders that are due now, without looking for cold work:
+    /// used right after an event (such as a build finishing) wakes one.
+    pub fn fire_due_reminders(&self, s: &mut Store) -> Result<Value> {
+        let now = now_ms();
+        let plans = due_reminders(s, now)?;
+        if plans.is_empty() {
+            return Ok(json!({}));
+        }
+        self.deliver(s, plans, now)
+    }
+
+    fn deliver(&self, s: &mut Store, plans: Vec<Plan>, now: i64) -> Result<Value> {
         let (mut sent, mut digest, mut held) = (0, 0, 0);
         for p in plans {
             let me = person(s, &p.account)?;
@@ -1065,7 +1170,10 @@ struct RemB {
     who: Option<String>,
     #[serde(default = "at_kind")]
     kind: String,
+    #[serde(default)]
     at: i64,
+    #[serde(rename = "ref")]
+    forge_ref: Option<String>,
     every_minutes: Option<i64>,
     text: String,
 }
@@ -1089,6 +1197,7 @@ async fn post_reminder(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Re
                     b.at,
                     b.every_minutes,
                     &b.text,
+                    b.forge_ref.as_deref(),
                 )
             })
         })

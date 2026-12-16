@@ -11,6 +11,8 @@ All notable changes are recorded here. The format follows
 
 - Bellows daily digest: at each person's digest hour, @furnace sends a
   direct message listing the nudges that waited for it (`bellows.digest`).
+- `when_build` reminders: fire when a pull request's CI turns green or red,
+  straight from the forge's webhook (`bellows.when_build`).
 
 ## [0.5.0] - 2026-12-16
 

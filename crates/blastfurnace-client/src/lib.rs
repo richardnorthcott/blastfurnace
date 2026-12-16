@@ -50,6 +50,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("audit", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
+    ("bellows.when_build", 1),
     ("branching", 1),
     ("calendar", 1),
     ("comments", 1),

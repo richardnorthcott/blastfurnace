@@ -70,6 +70,8 @@ struct Ctx<'a> {
     hook: &'a str,
     space: &'a str,
     applied: Vec<i64>,
+    /// Reminders a build result made due.
+    woke: usize,
 }
 
 impl Ctx<'_> {
@@ -120,6 +122,40 @@ impl Ctx<'_> {
             .optional()?)
     }
 
+    fn pr_key(&self, post: &str) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .conn()
+            .query_row(
+                "SELECT key FROM srv_forge_links WHERE hook = ?1 AND kind = 'pr' AND post = ?2",
+                params![self.hook, post],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// A build result for a commit: wakes the post's when_build reminders.
+    fn built(
+        &mut self,
+        post: &str,
+        sha: &str,
+        branch: &str,
+        green: bool,
+        what: &str,
+    ) -> Result<()> {
+        let key = self.pr_key(post)?;
+        self.woke += crate::bellows::build_finished(
+            self.store,
+            post,
+            sha,
+            branch,
+            key.as_deref(),
+            green,
+            what,
+        )?;
+        Ok(())
+    }
+
     fn note(&mut self, post: &str, body: String) -> Result<()> {
         self.apply(Op::CommentCreate {
             comment: new_id("c"),
@@ -161,14 +197,22 @@ impl Ctx<'_> {
     }
 }
 
-/// Turn one delivery into events. Returns the sequence numbers applied.
+/// What one delivery did.
+pub struct Handled {
+    /// Sequence numbers of the events applied.
+    pub applied: Vec<i64>,
+    /// Reminders it made due (a build finished).
+    pub woke: usize,
+}
+
+/// Turn one delivery into events.
 pub fn handle(
     store: &mut Store,
     bot: &Bot,
     hook: &str,
     space: &str,
     d: &Delivery,
-) -> Result<Vec<i64>> {
+) -> Result<Handled> {
     let p: Value = serde_json::from_slice(d.body).context("webhook body is not JSON")?;
     let forge = if d.forge == "github" {
         "GitHub"
@@ -184,6 +228,7 @@ pub fn handle(
         hook,
         space,
         applied: Vec::new(),
+        woke: 0,
     };
 
     match d.event {
@@ -218,7 +263,10 @@ pub fn handle(
                         Some(&sha),
                     )?;
                     if action == "opened" {
-                        return Ok(cx.applied);
+                        return Ok(Handled {
+                            applied: cx.applied,
+                            woke: 0,
+                        });
                     }
                     post
                 }
@@ -367,13 +415,29 @@ pub fn handle(
                         format!("Check [{ctx}]({url}): {mark}")
                     };
                     cx.note(&post, text)?;
+                    match state {
+                        "success" => cx.built(&post, &sha, "", true, ctx)?,
+                        "failure" | "error" => cx.built(&post, &sha, "", false, ctx)?,
+                        _ => {}
+                    }
                 }
             }
         }
         "check_run" => {
             let cr = &p["check_run"];
             if s(cr, &["status"]) == "completed" {
-                if let Some(post) = cx.post_by_sha(s(cr, &["head_sha"]))? {
+                let sha = s(cr, &["head_sha"]).to_string();
+                if let Some(post) = cx.post_by_sha(&sha)? {
+                    // A failing check turns the build red at once; green
+                    // waits for the whole suite (check_suite).
+                    if matches!(
+                        s(cr, &["conclusion"]),
+                        "failure" | "cancelled" | "timed_out" | "action_required"
+                    ) {
+                        let branch = s(cr, &["check_suite", "head_branch"]).to_string();
+                        let name = s(cr, &["name"]).to_string();
+                        cx.built(&post, &sha, &branch, false, &name)?;
+                    }
                     cx.note(
                         &post,
                         format!(
@@ -383,6 +447,22 @@ pub fn handle(
                             s(cr, &["conclusion"])
                         ),
                     )?;
+                }
+            }
+        }
+        "check_suite" => {
+            let cs = &p["check_suite"];
+            if action == "completed" {
+                let sha = s(cs, &["head_sha"]).to_string();
+                if let Some(post) = cx.post_by_sha(&sha)? {
+                    let branch = s(cs, &["head_branch"]).to_string();
+                    match s(cs, &["conclusion"]) {
+                        "success" => cx.built(&post, &sha, &branch, true, "all checks")?,
+                        "failure" | "cancelled" | "timed_out" | "action_required" => {
+                            cx.built(&post, &sha, &branch, false, "checks")?
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -410,5 +490,8 @@ pub fn handle(
         "push" | "create" | "delete" | "fork" | "star" | "watch" | "repository" | "wiki" => {}
         other => bail!("unsupported event: {other}"),
     }
-    Ok(cx.applied)
+    Ok(Handled {
+        applied: cx.applied,
+        woke: cx.woke,
+    })
 }

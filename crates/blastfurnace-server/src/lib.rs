@@ -263,6 +263,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("audit", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
+    ("bellows.when_build", 1),
     ("branching", 1),
     ("calendar", 1),
     ("comments", 1),
@@ -785,7 +786,11 @@ async fn webhook(
             let (space, secret) = row.context("not found")?;
             let d = forge::Delivery { event: &event, forge, signature: sig.as_deref(), body: &body };
             forge::verify(&secret, &d)?;
-            let applied = forge::handle(s, bot, &id, &space, &d)?;
+            let handled = forge::handle(s, bot, &id, &space, &d)?;
+            if handled.woke > 0 {
+                s2.fire_due_reminders(s)?;
+            }
+            let applied = handled.applied;
             if let Ok(p) = serde_json::from_slice::<serde_json::Value>(&body) {
                 let repo = p["repository"]["full_name"].as_str();
                 let url = p["repository"]["html_url"].as_str();

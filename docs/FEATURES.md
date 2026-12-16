@@ -102,7 +102,10 @@ at most once a day, and only when something is waiting. Servers that send
 it list `bellows.digest` in their features.
 
 Reminders go off at a time, on a repeat, only if nobody replies by a time,
-or every day until a post is resolved. Cut scope goes on the Slag list with
+every day until a post is resolved, or when a pull request's build turns
+green or red (`when_build`, with the PR, a branch or a commit as its ref;
+feature `bellows.when_build`). A failing check turns it red at once; green
+waits for the whole check suite on GitHub, or a passing status on Gitea. Cut scope goes on the Slag list with
 its reason. Heat (hot, warm, cooling, cold) shows on each project, and an
 optional menu-bar flame shows when something's waiting on you.
 CLI and agents: `bellows`, `bellows_set`, `bellows_me`, `remind`, `nudge`,

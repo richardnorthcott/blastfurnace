@@ -101,7 +101,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("bellows", "{space?}: the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders"),
     ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post)"),
     ("bellows_me", "{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}: your own Bellows, which caps how hard you're nudged"),
-    ("remind", "{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved, every_minutes?}: a reminder; no_reply fires only if nobody else has replied by then"),
+    ("remind", "{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved|when_build, every_minutes?, ref?}: a reminder; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha"),
     ("remind_cancel", "{id}"),
     ("nudge", "{id, snooze_hours?, not_me?, done?}: answer a nudge"),
     ("bellows_tick", "Run the Bellows now (server admins)"),
@@ -1146,14 +1146,16 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "remind" => {
             let sess = c.require_session()?;
+            let kind = os(r, "kind").unwrap_or_else(|| "at".into());
             let at = match (r.get("at").and_then(Value::as_i64), os(r, "at"), r.get("in_minutes").and_then(Value::as_i64)) {
+                _ if kind == "when_build" => 0,
                 (Some(ms), _, _) => ms,
                 (None, Some(t), _) => chrono::DateTime::parse_from_rfc3339(&t).map_err(|_| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?.timestamp_millis(),
                 (None, None, Some(m)) => blastfurnace_proto::now_ms() + m * 60_000,
                 _ => bail!("invalid: give at (a time) or in_minutes"),
             };
             c.post(&sess, "/v1/bellows/reminders", &json!({"post": os(r, "post"), "comment": os(r, "comment"), "for": os(r, "for"),
-                "kind": os(r, "kind").unwrap_or_else(|| "at".into()), "at": at, "every_minutes": r.get("every_minutes").and_then(Value::as_i64), "text": s(r, "text")?}))
+                "kind": kind, "at": at, "ref": os(r, "ref"), "every_minutes": r.get("every_minutes").and_then(Value::as_i64), "text": s(r, "text")?}))
         }
         "remind_cancel" => {
             let sess = c.require_session()?;

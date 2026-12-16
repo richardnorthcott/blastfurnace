@@ -539,3 +539,79 @@ fn bellows_digest_arrives_as_a_message_from_furnace() {
     let b = ok(&aiko, json!({"action": "bellows"}));
     assert_eq!(b["nudges"][0]["delivered"], "digest_sent");
 }
+
+#[test]
+fn reminder_fires_when_the_build_turns_red() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea"}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap(),
+        hook["secret"].as_str().unwrap(),
+    );
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let opened = json!({"action": "opened", "number": 7,
+        "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ken"},
+        "pull_request": {"number": 7, "title": "Faster search", "html_url": "https://git.example/enfour/butter/pulls/7",
+            "user": {"login": "ken"}, "head": {"ref": "fast-search", "sha": sha}, "base": {"ref": "main"}}});
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "pull_request", &opened),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let post = ok(&aiko, json!({"action": "feed", "space": space}))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // One reminder for this pull request, one for a commit it never builds.
+    let mine = ok(
+        &aiko,
+        json!({"action": "remind", "post": post, "kind": "when_build", "ref": "enfour/butter#7", "text": "look at the search build"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "remind", "post": post, "kind": "when_build", "ref": "fedcba9876", "text": "another commit"}),
+    );
+    // Not fired by the clock.
+    let t = ok(&aiko, json!({"action": "bellows_tick"}));
+    assert_eq!(t["in_digest"], 0, "{t}");
+
+    let status = json!({"sha": sha, "state": "failure", "context": "ci/test", "target_url": "https://ci.example/1",
+        "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ci"}});
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "status", &status),
+        200
+    );
+
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    let why = b["nudges"][0]["why"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{b}"));
+    assert!(
+        why.contains("build failed: ci/test") && why.contains("look at the search build"),
+        "{why}"
+    );
+    let active: Vec<&str> = b["reminders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert!(!active.contains(&mine.as_str()) && active.len() == 1, "{b}");
+}
