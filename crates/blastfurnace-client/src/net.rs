@@ -459,9 +459,18 @@ impl Client {
             }
             wait = 0;
         }
+        // Read, follow and snooze from other devices. A failure here
+        // mustn't fail the sync of the events themselves.
+        let read_marks = match self.sync_readstate(&sess) {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("readstate sync: {e:#}");
+                0
+            }
+        };
         let (pending, failed) = self.pending_count()?;
         Ok(
-            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed }),
+            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks }),
         )
     }
 }

@@ -372,7 +372,7 @@ impl Store {
         Ok(())
     }
 
-    fn seen_seq(&self, viewer: &str, post: &str) -> Result<i64> {
+    pub fn seen_seq(&self, viewer: &str, post: &str) -> Result<i64> {
         Ok(self
             .conn
             .query_row(

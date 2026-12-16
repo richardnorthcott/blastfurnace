@@ -17,6 +17,7 @@ mod actions;
 pub mod locks;
 pub mod logs;
 mod net;
+mod readsync;
 pub mod search;
 pub mod tools;
 
@@ -68,6 +69,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),
+    ("readstate", 1),
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
@@ -121,6 +123,7 @@ impl Client {
         }
         let store = Store::open(&dir.join("library.db"), key)?;
         store.conn().execute_batch(OUTBOX)?;
+        store.conn().execute_batch(readsync::SCHEMA)?;
         let http = reqwest::blocking::Client::builder()
             .user_agent(concat!("Blastfurnace/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(10))

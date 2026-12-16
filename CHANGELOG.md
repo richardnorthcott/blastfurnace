@@ -19,6 +19,8 @@ All notable changes are recorded here. The format follows
 - Cards on posts and comments: kind, title, labelled fields and buttons
   that run client actions (`cards`). Pull request and issue posts get one
   with forge buttons, kept current as the forge reports changes.
+- Read state across devices: read, follow and snooze sync through the
+  server on every sync, latest change per part wins (`readstate`).
 
 ### Changed
 

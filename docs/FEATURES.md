@@ -92,6 +92,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## Getting around
 
+- **Read state on every device.** What you've read, follow and snoozed is
+  the same on your Mac and phone; the latest change wins, so marking a
+  post unread on one device leaves it unread on the others. Feature
+  `readstate`.
 - The `blastfurnace` CLI takes every action an app can, so scripts, bots and
   agents need no app.
 - Favourite editor (open code at the line) and favourite terminal (shell

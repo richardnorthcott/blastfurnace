@@ -863,3 +863,85 @@ fn cards_on_posts_and_forge_changes() {
     // Updating the card isn't an edit of the post's text.
     assert!(tree["edited_at"].is_null(), "{tree}");
 }
+
+#[test]
+fn read_state_follows_you_across_devices() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let mac = client(&dir, "aiko-mac");
+    let phone = client(&dir, "aiko-phone");
+    let ken = client(&dir, "ken");
+    ok(
+        &mac,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(
+        &mac,
+        json!({"action": "create_space", "name": "Kiln", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mac,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let post = ok(
+        &ken,
+        json!({"action": "post", "space": space, "title": "Kiln schedule"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let unread = |c: &Client| {
+        ok(c, json!({"action": "sync"}));
+        ok(c, json!({"action": "feed", "space": space}))[0]["unread"].clone()
+    };
+    assert_eq!(unread(&mac), true);
+    assert_eq!(unread(&phone), true);
+
+    // Read on the Mac: read on the phone too.
+    ok(&mac, json!({"action": "mark_read", "post": post}));
+    assert_eq!(unread(&mac), false);
+    assert_eq!(unread(&phone), false);
+
+    // Marked unread and snoozed on the phone, later: so on the Mac too.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    ok(&phone, json!({"action": "mark_unread", "post": post}));
+    let until = blastfurnace_proto::now_ms() + 3_600_000;
+    ok(
+        &phone,
+        json!({"action": "snooze", "post": post, "until": until}),
+    );
+    ok(
+        &phone,
+        json!({"action": "follow", "post": post, "on": false}),
+    );
+    ok(&phone, json!({"action": "sync"}));
+    ok(&mac, json!({"action": "sync"}));
+    // (A snoozed post leaves the feed, so look at the Mac's own records.)
+    let (seen, snoozed, followed): (i64, Option<i64>, Option<bool>) = mac
+        .with_store(|s| {
+            Ok(s.conn().query_row(
+                "SELECT seen_seq, snoozed_until, followed FROM readstate WHERE post = ?1",
+                [&post],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!((seen, snoozed, followed), (0, Some(until), Some(false)));
+
+    // Ken never sees Aiko's marks.
+    ok(&ken, json!({"action": "sync"}));
+    let r = ken.with_store(|s| s.meta_get("readstate_rev")).unwrap();
+    assert!(r.is_none() || r.as_deref() == Some("0"), "{r:?}");
+}

@@ -1601,23 +1601,37 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "mark_read" | "mark_unread" | "follow" | "snooze" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
-            c.with_store(|st| {
-                match action {
-                    "mark_read" => st.mark_read(&sess.account, post)?,
-                    "mark_unread" => st.mark_unread(&sess.account, post)?,
-                    "follow" => st.set_follow(&sess.account, post, r["on"].as_bool().unwrap_or(true))?,
-                    _ => st.snooze(&sess.account, post, r["until"].as_i64())?,
-                }
-                Ok(json!({ "ok": true }))
-            })
+            let change = c.with_store(|st| {
+                Ok(match action {
+                    "mark_read" => {
+                        st.mark_read(&sess.account, post)?;
+                        crate::readsync::Change::Seen(st.seen_seq(&sess.account, post)?)
+                    }
+                    "mark_unread" => {
+                        st.mark_unread(&sess.account, post)?;
+                        crate::readsync::Change::Seen(0)
+                    }
+                    "follow" => {
+                        let on = r["on"].as_bool().unwrap_or(true);
+                        st.set_follow(&sess.account, post, on)?;
+                        crate::readsync::Change::Followed(on)
+                    }
+                    _ => {
+                        let until = r["until"].as_i64();
+                        st.snooze(&sess.account, post, until)?;
+                        crate::readsync::Change::Snoozed(until)
+                    }
+                })
+            })?;
+            c.queue_mark(post, change)?;
+            Ok(json!({ "ok": true }))
         }
         "mark_space_read" => {
             let sess = c.require_session()?;
             let space = s(r, "space")?;
-            c.with_store(|st| {
-                st.mark_space_read(&sess.account, space)?;
-                Ok(json!({ "ok": true }))
-            })
+            c.with_store(|st| st.mark_space_read(&sess.account, space))?;
+            c.queue_space_seen(&sess.account, space)?;
+            Ok(json!({ "ok": true }))
         }
         "versions" => {
             let sess = c.require_session()?;
