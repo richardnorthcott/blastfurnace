@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - Versions and capabilities: servers list the protocol versions they speak
@@ -41,3 +43,6 @@ All notable changes are recorded here. The format follows
 - Forge webhooks for Gitea, Forgejo and GitHub.
 - Post-quantum protection: hybrid Ed25519 + ML-DSA-65 signatures on every
   event, and TLS 1.3 preferring X25519MLKEM768.
+
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/richardnorthcott/blastfurnace/releases/tag/v0.5.0

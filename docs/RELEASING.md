@@ -26,11 +26,15 @@ All crates in the workspace share one version.
    git tag -s vX.Y.Z -m "Blastfurnace X.Y.Z"
    ```
 
-4. Push the commit and the tag. CI builds the release binaries from the
-   tag; attach them, with their SHA-256 sums and signatures, to the
-   release.
-5. Write release notes from the changelog entry. Mention any security
-   fixes, with the advisory.
+4. Push the commit and the tag to GitHub (and to the Gitea mirror).
+5. The `Release` workflow builds the server and CLI for macOS and Linux
+   (Apple silicon, Intel, x86-64 and Arm Linux) and publishes them, with
+   SHA-256 sums and build provenance, as a GitHub release whose notes come
+   from the changelog entry. Add any security advisory to the notes.
+6. Update the Homebrew formula in `richardnorthcott/homebrew-tap` through a
+   pull request: set `url` to the tag's source archive and `sha256` to its
+   checksum. The tap's CI builds bottles; label the pull request `pr-pull`
+   to publish them. `packaging/homebrew/blastfurnace.rb` keeps a copy.
 
 Builds use `Cargo.lock` as committed (`cargo build --locked`) so anyone can
 rebuild a release from its tag.
