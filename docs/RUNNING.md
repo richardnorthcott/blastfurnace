@@ -15,8 +15,7 @@ brew services start blastfurnace
 The server then starts at login on 127.0.0.1:8640, keeping its data in
 `$(brew --prefix)/var/blastfurnace` and its log in
 `$(brew --prefix)/var/log/blastfurnace.log`. The formula is
-`packaging/homebrew/blastfurnace.rb`; the tap is published when the
-repository is.
+`packaging/homebrew/blastfurnace.rb`.
 
 ### From source
 

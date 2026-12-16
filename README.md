@@ -32,7 +32,34 @@ can be built on the client core here.
 
 See [LICENSE](LICENSE) for what the licences mean in practice.
 
-## Quick start
+## Install with Homebrew
+
+On macOS or Linux, Homebrew installs the server (`blastfurnace-server`) and
+the command line client (`blastfurnace`):
+
+```bash
+brew install enfour/tap/blastfurnace
+```
+
+Run the server in the background, starting again at login:
+
+```bash
+brew services start blastfurnace
+```
+
+It listens on 127.0.0.1:8640 and keeps its encrypted data in
+`$(brew --prefix)/var/blastfurnace`. Back up `db.key` from there somewhere
+separate: without it the data can't be read. Then register the first
+account, which becomes the server admin:
+
+```bash
+BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+```
+
+`brew upgrade blastfurnace` updates it, and `brew services stop blastfurnace`
+stops it. More in [docs/RUNNING.md](docs/RUNNING.md).
+
+## Build from source
 
 You need Rust (stable) and a C compiler. On Linux you also need OpenSSL's
 development headers (`libssl-dev` or `openssl-devel`) for SQLCipher.
