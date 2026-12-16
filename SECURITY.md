@@ -9,7 +9,8 @@ reports seriously and thank everyone who makes one.
 
 - Use the repository's private vulnerability reporting ("Report a
   vulnerability" under the Security tab), or
-- email **support at enfour.com**.
+- email `support` at `enfour.com` (written this way to keep it from spam
+  bots), with "Security" in the subject.
 
 Tell us what you found, how to reproduce it, which version or commit, and
 what an attacker could do with it. A proof of concept helps but isn't
@@ -45,7 +46,7 @@ signatures, the engine's permission rules, the server, the client core, the
 CLI and the editor add-ons.
 
 Out of scope: servers run by other people (report to them), Enfour's own
-apps and services (write to support at enfour.com anyway and we'll route it),
+apps and services (write to the same address anyway and we'll route it),
 denial of service by sheer volume, and social engineering.
 
 ## Safe harbour

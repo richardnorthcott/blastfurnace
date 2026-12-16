@@ -59,8 +59,9 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-support at enfour.com.
+reported to the community leaders responsible for enforcement by email to
+`support` at `enfour.com` (written this way to keep it from spam bots;
+put "Code of conduct" in the subject).
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
