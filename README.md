@@ -1,6 +1,6 @@
 # Blastfurnace
 
-Blastfurnace is an open protocol and server for teams to talk and get work
+Blastfurnace 🔥🔥🔥 is an open protocol and server for teams to talk and get work
 done: posts with threaded replies instead of a chat firehose, tasks and
 boards inside the discussion, agents that report back in the thread they
 were asked in, and code, diffs, pull requests, issues and releases as
