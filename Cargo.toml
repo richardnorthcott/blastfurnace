@@ -37,10 +37,10 @@ ml-dsa = "0.1.2"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 argon2 = { version = "0.5", features = ["std"] }
 tempfile = "3"
-blastfurnace-proto = { path = "crates/blastfurnace-proto" }
-blastfurnace-engine = { path = "crates/blastfurnace-engine" }
-blastfurnace-search = { path = "crates/blastfurnace-search" }
-blastfurnace-client = { path = "crates/blastfurnace-client" }
+blastfurnace-proto = { path = "crates/blastfurnace-proto", version = "0.5.0" }
+blastfurnace-engine = { path = "crates/blastfurnace-engine", version = "0.5.0" }
+blastfurnace-search = { path = "crates/blastfurnace-search", version = "0.5.0" }
+blastfurnace-client = { path = "crates/blastfurnace-client", version = "0.5.0" }
 
 [profile.release]
 lto = "thin"

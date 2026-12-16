@@ -23,6 +23,9 @@ compatible. Before it:
 - Quick starts for macOS, Linux and Docker; API and MCP references.
 - An outside security review of the cryptography, federation and the
   gateways.
+- Dependency upkeep: move from chrono (unmaintained) to jiff, and to
+  ed25519-dalek on curve25519-dalek 5. Both are listed as accepted
+  advisories in `deny.toml` until then.
 
 ## 1.1: reference apps
 

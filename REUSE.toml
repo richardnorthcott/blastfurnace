@@ -18,3 +18,8 @@ path = ["CODE_OF_CONDUCT.md"]
 precedence = "override"
 SPDX-FileCopyrightText = "Contributor Covenant contributors"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = ["crates/blastfurnace-server/src/desk.html"]
+SPDX-FileCopyrightText = "2026 Enfour, Inc."
+SPDX-License-Identifier = "AGPL-3.0-or-later"
