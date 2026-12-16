@@ -1,0 +1,1726 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! The JSON action API.
+
+use crate::{normalize_server, Client};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use blastfurnace_engine::{FeedQuery, TaskQuery};
+use blastfurnace_proto::*;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+/// Every action, for `help` and for tests that check the docs stay complete.
+pub const ACTIONS: &[(&str, &str)] = &[
+    ("status", "Who is signed in, sync state, device fingerprint"),
+    ("server_info", "{server}: what a server is"),
+    ("sign_in", "{server, handle, password}"),
+    ("register", "{server, handle, name, password, invite?}"),
+    ("sign_out", "{erase?}: end the session; erase deletes the local library"),
+    ("sync", "{wait?}: send queued changes and fetch new ones"),
+    ("outbox", "Changes waiting to be sent, and ones the server refused"),
+    ("discard", "{id}: drop a refused change from the outbox"),
+    ("retry", "Try refused changes again"),
+    ("spaces", "Your spaces with unread counts"),
+    ("joinable", "Open spaces you could join"),
+    ("join", "{space}"),
+    ("leave", "{space}"),
+    ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?}"),
+    ("update_space", "{space, name?, topic?, archived?}"),
+    ("members", "{space}"),
+    ("add_member", "{space, handle, role?: member|admin|guest|agent}"),
+    ("remove_member", "{space, handle}"),
+    ("people", "Everyone on the server"),
+    ("feed", "{space?, before?, limit?, unread_only?}"),
+    ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
+    ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
+    ("post", "{space, title, body?, type?, no_bump?}"),
+    ("comment", "{post, parent?, body, kind?, anchor?}"),
+    ("edit_post", "{post, title?, body?}"),
+    ("edit_comment", "{comment, body}"),
+    ("delete", "{target}: a post or comment"),
+    ("resolve", "{post, answer?, reopen?}"),
+    ("branch", "{post, comment, title, space?, move?}"),
+    ("task", "{post, title, comment?, task?, owner?, due?, status?, priority?, labels?}"),
+    ("task_status", "{task, status}"),
+    ("tasks", "{space?, mine?, status?, include_closed?}"),
+    ("react", "{target, emoji, on?}"),
+    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
+    ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
+    ("memory_read", "{path, scope?}"),
+    ("memory_write", "{path, body, scope?}: add or replace a note (Markdown)"),
+    ("memory_delete", "{path, scope?}"),
+    ("memory_folder", "{folder?}: keep your notes as files in this folder (an Obsidian vault); null puts them back in the encrypted library"),
+    ("library", "The team's Library: specs, manuals, past jobs (written up by the Scribe) and logs"),
+    ("library_read", "{path}"),
+    ("library_write", "{path, body}: add or fix a document (jobs and logs are the Scribe's)"),
+    ("library_delete", "{path}: Maesters only"),
+    ("maesters", "Who looks after the Library"),
+    ("set_maester", "{handle, on}: server admins only"),
+    ("calendar", "{from?: 2026-12-14, days?: 14, space?}: the team's events and the calendars it brought in"),
+    ("calendar_add", "{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering|guildhall|council|huddle|event|deadline, space?, location?, notes?}"),
+    ("calendar_delete", "{id}"),
+    ("calendars", "Calendars brought in from Google, Outlook, iCloud or a CalDAV server"),
+    ("calendar_connect", "{name, kind: ics|caldav, url, username?, password?, space?}: Master Smiths"),
+    ("calendar_disconnect", "{id}"),
+    ("calendar_link", "Your private link to subscribe to the team's calendar from Apple, Google or Outlook Calendar"),
+    ("firewall", "The team's prompt firewall policy (mode: block|redact|warn|off; exempt_dms)"),
+    ("set_firewall", "{mode, exempt_dms?}: server admins only"),
+    ("firewall_scan", "{text}: the secrets in a text, and the text with them redacted"),
+    ("memory_context", "Your and the team's memory index, for an agent's prompt"),
+    ("nodes", "{space?}: machines offering to run agents"),
+    ("share", "{file | text+name, start?, end?, post? | space?, title?, note?}: send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to"),
+    ("offer_node", "{name, runners?, accepting?, space?}: this device runs agents (in one space, or all of yours)"),
+    ("hand_off", "{run, node}: move a run to another node (a device id, or \"here\")"),
+    ("node_runs", "Runs placed on this device that are waiting or under way"),
+    ("search", "{query, space?, limit?}"),
+    ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space, before:/after:YYYY-MM-DD, \"phrases\", any: (match any word)"),
+    ("reindex", "Rebuild this device's search index"),
+    ("lists", "{space?, pinned?: a post id, event id or \"space\", archived?}: lists (trackers) you can see"),
+    ("list", "{list}: a list's columns and items"),
+    ("list_create", "{space, name, columns?: [{id, name, ty: text|status|select|person|date|number|check|link, options?}], view?: table|list|board, group_by?, pinned?: [ids]}"),
+    ("list_update", "{list, name?, columns?, view?, group_by?, pinned?, archived?}"),
+    ("list_pin", "{list, target: post id, event id or \"space\", on?}: pin a list to a post, a meeting or the space"),
+    ("list_item", "{list or item, item?, values: {column id or name: value}, position?}: add or change an item; people by handle"),
+    ("list_item_remove", "{item}"),
+    ("list_import_tasks", "{list}: add the space's open tasks to a list, linked"),
+    ("counter_setup", "{space, slug, name?, open?, forecourt?, welcome?, pow_bits?, sla_hours?, notify_url?}: open a space to the public as The Counter (support) with The Forecourt (forum); space admins"),
+    ("lock_setup", "{passcode, touch_id?}: set the second lock's passcode; returns a 12-word recovery phrase, shown once"),
+    ("lock", "{space or post}: hide it on this device until unlocked"),
+    ("lock_remove", "{space or post}: stop locking it (unlock first)"),
+    ("unlock", "{passcode or phrase}: open locked spaces and posts until idle"),
+    ("relock", "Lock again now"),
+    ("lock_status", "What's locked, and whether it's open"),
+    ("lock_settings", "{relock_minutes?, touch_id?}"),
+    ("logs", "This device's encrypted logs (PLE1): agent runs in full, with their working files"),
+    ("log_read", "{path}: open one log with this device's key"),
+    ("logs_wipe", "{keep_days?}: shred logs older than that (0 for all)"),
+    ("log_retention", "{days}: how long logs are kept before they're shredded"),
+    ("log_escrow", "{cert?}: add a FrontierStack escrow holder's certificate (JSON), or list them"),
+    ("bellows", "{space?}: the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders"),
+    ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Smithy drives a project or a charge (Artisans and space admins; a post's author for their post)"),
+    ("bellows_me", "{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}: your own Bellows, which caps how hard you're nudged"),
+    ("remind", "{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved, every_minutes?}: a reminder; no_reply fires only if nobody else has replied by then"),
+    ("remind_cancel", "{id}"),
+    ("nudge", "{id, snooze_hours?, not_me?, done?}: answer a nudge"),
+    ("bellows_tick", "Run the Bellows now (server admins)"),
+    ("slag", "{space?}: the Slag list: what was cut, and why"),
+    ("slag_add", "{space or post, title, reason}"),
+    ("slag_remove", "{id}"),
+    ("tools", "{id?}: tools asked for, built, approved and on the server's shelf (with an id: its files)"),
+    ("tool_request", "{space, name, kind?: cli|skill|mcp|memory, description, agent?}: make me a tool; with agent, an Apprentice is asked to build it"),
+    ("tool_submit", "{id, files?: {path: text}, dir?}: send the built files (an agent's working folder by default); secrets are refused"),
+    ("tool_review", "{id, approve, note?}: an Artisan (reviewer) approves or sends back; not the builder"),
+    ("tool_publish", "{id}: a Master Smith puts an approved tool on the server's shelf (Tools/<name>.md in the Library)"),
+    ("tool_install", "{id, dest?}: install an approved tool on this device: CLIs and MCP servers to ~/.smithy/tools/<name>, skills to ~/.claude/skills/<name>, memory into your notes"),
+    ("files", "{space?}: file stores connected to spaces (Google Drive, OneDrive and SharePoint, Dropbox, Box, Notion, Confluence); their files are cards in the Library under Files/"),
+    ("files_connect", "{space, provider: google|microsoft|dropbox|box|notion|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, drive?}: connect one (space admins); returns a sign-in address for OAuth providers"),
+    ("files_sign_in", "{id}: a fresh sign-in address"),
+    ("files_sync", "{id}: fetch changes now"),
+    ("files_disconnect", "{id}: disconnect and take its cards out of the Library"),
+    ("workflows", "{space?}: workflows you can see, with their webhook secret if you run the space"),
+    ("workflow_save", "{id?, space, name, workflow: {trigger: {on: post|comment|reaction|task_done|list_item|schedule|webhook|manual, every_minutes?, at?}, when?: [{field, op, value}], steps: [{do: comment|react|resolve|reopen|create_post|add_list_item|assign_task|ask_agent|call_url, ...}]}, enabled?}: make or change a workflow (space admins); text takes {{post.title}} and other event fields"),
+    ("workflow_remove", "{id}"),
+    ("workflow_runs", "{id}: the last 50 runs and what each step did"),
+    ("workflow_run", "{id, post?, input?}: run it now (space admins)"),
+    ("spend", "{by?: person|space|vendor|kind|item|month, days?}: AI and SaaS spend you can see, with what's missing"),
+    ("spend_lines", "{limit?}: the latest spend lines"),
+    ("spend_add", "{vendor, item?, kind?: ai|saas|seat|infra|other, amount?, currency?, tokens_in?, tokens_out?, person?, space?, note?}: record spend; AI usage is priced from the model"),
+    ("spend_import", "{file or csv, source?}: CSV of date,person,space,vendor,item,kind,amount,currency,note (invoices, seats, KeyRotate or FrontierStack exports)"),
+    ("spend_prices", "Prices per million tokens for each model"),
+    ("spend_price", "{model, input?, output?, currency?}: set a model's price per million tokens (Master Smiths); leave the prices out to remove"),
+    ("counters", "The Counters you work, with how many tickets wait and how many are past their SLA"),
+    ("counter", "{space, status?}: The Counter's tickets, most urgent first, with SLA and overdue"),
+    ("ticket", "{ticket}: one ticket and what the customer has seen"),
+    ("ticket_update", "{ticket, status?, priority?, assignee?, kind?, public?}: status new/open/waiting/solved/closed; public puts it on The Forecourt"),
+    ("ticket_reply", "{ticket, body}: answer the customer (also posted in the ticket's thread); other comments stay internal"),
+    ("ticket_escalate", "{ticket, space, title?, note?, type?}: turn a report into a work post in a team space, linked both ways"),
+    ("ticket_to_list", "{ticket, list, values?}: add a suggestion to a list, linked back to the ticket"),
+    ("company", "This server's company id (a hash of its post-quantum key) and its signed record"),
+    ("find_company", "{id: c_…}: find a company's servers through Smithy's discovery table, checked against its key"),
+    ("anchor", "{post}: snapshot an important thread for anchoring on the host's blockchain (space admins and checkers)"),
+    ("anchors", "{post}: a thread's anchors: batch, Merkle proof, chain and transaction"),
+    ("anchor_verify", "{post}: check the anchored snapshots against this device's own copy of the thread"),
+    ("mark_read", "{post}"),
+    ("mark_unread", "{post}"),
+    ("mark_space_read", "{space}"),
+    ("follow", "{post, on?}"),
+    ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
+    ("versions", "{target}: earlier versions of a post or comment"),
+    ("connect_forge", "{space, forge: gitea|forgejo|github, repo_url?}: webhook URL and secret, and where to paste them"),
+    ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
+    ("activity", "A feel for what's moving: pulse, who's active, agents at work, hottest posts, latest happenings"),
+    ("heat_map", "{range?: day|week|month}: activity per space and per person over time"),
+    ("forges", "The forges on this Mac, the repositories connected to your spaces, and their settings pages"),
+    ("add_forge", "{kind: gitea|forgejo|github, url?, name?}"),
+    ("remove_forge", "{forge}: forget a forge on this device (connections stay)"),
+    ("invite", "Make a one-time invite code (server admins)"),
+    ("devices", "Your devices"),
+    ("revoke_device", "{device}"),
+    ("change_password", "{old, new}"),
+    ("needs_you_count", "Number of posts that need you"),
+    ("help", "This list"),
+];
+
+fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+    v[k].as_str()
+        .filter(|x| !x.is_empty())
+        .ok_or_else(|| anyhow!("{k} is required"))
+}
+
+/// A list, catching up with the server first if this device hasn't seen it yet.
+fn fresh_list(c: &Client, viewer: &str, id: &str) -> Result<blastfurnace_engine::ListDetail> {
+    match c.with_store(|st| st.list(viewer, id)) {
+        Ok(d) => Ok(d),
+        Err(_) => {
+            let _ = c.sync_if_idle();
+            c.with_store(|st| st.list(viewer, id))
+        }
+    }
+}
+
+/// Milliseconds since 1970 as YYYY-MM-DD (UTC).
+fn civil_date(ms: i64) -> String {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn os(v: &Value, k: &str) -> Option<String> {
+    v[k].as_str().filter(|x| !x.is_empty()).map(str::to_string)
+}
+
+fn enum_from<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> Result<Option<T>> {
+    match v.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(x) => Ok(Some(
+            serde_json::from_value(x.clone()).map_err(|_| anyhow!("bad {k}: {x}"))?,
+        )),
+    }
+}
+
+/// Web pages of a forge (base given) or of one repository on it.
+fn forge_pages(kind: &str, base: &str, repo: Option<&str>) -> Value {
+    match repo {
+        Some(repo) => json!({
+            "repo": repo,
+            "hooks": format!("{repo}/settings/hooks"),
+            "new_hook": match kind {
+                "github" => format!("{repo}/settings/hooks/new"),
+                "forgejo" => format!("{repo}/settings/hooks/forgejo/new"),
+                _ => format!("{repo}/settings/hooks/gitea/new"),
+            },
+            "settings": format!("{repo}/settings"),
+        }),
+        None => match kind {
+            "github" => json!({
+                "home": base,
+                "settings": format!("{base}/settings/profile"),
+                "security": format!("{base}/settings/security"),
+                "keys": format!("{base}/settings/keys"),
+                "notifications": format!("{base}/settings/notifications"),
+            }),
+            _ => json!({
+                "home": base,
+                "settings": format!("{base}/user/settings"),
+                "security": format!("{base}/user/settings/security"),
+                "keys": format!("{base}/user/settings/keys"),
+                "notifications": format!("{base}/user/settings/notifications"),
+            }),
+        },
+    }
+}
+
+/// Steps as `[{text, state}]`, or plain strings for steps not started yet.
+/// Percent-encodes a query value.
+pub(crate) fn pct_pub(s: &str) -> String {
+    pct(s)
+}
+
+fn pct(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The code fence name for a file, by suffix.
+fn lang_for_file(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower == "makefile" {
+        return "make";
+    }
+    if lower == "dockerfile" {
+        return "dockerfile";
+    }
+    let ext = lower.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    match ext {
+        "rs" => "rust",
+        "swift" => "swift",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
+        "m" | "mm" => "objc",
+        "php" | "phtml" | "inc" => "php",
+        "ts" | "tsx" | "mts" => "ts",
+        "js" | "mjs" | "cjs" | "jsx" => "js",
+        "json" | "jsonc" => "json",
+        "py" => "python",
+        "rb" => "ruby",
+        "go" => "go",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "cs" => "csharp",
+        "applescript" | "scpt" => "applescript",
+        "sh" | "bash" | "zsh" | "command" => "sh",
+        "sql" => "sql",
+        "html" | "htm" => "html",
+        "xml" | "plist" | "svg" => "xml",
+        "css" | "scss" | "less" => "css",
+        "yml" | "yaml" => "yaml",
+        "toml" => "toml",
+        "lua" => "lua",
+        "pl" | "pm" => "perl",
+        "md" | "markdown" => "markdown",
+        "diff" | "patch" => "diff",
+        _ => "",
+    }
+}
+
+fn run_steps(r: &Value) -> Result<Vec<blastfurnace_proto::RunStep>> {
+    let Some(list) = r.get("steps").filter(|v| !v.is_null()) else {
+        return Ok(vec![]);
+    };
+    let list = list
+        .as_array()
+        .ok_or_else(|| anyhow!("invalid: steps must be a list"))?;
+    list.iter()
+        .map(|x| match x {
+            Value::String(t) => Ok(blastfurnace_proto::RunStep {
+                text: t.clone(),
+                state: Default::default(),
+            }),
+            other => serde_json::from_value(other.clone())
+                .map_err(|_| anyhow!("invalid: bad step {other}")),
+        })
+        .collect()
+}
+
+impl Client {
+    /// Forges this device knows about (kept in the encrypted library, not synced).
+    fn local_forges(&self) -> Result<Vec<Value>> {
+        let raw = self.with_store(|st| st.meta_get("forges"))?;
+        Ok(raw
+            .and_then(|r| serde_json::from_str::<Vec<Value>>(&r).ok())
+            .unwrap_or_default())
+    }
+
+    fn space_of_post(&self, post: &str) -> Result<String> {
+        self.with_store(|s| {
+            s.conn()
+                .query_row("SELECT space FROM posts WHERE id = ?1", [post], |r| {
+                    r.get(0)
+                })
+                .map_err(|_| anyhow!("not found: that post isn't on this device yet"))
+        })
+    }
+
+    fn space_of_target(&self, target: &str) -> Result<String> {
+        self.with_store(|s| {
+            s.conn()
+                .query_row(
+                    "SELECT space FROM posts WHERE id = ?1
+                     UNION ALL SELECT p.space FROM comments c JOIN posts p ON p.id = c.post WHERE c.id = ?1",
+                    [target],
+                    |r| r.get(0),
+                )
+                .map_err(|_| anyhow!("not found: nothing with that id on this device"))
+        })
+    }
+
+    /// "here" means this device.
+    fn node_id(&self, node: Option<String>) -> Result<Option<String>> {
+        Ok(match node.as_deref() {
+            Some("here") => Some(self.require_session()?.device),
+            _ => node,
+        })
+    }
+
+    fn account_id(&self, who: &str) -> Result<String> {
+        let who = who.trim();
+        if who.starts_with("a_") {
+            return Ok(who.to_string());
+        }
+        self.with_store(|s| {
+            s.account_by_handle(who)?
+                .map(|a| a.id)
+                .ok_or_else(|| anyhow!("no one called @{who}"))
+        })
+    }
+
+    /// Queue an op and try to send it straight away; offline is fine.
+    fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
+        let id = self.submit(space, op)?;
+        let sent = match self.require_session().and_then(|sess| self.push(&sess)) {
+            Ok(_) => true,
+            Err(e) if e.to_string().starts_with("offline:") => false,
+            Err(e) => return Err(e),
+        };
+        // Pull it back in the host's order so reads see it. If a long-poll is
+        // already running it returns as soon as the host has the event.
+        if sent {
+            let _ = self.sync_if_idle();
+        }
+        let error: Option<String> = self.with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT error FROM outbox WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })
+                .ok()
+                .flatten())
+        })?;
+        if let Some(e) = error {
+            self.with_store(|s| {
+                Ok(s.conn()
+                    .execute("DELETE FROM outbox WHERE id = ?1", [&id])?)
+            })?;
+            if let Some(rest) = e.strip_prefix("forbidden: ") {
+                bail!("forbidden: {rest}");
+            }
+            bail!("{e}");
+        }
+        let pending = self.with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT count(*) FROM outbox WHERE id = ?1", [&id], |r| {
+                    r.get::<_, i64>(0)
+                })?
+                > 0)
+        })?;
+        Ok(json!({ "event": id, "pending": pending }))
+    }
+}
+
+pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
+    let allow = r
+        .get("allow_secrets")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Ok(mut a) = c.allow_secrets.lock() {
+        *a = allow;
+    }
+    let action = r["action"].as_str().unwrap_or("");
+    // One-shot commands can open the lock for themselves.
+    if let Some(p) = r.get("unlock_passcode").and_then(Value::as_str) {
+        if let Err(e) = c.lock_action("unlock", &json!({"passcode": p})) {
+            if let Ok(mut a) = c.allow_secrets.lock() {
+                *a = false;
+            }
+            return Err(e);
+        }
+    }
+    let out = if matches!(
+        action,
+        "lock_setup"
+            | "lock"
+            | "unlock"
+            | "relock"
+            | "lock_status"
+            | "lock_remove"
+            | "lock_settings"
+    ) {
+        c.lock_action(action, r)
+    } else {
+        // A locked post can't be opened, read or written to until unlocked.
+        let post = r.get("post").and_then(Value::as_str);
+        let space = r.get("space").and_then(Value::as_str);
+        let space = space
+            .map(str::to_string)
+            .or_else(|| post.and_then(|p| c.space_of_post(p).ok()));
+        if c.hidden(space.as_deref(), post) {
+            Err(anyhow!("locked: unlock first"))
+        } else {
+            dispatch_inner(c, r).map(|mut v| {
+                c.mask(&mut v);
+                v
+            })
+        }
+    };
+    if let Ok(mut a) = c.allow_secrets.lock() {
+        *a = false;
+    }
+    out
+}
+
+fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
+    let action = r["action"].as_str().context("action is required")?;
+    match action {
+        "help" => Ok(json!(ACTIONS.iter().map(|(a, d)| json!({"action": a, "about": d})).collect::<Vec<_>>())),
+        "status" => {
+            let sess = c.session()?;
+            let key = c.device_key()?;
+            let (pending, failed) = c.pending_count()?;
+            let (cursor, last_sync, warnings, last_warning) = c.with_store(|s| {
+                Ok((
+                    s.meta_get("cursor")?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
+                    s.meta_get("last_sync")?.and_then(|v| v.parse::<i64>().ok()),
+                    s.meta_get("security_warnings")?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
+                    s.meta_get("last_security_warning")?,
+                ))
+            })?;
+            Ok(json!({
+                "signed_in": sess.is_some(),
+                "server": sess.as_ref().map(|s| s.server.clone()),
+                "account": sess.as_ref().map(|s| json!({"id": s.account, "handle": s.handle, "name": s.name, "admin": s.admin})),
+                "device": key.public().id(),
+                "fingerprint": key.public().fingerprint(),
+                "pending": pending,
+                "failed": failed,
+                "cursor": cursor,
+                "last_sync": last_sync,
+                "security_warnings": warnings,
+                "last_security_warning": last_warning,
+                "library": c.dir().display().to_string(),
+            }))
+        }
+        "server_info" => c.server_info(s(r, "server")?),
+        "sign_in" => {
+            let sess = c.sign_in(
+                s(r, "server")?,
+                json!({"handle": s(r, "handle")?, "password": s(r, "password")?}),
+                false,
+            )?;
+            let _ = c.sync(0);
+            Ok(json!({ "account": sess.account, "handle": sess.handle, "name": sess.name, "server": sess.server }))
+        }
+        "register" => {
+            let sess = c.sign_in(
+                s(r, "server")?,
+                json!({"handle": s(r, "handle")?, "name": r["name"].as_str().unwrap_or(""), "password": s(r, "password")?,
+                       "invite": os(r, "invite"), "agent": r["agent"].as_bool().unwrap_or(false)}),
+                true,
+            )?;
+            let _ = c.sync(0);
+            Ok(json!({ "account": sess.account, "handle": sess.handle, "name": sess.name, "server": sess.server, "admin": sess.admin }))
+        }
+        "sign_out" => {
+            if let Ok(sess) = c.require_session() {
+                let _ = c.post(&sess, "/v1/logout", &json!({}));
+            }
+            c.sign_out_local(r["erase"].as_bool().unwrap_or(false))?;
+            Ok(json!({ "signed_out": true }))
+        }
+        "sync" => c.sync(r["wait"].as_u64().unwrap_or(0)),
+        "outbox" => c.with_store(|st| {
+            let mut q = st.conn().prepare("SELECT id, space, json, created_at, attempts, error FROM outbox ORDER BY created_at")?;
+            let rows = q.query_map([], |x| {
+                let j: String = x.get(2)?;
+                let ev: Value = serde_json::from_str(&j).unwrap_or_default();
+                Ok(json!({"id": x.get::<_, String>(0)?, "space": x.get::<_, String>(1)?, "op": ev["event"]["op"],
+                          "created_at": x.get::<_, i64>(3)?, "attempts": x.get::<_, i64>(4)?, "error": x.get::<_, Option<String>>(5)?}))
+            })?;
+            Ok(Value::Array(rows.collect::<Result<_, _>>()?))
+        }),
+        "discard" => {
+            let id = s(r, "id")?.to_string();
+            c.with_store(|st| Ok(st.conn().execute("DELETE FROM outbox WHERE id = ?1", [&id])?))?;
+            Ok(json!({ "ok": true }))
+        }
+        "retry" => {
+            c.with_store(|st| Ok(st.conn().execute("UPDATE outbox SET error = NULL", [])?))?;
+            c.sync(0)
+        }
+        "spaces" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.spaces(&sess.account)?)?))
+        }
+        "joinable" => {
+            let sess = c.require_session()?;
+            Ok(c.get(&sess, "/v1/spaces/joinable", Duration::from_secs(20))?["spaces"].clone())
+        }
+        "join" => {
+            let sess = c.require_session()?;
+            c.submit_now(s(r, "space")?, Op::MemberSet { account: sess.account, role: Role::Member })
+        }
+        "leave" => {
+            let sess = c.require_session()?;
+            c.submit_now(s(r, "space")?, Op::MemberRemove { account: sess.account })
+        }
+        "create_space" => {
+            let space = new_id("s");
+            let op = Op::SpaceCreate {
+                name: s(r, "name")?.to_string(),
+                topic: r["topic"].as_str().unwrap_or("").to_string(),
+                space_kind: enum_from(r, "kind")?.unwrap_or_default(),
+                project: r["project"].as_bool().unwrap_or(false),
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["space"] = json!(space);
+            Ok(out)
+        }
+        "update_space" => c.submit_now(
+            s(r, "space")?,
+            Op::SpaceUpdate { name: os(r, "name"), topic: r["topic"].as_str().map(str::to_string), archived: r["archived"].as_bool() },
+        ),
+        "members" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            c.with_store(|st| Ok(serde_json::to_value(st.members(&sess.account, space)?)?))
+        }
+        "add_member" => {
+            let account = c.account_id(s(r, "handle")?)?;
+            let role = enum_from(r, "role")?.unwrap_or(Role::Member);
+            c.submit_now(s(r, "space")?, Op::MemberSet { account, role })
+        }
+        "remove_member" => {
+            let account = c.account_id(s(r, "handle")?)?;
+            c.submit_now(s(r, "space")?, Op::MemberRemove { account })
+        }
+        "people" => c.with_store(|st| Ok(serde_json::to_value(st.accounts()?)?)),
+        "feed" => {
+            let sess = c.require_session()?;
+            let q: FeedQuery = serde_json::from_value(r.clone()).unwrap_or_default();
+            c.with_store(|st| Ok(serde_json::to_value(st.feed(&sess.account, &q)?)?))
+        }
+        "lanes" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.lanes(&sess.account)?)?))
+        }
+        "needs_you_count" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(json!(st.needs_you_count(&sess.account)?)))
+        }
+        "tree" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let mut v = c.with_store(|st| {
+                Ok(serde_json::to_value(st.tree(&sess.account, post, r["focus"].as_str(), r["max_depth"].as_i64())?)?)
+            })?;
+            // Comments still waiting to be sent, so they show as "sending".
+            let pending = c.with_store(|st| {
+                let mut q = st.conn().prepare("SELECT id, json, error FROM outbox ORDER BY created_at")?;
+                let rows: Vec<(String, String, Option<String>)> =
+                    q.query_map([], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?.collect::<Result<_, _>>()?;
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|(id, j, err)| {
+                        let ev: Signed = serde_json::from_str(&j).ok()?;
+                        match ev.event.op {
+                            Op::CommentCreate { comment, post: p, parent, body, .. } if p == post => {
+                                Some(json!({"event": id, "comment": comment, "parent": parent, "body": body, "error": err}))
+                            }
+                            _ => None,
+                        }
+                    })
+                    .collect::<Vec<_>>())
+            })?;
+            v["pending"] = json!(pending);
+            Ok(v)
+        }
+        "post" => {
+            let post = new_id("p");
+            let op = Op::PostCreate {
+                post: post.clone(),
+                title: s(r, "title")?.trim().to_string(),
+                body: r["body"].as_str().unwrap_or("").to_string(),
+                post_type: enum_from(r, "type")?.unwrap_or_default(),
+                no_bump: r["no_bump"].as_bool().unwrap_or(false),
+            };
+            let mut out = c.submit_now(s(r, "space")?, op)?;
+            out["post"] = json!(post);
+            Ok(out)
+        }
+        "comment" => {
+            let post = s(r, "post")?;
+            let space = c.space_of_post(post)?;
+            let comment = new_id("c");
+            let op = Op::CommentCreate {
+                comment: comment.clone(),
+                post: post.to_string(),
+                parent: os(r, "parent"),
+                body: s(r, "body")?.to_string(),
+                comment_kind: enum_from(r, "kind")?.unwrap_or_default(),
+                anchor: enum_from(r, "anchor")?,
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["comment"] = json!(comment);
+            Ok(out)
+        }
+        "edit_post" => {
+            let post = s(r, "post")?;
+            let space = c.space_of_post(post)?;
+            c.submit_now(&space, Op::PostEdit { post: post.into(), title: os(r, "title"), body: r["body"].as_str().map(str::to_string) })
+        }
+        "edit_comment" => {
+            let comment = s(r, "comment")?;
+            let space = c.space_of_target(comment)?;
+            c.submit_now(&space, Op::CommentEdit { comment: comment.into(), body: s(r, "body")?.into() })
+        }
+        "delete" => {
+            let target = s(r, "target")?;
+            let space = c.space_of_target(target)?;
+            c.submit_now(&space, Op::Delete { target: target.into() })
+        }
+        "resolve" => {
+            let post = s(r, "post")?;
+            let space = c.space_of_post(post)?;
+            let state = if r["reopen"].as_bool().unwrap_or(false) { PostState::Open } else { PostState::Resolved };
+            c.submit_now(&space, Op::PostSetState { post: post.into(), state, answer: os(r, "answer") })
+        }
+        "branch" => {
+            let from_post = s(r, "post")?;
+            let space = match os(r, "space") {
+                Some(sp) => sp,
+                None => c.space_of_post(from_post)?,
+            };
+            let new_post = new_id("p");
+            let op = Op::Branch {
+                new_post: new_post.clone(),
+                from_post: from_post.into(),
+                from_comment: s(r, "comment")?.into(),
+                title: s(r, "title")?.into(),
+                mode: if r["move"].as_bool().unwrap_or(false) { BranchMode::Move } else { BranchMode::Copy },
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["post"] = json!(new_post);
+            Ok(out)
+        }
+        "task" => {
+            let post = s(r, "post")?;
+            let space = c.space_of_post(post)?;
+            let task = os(r, "task").unwrap_or_else(|| new_id("t"));
+            let owner = match os(r, "owner") {
+                Some(o) => Some(c.account_id(&o)?),
+                None => None,
+            };
+            let op = Op::TaskSet {
+                task: task.clone(),
+                post: post.into(),
+                comment: os(r, "comment"),
+                title: s(r, "title")?.into(),
+                owner,
+                due: r["due"].as_i64(),
+                status: enum_from(r, "status")?.unwrap_or_default(),
+                priority: r["priority"].as_u64().unwrap_or(0).min(3) as u8,
+                labels: enum_from(r, "labels")?.unwrap_or_default(),
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["task"] = json!(task);
+            Ok(out)
+        }
+        "task_status" => {
+            let task = s(r, "task")?;
+            let status: TaskStatus = enum_from(r, "status")?.context("status is required")?;
+            let row = c.with_store(|st| {
+                st.conn()
+                    .query_row(
+                        "SELECT space, post, comment, title, owner, due, priority, labels FROM tasks WHERE id = ?1",
+                        [task],
+                        |x| {
+                            Ok((
+                                x.get::<_, String>(0)?,
+                                x.get::<_, String>(1)?,
+                                x.get::<_, Option<String>>(2)?,
+                                x.get::<_, String>(3)?,
+                                x.get::<_, Option<String>>(4)?,
+                                x.get::<_, Option<i64>>(5)?,
+                                x.get::<_, i64>(6)?,
+                                x.get::<_, String>(7)?,
+                            ))
+                        },
+                    )
+                    .map_err(|_| anyhow!("not found: no such task"))
+            })?;
+            let (space, post, comment, title, owner, due, priority, labels) = row;
+            c.submit_now(
+                &space,
+                Op::TaskSet {
+                    task: task.into(),
+                    post,
+                    comment,
+                    title,
+                    owner,
+                    due,
+                    status,
+                    priority: priority as u8,
+                    labels: serde_json::from_str(&labels).unwrap_or_default(),
+                },
+            )
+        }
+        "tasks" => {
+            let sess = c.require_session()?;
+            let q = TaskQuery {
+                space: os(r, "space"),
+                owner: if r["mine"].as_bool().unwrap_or(false) { Some(sess.account.clone()) } else { os(r, "owner") },
+                status: os(r, "status"),
+                include_closed: r["include_closed"].as_bool().unwrap_or(false),
+            };
+            c.with_store(|st| Ok(serde_json::to_value(st.tasks(&sess.account, &q, None)?)?))
+        }
+        "lists" => {
+            let sess = c.require_session()?;
+            let _ = c.sync_if_idle();
+            c.with_store(|st| Ok(serde_json::to_value(st.lists(&sess.account, r["space"].as_str(), r["pinned"].as_str(), r["archived"].as_bool().unwrap_or(false))?)?))
+        }
+        "list" => {
+            let sess = c.require_session()?;
+            let _ = c.sync_if_idle();
+            Ok(serde_json::to_value(fresh_list(c, &sess.account, s(r, "list")?)?)?)
+        }
+        "list_create" | "list_update" => {
+            let sess = c.require_session()?;
+            let (list, space, cur) = if r["action"] == "list_create" {
+                (new_id("l"), s(r, "space")?.to_string(), None)
+            } else {
+                let id = s(r, "list")?;
+                let d = fresh_list(c, &sess.account, id)?;
+                (id.to_string(), d.list.space.clone(), Some(d.list))
+            };
+            let columns: Vec<ListColumn> = match enum_from(r, "columns")? {
+                Some(c) => c,
+                None => match &cur {
+                    Some(l) => l.columns.clone(),
+                    None => vec![
+                        ListColumn { id: "title".into(), name: "Title".into(), ty: ColumnType::Text, options: vec![] },
+                        ListColumn { id: "status".into(), name: "Status".into(), ty: ColumnType::Status, options: vec!["To do".into(), "Doing".into(), "Done".into()] },
+                        ListColumn { id: "owner".into(), name: "Owner".into(), ty: ColumnType::Person, options: vec![] },
+                        ListColumn { id: "due".into(), name: "Due".into(), ty: ColumnType::Date, options: vec![] },
+                        ListColumn { id: "link".into(), name: "Link".into(), ty: ColumnType::Link, options: vec![] },
+                    ],
+                },
+            };
+            let group_by = os(r, "group_by").or_else(|| cur.as_ref().and_then(|l| l.group_by.clone()))
+                .or_else(|| columns.iter().find(|c| c.ty == ColumnType::Status).map(|c| c.id.clone()));
+            let pinned: Vec<String> = match enum_from(r, "pinned")? {
+                Some(p) => p,
+                None => cur.as_ref().map(|l| l.pinned.clone()).unwrap_or_default(),
+            };
+            let op = Op::ListSet {
+                list: list.clone(),
+                name: os(r, "name").or_else(|| cur.as_ref().map(|l| l.name.clone())).context("name is required")?,
+                columns,
+                view: os(r, "view").or_else(|| cur.as_ref().map(|l| l.view.clone())).unwrap_or_else(|| "table".into()),
+                group_by,
+                pinned,
+                archived: r["archived"].as_bool().or(cur.as_ref().map(|l| l.archived)).unwrap_or(false),
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["list"] = json!(list);
+            Ok(out)
+        }
+        "list_pin" => {
+            // Pin a list to (or unpin it from) a post, a calendar event or "space".
+            let sess = c.require_session()?;
+            let id = s(r, "list")?;
+            let d = fresh_list(c, &sess.account, id)?;
+            let target = s(r, "target")?.to_string();
+            let mut pinned = d.list.pinned.clone();
+            pinned.retain(|p| *p != target);
+            if r["on"].as_bool().unwrap_or(true) {
+                pinned.push(target);
+            }
+            let l = d.list;
+            c.submit_now(&l.space, Op::ListSet { list: l.id, name: l.name, columns: l.columns, view: l.view, group_by: l.group_by, pinned, archived: l.archived })
+        }
+        "list_item" | "list_item_remove" => {
+            let sess = c.require_session()?;
+            let list_id = match os(r, "list") {
+                Some(l) => l,
+                None => {
+                    let item = s(r, "item")?;
+                    let find = || c.with_store(|st| Ok(st.conn().query_row("SELECT list FROM list_items WHERE id = ?1", [item], |x| x.get::<_, String>(0))?));
+                    match find() {
+                        Ok(l) => l,
+                        Err(_) => {
+                            let _ = c.sync_if_idle();
+                            find().map_err(|_| anyhow!("not found"))?
+                        }
+                    }
+                }
+            };
+            let d = fresh_list(c, &sess.account, &list_id)?;
+            let item = os(r, "item").unwrap_or_else(|| new_id("li"));
+            let mut values = std::collections::BTreeMap::new();
+            if let Some(o) = r["values"].as_object() {
+                for (k, v) in o {
+                    // A column's id or its name.
+                    let col = d.list.columns.iter().find(|c| c.id == *k || c.name.eq_ignore_ascii_case(k))
+                        .with_context(|| format!("no column called {k}"))?;
+                    let mut v = match v {
+                        Value::String(x) => x.clone(),
+                        Value::Bool(b) => if *b { "true".into() } else { String::new() },
+                        Value::Null => String::new(),
+                        x => x.to_string(),
+                    };
+                    if col.ty == ColumnType::Person && !v.is_empty() && !v.starts_with("a_") {
+                        v = c.account_id(v.trim_start_matches('@'))?;
+                    }
+                    if matches!(col.ty, ColumnType::Status | ColumnType::Select) && !v.is_empty() && !col.options.is_empty() {
+                        let hit = col.options.iter().find(|o| o.eq_ignore_ascii_case(&v)).with_context(|| format!("{} is one of: {}", col.name, col.options.join(", ")))?;
+                        v = hit.clone();
+                    }
+                    values.insert(col.id.clone(), v);
+                }
+            }
+            let op = Op::ListItemSet { item: item.clone(), list: list_id, values, position: r["position"].as_i64(), removed: r["action"] == "list_item_remove" };
+            let mut out = c.submit_now(&d.list.space, op)?;
+            out["item"] = json!(item);
+            Ok(out)
+        }
+        "list_import_tasks" => {
+            // Bring the space's open tasks into a list, linked, once each.
+            let sess = c.require_session()?;
+            let id = s(r, "list")?;
+            let d = fresh_list(c, &sess.account, id)?;
+            let has: std::collections::HashSet<String> = d.items.iter().filter_map(|i| i.values.get("link").cloned()).collect();
+            let tasks = c.with_store(|st| st.tasks(&sess.account, &TaskQuery { space: Some(d.list.space.clone()), ..Default::default() }, None))?;
+            let ids: Vec<&str> = d.list.columns.iter().map(|c| c.id.as_str()).collect();
+            let mut added = 0;
+            for t in tasks.iter().filter(|t| !has.contains(&t.id)) {
+                let mut values = std::collections::BTreeMap::new();
+                let mut put = |k: &str, v: String| {
+                    if ids.contains(&k) && !v.is_empty() {
+                        values.insert(k.to_string(), v);
+                    }
+                };
+                put("title", t.title.clone());
+                put("link", t.id.clone());
+                put("status", match t.status.as_str() { "doing" => "Doing", "done" => "Done", _ => "To do" }.to_string());
+                put("owner", t.owner.as_ref().map(|o| o.id.clone()).unwrap_or_default());
+                put("due", t.due.map(civil_date).unwrap_or_default());
+                c.submit(&d.list.space, Op::ListItemSet { item: new_id("li"), list: d.list.id.clone(), values, position: None, removed: false })?;
+                added += 1;
+            }
+            if added > 0 {
+                if let Ok(sess) = c.require_session() {
+                    let _ = c.push(&sess);
+                    let _ = c.sync_if_idle();
+                }
+            }
+            Ok(json!({ "added": added }))
+        }
+        "react" => {
+            let target = s(r, "target")?;
+            let space = c.space_of_target(target)?;
+            c.submit_now(&space, Op::React { target: target.into(), emoji: s(r, "emoji")?.into(), on: r["on"].as_bool().unwrap_or(true) })
+        }
+        "run" => {
+            let post = s(r, "post")?;
+            let space = c.space_of_post(post)?;
+            let run = os(r, "run").unwrap_or_else(|| new_id("r"));
+            let op = Op::RunSet {
+                run: run.clone(),
+                post: post.into(),
+                request_comment: os(r, "request_comment"),
+                agent: c.account_id(s(r, "agent")?)?,
+                state: enum_from(r, "state")?.unwrap_or_default(),
+                steps: run_steps(r)?,
+                summary: os(r, "summary"),
+                result_comment: os(r, "result_comment"),
+                node: c.node_id(os(r, "node"))?,
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["run"] = json!(run);
+            Ok(out)
+        }
+        "share" => {
+            // Either a file on disk, or text straight from an editor (name says what it is).
+            let (file, text) = match os(r, "text") {
+                Some(t) => (os(r, "name").unwrap_or_else(|| "snippet".into()), t),
+                None => {
+                    let f = s(r, "file")?.to_string();
+                    let t = std::fs::read_to_string(&f).map_err(|e| anyhow!("invalid: can't read {f}: {e}"))?;
+                    (f, t)
+                }
+            };
+            let file = file.as_str();
+            let lines: Vec<&str> = text.lines().collect();
+            let start = r["start"].as_u64().unwrap_or(1).max(1) as usize;
+            let end = r["end"].as_u64().map(|e| e as usize).unwrap_or(lines.len()).min(lines.len()).max(start);
+            ensure!(start <= lines.len().max(1), "invalid: the file has {} lines", lines.len());
+            let code = lines.get(start - 1..end).unwrap_or(&[]).join("\n");
+            ensure!(code.len() <= 200_000, "invalid: that's too much code for one reply");
+            let name = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or("snippet");
+            let lang = lang_for_file(name);
+            let fence = if code.contains("```") { "````" } else { "```" };
+            let range = if start == 1 && end == lines.len() { String::new() } else { format!(", lines {start}–{end}") };
+            let mut body = String::new();
+            if let Some(n) = os(r, "note") {
+                body.push_str(&n);
+                body.push_str("\n\n");
+            }
+            body.push_str(&format!("`{name}`{range}\n\n{fence}{lang}\n{code}\n{fence}"));
+            let target = match (os(r, "post"), os(r, "space")) {
+                (Some(p), _) => Some(p),
+                (None, Some(_)) => None,
+                (None, None) => Some(
+                    c.with_store(|st| st.meta_get("share_target"))?
+                        .ok_or_else(|| anyhow!("invalid: say which thread: post=p_… (or space=s_… for a new post)"))?,
+                ),
+            };
+            let out = match target {
+                Some(post) => {
+                    let space = c.space_of_post(&post)?;
+                    let comment = new_id("c");
+                    let mut v = c.submit_now(&space, Op::CommentCreate {
+                        comment: comment.clone(),
+                        post: post.clone(),
+                        parent: None,
+                        body,
+                        comment_kind: Default::default(),
+                        anchor: None,
+                    })?;
+                    c.with_store(|st| st.meta_set("share_target", &post))?;
+                    v["post"] = json!(post);
+                    v["comment"] = json!(comment);
+                    v
+                }
+                None => {
+                    let space = os(r, "space").unwrap_or_default();
+                    let post = new_id("p");
+                    let mut v = c.submit_now(&space, Op::PostCreate {
+                        post: post.clone(),
+                        title: os(r, "title").unwrap_or_else(|| name.to_string()),
+                        body,
+                        post_type: Default::default(),
+                        no_bump: false,
+                    })?;
+                    c.with_store(|st| st.meta_set("share_target", &post))?;
+                    v["post"] = json!(post);
+                    v
+                }
+            };
+            Ok(out)
+        }
+        "memory" | "memory_read" | "memory_write" | "memory_delete" => {
+            let team = os(r, "scope").as_deref() == Some("team");
+            if team {
+                let sess = c.require_session()?;
+                let q = |p: &str| format!("/v1/memory/note?path={}", pct(p));
+                return match action {
+                    "memory" => c.get(&sess, "/v1/memory", std::time::Duration::from_secs(30)),
+                    "memory_read" => c.get(&sess, &q(s(r, "path")?), std::time::Duration::from_secs(30)),
+                    "memory_write" => c.put(&sess, "/v1/memory/note", &json!({"path": s(r, "path")?, "body": s(r, "body")?})),
+                    _ => c.delete(&sess, &q(s(r, "path")?)),
+                };
+            }
+            let by = c.session().ok().flatten().map(|x| x.account).unwrap_or_default();
+            let folder = c.with_store(|st| st.meta_get("memory_folder"))?;
+            c.with_store(|st| {
+                let nb = match &folder {
+                    Some(f) => blastfurnace_engine::memory::Notebook::Folder(f.into()),
+                    None => blastfurnace_engine::memory::Notebook::Encrypted(st, blastfurnace_engine::memory::MEMORY),
+                };
+                Ok(match action {
+                    "memory" => json!({ "notes": nb.list()?, "folder": folder }),
+                    "memory_read" => json!(nb.read(s(r, "path")?)?),
+                    "memory_write" => {
+                        let _ = st.meta_set("index_memory_dirty", "1");
+                        nb.write(s(r, "path")?, s(r, "body")?, &by)?;
+                        json!({ "ok": true })
+                    }
+                    _ => {
+                        let _ = st.meta_set("index_memory_dirty", "1");
+                        nb.delete(s(r, "path")?)?;
+                        json!({ "ok": true })
+                    }
+                })
+            })
+        }
+        "library" | "library_read" | "library_write" | "library_delete" | "maesters" | "set_maester" => {
+            let sess = c.require_session()?;
+            let t = std::time::Duration::from_secs(30);
+            let q = |p: &str| format!("/v1/library/doc?path={}", pct(p));
+            match action {
+                "library" => c.get(&sess, "/v1/library", t),
+                "library_read" => c.get(&sess, &q(s(r, "path")?), t),
+                "library_write" => c.put(&sess, "/v1/library/doc", &json!({"path": s(r, "path")?, "body": s(r, "body")?})),
+                "library_delete" => c.delete(&sess, &q(s(r, "path")?)),
+                "maesters" => c.get(&sess, "/v1/admin/maesters", t),
+                _ => c.put(&sess, "/v1/admin/maesters", &json!({"handle": s(r, "handle")?, "on": r.get("on").and_then(Value::as_bool).unwrap_or(true)})),
+            }
+        }
+        "counter_setup" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let mut cfg = json!({
+                "name": os(r, "name").unwrap_or_else(|| "The Counter".into()),
+                "open": r.get("open").and_then(Value::as_bool).unwrap_or(true),
+                "forum": r.get("forecourt").or(r.get("forum")).and_then(Value::as_bool).unwrap_or(true),
+                "pow_bits": r.get("pow_bits").and_then(Value::as_u64).unwrap_or(16),
+                "welcome": os(r, "welcome").unwrap_or_default(),
+                "notify_url": os(r, "notify_url").unwrap_or_default(),
+            });
+            if let Some(h) = r.get("sla_hours") {
+                cfg["sla_hours"] = h.clone();
+            }
+            let mut out = c.put(&sess, "/v1/desk", &json!({"space": space, "slug": s(r, "slug")?, "config": cfg}))?;
+            let base = sess.server.clone();
+            out["page"] = json!(format!("{}/desk/{}", base.trim_end_matches('/'), s(r, "slug")?));
+            out["email_webhook"] = json!(format!("{}/v1/public/desk/{}/email", base.trim_end_matches('/'), s(r, "slug")?));
+            Ok(out)
+        }
+        "logs" => c.log_list(),
+        "log_read" => c.log_read(s(r, "path")?),
+        "logs_wipe" => {
+            let keep = r.get("keep_days").and_then(Value::as_i64).unwrap_or_else(|| c.retention_days());
+            Ok(json!({ "shredded": c.log_wipe(keep)? }))
+        }
+        "log_retention" => {
+            let days = r.get("days").and_then(Value::as_i64).context("days is required")?;
+            ensure!((1..=3650).contains(&days), "keep logs 1 to 3650 days");
+            c.with_store(|st| st.meta_set("log_retention_days", &days.to_string()))?;
+            Ok(json!({ "days": days, "shredded": c.log_wipe(days)? }))
+        }
+        "log_escrow" => match os(r, "cert") {
+            Some(cert) => c.add_escrow(&cert),
+            None => Ok(json!(c.escrow()?.iter().map(|e| json!({"holder": e.holder_name, "fingerprint": e.fingerprint()})).collect::<Vec<_>>())),
+        },
+        "spend" => {
+            let sess = c.require_session()?;
+            let days = r.get("days").and_then(Value::as_i64).unwrap_or(30);
+            let to = blastfurnace_proto::now_ms() + 1;
+            let from = to - days * 86_400_000;
+            c.get(&sess, &format!("/v1/spend?by={}&from={from}&to={to}", pct(&os(r, "by").unwrap_or_else(|| "person".into()))), std::time::Duration::from_secs(20))
+        }
+        "spend_lines" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/spend/lines?limit={}", r.get("limit").and_then(Value::as_i64).unwrap_or(100)), std::time::Duration::from_secs(20))
+        }
+        "spend_add" => {
+            let sess = c.require_session()?;
+            let mut e = r.clone();
+            if let Some(o) = e.as_object_mut() {
+                o.remove("action");
+                if !o.contains_key("person") {
+                    o.insert("person".into(), json!(sess.account));
+                }
+            }
+            c.post(&sess, "/v1/spend", &json!({"entries": [e]}))
+        }
+        "spend_import" => {
+            let sess = c.require_session()?;
+            let csv = match os(r, "file") {
+                Some(f) => std::fs::read_to_string(&f).with_context(|| format!("can't read {f}"))?,
+                None => s(r, "csv")?.to_string(),
+            };
+            c.post(&sess, "/v1/spend/import", &json!({"csv": csv, "source": os(r, "source").unwrap_or_else(|| "import".into())}))
+        }
+        "bellows" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={sp}")).unwrap_or_default();
+            c.get(&sess, &format!("/v1/bellows{q}"), std::time::Duration::from_secs(20))
+        }
+        "bellows_set" => {
+            let sess = c.require_session()?;
+            c.put(&sess, "/v1/bellows/level", &json!({"space": os(r, "space"), "post": os(r, "post"), "level": s(r, "level")?}))
+        }
+        "bellows_me" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            for k in ["level", "quiet_start", "quiet_end"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            for k in ["tz_offset", "digest_hour"] {
+                if let Some(v) = r.get(k).and_then(Value::as_i64) {
+                    b[k] = json!(v);
+                }
+            }
+            if b.get("tz_offset").is_none() {
+                b["tz_offset"] = json!(chrono::Local::now().offset().local_minus_utc() / 60);
+            }
+            c.put(&sess, "/v1/bellows/me", &b)
+        }
+        "remind" => {
+            let sess = c.require_session()?;
+            let at = match (r.get("at").and_then(Value::as_i64), os(r, "at"), r.get("in_minutes").and_then(Value::as_i64)) {
+                (Some(ms), _, _) => ms,
+                (None, Some(t), _) => chrono::DateTime::parse_from_rfc3339(&t).map_err(|_| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?.timestamp_millis(),
+                (None, None, Some(m)) => blastfurnace_proto::now_ms() + m * 60_000,
+                _ => bail!("invalid: give at (a time) or in_minutes"),
+            };
+            c.post(&sess, "/v1/bellows/reminders", &json!({"post": os(r, "post"), "comment": os(r, "comment"), "for": os(r, "for"),
+                "kind": os(r, "kind").unwrap_or_else(|| "at".into()), "at": at, "every_minutes": r.get("every_minutes").and_then(Value::as_i64), "text": s(r, "text")?}))
+        }
+        "remind_cancel" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/bellows/reminders/{}", s(r, "id")?))
+        }
+        "nudge" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/bellows/nudges/{}", s(r, "id")?), &json!({"snooze_hours": r.get("snooze_hours").and_then(Value::as_i64),
+                "not_me": r.get("not_me").and_then(Value::as_bool), "done": r.get("done").and_then(Value::as_bool)}))
+        }
+        "bellows_tick" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/bellows/tick", &json!({}))
+        }
+        "slag" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={sp}")).unwrap_or_default();
+            c.get(&sess, &format!("/v1/slag{q}"), std::time::Duration::from_secs(20))
+        }
+        "slag_add" => {
+            let sess = c.require_session()?;
+            let space = match (os(r, "space"), os(r, "post")) {
+                (Some(sp), _) => sp,
+                (None, Some(p)) => c.space_of_post(&p)?,
+                _ => bail!("invalid: give a space or a post"),
+            };
+            c.post(&sess, "/v1/slag", &json!({"space": space, "post": os(r, "post"), "title": s(r, "title")?, "reason": s(r, "reason")?}))
+        }
+        "slag_remove" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/slag/{}", s(r, "id")?))
+        }
+        "tools" => {
+            let sess = c.require_session()?;
+            let q = os(r, "id").map(|i| format!("?id={i}")).unwrap_or_default();
+            c.get(&sess, &format!("/v1/tools{q}"), std::time::Duration::from_secs(20))
+        }
+        "tool_request" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/tools", &json!({"space": s(r, "space")?, "name": s(r, "name")?, "kind": os(r, "kind").unwrap_or_else(|| "cli".into()),
+                                               "description": s(r, "description")?, "agent": os(r, "agent")}))
+        }
+        "tool_submit" => {
+            let sess = c.require_session()?;
+            let files: serde_json::Map<String, Value> = match (r.get("files").and_then(Value::as_object), os(r, "dir").or_else(|| std::env::var("SMITHY_WORKDIR").ok())) {
+                (Some(f), _) => f.clone(),
+                (None, Some(dir)) => crate::tools::read_dir(std::path::Path::new(&dir))?,
+                _ => bail!("invalid: give files {{path: text}} or a dir to send"),
+            };
+            c.put(&sess, &format!("/v1/tools/{}/files", s(r, "id")?), &json!({"files": files}))
+        }
+        "tool_review" => {
+            let sess = c.require_session()?;
+            let approve = r.get("approve").and_then(Value::as_bool).context("approve: true or false")?;
+            c.post(&sess, &format!("/v1/tools/{}/review", s(r, "id")?), &json!({"approve": approve, "note": os(r, "note")}))
+        }
+        "tool_publish" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/tools/{}/install", s(r, "id")?), &json!({}))
+        }
+        "tool_install" => {
+            let sess = c.require_session()?;
+            let id = s(r, "id")?;
+            let list = c.get(&sess, &format!("/v1/tools?id={id}"), std::time::Duration::from_secs(20))?;
+            let t = list.as_array().and_then(|a| a.first()).cloned().context("not found")?;
+            crate::tools::install_local(c, &t, os(r, "dest"))
+        }
+        "files" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={sp}")).unwrap_or_default();
+            c.get(&sess, &format!("/v1/files{q}"), std::time::Duration::from_secs(20))
+        }
+        "files_connect" => {
+            let sess = c.require_session()?;
+            let mut cfg = r.get("config").cloned().unwrap_or_else(|| json!({}));
+            for k in ["client_id", "client_secret", "token", "api_token", "email", "base_url", "folder", "tenant", "drive"] {
+                if let Some(v) = os(r, k) {
+                    cfg[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/files", &json!({"space": s(r, "space")?, "provider": s(r, "provider")?, "name": s(r, "name")?, "config": cfg}))
+        }
+        "files_sign_in" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/files/{}/sign-in", s(r, "id")?), std::time::Duration::from_secs(20))
+        }
+        "files_sync" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/files/{}/sync", s(r, "id")?), &json!({}))
+        }
+        "files_disconnect" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/files/{}", s(r, "id")?))
+        }
+        "workflows" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={sp}")).unwrap_or_default();
+            c.get(&sess, &format!("/v1/workflows{q}"), std::time::Duration::from_secs(20))
+        }
+        "workflow_save" => {
+            let sess = c.require_session()?;
+            let w = r.get("workflow").cloned().context("workflow is required: {trigger, when?, steps}")?;
+            let w = if let Some(t) = w.as_str() { serde_json::from_str(t).context("workflow isn't valid JSON")? } else { w };
+            c.put(&sess, "/v1/workflows", &json!({"id": os(r, "id"), "space": s(r, "space")?, "name": s(r, "name")?, "workflow": w, "enabled": r.get("enabled").and_then(Value::as_bool).unwrap_or(true)}))
+        }
+        "workflow_remove" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/workflows/{}", s(r, "id")?))
+        }
+        "workflow_runs" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/workflows/{}", s(r, "id")?), std::time::Duration::from_secs(20))
+        }
+        "workflow_run" => {
+            let sess = c.require_session()?;
+            let input = r.get("input").cloned().unwrap_or_else(|| json!({"post": os(r, "post")}));
+            c.post(&sess, &format!("/v1/workflows/{}", s(r, "id")?), &input)
+        }
+        "spend_prices" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/spend/prices", std::time::Duration::from_secs(20))
+        }
+        "spend_price" => {
+            let sess = c.require_session()?;
+            let per = |k: &str| r.get(k).and_then(Value::as_f64).map(|x| (x * 1e6).round() as i64);
+            let price = match (per("input"), per("output")) {
+                (Some(i), Some(o)) => json!({"input": i, "output": o, "currency": os(r, "currency").unwrap_or_else(|| "USD".into())}),
+                _ => Value::Null,
+            };
+            c.put(&sess, "/v1/spend/prices", &json!({"model": s(r, "model")?, "price": price}))
+        }
+        "counters" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/desks", std::time::Duration::from_secs(20))
+        }
+        "counter" => {
+            let sess = c.require_session()?;
+            let mut q = format!("/v1/desk?space={}", pct(s(r, "space")?));
+            if let Some(st) = os(r, "status") {
+                q += &format!("&status={}", pct(&st));
+            }
+            c.get(&sess, &q, std::time::Duration::from_secs(20))
+        }
+        "ticket" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(s(r, "ticket")?)), std::time::Duration::from_secs(20))
+        }
+        "ticket_update" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"ticket": s(r, "ticket")?});
+            for k in ["status", "priority", "assignee", "kind", "public"] {
+                if let Some(v) = r.get(k) {
+                    b[k] = v.clone();
+                }
+            }
+            c.put(&sess, "/v1/desk/ticket", &b)
+        }
+        "ticket_reply" => {
+            // Posts the reply in the ticket's thread, then lets it out to the customer.
+            let sess = c.require_session()?;
+            let ticket = s(r, "ticket")?;
+            let t = c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(ticket)), std::time::Duration::from_secs(20))?;
+            let post = t["post"].as_str().context("ticket has no thread")?;
+            let _ = c.sync_if_idle();
+            let out = dispatch_inner(c, &json!({"action": "comment", "post": post, "body": s(r, "body")?}))?;
+            let comment = out["comment"].as_str().context("no comment")?.to_string();
+            c.post(&sess, "/v1/desk/reply", &json!({"ticket": ticket, "comment": comment}))?;
+            Ok(json!({"comment": comment, "sent_to": t["email"]}))
+        }
+        "ticket_escalate" => {
+            // A bug report becomes a work post in a team space, linked both ways.
+            let sess = c.require_session()?;
+            let ticket = s(r, "ticket")?;
+            let t = c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(ticket)), std::time::Duration::from_secs(20))?;
+            let first = t["messages"].as_array().and_then(|m| m.first()).and_then(|m| m["body"].as_str()).unwrap_or("");
+            let title = os(r, "title").unwrap_or_else(|| t["subject"].as_str().unwrap_or("").to_string());
+            let body = format!(
+                "{}
+
+From The Counter, ticket #{} (smithy://post/{}). The customer's report:
+
+> {}",
+                os(r, "note").unwrap_or_default(),
+                t["number"],
+                t["post"].as_str().unwrap_or(""),
+                first.lines().collect::<Vec<_>>().join("
+> ")
+            );
+            let ty = os(r, "type").unwrap_or_else(|| if t["kind"] == "bug" { "incident".into() } else { "request".into() });
+            let out = dispatch_inner(c, &json!({"action": "post", "space": s(r, "space")?, "title": title, "body": body.trim_start(), "type": ty}))?;
+            let post = out["post"].as_str().context("no post")?.to_string();
+            c.post(&sess, "/v1/desk/link", &json!({"ticket": ticket, "kind": "post", "target": post, "title": title}))?;
+            Ok(json!({"post": post}))
+        }
+        "ticket_to_list" => {
+            // A suggestion goes onto a list, with a link back to the ticket.
+            let sess = c.require_session()?;
+            let ticket = s(r, "ticket")?;
+            let t = c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(ticket)), std::time::Duration::from_secs(20))?;
+            let mut values = r.get("values").cloned().unwrap_or_else(|| json!({}));
+            if values.get("title").is_none() && values.get("Title").is_none() {
+                values["title"] = json!(t["subject"]);
+            }
+            let out = dispatch_inner(c, &json!({"action": "list_item", "list": s(r, "list")?, "values": values}))?;
+            let item = out["item"].as_str().unwrap_or("").to_string();
+            let list = s(r, "list")?;
+            let list_name = c
+                .with_store(|st| Ok(st.conn().query_row("SELECT name FROM lists WHERE id = ?1", [list], |x| x.get::<_, String>(0))?))
+                .unwrap_or_else(|_| list.to_string());
+            c.post(&sess, "/v1/desk/link", &json!({"ticket": ticket, "kind": "list_item", "target": item, "title": list_name}))?;
+            Ok(json!({"item": item}))
+        }
+        "company" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/company", std::time::Duration::from_secs(10))
+        }
+        "find_company" => {
+            // Find a company's servers by its id, then check the record here:
+            // the name must be the hash of the key that signed it.
+            let sess = c.require_session()?;
+            let id = s(r, "id")?;
+            let v = c.get(&sess, &format!("/v1/resolve?id={}", pct(id)), std::time::Duration::from_secs(40))?;
+            let rec: Option<blastfurnace_proto::dht::CompanyRecord> = serde_json::from_value(v["record"].clone()).ok();
+            match rec {
+                Some(rec) => {
+                    ensure!(rec.id == id, "the server answered for another company");
+                    rec.verify(blastfurnace_proto::now_ms())?;
+                    Ok(json!({ "verified": true, "record": rec }))
+                }
+                None => bail!("not found: no node knows {id} yet"),
+            }
+        }
+        "anchor" => {
+            let sess = c.require_session()?;
+            let _ = c.sync_if_idle();
+            c.post(&sess, "/v1/anchor", &json!({"post": s(r, "post")?}))
+        }
+        "anchors" | "anchor_verify" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let _ = c.sync_if_idle();
+            let mut v = c.get(&sess, &format!("/v1/anchor?post={}", pct(post)), std::time::Duration::from_secs(20))?;
+            if action == "anchor_verify" {
+                // Recompute every snapshot from this device's own copy of the thread.
+                for a in v["anchors"].as_array_mut().into_iter().flatten() {
+                    let upto = a["upto_seq"].as_i64().unwrap_or(0);
+                    let ids = c.with_store(|st| st.thread_events(post, upto))?;
+                    let th = blastfurnace_proto::anchor::thread_hash(&ids);
+                    let leaf = blastfurnace_proto::anchor::leaf(post, upto, &th);
+                    let thread_ok = hex::encode(th) == a["thread"].as_str().unwrap_or("");
+                    let proof: Vec<blastfurnace_proto::anchor::Step> = serde_json::from_value(a["proof"].clone()).unwrap_or_default();
+                    let root: Option<[u8; 32]> = a["root"].as_str().and_then(|r| hex::decode(r).ok()).and_then(|b| b.try_into().ok());
+                    let proof_ok = root.is_some_and(|r| blastfurnace_proto::anchor::verify(&leaf, &proof, &r));
+                    a["verified"] = json!({
+                        "thread_matches": thread_ok,
+                        "proof_reaches_root": proof_ok,
+                        "on_chain": a["state"] == "anchored",
+                        "summary": match (thread_ok, proof_ok, a["state"].as_str()) {
+                            (false, _, _) => "This device's copy of the thread differs from what was anchored.".to_string(),
+                            (true, false, Some("queued")) => "Matches; waiting for the next batch.".to_string(),
+                            (true, false, _) => "The proof doesn't reach the root.".to_string(),
+                            (true, true, Some("anchored")) => format!("Matches the root written on {} in transaction {}. Check the transaction carries SMITHY1{}.",
+                                a["chain"].as_str().unwrap_or("the chain"), a["txid"].as_str().unwrap_or(""), a["root"].as_str().unwrap_or("")),
+                            (true, true, _) => "Matches the batch's root; not yet written on chain.".to_string(),
+                        },
+                    });
+                }
+            }
+            Ok(v)
+        }
+        "calendar" | "calendar_add" | "calendar_delete" | "calendars" | "calendar_connect" | "calendar_disconnect" | "calendar_link" => {
+            let sess = c.require_session()?;
+            let t = std::time::Duration::from_secs(30);
+            match action {
+                "calendar" => {
+                    let mut q = vec![format!("days={}", r.get("days").and_then(Value::as_i64).unwrap_or(14))];
+                    if let Some(f) = os(r, "from") {
+                        q.push(format!("from={}", pct(&f)));
+                    }
+                    if let Some(sp) = os(r, "space") {
+                        q.push(format!("space={}", pct(&sp)));
+                    }
+                    c.get(&sess, &format!("/v1/calendar?{}", q.join("&")), t)
+                }
+                "calendar_add" => {
+                    let mut body = r.clone();
+                    if let Some(o) = body.as_object_mut() {
+                        o.remove("action");
+                        if let Some(Value::String(x)) = o.get("all_day").cloned() {
+                            o.insert("all_day".into(), json!(x == "true"));
+                        }
+                    }
+                    c.post(&sess, "/v1/calendar/events", &body)
+                }
+                "calendar_delete" => c.delete(&sess, &format!("/v1/calendar/events?id={}", pct(s(r, "id")?))),
+                "calendars" => c.get(&sess, "/v1/calendar/feeds", t),
+                "calendar_connect" => {
+                    let mut body = r.clone();
+                    if let Some(o) = body.as_object_mut() {
+                        o.remove("action");
+                    }
+                    c.post(&sess, "/v1/calendar/feeds", &body)
+                }
+                "calendar_disconnect" => c.delete(&sess, &format!("/v1/calendar/feeds?id={}", pct(s(r, "id")?))),
+                _ => c.get(&sess, "/v1/calendar/link", t),
+            }
+        }
+        "firewall" => {
+            let _ = c.with_store(|s| s.meta_delete("firewall_policy"));
+            Ok(json!(c.firewall_policy()))
+        }
+        "set_firewall" => {
+            let sess = c.require_session()?;
+            let body = json!({"mode": s(r, "mode")?, "exempt_dms": r.get("exempt_dms").map(|v| v.as_bool().unwrap_or(v.as_str() == Some("true"))).unwrap_or(true)});
+            let out = c.put(&sess, "/v1/admin/firewall", &body)?;
+            let _ = c.with_store(|s| s.meta_delete("firewall_policy"));
+            Ok(out)
+        }
+        "firewall_scan" => {
+            let (text, found) = blastfurnace_proto::firewall::redact(s(r, "text")?);
+            Ok(json!({ "found": found, "redacted": text, "about": if found.is_empty() { String::new() } else { blastfurnace_proto::firewall::describe(&found) } }))
+        }
+        "memory_folder" => {
+            if r.get("folder").is_some() {
+                match os(r, "folder") {
+                    Some(f) => {
+                        ensure!(std::path::Path::new(&f).is_dir(), "invalid: {f} isn't a folder");
+                        c.with_store(|st| st.meta_set("memory_folder", &f))?;
+                    }
+                    None => c.with_store(|st| st.meta_delete("memory_folder"))?,
+                }
+            }
+            Ok(json!({ "folder": c.with_store(|st| st.meta_get("memory_folder"))? }))
+        }
+        "memory_context" => {
+            let folder = c.with_store(|st| st.meta_get("memory_folder"))?;
+            let mine = c.with_store(|st| {
+                Ok(match &folder {
+                    Some(f) => blastfurnace_engine::memory::Notebook::Folder(f.into()).digest(8000),
+                    None => blastfurnace_engine::memory::Notebook::Encrypted(st, blastfurnace_engine::memory::MEMORY).digest(8000),
+                })
+            })?;
+            let team = c
+                .require_session()
+                .and_then(|sess| c.get(&sess, "/v1/memory/note?path=MEMORY.md", std::time::Duration::from_secs(15)))
+                .ok()
+                .and_then(|v| v["body"].as_str().map(|b| b.chars().take(8000).collect::<String>()))
+                .unwrap_or_default();
+            let mut out = String::new();
+            if !team.trim().is_empty() {
+                out.push_str("## Team memory\n");
+                out.push_str(&team);
+                out.push_str("\n\n");
+            }
+            if !mine.trim().is_empty() {
+                out.push_str("## My memory\n");
+                out.push_str(&mine);
+            }
+            Ok(json!({ "context": out }))
+        }
+        "nodes" => {
+            let sess = c.require_session()?;
+            let space = os(r, "space");
+            c.with_store(|st| Ok(serde_json::to_value(st.nodes(&sess.account, space.as_deref())?)?))
+        }
+        "offer_node" => {
+            let sess = c.require_session()?;
+            let name = s(r, "name")?.to_string();
+            let runners: Vec<String> = match r.get("runners").filter(|v| !v.is_null()) {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| anyhow!("invalid: runners must be a list of names"))?,
+                None => vec![],
+            };
+            let accepting = r["accepting"].as_bool().unwrap_or(true);
+            let spaces: Vec<String> = match os(r, "space") {
+                Some(sp) => vec![sp],
+                None => c.with_store(|st| Ok(st.spaces(&sess.account)?.into_iter().map(|x| x.id).collect()))?,
+            };
+            for sp in &spaces {
+                c.submit_now(sp, Op::NodeSet { name: name.clone(), runners: runners.clone(), accepting })?;
+            }
+            Ok(json!({ "node": sess.device, "spaces": spaces }))
+        }
+        "hand_off" => {
+            let id = s(r, "run")?;
+            let run = c.with_store(|st| st.run(id))?.ok_or_else(|| anyhow!("not found: no such run"))?;
+            let space = c.space_of_post(&run.post)?;
+            let node = c.node_id(Some(s(r, "node")?.to_string()))?;
+            let op = Op::RunSet {
+                run: run.id.clone(),
+                post: run.post.clone(),
+                request_comment: run.request_comment.clone(),
+                agent: run.agent.id.clone(),
+                state: blastfurnace_proto::RunState::Queued,
+                steps: serde_json::from_value(run.steps.clone()).unwrap_or_default(),
+                summary: None,
+                result_comment: None,
+                node,
+            };
+            c.submit_now(&space, op)
+        }
+        "node_runs" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.runs_on_node(&sess.device)?)?))
+        }
+        "search" => {
+            // Posts, comments, tasks and runs only, as a list (older callers).
+            let v = c.search_all(s(r, "query")?, r["space"].as_str(), r["limit"].as_i64().unwrap_or(50).clamp(1, 200) as usize, false)?;
+            let hits: Vec<Value> = v["hits"].as_array().cloned().unwrap_or_default().into_iter().filter(|h| h["post"].as_str().is_some_and(|p| !p.is_empty())).collect();
+            Ok(json!(hits))
+        }
+        "find" => c.search_all(
+            s(r, "query")?,
+            r["space"].as_str(),
+            r["limit"].as_i64().unwrap_or(50).clamp(1, 200) as usize,
+            r.get("team").and_then(Value::as_bool).unwrap_or(true),
+        ),
+        "reindex" => {
+            c.with_store(|st| st.meta_delete("index_seq"))?;
+            c.refresh_index()?;
+            Ok(json!({ "ok": true }))
+        }
+        "mark_read" | "mark_unread" | "follow" | "snooze" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            c.with_store(|st| {
+                match action {
+                    "mark_read" => st.mark_read(&sess.account, post)?,
+                    "mark_unread" => st.mark_unread(&sess.account, post)?,
+                    "follow" => st.set_follow(&sess.account, post, r["on"].as_bool().unwrap_or(true))?,
+                    _ => st.snooze(&sess.account, post, r["until"].as_i64())?,
+                }
+                Ok(json!({ "ok": true }))
+            })
+        }
+        "mark_space_read" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            c.with_store(|st| {
+                st.mark_space_read(&sess.account, space)?;
+                Ok(json!({ "ok": true }))
+            })
+        }
+        "versions" => {
+            let sess = c.require_session()?;
+            let target = s(r, "target")?;
+            c.with_store(|st| Ok(json!(st.versions(&sess.account, target)?)))
+        }
+        "connect_forge" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let forge = s(r, "forge")?;
+            let bot = c.with_store(|st| Ok(st.account_by_handle("smithy")?.map(|a| a.id)))?.unwrap_or_else(|| "a_smithy".into());
+            let is_member = c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))?;
+            if !is_member {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let repo_url = os(r, "repo_url");
+            let mut out = c.post(&sess, &format!("/v1/spaces/{space}/hooks"), &json!({ "forge": forge, "repo_url": repo_url }))?;
+            if let Some(repo) = repo_url {
+                out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
+            }
+            Ok(out)
+        }
+        "disconnect_forge" => {
+            let sess = c.require_session()?;
+            let hook = s(r, "hook")?;
+            c.delete(&sess, &format!("/v1/hooks/{hook}"))
+        }
+        "activity" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.activity(&sess.account, now_ms())?)?))
+        }
+        "heat_map" => {
+            let sess = c.require_session()?;
+            let range = os(r, "range").unwrap_or_else(|| "day".into());
+            c.with_store(|st| Ok(serde_json::to_value(st.heat_map(&sess.account, now_ms(), &range)?)?))
+        }
+        "forges" => {
+            let forges = c.local_forges()?;
+            let (hooks, offline) = match c.require_session() {
+                Ok(sess) => match c.get(&sess, "/v1/hooks", std::time::Duration::from_secs(20)) {
+                    Ok(v) => (v.as_array().cloned().unwrap_or_default(), false),
+                    Err(e) if e.to_string().starts_with("offline") => (vec![], true),
+                    Err(e) => return Err(e),
+                },
+                Err(_) => (vec![], false),
+            };
+            let space_name = |id: &str| -> String {
+                c.with_store(|st| {
+                    Ok(st.conn().query_row("SELECT name FROM spaces WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap_or_default())
+                })
+                .unwrap_or_default()
+            };
+            let repo_of = |h: &Value| -> Value {
+                let url = h["repo_url"].as_str().unwrap_or("");
+                let kind = h["forge"].as_str().unwrap_or("gitea");
+                let mut h = h.clone();
+                h["space_name"] = json!(space_name(h["space"].as_str().unwrap_or("")));
+                h["pages"] = if url.is_empty() { Value::Null } else { forge_pages(kind, "", Some(url)) };
+                h
+            };
+            let mut used = vec![false; hooks.len()];
+            let mut out = Vec::new();
+            for f in &forges {
+                let base = f["url"].as_str().unwrap_or("").trim_end_matches('/');
+                let mut repos = Vec::new();
+                for (i, h) in hooks.iter().enumerate() {
+                    let url = h["repo_url"].as_str().unwrap_or("");
+                    if !used[i] && !base.is_empty() && url.starts_with(&format!("{base}/")) {
+                        used[i] = true;
+                        repos.push(repo_of(h));
+                    }
+                }
+                let mut f = f.clone();
+                f["pages"] = forge_pages(f["kind"].as_str().unwrap_or("gitea"), base, None);
+                f["repos"] = json!(repos);
+                out.push(f);
+            }
+            let other: Vec<Value> = hooks.iter().enumerate().filter(|(i, _)| !used[*i]).map(|(_, h)| repo_of(h)).collect();
+            Ok(json!({ "forges": out, "other_repos": other, "offline": offline }))
+        }
+        "add_forge" => {
+            let kind = s(r, "kind")?;
+            ensure!(matches!(kind, "gitea" | "forgejo" | "github"), "invalid: kind is gitea, forgejo or github");
+            let url = match (kind, os(r, "url")) {
+                ("github", None) => "https://github.com".to_string(),
+                (_, Some(u)) => normalize_server(&u).map_err(|e| anyhow!("invalid: {e}"))?,
+                (_, None) => bail!("invalid: enter the forge's address"),
+            };
+            let host = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or("").to_string();
+            let name = os(r, "name").unwrap_or(host);
+            let mut forges = c.local_forges()?;
+            ensure!(!forges.iter().any(|f| f["url"] == json!(url)), "invalid: that forge is already here");
+            let id = new_id("f");
+            forges.push(json!({ "id": id, "kind": kind, "name": name, "url": url }));
+            c.with_store(|st| st.meta_set("forges", &Value::Array(forges).to_string()))?;
+            Ok(json!({ "forge": id }))
+        }
+        "remove_forge" => {
+            let id = s(r, "forge")?;
+            let mut forges = c.local_forges()?;
+            let before = forges.len();
+            forges.retain(|f| f["id"].as_str() != Some(id));
+            ensure!(forges.len() < before, "not_found: no such forge");
+            c.with_store(|st| st.meta_set("forges", &Value::Array(forges).to_string()))?;
+            Ok(json!({}))
+        }
+        "invite" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/admin/invites", &json!({}))
+        }
+        "devices" => {
+            let sess = c.require_session()?;
+            Ok(c.get(&sess, "/v1/me", Duration::from_secs(20))?["devices"].clone())
+        }
+        "revoke_device" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/devices/{}/revoke", s(r, "device")?), &json!({}))
+        }
+        "change_password" => {
+            let sess = c.require_session()?;
+            let out = c.post(&sess, "/v1/password", &json!({ "old": s(r, "old")?, "new": s(r, "new")? }))?;
+            // The server signed every device out, this one included.
+            c.with_store(|st| st.meta_delete("session"))?;
+            Ok(out)
+        }
+        other => {
+            let _ = normalize_server;
+            bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
+        }
+    }
+}

@@ -1,0 +1,226 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! `blastfurnace`: the client from a terminal.
+//!
+//!     blastfurnace feed
+//!     blastfurnace post space=s_123 title="Release 1.2" type=announcement
+//!     blastfurnace '{"action": "comment", "post": "p_…", "body": "Looks good"}'
+//!     echo '{"action":"lanes"}' | blastfurnace -
+//!
+//!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
+//!
+//! Every action of the client core is available; output is the JSON
+//! envelope, so agents can call it as a tool. The library is encrypted with
+//! a key from SMITHY_KEY (64 hex digits) or `key` in the library folder
+//! (owner-only), made on first use.
+
+use anyhow::{bail, ensure, Context, Result};
+use clap::Parser;
+use serde_json::{json, Map, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+mod mcp;
+mod tui;
+mod worker;
+
+#[derive(Parser)]
+#[command(
+    name = "smithy",
+    version,
+    about = "Blastfurnace from the terminal. `blastfurnace help` lists actions."
+)]
+struct Cli {
+    /// Library folder.
+    #[arg(long, env = "SMITHY_HOME")]
+    home: Option<PathBuf>,
+    /// Pretty-print the result.
+    #[arg(long, short)]
+    pretty: bool,
+    /// An action name followed by key=value pairs, a JSON object, or `-` to read JSON from stdin.
+    args: Vec<String>,
+}
+
+fn default_home() -> PathBuf {
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if cfg!(target_os = "macos") {
+        base.join("Library/Application Support/Smithy CLI")
+    } else {
+        base.join(".local/share/smithy")
+    }
+}
+
+fn key(home: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
+    let mut k = zeroize::Zeroizing::new([0u8; 32]);
+    let hexkey = match std::env::var("SMITHY_KEY") {
+        Ok(v) => v,
+        Err(_) => {
+            let path = home.join("key");
+            if !path.exists() {
+                std::fs::create_dir_all(home)?;
+                let new = blastfurnace_proto::random_key();
+                #[cfg(unix)]
+                {
+                    use std::io::Write;
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let mut f = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&path)?;
+                    f.write_all(hex::encode(&new[..]).as_bytes())?;
+                }
+                #[cfg(not(unix))]
+                std::fs::write(&path, hex::encode(&new[..]))?;
+            }
+            std::fs::read_to_string(&path)?.trim().to_string()
+        }
+    };
+    let v = hex::decode(hexkey.trim()).context("the library key is not hex")?;
+    ensure!(v.len() == 32, "the library key must be 64 hex digits");
+    k.copy_from_slice(&v);
+    Ok(k)
+}
+
+/// `title="Build fails" priority=2 move=true labels='["ci"]'`
+fn parse_value(v: &str) -> Value {
+    match v {
+        "true" => json!(true),
+        "false" => json!(false),
+        "null" => Value::Null,
+        _ => {
+            if let Ok(n) = v.parse::<i64>() {
+                if !v.starts_with('0') || v == "0" {
+                    return json!(n);
+                }
+            }
+            if v.starts_with('[') || v.starts_with('{') {
+                if let Ok(j) = serde_json::from_str(v) {
+                    return j;
+                }
+            }
+            json!(v)
+        }
+    }
+}
+
+fn request(args: &[String]) -> Result<Value> {
+    let Some(first) = args.first() else {
+        return Ok(json!({"action": "help"}));
+    };
+    if first == "-" {
+        let mut s = String::new();
+        std::io::stdin().read_to_string(&mut s)?;
+        return Ok(serde_json::from_str(&s)?);
+    }
+    if first.trim_start().starts_with('{') {
+        return Ok(serde_json::from_str(first)?);
+    }
+    let mut m = Map::new();
+    m.insert("action".into(), json!(first));
+    for a in &args[1..] {
+        let Some((k, v)) = a.split_once('=') else {
+            bail!("expected key=value, got {a:?}")
+        };
+        m.insert(k.to_string(), parse_value(v));
+    }
+    // Read a password from the environment rather than the command line.
+    if matches!(first.as_str(), "sign_in" | "register") && !m.contains_key("password") {
+        if let Ok(p) = std::env::var("SMITHY_PASSWORD") {
+            m.insert("password".into(), json!(p));
+        }
+    }
+    Ok(Value::Object(m))
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let home = cli.home.unwrap_or_else(default_home);
+    let interactive = cli.args.is_empty()
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    if interactive || cli.args.first().map(String::as_str) == Some("tui") {
+        let run = || -> Result<()> {
+            let k = key(&home)?;
+            tui::run(blastfurnace_client::Client::open(&home, &k)?)
+        };
+        if let Err(e) = run() {
+            eprintln!("blastfurnace: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if cli.args.first().map(String::as_str) == Some("tui-snapshot") {
+        let run = || -> Result<String> {
+            let req = request(&cli.args[1..].iter().map(String::as_str).fold(
+                vec!["x".to_string()],
+                |mut v, a| {
+                    v.push(a.to_string());
+                    v
+                },
+            ))?;
+            let k = key(&home)?;
+            tui::snapshot(
+                blastfurnace_client::Client::open(&home, &k)?,
+                req["width"].as_u64().unwrap_or(100) as u16,
+                req["height"].as_u64().unwrap_or(32) as u16,
+                req["keys"].as_str().unwrap_or(""),
+            )
+        };
+        match run() {
+            Ok(s) => print!("{s}"),
+            Err(e) => {
+                eprintln!("blastfurnace: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if cli.args.first().map(String::as_str) == Some("mcp") {
+        let run = || -> Result<()> {
+            let k = key(&home)?;
+            let client = blastfurnace_client::Client::open(&home, &k)?;
+            let stdin = std::io::stdin();
+            mcp::serve(&client, stdin.lock(), std::io::stdout())
+        };
+        if let Err(e) = run() {
+            eprintln!("blastfurnace mcp: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if cli.args.first().map(String::as_str) == Some("worker") {
+        let run = || -> Result<()> {
+            let req = request(&cli.args)?;
+            let k = key(&home)?;
+            let client = blastfurnace_client::Client::open(&home, &k)?;
+            worker::run(&client, req.as_object().context("bad arguments")?)
+        };
+        if let Err(e) = run() {
+            eprintln!("blastfurnace worker: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let out = (|| -> Result<String> {
+        let req = request(&cli.args)?;
+        let k = key(&home)?;
+        let client = blastfurnace_client::Client::open(&home, &k)?;
+        Ok(client.call_json(&req.to_string()))
+    })()
+    .unwrap_or_else(|e| {
+        json!({"ok": false, "error": e.to_string(), "code": "invalid"}).to_string()
+    });
+    let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+    if cli.pretty {
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or(out));
+    } else {
+        println!("{out}");
+    }
+    if v["ok"] != true {
+        std::process::exit(1);
+    }
+}

@@ -8,7 +8,7 @@ first-class posts. Every change is a signed event, so a server can't forge
 what a member said, and history is tamper-evident.
 
 This repository holds the protocol, the engine every server and client
-shares, the reference server, the client core and the `smithy` command line
+shares, the reference server, the client core and the `blastfurnace` command line
 client. Smithy is Enfour's app for it; any app
 can be built on the client core here.
 
@@ -20,13 +20,13 @@ can be built on the client core here.
 
 | Path | What it is | Licence |
 | --- | --- | --- |
-| `crates/smithy-proto` | The protocol: operations, signed events, hybrid Ed25519 + ML-DSA-65 device keys, canonical JSON | GPL-3.0-or-later + app store permission |
-| `crates/smithy-engine` | Applies events to an encrypted SQLite (SQLCipher) store and answers every query (feed, lanes, comment tree, tasks) | GPL-3.0-or-later + app store permission |
-| `crates/smithy-search` | Full-text search over posts, comments, code, tasks, runs and the Library | GPL-3.0-or-later + app store permission |
-| `crates/smithy-client` | The client core: sign-in, sync, offline outbox, and one JSON action API for every app | GPL-3.0-or-later + app store permission |
-| `crates/smithy-ffi` | C interface to the client core (`smithy.h`) for apps in Swift, Kotlin, C and others | GPL-3.0-or-later + app store permission |
-| `crates/smithy-cli` | `smithy`, the command line client (scripts, bots, agents) | GPL-3.0-or-later + app store permission |
-| `crates/smithy-server` | The reference server: accounts, the ordered event log, long-poll sync, invites, audit log, forge webhooks, post-quantum TLS | AGPL-3.0-or-later |
+| `crates/blastfurnace-proto` | The protocol: operations, signed events, hybrid Ed25519 + ML-DSA-65 device keys, canonical JSON | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-engine` | Applies events to an encrypted SQLite (SQLCipher) store and answers every query (feed, lanes, comment tree, tasks) | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-search` | Full-text search over posts, comments, code, tasks, runs and the Library | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-client` | The client core: sign-in, sync, offline outbox, and one JSON action API for every app | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-ffi` | C interface to the client core (`smithy.h`) for apps in Swift, Kotlin, C and others | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-cli` | `blastfurnace`, the command line client (scripts, bots, agents) | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-server` | The reference server: accounts, the ordered event log, long-poll sync, invites, audit log, forge webhooks, post-quantum TLS | AGPL-3.0-or-later |
 | `editors/` | Add-ons that send code from your editor to a thread | GPL-3.0-or-later + app store permission |
 | `docs/` | Architecture, protocol, security and running notes | CC BY 4.0 |
 
@@ -42,17 +42,17 @@ cargo test --workspace
 ```
 
 ```bash
-cargo build -p smithy-server -p smithy-cli
+cargo build -p blastfurnace-server -p blastfurnace-cli
 ```
 
 ```bash
-./target/debug/smithy-server --data ./dev-data serve --listen 127.0.0.1:8640 --name "Dev"
+./target/debug/blastfurnace-server --data ./dev-data serve --listen 127.0.0.1:8640 --name "Dev"
 ```
 
 Register the first account (it becomes the server admin):
 
 ```bash
-SMITHY_PASSWORD='a long passphrase' ./target/debug/smithy register server=http://127.0.0.1:8640 handle=me name="Me"
+SMITHY_PASSWORD='a long passphrase' ./target/debug/blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
 ```
 
 On a machine short of memory, add `-j2` to the cargo commands.

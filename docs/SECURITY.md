@@ -55,7 +55,7 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
   `--open-registration`.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes.
 - Every account and security change goes into an **audit log** whose
-  entries are hash-chained; `smithy-server audit-verify` checks the chain.
+  entries are hash-chained; `blastfurnace-server audit-verify` checks the chain.
 
 ## Forge webhooks
 
@@ -87,7 +87,7 @@ key. Retention: 30 days on devices, 90 on servers, by default.
 Chosen spaces and posts can be hidden on a device behind a passcode
 (Argon2id-checked), Touch ID, or a 12-word recovery phrase shown once.
 Locked content is masked in feeds, search and lanes and refused when
-opened, for the app, the terminal app and agents using `smithy mcp`; it
+opened, for the app, the terminal app and agents using `blastfurnace mcp`; it
 locks again after 5 idle minutes. This guards an open, signed-in device.
 It doesn't hide anything from other members, and the library underneath
 is already encrypted. Hardware keys (FIDO2) are not supported yet.
