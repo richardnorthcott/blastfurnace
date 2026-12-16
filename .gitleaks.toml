@@ -5,4 +5,4 @@ useDefault = true
 
 [allowlist]
 description = "Fake secrets in the prompt firewall's tests"
-paths = ['''crates/blastfurnace-proto/src/firewall\.rs''']
+paths = ['''crates/(blastfurnace|smithy)-proto/src/firewall\.rs''']
