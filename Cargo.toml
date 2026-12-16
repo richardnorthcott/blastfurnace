@@ -18,6 +18,7 @@ edition = "2021"
 # blastfurnace-server overrides this with AGPL-3.0-or-later.
 license = "GPL-3.0-or-later"
 authors = ["Enfour, Inc."]
+repository = "https://github.com/richardnorthcott/blastfurnace"
 publish = false
 
 [workspace.dependencies]

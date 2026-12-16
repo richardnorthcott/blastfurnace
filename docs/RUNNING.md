@@ -5,7 +5,7 @@
 ### With Homebrew (macOS and Linux)
 
 ```bash
-brew install enfour/tap/blastfurnace
+brew install richardnorthcott/tap/blastfurnace
 ```
 
 ```bash
