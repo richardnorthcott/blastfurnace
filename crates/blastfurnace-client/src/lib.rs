@@ -49,6 +49,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("anchoring", 1),
     ("audit", 1),
     ("bellows", 1),
+    ("bellows.digest", 1),
     ("branching", 1),
     ("calendar", 1),
     ("comments", 1),

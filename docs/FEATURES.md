@@ -95,6 +95,12 @@ nudges whoever can move it, and every nudge says why. Gentle nudges, and
 anything in your quiet hours, go to your daily digest; Steady and Full blast
 ones are @mentions in the thread. Snooze a nudge or say "not me".
 
+The daily digest arrives at your digest hour (your local time, set with
+`bellows_me digest_hour`) as a direct message from @furnace: one post
+listing what's waiting, each with why and a link to its thread. It comes
+at most once a day, and only when something is waiting. Servers that send
+it list `bellows.digest` in their features.
+
 Reminders go off at a time, on a repeat, only if nobody replies by a time,
 or every day until a post is resolved. Cut scope goes on the Slag list with
 its reason. Heat (hot, warm, cooling, cold) shows on each project, and an

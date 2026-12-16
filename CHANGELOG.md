@@ -7,6 +7,11 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Bellows daily digest: at each person's digest hour, @furnace sends a
+  direct message listing the nudges that waited for it (`bellows.digest`).
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

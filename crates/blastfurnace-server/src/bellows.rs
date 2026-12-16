@@ -13,6 +13,9 @@
 //! they land in Needs you. Every nudge says why. People can snooze a nudge
 //! or say "not me", and nobody is nudged in their quiet hours.
 //!
+//! Once a day, at each person's digest hour (their local time), @furnace
+//! sends them a direct message with the nudges that waited for the digest.
+//!
 //! Reminders are explicit: at a time, on a repeat, or on a condition (no
 //! reply by a time, or until the post is resolved). Cut scope goes on the
 //! Slag list with a reason. Todos are Blastfurnace's tasks, on posts or comments.
@@ -74,6 +77,14 @@ CREATE TABLE IF NOT EXISTS srv_nudges(
     done INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS srv_nudges_who ON srv_nudges(account, at);
+CREATE TABLE IF NOT EXISTS srv_bot_dm(
+    account TEXT PRIMARY KEY,
+    space TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_digest_sent(
+    account TEXT PRIMARY KEY,
+    day INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS srv_slag(
     id TEXT PRIMARY KEY,
     space TEXT NOT NULL,
@@ -670,8 +681,153 @@ impl Server {
                 params![id, p.account, p.space, p.post, p.task, p.reminder, p.why, level, if to_thread { "thread" } else { "digest" }, now],
             )?;
         }
-        Ok(json!({ "in_thread": sent, "in_digest": digest, "held_by_daily_cap": held }))
+        let digests = self.send_digests(s, now)?;
+        Ok(
+            json!({ "in_thread": sent, "in_digest": digest, "held_by_daily_cap": held, "digests_sent": digests }),
+        )
     }
+
+    /// The direct-message space between @furnace and one person, made on first use.
+    pub(crate) fn bot_dm(&self, s: &mut Store, account: &str) -> Result<String> {
+        let known: Option<String> = s
+            .conn()
+            .query_row(
+                "SELECT d.space FROM srv_bot_dm d JOIN spaces sp ON sp.id = d.space WHERE d.account = ?1",
+                [account],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(sp) = known {
+            if s.role(&sp, account)?.is_some() {
+                return Ok(sp);
+            }
+        }
+        let space = new_id("s");
+        self.wf_apply(
+            s,
+            &space,
+            Op::SpaceCreate {
+                name: "Furnace".into(),
+                topic: "Digests and notes from the server".into(),
+                space_kind: blastfurnace_proto::SpaceKind::Dm,
+                project: false,
+            },
+        )?;
+        self.wf_apply(
+            s,
+            &space,
+            Op::MemberSet {
+                account: account.to_string(),
+                role: blastfurnace_proto::Role::Member,
+            },
+        )?;
+        s.conn().execute(
+            "INSERT INTO srv_bot_dm(account, space) VALUES (?1, ?2)
+             ON CONFLICT(account) DO UPDATE SET space = excluded.space",
+            params![account, space],
+        )?;
+        Ok(space)
+    }
+
+    /// Sends each person who has digest nudges waiting their daily digest,
+    /// once their local clock reaches their digest hour. Returns how many went.
+    pub fn send_digests(&self, s: &mut Store, now: i64) -> Result<i64> {
+        let accounts: Vec<String> = {
+            let mut q = s.conn().prepare(
+                "SELECT DISTINCT account FROM srv_nudges WHERE delivered = 'digest' AND done = 0 AND not_me = 0",
+            )?;
+            let v = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            v
+        };
+        let mut sent = 0;
+        for account in accounts {
+            let p = person(s, &account)?;
+            let local_min = now / 60_000 + p.tz_offset;
+            let day = local_min.div_euclid(1440);
+            if local_min.rem_euclid(1440) < p.digest_hour * 60 {
+                continue;
+            }
+            let last: Option<i64> = s
+                .conn()
+                .query_row(
+                    "SELECT day FROM srv_digest_sent WHERE account = ?1",
+                    [&account],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if last.is_some_and(|d| d >= day) {
+                continue;
+            }
+            if let Some(body) = digest_body(s, &account, now)? {
+                let space = self.bot_dm(s, &account)?;
+                let date = chrono::DateTime::from_timestamp_millis(local_min * 60_000)
+                    .map(|d| d.format("%A %-d %B").to_string())
+                    .unwrap_or_default();
+                let body = crate::guard::outbound(s, &body);
+                self.wf_apply(
+                    s,
+                    &space,
+                    Op::PostCreate {
+                        post: new_id("p"),
+                        title: format!("Your Bellows digest for {date}"),
+                        body,
+                        post_type: blastfurnace_proto::PostType::Discussion,
+                        no_bump: false,
+                    },
+                )?;
+                sent += 1;
+            }
+            s.conn().execute(
+                "UPDATE srv_nudges SET delivered = 'digest_sent' WHERE account = ?1 AND delivered = 'digest'",
+                [&account],
+            )?;
+            s.conn().execute(
+                "INSERT INTO srv_digest_sent(account, day) VALUES (?1, ?2)
+                 ON CONFLICT(account) DO UPDATE SET day = excluded.day",
+                params![account, day],
+            )?;
+        }
+        Ok(sent)
+    }
+}
+
+/// The digest text for one person: their waiting nudges, newest first,
+/// skipping snoozed ones, with a link to each post. None if nothing to say.
+fn digest_body(s: &Store, account: &str, now: i64) -> Result<Option<String>> {
+    let mut q = s.conn().prepare(
+        "SELECT n.why, n.post, p.title, sp.name FROM srv_nudges n
+         LEFT JOIN posts p ON p.id = n.post
+         LEFT JOIN spaces sp ON sp.id = n.space
+         WHERE n.account = ?1 AND n.delivered = 'digest' AND n.done = 0 AND n.not_me = 0
+           AND coalesce(n.snoozed_until, 0) <= ?2
+         ORDER BY n.at DESC LIMIT 50",
+    )?;
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, Option<String>, Option<String>, Option<String>)> = q
+        .query_map(params![account, now], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut out = format!(
+        "{} thing{} waiting for you today:\n\n",
+        rows.len(),
+        if rows.len() == 1 { "" } else { "s" }
+    );
+    for (why, post, title, space) in rows {
+        let why = why.trim_end_matches('.');
+        match (post, title) {
+            (Some(p), Some(t)) => out.push_str(&format!(
+                "- [{t}](blastfurnace://post/{p}){}: {why}\n",
+                space.map(|n| format!(" in {n}")).unwrap_or_default()
+            )),
+            _ => out.push_str(&format!("- {why}\n")),
+        }
+    }
+    out.push_str("\nSnooze any of these, or say \"not me\", in the Bellows.");
+    Ok(Some(out))
 }
 
 pub fn nudge_action(s: &Store, actor: &str, id: &str, b: &Value) -> Result<Value> {

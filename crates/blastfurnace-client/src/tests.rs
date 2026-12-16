@@ -483,3 +483,59 @@ fn server_and_app_agree_on_version_and_features() {
     let s = ok(&a, json!({"action": "sync"}));
     assert_eq!(s["capabilities_changed"], true);
 }
+
+#[test]
+fn bellows_digest_arrives_as_a_message_from_furnace() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let sp = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Kiln", "kind": "closed"}),
+    );
+    let space = sp["space"].as_str().unwrap().to_string();
+    let p = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Glaze test plan"}),
+    );
+    let post = p["post"].as_str().unwrap().to_string();
+    // @furnace isn't in this space, so the reminder waits for the digest.
+    let at = blastfurnace_proto::now_ms() + 1_000;
+    ok(
+        &aiko,
+        json!({"action": "remind", "post": post, "text": "check the glaze results", "at": at}),
+    );
+    // Digest hour 0: the digest is due as soon as anything is waiting.
+    ok(&aiko, json!({"action": "bellows_me", "digest_hour": 0}));
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    let t = ok(&aiko, json!({"action": "bellows_tick"}));
+    assert_eq!(t["in_digest"], 1, "{t}");
+    assert_eq!(t["digests_sent"], 1, "{t}");
+    // Only once a day.
+    let t = ok(&aiko, json!({"action": "bellows_tick"}));
+    assert_eq!(t["digests_sent"], 0, "{t}");
+
+    ok(&aiko, json!({"action": "sync"}));
+    let spaces = ok(&aiko, json!({"action": "spaces"}));
+    let dm = spaces
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "dm")
+        .unwrap_or_else(|| panic!("no DM from @furnace: {spaces}"));
+    let feed = ok(&aiko, json!({"action": "feed", "space": dm["id"]}));
+    let title = feed[0]["title"].as_str().unwrap();
+    assert!(title.starts_with("Your Bellows digest"), "{title}");
+    let tree = ok(&aiko, json!({"action": "tree", "post": feed[0]["id"]}));
+    let body = tree["body"].as_str().unwrap_or_else(|| panic!("{tree}"));
+    assert!(
+        body.contains("check the glaze results") && body.contains(&post),
+        "{body}"
+    );
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    assert_eq!(b["nudges"][0]["delivered"], "digest_sent");
+}
