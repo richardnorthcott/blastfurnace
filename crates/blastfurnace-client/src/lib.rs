@@ -59,6 +59,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("files", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.write", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),

@@ -121,11 +121,13 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::files::SCHEMA)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),
         ("srv_hooks", "repo_url", "TEXT"),
         ("srv_hooks", "last_delivery_at", "INTEGER"),
+        ("srv_hooks", "api_token", "TEXT"),
     ] {
         let has: bool = s
             .conn()

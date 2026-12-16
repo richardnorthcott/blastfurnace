@@ -1,0 +1,491 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Forge write-back: act on a pull request or issue from its post.
+//!
+//! A post that a forge webhook made (a Change or a Request) is linked to its
+//! pull request or issue. From the post, a member can comment, close,
+//! reopen or add labels, and the server makes the call on the forge's API:
+//! with the person's own token for that forge if they linked one, so the
+//! forge shows them as the author, or else with the token a space admin set
+//! on the connection, in which case the comment says who wrote it. Every
+//! comment goes through the secret firewall first, and every call is in the
+//! audit log. Comments the server posted aren't echoed back into the thread
+//! when the forge's webhook reports them.
+//!
+//! Gitea, Forgejo and GitHub (including GitHub Enterprise) are supported.
+
+use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
+use anyhow::{bail, ensure, Context, Result};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{post, put};
+use axum::{Json, Router};
+use blastfurnace_engine::Store;
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_forge_tokens(
+    account TEXT NOT NULL,
+    host TEXT NOT NULL,
+    token TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(account, host)
+);
+CREATE TABLE IF NOT EXISTS srv_forge_sent(
+    hook TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    PRIMARY KEY(hook, remote_id)
+);
+"#;
+
+pub const ACTIONS: [&str; 4] = ["comment", "close", "reopen", "label"];
+
+/// `https://git.example/sub` from `https://git.example/sub/owner/repo`.
+fn web_base(repo_url: &str, repo: &str) -> String {
+    repo_url
+        .trim_end_matches('/')
+        .strip_suffix(repo)
+        .unwrap_or(repo_url)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// The host part of a web address, which personal tokens are keyed by.
+pub fn host_of(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Where the forge's REST API lives.
+fn api_base(forge: &str, web: &str) -> String {
+    match forge {
+        "github" if host_of(web) == "github.com" => "https://api.github.com".into(),
+        "github" => format!("{web}/api/v3"),
+        _ => format!("{web}/api/v1"),
+    }
+}
+
+/// One call to make on the forge.
+#[derive(Debug, PartialEq)]
+pub struct Call {
+    pub method: &'static str,
+    pub url: String,
+    pub body: Value,
+}
+
+/// The API call for an action on issue or pull request `number` of `repo`.
+/// Gitea and GitHub both treat pull requests as issues for comments,
+/// state and labels.
+pub fn plan(api: &str, repo: &str, number: i64, action: &str, b: &Value) -> Result<Call> {
+    let issue = format!("{api}/repos/{repo}/issues/{number}");
+    Ok(match action {
+        "comment" => Call {
+            method: "POST",
+            url: format!("{issue}/comments"),
+            body: json!({ "body": b["body"] }),
+        },
+        "close" | "reopen" => Call {
+            method: "PATCH",
+            url: issue,
+            body: json!({ "state": if action == "close" { "closed" } else { "open" } }),
+        },
+        "label" => Call {
+            method: "POST",
+            url: format!("{issue}/labels"),
+            body: json!({ "labels": b["labels"] }),
+        },
+        other => bail!("invalid: action is comment, close, reopen or label, not {other}"),
+    })
+}
+
+struct Target {
+    hook: String,
+    forge: String,
+    repo: String,
+    number: i64,
+    api: String,
+    token: String,
+    personal: bool,
+    who: String,
+}
+
+/// Works out where an action on `post` goes and with which token, after
+/// checking the actor may act on it.
+fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
+    let (hook, key): (String, String) = s
+        .conn()
+        .query_row(
+            "SELECT l.hook, l.key FROM srv_forge_links l JOIN posts p ON p.id = l.post AND p.deleted = 0
+             WHERE l.post = ?1 AND l.kind IN ('pr', 'issue')",
+            [post],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("invalid: that post isn't linked to a pull request or issue")?;
+    let (space, forge, repo_url, app_token): (String, String, Option<String>, Option<String>) = s
+        .conn()
+        .query_row(
+            "SELECT space, forge, repo_url, api_token FROM srv_hooks WHERE id = ?1",
+            [&hook],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
+        .context("invalid: the forge connection for that post was removed")?;
+    let role = s.role(&space, actor)?.context("not found")?;
+    ensure!(
+        matches!(role.as_str(), "member" | "reviewer" | "admin" | "owner"),
+        "forbidden: guests and agents can't act on the forge"
+    );
+    let (repo, number) = key
+        .rsplit_once('#')
+        .and_then(|(r, n)| Some((r.to_string(), n.parse::<i64>().ok()?)))
+        .context("invalid: that link has no issue number")?;
+    let repo_url = repo_url.context(
+        "invalid: the forge hasn't sent a delivery yet, so its address isn't known; set repo_url on the connection",
+    )?;
+    let web = web_base(&repo_url, &repo);
+    let personal: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT token FROM srv_forge_tokens WHERE account = ?1 AND host = ?2",
+            params![actor, host_of(&web)],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let (token, is_personal) = match (personal, app_token) {
+        (Some(t), _) => (t, true),
+        (None, Some(t)) => (t, false),
+        (None, None) => bail!(
+            "invalid: link your own {} token (forge_token), or ask a space admin to set one on the connection",
+            host_of(&web)
+        ),
+    };
+    let who = s.person(actor).map(|p| p.name).unwrap_or_default();
+    Ok(Target {
+        hook,
+        api: api_base(&forge, &web),
+        forge,
+        repo,
+        number,
+        token,
+        personal: is_personal,
+        who,
+    })
+}
+
+#[derive(Deserialize)]
+struct ActionB {
+    action: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    labels: Option<Vec<String>>,
+}
+
+async fn post_action(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(post): Path<String>,
+    Json(b): Json<ActionB>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    let acct = a.account.clone();
+    let p = post.clone();
+    let action = b.action.clone();
+    // Work out the call (and firewall the text) under the store lock.
+    let (t, call) = blocking(move || {
+        s2.with_store(|s| {
+            let t = target(s, &acct, &p)?;
+            let mut req = json!({});
+            match action.as_str() {
+                "comment" => {
+                    let body = b.body.as_deref().map(str::trim).unwrap_or("");
+                    ensure!(!body.is_empty(), "invalid: a comment needs a body");
+                    ensure!(body.len() <= 60_000, "invalid: that comment is too long");
+                    let body = crate::guard::outbound(s, body);
+                    let body = if t.personal {
+                        body
+                    } else {
+                        format!("**{}** (from Blastfurnace):\n\n{body}", t.who)
+                    };
+                    req["body"] = json!(body);
+                }
+                "label" => {
+                    let labels: Vec<String> = b
+                        .labels
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|l| l.trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect();
+                    ensure!(
+                        !labels.is_empty() && labels.len() <= 20,
+                        "invalid: give 1 to 20 labels"
+                    );
+                    req["labels"] = json!(labels);
+                }
+                _ => {}
+            }
+            let call = plan(&t.api, &t.repo, t.number, &action, &req)?;
+            Ok((t, call))
+        })
+    })
+    .await?;
+
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let method = reqwest::Method::from_bytes(call.method.as_bytes()).expect("known method");
+    let auth_header = if t.forge == "github" {
+        format!("Bearer {}", t.token)
+    } else {
+        format!("token {}", t.token)
+    };
+    let resp = http
+        .request(method, &call.url)
+        .header("authorization", auth_header)
+        .header("accept", "application/json")
+        .json(&call.body)
+        .send()
+        .await
+        .map_err(|e| {
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("the forge didn't answer: {e}"),
+            )
+        })?;
+    let status = resp.status();
+    let out: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = out["message"].as_str().unwrap_or("").to_string();
+        let code = match status.as_u16() {
+            401 | 403 => StatusCode::FORBIDDEN,
+            404 => StatusCode::NOT_FOUND,
+            422 => StatusCode::BAD_REQUEST,
+            _ => StatusCode::BAD_GATEWAY,
+        };
+        return Err(ApiError(
+            code,
+            format!("the forge refused that ({status}): {msg}"),
+        ));
+    }
+    let remote = out["id"].as_i64().map(|i| i.to_string());
+    let (hook, actor, action, post2) = (
+        t.hook.clone(),
+        a.account.clone(),
+        b.action.clone(),
+        post.clone(),
+    );
+    let target_name = format!("{}#{}", t.repo, t.number);
+    let personal = t.personal;
+    let tn = target_name.clone();
+    blocking(move || {
+        srv.with_store(|s| {
+            if let (Some(r), "comment") = (&remote, action.as_str()) {
+                s.conn().execute(
+                    "INSERT OR IGNORE INTO srv_forge_sent(hook, remote_id) VALUES (?1, ?2)",
+                    params![hook, r],
+                )?;
+            }
+            db::audit(
+                s,
+                &actor,
+                "forge_write",
+                &format!(
+                    "{action} on {tn} from {post2} ({} token)",
+                    if personal { "own" } else { "connection" }
+                ),
+            )
+        })
+    })
+    .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "target": target_name,
+        "action": b.action,
+        "as": if t.personal { "you" } else { "the connection" },
+        "url": out["html_url"],
+    })))
+}
+
+/// Whether the server itself posted this forge comment (so the webhook
+/// that reports it isn't turned into a duplicate note).
+pub fn sent_by_us(s: &Store, hook: &str, remote_id: i64) -> Result<bool> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT 1 FROM srv_forge_sent WHERE hook = ?1 AND remote_id = ?2",
+            params![hook, remote_id.to_string()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+#[derive(Deserialize)]
+struct TokenB {
+    /// For a personal token: the forge's address or host, such as
+    /// `https://github.com` or `git.example`.
+    #[serde(default)]
+    host: Option<String>,
+    /// None removes it.
+    token: Option<String>,
+}
+
+fn check_token(t: &str) -> Result<String> {
+    let t = t.trim();
+    ensure!(
+        (8..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic()),
+        "invalid: that doesn't look like an API token"
+    );
+    Ok(t.to_string())
+}
+
+/// Link (or unlink) your own token for a forge host.
+async fn put_my_token(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<TokenB>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                let host = host_of(b.host.as_deref().unwrap_or("").trim());
+                ensure!(!host.is_empty(), "invalid: say which forge (host)");
+                match b.token.as_deref() {
+                    Some(t) => {
+                        s.conn().execute(
+                            "INSERT INTO srv_forge_tokens(account, host, token, at) VALUES (?1, ?2, ?3, ?4)
+                             ON CONFLICT(account, host) DO UPDATE SET token = excluded.token, at = excluded.at",
+                            params![a.account, host, check_token(t)?, blastfurnace_proto::now_ms()],
+                        )?;
+                        db::audit(s, &a.account, "forge_token_linked", &host)?;
+                    }
+                    None => {
+                        s.conn().execute(
+                            "DELETE FROM srv_forge_tokens WHERE account = ?1 AND host = ?2",
+                            params![a.account, host],
+                        )?;
+                        db::audit(s, &a.account, "forge_token_removed", &host)?;
+                    }
+                }
+                Ok(json!({ "ok": true, "host": host }))
+            })
+        })
+        .await?,
+    ))
+}
+
+/// The forge hosts you've linked a token for (never the tokens).
+async fn get_my_tokens(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                let mut q = s
+                    .conn()
+                    .prepare("SELECT host, at FROM srv_forge_tokens WHERE account = ?1 ORDER BY host")?;
+                let v: Vec<Value> = q
+                    .query_map([&a.account], |r| {
+                        Ok(json!({ "host": r.get::<_, String>(0)?, "linked_at": r.get::<_, i64>(1)? }))
+                    })?
+                    .collect::<Result<_, _>>()?;
+                Ok(json!(v))
+            })
+        })
+        .await?,
+    ))
+}
+
+/// Set (or clear) the token a connection uses when someone hasn't linked
+/// their own. Space admins only.
+async fn put_hook_token(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<TokenB>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                let space: String = s
+                    .conn()
+                    .query_row("SELECT space FROM srv_hooks WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?
+                    .context("not found")?;
+                let role = s.role(&space, &a.account)?.context("not found")?;
+                ensure!(
+                    role == "owner" || role == "admin",
+                    "forbidden: only space admins can set the connection's token"
+                );
+                let token = b.token.as_deref().map(check_token).transpose()?;
+                s.conn().execute(
+                    "UPDATE srv_hooks SET api_token = ?2 WHERE id = ?1",
+                    params![id, token],
+                )?;
+                db::audit(
+                    s,
+                    &a.account,
+                    if token.is_some() {
+                        "hook_token_set"
+                    } else {
+                        "hook_token_cleared"
+                    },
+                    &id,
+                )?;
+                Ok(json!({ "ok": true }))
+            })
+        })
+        .await?,
+    ))
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/v1/forge/{post}/action", post(post_action))
+        .route("/v1/forge/token", put(put_my_token).get(get_my_tokens))
+        .route("/v1/hooks/{id}/token", put(put_hook_token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_and_calls() {
+        assert_eq!(
+            web_base("https://git.example/sub/enfour/butter", "enfour/butter"),
+            "https://git.example/sub"
+        );
+        assert_eq!(
+            api_base("gitea", "https://git.example"),
+            "https://git.example/api/v1"
+        );
+        assert_eq!(
+            api_base("github", "https://github.com"),
+            "https://api.github.com"
+        );
+        assert_eq!(
+            api_base("github", "https://ghe.example"),
+            "https://ghe.example/api/v3"
+        );
+        assert_eq!(host_of("https://GitHub.com/x/y"), "github.com");
+        let c = plan("https://api.github.com", "o/r", 7, "close", &json!({})).unwrap();
+        assert_eq!(c.method, "PATCH");
+        assert_eq!(c.url, "https://api.github.com/repos/o/r/issues/7");
+        assert_eq!(c.body, json!({"state": "closed"}));
+        let c = plan("x", "o/r", 7, "label", &json!({"labels": ["bug"]})).unwrap();
+        assert_eq!(c.url, "x/repos/o/r/issues/7/labels");
+        assert!(plan("x", "o/r", 7, "merge", &json!({})).is_err());
+    }
+}

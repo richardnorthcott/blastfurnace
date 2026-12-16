@@ -615,3 +615,161 @@ fn reminder_fires_when_the_build_turns_red() {
         .collect();
     assert!(!active.contains(&mine.as_str()) && active.len() == 1, "{b}");
 }
+
+/// A stand-in forge API: answers every request with 201 and records it.
+fn mock_forge() -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let mut parts = line.split_whitespace();
+            let (method, path) = (
+                parts.next().unwrap_or("").to_string(),
+                parts.next().unwrap_or("").to_string(),
+            );
+            let (mut len, mut auth) = (0usize, String::new());
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                let h = h.trim_end();
+                if h.is_empty() {
+                    break;
+                }
+                let (k, v) = h.split_once(':').unwrap_or((h, ""));
+                match k.to_ascii_lowercase().as_str() {
+                    "content-length" => len = v.trim().parse().unwrap_or(0),
+                    "authorization" => auth = v.trim().to_string(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            log.lock()
+                .unwrap()
+                .push(json!({"method": method, "path": path, "auth": auth,
+                "body": serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default()}));
+            let out = r#"{"id":555,"html_url":"https://git.example/c/555"}"#;
+            let _ = write!(stream, "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}", out.len());
+        }
+    });
+    (base, seen)
+}
+
+#[test]
+fn act_on_a_pull_request_from_its_post() {
+    let (url, _sd) = start_server();
+    let (forge, seen) = mock_forge();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea", "repo_url": format!("{forge}/enfour/butter")}),
+    );
+    let (hook_id, hook_url, secret) = (
+        hook["id"].as_str().unwrap().to_string(),
+        hook["url"].as_str().unwrap(),
+        hook["secret"].as_str().unwrap(),
+    );
+    let opened = json!({"action": "opened", "number": 7,
+        "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ken"},
+        "pull_request": {"number": 7, "title": "Faster search", "html_url": format!("{forge}/enfour/butter/pulls/7"),
+            "user": {"login": "ken"}, "head": {"ref": "fast-search", "sha": "abc"}, "base": {"ref": "main"}}});
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "pull_request", &opened),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let post = ok(&aiko, json!({"action": "feed", "space": space}))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // No token anywhere yet.
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "comment", "body": "Looks good"}),
+    );
+    assert!(e["error"].to_string().contains("token"), "{e}");
+
+    // With the connection's token, the comment says who wrote it.
+    ok(
+        &aiko,
+        json!({"action": "forge_connection_token", "hook": hook_id, "token": "connection-token-1"}),
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "comment", "body": "Looks good"}),
+    );
+    assert_eq!(r["as"], "the connection");
+    {
+        let s = seen.lock().unwrap();
+        let c = &s[0];
+        assert_eq!(c["method"], "POST");
+        assert_eq!(c["path"], "/api/v1/repos/enfour/butter/issues/7/comments");
+        assert_eq!(c["auth"], "token connection-token-1");
+        assert_eq!(
+            c["body"]["body"],
+            "**Aiko** (from Blastfurnace):\n\nLooks good"
+        );
+    }
+
+    // The forge reports that comment back: it isn't echoed into the thread.
+    let before = ok(&aiko, json!({"action": "tree", "post": post}))["comments"]
+        .as_array()
+        .map_or(0, |c| c.len());
+    let echo = json!({"action": "created", "repository": {"full_name": "enfour/butter"}, "sender": {"login": "aiko"},
+        "issue": {"number": 7, "pull_request": {}}, "comment": {"id": 555, "body": "Looks good"}});
+    assert_eq!(
+        deliver(&url, hook_url, Some(secret), "issue_comment", &echo),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let after = ok(&aiko, json!({"action": "tree", "post": post}))["comments"]
+        .as_array()
+        .map_or(0, |c| c.len());
+    assert_eq!(before, after);
+
+    // With her own token, she acts as herself.
+    let host = forge.trim_start_matches("http://").to_string();
+    ok(
+        &aiko,
+        json!({"action": "forge_token", "host": forge, "token": "aiko-own-token"}),
+    );
+    assert_eq!(
+        ok(&aiko, json!({"action": "forge_tokens"}))[0]["host"],
+        host.as_str()
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "close"}),
+    );
+    assert_eq!(r["as"], "you");
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post, "do": "label", "labels": ["search", "perf"]}),
+    );
+    let s = seen.lock().unwrap();
+    assert_eq!(s[1]["method"], "PATCH");
+    assert_eq!(s[1]["path"], "/api/v1/repos/enfour/butter/issues/7");
+    assert_eq!(s[1]["auth"], "token aiko-own-token");
+    assert_eq!(s[1]["body"], json!({"state": "closed"}));
+    assert_eq!(s[2]["body"], json!({"labels": ["search", "perf"]}));
+}

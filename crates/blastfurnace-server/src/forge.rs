@@ -386,7 +386,10 @@ pub fn handle(
                 "issue"
             };
             let key = format!("{repo}#{}", n(is, &["number"]));
-            if action == "created" {
+            // Comments the server posted itself (forge write-back) are
+            // already in the thread.
+            let ours = crate::forge_write::sent_by_us(cx.store, hook, n(&p, &["comment", "id"]))?;
+            if action == "created" && !ours {
                 if let Some(post) = cx.link(kind, &key)? {
                     cx.note(
                         &post,

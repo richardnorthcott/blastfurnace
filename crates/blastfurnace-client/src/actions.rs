@@ -150,6 +150,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("versions", "{target}: earlier versions of a post or comment"),
     ("connect_forge", "{space, forge: gitea|forgejo|github, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
+    ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub); comments go through the secret firewall"),
+    ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
+    ("forge_tokens", "The forges you've linked a token for"),
+    ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
     ("activity", "A feel for what's moving: pulse, who's active, agents at work, hottest posts, latest happenings"),
     ("heat_map", "{range?: day|week|month}: activity per space and per person over time"),
     ("forges", "The forges on this Mac, the repositories connected to your spaces, and their settings pages"),
@@ -1618,6 +1622,24 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
             }
             Ok(out)
+        }
+        "forge_action" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels")}))
+        }
+        "forge_token" => {
+            let sess = c.require_session()?;
+            c.put(&sess, "/v1/forge/token", &json!({"host": s(r, "host")?, "token": os(r, "token")}))
+        }
+        "forge_tokens" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/forge/token", std::time::Duration::from_secs(20))
+        }
+        "forge_connection_token" => {
+            let sess = c.require_session()?;
+            let hook = s(r, "hook")?;
+            c.put(&sess, &format!("/v1/hooks/{hook}/token"), &json!({"token": os(r, "token")}))
         }
         "disconnect_forge" => {
             let sess = c.require_session()?;

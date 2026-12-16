@@ -18,6 +18,7 @@ pub mod desk;
 pub mod dht;
 pub mod files;
 pub mod forge;
+pub mod forge_write;
 pub mod guard;
 pub mod library;
 pub mod logs;
@@ -251,6 +252,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(files::routes())
         .merge(tools::routes())
         .merge(bellows::routes())
+        .merge(forge_write::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
 }
@@ -272,6 +274,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("files", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.write", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),

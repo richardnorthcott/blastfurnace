@@ -13,6 +13,9 @@ All notable changes are recorded here. The format follows
   direct message listing the nudges that waited for it (`bellows.digest`).
 - `when_build` reminders: fire when a pull request's CI turns green or red,
   straight from the forge's webhook (`bellows.when_build`).
+- Forge write-back: comment, close, reopen and label a pull request or
+  issue on Gitea, Forgejo or GitHub from its post, with your own token or
+  the connection's (`forge.write`).
 
 ## [0.5.0] - 2026-12-16
 

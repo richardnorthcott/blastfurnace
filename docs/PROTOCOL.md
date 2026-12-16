@@ -116,6 +116,9 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/admin/invites` | One-time invite code (server admins) |
 | `GET /v1/admin/audit` | The audit log (server admins) |
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
+| `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
+| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`) |
+| `GET/PUT /v1/forge/token` | `{host, token}`: your own token for a forge host; GET lists hosts, never tokens |
 | `GET/PUT /v1/admin/ai`, `/v1/admin/firewall`, `/v1/admin/anchor`, `/v1/admin/maesters` | Server settings (Master Smiths) |
 | `GET /v1/firewall` | The firewall setting |
 | `GET /v1/search` | Search the team's Library, memory and calendar |
