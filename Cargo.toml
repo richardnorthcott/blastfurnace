@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.0"
 edition = "2021"
 # Client-side crates: GPL-3.0-or-later with the app store permission in
 # LICENSES/AdditionRef-Blastfurnace-app-store-exception.txt.

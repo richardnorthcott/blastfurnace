@@ -3,7 +3,7 @@
 
 //! Encrypted, self-wiping logs: the Pancake Log Envelope (PLE1), the same
 //! format Butter, Syrup and FrontierStack use, so a FrontierStack escrow
-//! holder can open Smithy's logs too (spec: Butter's docs/LOG-ESCROW.md).
+//! holder can open Blastfurnace's logs too (spec: Butter's docs/LOG-ESCROW.md).
 //!
 //! - Each segment file has its own random AES-256-GCM key (SK). SK is only
 //!   stored wrapped: with HPKE X-Wing (ML-KEM-768 + X25519) to each escrow
@@ -16,7 +16,7 @@
 
 use crate::keys::{DeviceKey, PublicDeviceKey};
 
-/// The hybrid Ed25519 + ML-DSA-65 signer (Smithy's device key; the same
+/// The hybrid Ed25519 + ML-DSA-65 signer (Blastfurnace's device key; the same
 /// construction as Butter's, so signatures check across the apps).
 #[derive(Clone)]
 pub struct HybridKey(pub DeviceKey);
@@ -671,7 +671,7 @@ mod tests {
         signer: Option<HybridKey>,
     ) -> WriterKeys {
         WriterKeys {
-            app: "smithy".into(),
+            app: "blastfurnace".into(),
             host: host_id("test-device"),
             escrow,
             local,

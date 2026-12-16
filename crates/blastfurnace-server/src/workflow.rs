@@ -3,7 +3,7 @@
 
 //! Workflows: when something happens, if it matches, do these steps.
 //!
-//! A workflow belongs to a space and runs on the server as @smithy, so it
+//! A workflow belongs to a space and runs on the server as @furnace, so it
 //! works while everyone's away. Triggers: a post, a comment, a reaction, a
 //! task done, a list item changed, a schedule, an incoming webhook, or by
 //! hand. Conditions check the event (`post.title contains outage`). Steps
@@ -12,7 +12,7 @@
 //!
 //! Safety: only space admins make workflows; steps act only in the
 //! workflow's space (and a space the maker also runs, for posts); events
-//! written by @smithy never trigger a workflow, so workflows can't loop;
+//! written by @furnace never trigger a workflow, so workflows can't loop;
 //! each workflow runs at most 60 times an hour; text going out passes the
 //! prompt firewall.
 
@@ -219,7 +219,7 @@ pub fn save(
     );
     ensure!(
         s.role(space, &srv.bot.account)?.is_some(),
-        "add @smithy to the space as an agent first; it carries out the steps"
+        "add @furnace to the space as an agent first; it carries out the steps"
     );
     ensure!(
         !name.trim().is_empty() && name.len() <= 120,
@@ -410,7 +410,7 @@ fn person(s: &Store, account: &str) -> Value {
 fn post_ctx(s: &Store, post: &str) -> Value {
     s.conn()
         .query_row("SELECT id, title, body, post_type, state, author FROM posts WHERE id = ?1", [post], |r| {
-            Ok(json!({ "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "body": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?, "state": r.get::<_, String>(4)?, "author_id": r.get::<_, String>(5)?, "link": format!("smithy://post/{}", r.get::<_, String>(0)?) }))
+            Ok(json!({ "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "body": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?, "state": r.get::<_, String>(4)?, "author_id": r.get::<_, String>(5)?, "link": format!("blastfurnace://post/{}", r.get::<_, String>(0)?) }))
         })
         .unwrap_or(json!({ "id": post }))
 }
@@ -614,7 +614,7 @@ impl Server {
                         );
                         ensure!(
                             s.role(&space, &self.bot.account)?.is_some(),
-                            "@smithy isn't in that space"
+                            "@furnace isn't in that space"
                         );
                         Ok(())
                     })?;
@@ -1058,7 +1058,7 @@ async fn post_run(
 }
 
 /// An outside system starts a webhook workflow: HMAC-SHA256 of the body
-/// with the workflow's secret, in X-Smithy-Signature.
+/// with the workflow's secret, in X-Blastfurnace-Signature.
 async fn hook(
     State(srv): State<Shared>,
     Path(id): Path<String>,
@@ -1067,7 +1067,7 @@ async fn hook(
 ) -> ApiResult {
     use hmac::{Hmac, Mac};
     let sig = h
-        .get("x-smithy-signature")
+        .get("x-blastfurnace-signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .trim_start_matches("sha256=")

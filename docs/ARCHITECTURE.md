@@ -4,7 +4,7 @@
 
 ```
 Apps (Swift, Kotlin, C…)        blastfurnace CLI / bots / agents
-        │  smithy.h (C)                   │
+        │  blastfurnace.h (C)                   │
         ▼                                 ▼
  ┌────────────── blastfurnace-client ───────────────┐
  │ JSON action API · outbox · sync · sign-in        │
@@ -106,7 +106,7 @@ action isn't documented.
 ## Apps
 
 Apps link the client core through the C interface in
-`crates/blastfurnace-ffi/smithy.h`: one function takes a JSON action and returns
+`crates/blastfurnace-ffi/blastfurnace.h`: one function takes a JSON action and returns
 a JSON answer, and a second runs the long-poll sync on its own thread. The
 app keeps the library key in the platform's secure store (Keychain,
 Android Keystore, DPAPI, Secret Service) and passes it in when it opens
@@ -127,5 +127,5 @@ logs, the second lock, anchoring and discovery.
 - Push notifications (APNs, FCM, Web Push)
 - Hardware keys (FIDO2) for the second lock
 - Calls and meetings themselves (the calendar and meeting kinds are built)
-- Writing back to the forge (comments from Smithy onto the PR)
+- Writing back to the forge (comments from Blastfurnace onto the PR)
 - Read state that follows you between devices

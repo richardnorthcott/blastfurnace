@@ -283,7 +283,7 @@ pub fn scribe(srv: &Server, s: &Store) -> Result<usize> {
         if !node.is_empty() {
             doc.push_str(&format!("| Ran on | {node} |\n"));
         }
-        doc.push_str(&format!("\nThread: smithy://post/{post}\n"));
+        doc.push_str(&format!("\nThread: blastfurnace://post/{post}\n"));
         if let Some(sm) = summary.as_deref().filter(|x| !x.is_empty()) {
             doc.push_str(&format!("\n## Summary\n\n{sm}\n"));
         }

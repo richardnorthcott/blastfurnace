@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! `blastfurnace tui` (or plain `blastfurnace` in a terminal): Smithy for people who
+//! `blastfurnace tui` (or plain `blastfurnace` in a terminal): Blastfurnace for people who
 //! live in a shell, on macOS or Linux. One scrolling view and a prompt at
 //! the bottom, in the manner of Claude Code: arrows move, Enter opens,
 //! Esc goes back, typing replies, and `/` starts a command.
@@ -1125,7 +1125,7 @@ fn help() -> Vec<Row> {
         ),
         ("/follow  /unfollow  /sync  /quit", ""),
     ];
-    let mut rows = vec![App::header("Smithy in the terminal", 0)];
+    let mut rows = vec![App::header("Blastfurnace in the terminal", 0)];
     for (k, v) in lines {
         rows.push(Row::text(vec![Line::from(vec![
             Span::styled(format!("{k:<38}"), Style::default().fg(EMBER)),
@@ -1166,7 +1166,7 @@ fn draw(f: &mut ratatui::Frame, app: &mut App) {
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(
-                " ⚒ Smithy ",
+                " ⚒ Blastfurnace ",
                 Style::default()
                     .fg(Color::Black)
                     .bg(EMBER)

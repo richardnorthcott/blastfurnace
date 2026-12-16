@@ -349,6 +349,140 @@ dependencies = [
 ]
 
 [[package]]
+name = "blastfurnace-cli"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "blastfurnace-client",
+ "blastfurnace-proto",
+ "clap",
+ "crossterm",
+ "hex",
+ "ratatui",
+ "serde_json",
+ "unicode-width 0.2.0",
+ "zeroize",
+]
+
+[[package]]
+name = "blastfurnace-client"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "bip39",
+ "blastfurnace-engine",
+ "blastfurnace-proto",
+ "blastfurnace-search",
+ "blastfurnace-server",
+ "chrono",
+ "hex",
+ "hmac 0.12.1",
+ "rand 0.8.8",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "blastfurnace-engine"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "blastfurnace-proto",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "blastfurnace-ffi"
+version = "0.5.0"
+dependencies = [
+ "blastfurnace-client",
+ "blastfurnace-proto",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "blastfurnace-proto"
+version = "0.5.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "hpke",
+ "ml-dsa",
+ "rand 0.8.8",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "blastfurnace-search"
+version = "0.5.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "hkdf 0.12.4",
+ "rand 0.8.8",
+ "serde",
+ "sha2 0.10.9",
+ "tantivy",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "blastfurnace-server"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "blastfurnace-engine",
+ "blastfurnace-proto",
+ "blastfurnace-search",
+ "chrono",
+ "clap",
+ "hex",
+ "hmac 0.12.1",
+ "hyper",
+ "hyper-util",
+ "mainline",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "zeroize",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2999,140 +3133,6 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
-
-[[package]]
-name = "blastfurnace-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "crossterm",
- "hex",
- "ratatui",
- "serde_json",
- "blastfurnace-client",
- "blastfurnace-proto",
- "unicode-width 0.2.0",
- "zeroize",
-]
-
-[[package]]
-name = "blastfurnace-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "bip39",
- "chrono",
- "hex",
- "hmac 0.12.1",
- "rand 0.8.8",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "blastfurnace-engine",
- "blastfurnace-proto",
- "blastfurnace-search",
- "blastfurnace-server",
- "tempfile",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "blastfurnace-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hex",
- "rusqlite",
- "serde",
- "serde_json",
- "blastfurnace-proto",
- "tempfile",
- "zeroize",
-]
-
-[[package]]
-name = "blastfurnace-ffi"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "blastfurnace-client",
- "blastfurnace-proto",
- "zeroize",
-]
-
-[[package]]
-name = "blastfurnace-proto"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.10.3",
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "ed25519-dalek 2.2.0",
- "hex",
- "hpke",
- "ml-dsa",
- "rand 0.8.8",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "zeroize",
-]
-
-[[package]]
-name = "blastfurnace-search"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.10.3",
- "anyhow",
- "hkdf 0.12.4",
- "rand 0.8.8",
- "serde",
- "sha2 0.10.9",
- "tantivy",
- "unicode-normalization",
-]
-
-[[package]]
-name = "blastfurnace-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "chrono",
- "clap",
- "hex",
- "hmac 0.12.1",
- "hyper",
- "hyper-util",
- "mainline",
- "rand 0.8.8",
- "regex",
- "reqwest",
- "rusqlite",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "blastfurnace-engine",
- "blastfurnace-proto",
- "blastfurnace-search",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tower",
- "zeroize",
-]
 
 [[package]]
 name = "socket2"

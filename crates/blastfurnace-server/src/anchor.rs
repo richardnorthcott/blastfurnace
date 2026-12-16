@@ -7,8 +7,8 @@
 //! it as a leaf. Every so often the waiting leaves become one batch, a
 //! Merkle tree whose root the host's chain adapter writes on chain:
 //!
-//! - `command`: any program the host sets, given SMITHY_ANCHOR_HEX (the 39
-//!   bytes to write) and SMITHY_ANCHOR_CHAIN; it prints the transaction id.
+//! - `command`: any program the host sets, given BLASTFURNACE_ANCHOR_HEX (the 45
+//!   bytes to write) and BLASTFURNACE_ANCHOR_CHAIN; it prints the transaction id.
 //!   For BCH, Electron Cash's `payto … --op_return` or a wallet's RPC.
 //! - `none`: batches and proofs are kept, ready for when a chain is set.
 //!
@@ -269,9 +269,12 @@ pub fn send_waiting(srv: &crate::Server) -> Result<()> {
         let out = std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(&cfg.command)
-            .env("SMITHY_ANCHOR_HEX", hex::encode(anchor::payload(&root)))
-            .env("SMITHY_ANCHOR_ROOT", hex::encode(root))
-            .env("SMITHY_ANCHOR_CHAIN", &cfg.chain)
+            .env(
+                "BLASTFURNACE_ANCHOR_HEX",
+                hex::encode(anchor::payload(&root)),
+            )
+            .env("BLASTFURNACE_ANCHOR_ROOT", hex::encode(root))
+            .env("BLASTFURNACE_ANCHOR_CHAIN", &cfg.chain)
             .output();
         srv.with_store(|s| {
             match &out {

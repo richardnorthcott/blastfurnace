@@ -1,6 +1,6 @@
 [package]
 name = "blastfurnace-search"
-description = "Search over everything in Smithy: an encrypted Tantivy index with CJK support"
+description = "Search over everything in Blastfurnace: an encrypted Tantivy index with CJK support"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

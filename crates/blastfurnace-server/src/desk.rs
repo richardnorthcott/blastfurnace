@@ -7,7 +7,7 @@
 //! Customers have no accounts. They write in through the desk's page (or by
 //! email through Syrup, Butter or any mail system that can post a signed
 //! webhook) and get a private link to follow their ticket. Each ticket is a
-//! post in the desk space, written by @smithy, so the team works it like any
+//! post in the desk space, written by @furnace, so the team works it like any
 //! thread: internal replies stay internal, and only replies sent with
 //! `desk_reply` reach the customer. Tickets have a number, kind, status,
 //! priority, owner and SLA, can be escalated into a work space as a linked
@@ -273,7 +273,7 @@ pub struct NewTicket {
     pub website: String,
 }
 
-/// Opens a ticket: a post in the desk space by @smithy.
+/// Opens a ticket: a post in the desk space by @furnace.
 pub fn open_ticket(
     srv: &crate::Server,
     s: &mut Store,
@@ -445,7 +445,7 @@ pub fn configure(
     );
     ensure!(
         s.role(space, &srv.bot.account)?.is_some(),
-        "add @smithy to the space as an agent first; it writes the tickets"
+        "add @furnace to the space as an agent first; it writes the tickets"
     );
     let taken: Option<String> = s
         .conn()
@@ -748,7 +748,7 @@ pub fn link(
     s.conn().execute("UPDATE srv_tickets SET links = ?2, status = CASE WHEN status = 'new' THEN 'open' ELSE status END WHERE id = ?1", params![ticket, serde_json::to_string(&links)?])?;
     let who = s.person(account)?.name;
     let note = match kind {
-        "post" => format!("{who} escalated this to smithy://post/{target} “{title}”"),
+        "post" => format!("{who} escalated this to blastfurnace://post/{target} “{title}”"),
         _ => format!("{who} added this to the list “{title}”"),
     };
     bot_apply(
@@ -1135,7 +1135,7 @@ struct EmailIn {
 }
 
 /// Mail in, from Syrup, Butter or any mail system: HMAC-SHA256 of the body
-/// with the desk's email secret, in X-Smithy-Signature.
+/// with the desk's email secret, in X-Blastfurnace-Signature.
 async fn pub_email(
     State(srv): State<Shared>,
     Path(slug): Path<String>,
@@ -1143,7 +1143,7 @@ async fn pub_email(
     body: axum::body::Bytes,
 ) -> ApiResult {
     let sig = h
-        .get("x-smithy-signature")
+        .get("x-blastfurnace-signature")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();

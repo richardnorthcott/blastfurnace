@@ -1,4 +1,4 @@
-# What Smithy does
+# What Blastfurnace does
 
 A tour of the parts beyond posts, replies and tasks, with the action names
 (`blastfurnace help` lists them all, and `blastfurnace mcp` gives them to agents).
@@ -16,7 +16,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   if it matches the conditions, do the steps: comment, react, resolve or
   reopen, start a post, add to a list, make a task, ask an Apprentice, or
   call an https address. Text takes `{{post.title}}`-style fields. They run
-  on the server as @smithy; @smithy's own events never trigger them, so
+  on the server as @furnace; @furnace's own events never trigger them, so
   they can't loop; 60 runs an hour at most. `workflows`, `workflow_save`,
   `workflow_runs`, `workflow_run`.
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
@@ -36,7 +36,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **File stores.** Google Drive, OneDrive and SharePoint, Dropbox, Box,
   Notion and Confluence, connected to a space. Every 30 minutes the server
   keeps a card per file in the Library (link, who changed it, and the text
-  of documents), readable by the space's members and searchable. Smithy
+  of documents), readable by the space's members and searchable. Blastfurnace
   only reads. `files`, `files_connect`, `files_sync`.
 - **Search everything**: posts, comments, code, the Library, memory and
   the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
@@ -74,7 +74,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Anchoring**: Merkle roots of important threads written to a blockchain
   (BCH by default). `anchor`, `anchor_verify`.
 - **Discovery**: company ids from post-quantum keys, signed records in
-  Smithy's own DHT. `company`, `find_company`.
+  Blastfurnace's own DHT. `company`, `find_company`.
 
 ## Getting around
 
@@ -86,10 +86,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## The Bellows
 
-Smithy drives a project ahead for you, as hard as you set it. Each project
+Blastfurnace drives a project ahead for you, as hard as you set it. Each project
 (space) and each charge (a post being driven) has a level: Off, Gentle,
 Steady or Full blast. Your own level, in Settings, always caps how hard
-you're nudged. The server, as @smithy, looks every 5 minutes for work going
+you're nudged. The server, as @furnace, looks every 5 minutes for work going
 cold: overdue tasks, tasks nobody has touched, charges with no tasks. It
 nudges whoever can move it, and every nudge says why. Gentle nudges, and
 anything in your quiet hours, go to your daily digest; Steady and Full blast

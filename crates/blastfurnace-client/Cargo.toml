@@ -1,6 +1,6 @@
 [package]
 name = "blastfurnace-client"
-description = "Smithy client core: sign-in, sync with the host, the encrypted local replica, the outbox, and one JSON action API for apps and the CLI"
+description = "Blastfurnace client core: sign-in, sync with the host, the encrypted local replica, the outbox, and one JSON action API for apps and the CLI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -8,8 +8,8 @@
 //!
 //! The worker offers itself as a node, then waits for runs placed on it (by
 //! anyone, from any app, or handed off from another node). For each run it
-//! pipes the post and its thread to `command` on stdin, with SMITHY_RUN,
-//! SMITHY_POST, SMITHY_SPACE and SMITHY_AGENT set, posts what the command
+//! pipes the post and its thread to `command` on stdin, with BLASTFURNACE_RUN,
+//! BLASTFURNACE_POST, BLASTFURNACE_SPACE and BLASTFURNACE_AGENT set, posts what the command
 //! printed as a reply, and marks the run done or failed. The agent can be
 //! anything that reads a prompt and prints an answer; it can also call
 //! `blastfurnace` itself to do more. Progress is signed by this device, so only
@@ -145,14 +145,17 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
         .arg("-c")
         .arg(command)
         .current_dir(&workdir)
-        .env("SMITHY_WORKDIR", &workdir)
-        .env("SMITHY_RUN", r["id"].as_str().unwrap_or(""))
-        .env("SMITHY_POST", post)
+        .env("BLASTFURNACE_WORKDIR", &workdir)
+        .env("BLASTFURNACE_RUN", r["id"].as_str().unwrap_or(""))
+        .env("BLASTFURNACE_POST", post)
         .env(
-            "SMITHY_SPACE",
+            "BLASTFURNACE_SPACE",
             detail["card"]["space"].as_str().unwrap_or(""),
         )
-        .env("SMITHY_AGENT", r["agent"]["handle"].as_str().unwrap_or(""))
+        .env(
+            "BLASTFURNACE_AGENT",
+            r["agent"]["handle"].as_str().unwrap_or(""),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

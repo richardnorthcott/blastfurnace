@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The Bellows: Smithy drives a project ahead for you, as hard as you set it.
+//! The Bellows: Blastfurnace drives a project ahead for you, as hard as you set it.
 //!
 //! Each project space, and each charge (a post being driven, such as an
 //! idea), has a level: off, gentle, steady or full blast. Each person also
-//! sets their own level, which always caps how hard Smithy pushes them. The
-//! server (as @smithy) looks for work going cold: tasks past their due date,
+//! sets their own level, which always caps how hard Blastfurnace pushes them. The
+//! server (as @furnace) looks for work going cold: tasks past their due date,
 //! tasks nobody has touched for a while, charges with no tasks yet. Then it
 //! nudges the person who can move it. Gentle nudges wait in the person's
 //! daily digest; steady and full blast ones are @mentions in the thread, so
@@ -15,7 +15,7 @@
 //!
 //! Reminders are explicit: at a time, on a repeat, or on a condition (no
 //! reply by a time, or until the post is resolved). Cut scope goes on the
-//! Slag list with a reason. Todos are Smithy's tasks, on posts or comments.
+//! Slag list with a reason. Todos are Blastfurnace's tasks, on posts or comments.
 
 use crate::{db, Server, Shared};
 use anyhow::{bail, ensure, Context, Result};
@@ -627,7 +627,7 @@ impl Server {
                 held += 1;
                 continue;
             }
-            // Gentle nudges, quiet hours, and spaces @smithy isn't in go to the digest.
+            // Gentle nudges, quiet hours, and spaces @furnace isn't in go to the digest.
             let in_space = !p.space.is_empty() && s.role(&p.space, &self.bot.account)?.is_some();
             let to_thread =
                 p.post.is_some() && in_space && !quiet(&me, now) && (level >= 2 || p.explicit);

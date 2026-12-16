@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Sends the selection (or the file) to Smithy through the `blastfurnace` command.
+// Sends the selection (or the file) to Blastfurnace through the `blastfurnace` command.
 const vscode = require('vscode');
 const { execFile } = require('child_process');
 const path = require('path');
 
 function share(args) {
-  const bin = vscode.workspace.getConfiguration('smithy').get('path') || 'blastfurnace';
+  const bin = vscode.workspace.getConfiguration('blastfurnace').get('path') || 'blastfurnace';
   return new Promise((resolve, reject) => {
     execFile(bin, ['share', ...args], (err, stdout) => {
       let out = {};
@@ -32,20 +32,20 @@ async function run(extra) {
   if (!editor) return;
   try {
     const r = await share([...selectionArgs(editor), ...extra]);
-    vscode.window.showInformationMessage(`Sent to Smithy (${r.post}).`);
+    vscode.window.showInformationMessage(`Sent to Blastfurnace (${r.post}).`);
   } catch (e) {
-    vscode.window.showErrorMessage(`Smithy: ${e.message}`);
+    vscode.window.showErrorMessage(`Blastfurnace: ${e.message}`);
   }
 }
 
 function activate(context) {
   context.subscriptions.push(
-    vscode.commands.registerCommand('smithy.sendSelection', () => run([])),
-    vscode.commands.registerCommand('smithy.sendSelectionTo', async () => {
-      const post = await vscode.window.showInputBox({ prompt: 'Post id (Copy Link in Smithy gives smithy://post/p_…)' });
-      if (post) run([`post=${post.replace('smithy://post/', '')}`]);
+    vscode.commands.registerCommand('blastfurnace.sendSelection', () => run([])),
+    vscode.commands.registerCommand('blastfurnace.sendSelectionTo', async () => {
+      const post = await vscode.window.showInputBox({ prompt: 'Post id (Copy Link in your app gives blastfurnace://post/p_…)' });
+      if (post) run([`post=${post.replace('blastfurnace://post/', '')}`]);
     }),
-    vscode.commands.registerCommand('smithy.newPost', async () => {
+    vscode.commands.registerCommand('blastfurnace.newPost', async () => {
       const space = await vscode.window.showInputBox({ prompt: 'Space id (blastfurnace spaces lists them)' });
       if (!space) return;
       const title = await vscode.window.showInputBox({ prompt: 'Title' });

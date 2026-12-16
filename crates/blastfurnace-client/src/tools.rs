@@ -79,11 +79,12 @@ pub fn install_local(c: &Client, t: &Value, dest: Option<String>) -> Result<Valu
     let dir = match dest {
         Some(d) => PathBuf::from(d),
         None if kind == "skill" => home()?.join(".claude/skills").join(name),
-        None => home()?.join(".smithy/tools").join(name),
+        None => home()?.join(".blastfurnace/tools").join(name),
     };
-    if dir.exists() && dir.read_dir()?.next().is_some() && !dir.join(".smithy-tool").exists() {
+    if dir.exists() && dir.read_dir()?.next().is_some() && !dir.join(".blastfurnace-tool").exists()
+    {
         bail!(
-            "invalid: {} already has files that Smithy didn't put there",
+            "invalid: {} already has files that Blastfurnace didn't put there",
             dir.display()
         );
     }
@@ -110,7 +111,7 @@ pub fn install_local(c: &Client, t: &Value, dest: Option<String>) -> Result<Valu
         }
     }
     std::fs::write(
-        dir.join(".smithy-tool"),
+        dir.join(".blastfurnace-tool"),
         json!({ "id": t["id"], "name": name, "kind": kind }).to_string(),
     )?;
     Ok(

@@ -391,7 +391,7 @@ pub fn report(s: &Store, viewer: &str, by: &str, from: i64, to: i64) -> Result<V
         .sum();
     let mut gaps = vec![
         "KeyRotate and FrontierStack say which services and keys exist and who holds them, not what they cost: import invoices or seat prices to fill that in.".to_string(),
-        "AI used on people's own machines counts only when their node or agent reports it (smithy worker does).".to_string(),
+        "AI used on people's own machines counts only when their node or agent reports it (blastfurnace worker does).".to_string(),
     ];
     if unpriced > 0 {
         gaps.insert(0, format!("{unpriced} AI lines have token counts but no price for their model; add one with spend_price."));

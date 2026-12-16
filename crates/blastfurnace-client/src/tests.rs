@@ -221,14 +221,14 @@ fn offline_outbox_then_send() {
 #[test]
 fn server_addresses() {
     assert_eq!(
-        normalize_server("smithy.example.com").unwrap(),
-        "https://smithy.example.com"
+        normalize_server("blastfurnace.example.com").unwrap(),
+        "https://blastfurnace.example.com"
     );
     assert_eq!(
         normalize_server("localhost:8640").unwrap(),
         "http://localhost:8640"
     );
-    assert!(normalize_server("http://smithy.example.com").is_err());
+    assert!(normalize_server("http://blastfurnace.example.com").is_err());
     assert!(normalize_server("ftp://x").is_err());
 }
 
@@ -383,7 +383,7 @@ fn forge_pull_request_becomes_a_post() {
             .any(|b| b.starts_with("Merged into `main` by aiko")),
         "{notes:?}"
     );
-    assert_eq!(tree["card"]["author"]["handle"], "smithy");
+    assert_eq!(tree["card"]["author"]["handle"], "furnace");
 
     // The Forges section: a forge on this device, with the repository the
     // delivery named filed under it, and pages to open.
@@ -449,4 +449,37 @@ fn forge_pull_request_becomes_a_post() {
             .len(),
         0
     );
+}
+
+#[test]
+fn server_and_app_agree_on_version_and_features() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let a = client(&dir, "a");
+    let info = ok(&a, json!({"action": "server_info", "server": url}));
+    assert_eq!(info["protocol"], "blastfurnace");
+    assert!(info["software"]
+        .as_str()
+        .unwrap()
+        .starts_with("blastfurnace-server/"));
+    assert_eq!(info["features"]["posts"], 1);
+    ok(
+        &a,
+        json!({"action": "register", "server": url, "handle": "solo", "password": "a long enough password"}),
+    );
+    let c = ok(&a, json!({"action": "capabilities"}));
+    assert_eq!(c["fresh"], true);
+    assert_eq!(
+        c["agreement"]["version"],
+        blastfurnace_proto::PROTOCOL_VERSION
+    );
+    assert_eq!(c["agreement"]["features"]["bellows"], 1);
+    // A sync notices nothing new while the server stays the same.
+    let s = ok(&a, json!({"action": "sync"}));
+    assert_eq!(s["capabilities_changed"], false);
+    // A changed digest (an upgraded server) is picked up on the next sync.
+    a.with_store(|s| s.meta_set("capabilities_digest", "old"))
+        .unwrap();
+    let s = ok(&a, json!({"action": "sync"}));
+    assert_eq!(s["capabilities_changed"], true);
 }

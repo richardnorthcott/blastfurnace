@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The server's own AI, separate from each app's. When it's set, the server
-//! is a node too: its agent account (@smithy) offers to run Apprentices in
+//! is a node too: its agent account (@furnace) offers to run Apprentices in
 //! every space it's a member of, and answers runs placed on it with this AI.
 //! Like any node, it can hand a run on to another machine.
 //!
@@ -194,7 +194,7 @@ impl crate::Server {
         Ok(())
     }
 
-    /// Offer (or withdraw) the server as a node in the spaces @smithy is in.
+    /// Offer (or withdraw) the server as a node in the spaces @furnace is in.
     fn offer(&self, cfg: &AiConfig, name: &str) -> Result<()> {
         let device = self.bot.key.public().id();
         let spaces: Vec<(String, Option<bool>)> = self.with_store(|s| {
@@ -282,7 +282,7 @@ impl crate::Server {
                 .with_store(|s| s.meta_get("ai_key"))?
                 .unwrap_or_default();
             let system = format!(
-                "You are {}, an apprentice on a team using Smithy. Reply to the thread helpfully and briefly, in Markdown.",
+                "You are {}, an apprentice on a team using Blastfurnace. Reply to the thread helpfully and briefly, in Markdown.",
                 run.agent.name
             );
             // Nothing secret goes to the provider, and nothing secret comes back into the thread.
@@ -364,7 +364,7 @@ pub fn spawn(srv: Shared) {
         loop {
             let cfg = srv.with_store(|s| get(s)).unwrap_or_default();
             let name = format!("{} (server)", srv.config.name);
-            // Re-offer when the setting changes or someone joins @smithy to a space.
+            // Re-offer when the setting changes or someone joins @furnace to a space.
             let s2 = srv.clone();
             let c2 = cfg.clone();
             let _ = tokio::task::spawn_blocking(move || s2.offer(&c2, &name)).await;

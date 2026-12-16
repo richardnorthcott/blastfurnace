@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `blastfurnace-server`: run and administer a Smithy server.
+//! `blastfurnace-server`: run and administer a Blastfurnace server.
 
 use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 #[command(
     name = "blastfurnace-server",
     version,
-    about = "Smithy server: spaces, posts, tasks and agents for software teams"
+    about = "Blastfurnace server: spaces, posts, tasks and agents for software teams"
 )]
 struct Cli {
     /// Data folder (database and its key file).
-    #[arg(long, env = "SMITHY_DATA", default_value = "smithy-data")]
+    #[arg(long, env = "BLASTFURNACE_DATA", default_value = "blastfurnace-data")]
     data: PathBuf,
     #[command(subcommand)]
     cmd: Cmd,
@@ -45,7 +45,7 @@ enum Cmd {
         /// Base URL people and forges reach this server at.
         #[arg(long)]
         public_url: Option<String>,
-        #[arg(long, default_value = "Smithy")]
+        #[arg(long, default_value = "Blastfurnace")]
         name: String,
         /// Allow plain HTTP on a non-loopback address (only behind a TLS proxy).
         #[arg(long)]
@@ -58,21 +58,21 @@ enum Cmd {
         /// files in this folder. Without it, the Library stays in the encrypted database.
         #[arg(long)]
         library_vault: Option<PathBuf>,
-        /// A Smithy node to join the discovery table through (repeat for more).
+        /// A Blastfurnace node to join the discovery table through (repeat for more).
         /// Without any, this server still answers nodes that find it.
         #[arg(long)]
         dht_peer: Vec<String>,
         /// Publish a signpost to this server on BitTorrent's public DHT
-        /// (BEP 44), so others can find Smithy nodes through it. Off by
+        /// (BEP 44), so others can find Blastfurnace nodes through it. Off by
         /// default: it makes this server's address public.
         #[arg(long)]
         signpost: bool,
-        /// A signpost key (hex) to find Smithy nodes through (repeat for more).
+        /// A signpost key (hex) to find Blastfurnace nodes through (repeat for more).
         #[arg(long)]
         signpost_key: Vec<String>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
-    /// The command gets SMITHY_ANCHOR_HEX (the 39 bytes to write) and prints a
+    /// The command gets BLASTFURNACE_ANCHOR_HEX (the 39 bytes to write) and prints a
     /// transaction id; for BCH, a wallet's OP_RETURN payment.
     Anchor {
         /// The chain's name: bch (default), btc, eth…
@@ -112,7 +112,7 @@ enum Cmd {
     /// Check the audit log's hash chain.
     AuditVerify,
     /// The server's own AI (separate from each app's). When set, the server
-    /// answers Apprentice runs placed on it, in spaces @smithy belongs to.
+    /// answers Apprentice runs placed on it, in spaces @furnace belongs to.
     Ai {
         /// off, claude, or openai (any OpenAI-compatible server).
         #[arg(long)]
@@ -122,7 +122,7 @@ enum Cmd {
         /// For openai: base URL, e.g. http://localhost:11434/v1
         #[arg(long)]
         endpoint: Option<String>,
-        /// Read a new API key from SMITHY_AI_KEY or the first line of stdin.
+        /// Read a new API key from BLASTFURNACE_AI_KEY or the first line of stdin.
         #[arg(long)]
         key: bool,
     },
@@ -130,7 +130,7 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum UserCmd {
-    /// Add an account. The password is read from SMITHY_PASSWORD or the first line of stdin.
+    /// Add an account. The password is read from BLASTFURNACE_PASSWORD or the first line of stdin.
     Add {
         #[arg(long)]
         handle: String,
@@ -157,15 +157,15 @@ enum UserCmd {
     },
 }
 
-/// The database key: SMITHY_DB_KEY (64 hex digits) or `db.key` in the data
+/// The database key: BLASTFURNACE_DB_KEY (64 hex digits) or `db.key` in the data
 /// folder, created with owner-only permissions on first run.
 fn db_key(data: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
-    if let Ok(hexkey) = std::env::var("SMITHY_DB_KEY") {
-        let v = hex::decode(hexkey.trim()).context("SMITHY_DB_KEY is not hex")?;
+    if let Ok(hexkey) = std::env::var("BLASTFURNACE_DB_KEY") {
+        let v = hex::decode(hexkey.trim()).context("BLASTFURNACE_DB_KEY is not hex")?;
         ensure!(
             v.len() == 32,
-            "SMITHY_DB_KEY must be 32 bytes (64 hex digits)"
+            "BLASTFURNACE_DB_KEY must be 32 bytes (64 hex digits)"
         );
         key.copy_from_slice(&v);
         return Ok(key);
@@ -211,13 +211,13 @@ fn db_key(data: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
 
 fn open(data: &Path) -> Result<Store> {
     let key = db_key(data)?;
-    let s = Store::open(&data.join("smithy.db"), &key)?;
+    let s = Store::open(&data.join("blastfurnace.db"), &key)?;
     db::migrate(&s)?;
     Ok(s)
 }
 
 fn read_password() -> Result<String> {
-    if let Ok(p) = std::env::var("SMITHY_PASSWORD") {
+    if let Ok(p) = std::env::var("BLASTFURNACE_PASSWORD") {
         return Ok(p);
     }
     eprint!("Password: ");
@@ -249,14 +249,14 @@ fn main() -> Result<()> {
             if let Some(v) = &library_vault {
                 std::fs::create_dir_all(v)?;
                 eprintln!(
-                    "The Library is plain Markdown in {} (not encrypted by Smithy).",
+                    "The Library is plain Markdown in {} (not encrypted by Blastfurnace).",
                     v.display()
                 );
             }
             if let Some(v) = &memory_vault {
                 std::fs::create_dir_all(v)?;
                 eprintln!(
-                    "Team memory is plain Markdown in {} (not encrypted by Smithy).",
+                    "Team memory is plain Markdown in {} (not encrypted by Blastfurnace).",
                     v.display()
                 );
             }
@@ -292,7 +292,7 @@ fn main() -> Result<()> {
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(addr).await?;
                 eprintln!(
-                    "Smithy server on {scheme}://{addr} (public URL {public_url}){}",
+                    "Blastfurnace server on {scheme}://{addr} (public URL {public_url}){}",
                     if tls.is_some() {
                         if pq_only {
                             ", post-quantum TLS only"
@@ -484,7 +484,7 @@ fn main() -> Result<()> {
                     cfg.endpoint = e;
                 }
                 let k = if key {
-                    Some(match std::env::var("SMITHY_AI_KEY") {
+                    Some(match std::env::var("BLASTFURNACE_AI_KEY") {
                         Ok(k) => k,
                         Err(_) => {
                             let mut line = String::new();

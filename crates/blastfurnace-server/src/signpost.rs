@@ -4,7 +4,7 @@
 //! The signpost on BitTorrent's public DHT (BEP 44).
 //!
 //! The public DHT only points the way: a signpost is a small signed list of
-//! Smithy nodes (URLs) to join Smithy's own DHT through. Everything found
+//! Blastfurnace nodes (URLs) to join Blastfurnace's own DHT through. Everything found
 //! there is still checked against its ML-DSA-signed record, so a false
 //! signpost can only waste a lookup, never misdirect one.
 //!
@@ -24,7 +24,7 @@ use std::time::Duration;
 /// The Ed25519 key for this server's signpost, derived from its company key.
 pub fn signing_key(company: &blastfurnace_proto::DeviceKey) -> Result<SigningKey> {
     let mut m = Hmac::<sha2::Sha256>::new_from_slice(&company.to_secret_bytes()[..])?;
-    m.update(b"smithy-signpost-v1");
+    m.update(b"blastfurnace-signpost-v1");
     let seed: [u8; 32] = m.finalize().into_bytes().into();
     Ok(SigningKey::from_bytes(&seed))
 }
@@ -181,12 +181,15 @@ mod tests {
             publish(
                 &a,
                 &k,
-                vec!["https://smithy.example.com".into(), "ftp://nope".into()],
+                vec![
+                    "https://blastfurnace.example.com".into(),
+                    "ftp://nope".into(),
+                ],
             )
             .await
             .unwrap();
             let got = read(&b, &public_hex(&k)).await.unwrap();
-            assert_eq!(got, vec!["https://smithy.example.com".to_string()]);
+            assert_eq!(got, vec!["https://blastfurnace.example.com".to_string()]);
             // Someone else's key finds nothing.
             let other = signing_key(&blastfurnace_proto::DeviceKey::generate()).unwrap();
             assert!(read(&b, &public_hex(&other)).await.unwrap().is_empty());

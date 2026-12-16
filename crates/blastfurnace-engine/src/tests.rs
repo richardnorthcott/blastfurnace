@@ -713,7 +713,10 @@ fn memory_notebooks() {
     nb.delete("people/aiko.md").unwrap();
     assert!(nb.read("people/aiko.md").is_err());
 
-    let dir = std::env::temp_dir().join(format!("smithy-mem-{}", blastfurnace_proto::new_id("t")));
+    let dir = std::env::temp_dir().join(format!(
+        "blastfurnace-mem-{}",
+        blastfurnace_proto::new_id("t")
+    ));
     std::fs::create_dir_all(dir.join(".obsidian")).unwrap();
     let f = Notebook::Folder(dir.clone());
     f.write("Ideas/Spark.md", "anvil", "a_x").unwrap();
@@ -729,8 +732,10 @@ fn memory_notebooks() {
     // A symlink can't lead a note out of the vault.
     #[cfg(unix)]
     {
-        let outside =
-            std::env::temp_dir().join(format!("smithy-out-{}", blastfurnace_proto::new_id("t")));
+        let outside = std::env::temp_dir().join(format!(
+            "blastfurnace-out-{}",
+            blastfurnace_proto::new_id("t")
+        ));
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
         assert!(f.write("link/x.md", "no", "a_x").is_err());

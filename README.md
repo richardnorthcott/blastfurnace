@@ -24,7 +24,7 @@ can be built on the client core here.
 | `crates/blastfurnace-engine` | Applies events to an encrypted SQLite (SQLCipher) store and answers every query (feed, lanes, comment tree, tasks) | GPL-3.0-or-later + app store permission |
 | `crates/blastfurnace-search` | Full-text search over posts, comments, code, tasks, runs and the Library | GPL-3.0-or-later + app store permission |
 | `crates/blastfurnace-client` | The client core: sign-in, sync, offline outbox, and one JSON action API for every app | GPL-3.0-or-later + app store permission |
-| `crates/blastfurnace-ffi` | C interface to the client core (`smithy.h`) for apps in Swift, Kotlin, C and others | GPL-3.0-or-later + app store permission |
+| `crates/blastfurnace-ffi` | C interface to the client core (`blastfurnace.h`) for apps in Swift, Kotlin, C and others | GPL-3.0-or-later + app store permission |
 | `crates/blastfurnace-cli` | `blastfurnace`, the command line client (scripts, bots, agents) | GPL-3.0-or-later + app store permission |
 | `crates/blastfurnace-server` | The reference server: accounts, the ordered event log, long-poll sync, invites, audit log, forge webhooks, post-quantum TLS | AGPL-3.0-or-later |
 | `editors/` | Add-ons that send code from your editor to a thread | GPL-3.0-or-later + app store permission |
@@ -52,7 +52,7 @@ cargo build -p blastfurnace-server -p blastfurnace-cli
 Register the first account (it becomes the server admin):
 
 ```bash
-SMITHY_PASSWORD='a long passphrase' ./target/debug/blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+BLASTFURNACE_PASSWORD='a long passphrase' ./target/debug/blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
 ```
 
 On a machine short of memory, add `-j2` to the cargo commands.

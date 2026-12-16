@@ -9,7 +9,7 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
   stays safe if either algorithm falls, including to a future quantum
   computer.
 - Signatures cover the canonical JSON of the event (sorted keys, no
-  whitespace) with a domain-separation context (`smithy-event-v1`). The
+  whitespace) with a domain-separation context (`blastfurnace-event-v1`). The
   event id is the SHA-256 of the same bytes, so ids can't be reused for
   different content.
 - The device id is derived from its public keys. The **safety number**
@@ -24,7 +24,7 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - The server's database and every client library are **SQLCipher**
   (AES-256) with a random 256-bit key. The engine refuses to open an
   unencrypted database.
-- The server's key is `SMITHY_DB_KEY` (hex) or `<data>/db.key`, which
+- The server's key is `BLASTFURNACE_DB_KEY` (hex) or `<data>/db.key`, which
   must be mode 0600 or the server won't start. Back it up: without it
   the data can't be read.
 - Apps keep the library key in the platform's secure store (on Apple
@@ -62,7 +62,7 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 Each hook has its own random secret. Deliveries must carry a valid
 HMAC-SHA256 signature (Gitea/Forgejo `X-Gitea-Signature`, GitHub
 `X-Hub-Signature-256`), compared in constant time. Events created from
-webhooks are signed by the server's own agent account (`@smithy`).
+webhooks are signed by the server's own agent account (`@furnace`).
 
 ## The prompt firewall
 
@@ -101,8 +101,8 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   servers.
 - Mail into The Counter and webhook workflows must be signed with
   HMAC-SHA256 using their own secrets.
-- Workflows run as @smithy and act only in their own space (or a space
-  their maker also runs); events by @smithy never trigger one; 60 runs an
+- Workflows run as @furnace and act only in their own space (or a space
+  their maker also runs); events by @furnace never trigger one; 60 runs an
   hour each.
 - File stores are read-only; their tokens stay in the server's encrypted
   database and never reach devices. OAuth sign-in uses a signed state that

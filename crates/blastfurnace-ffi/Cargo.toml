@@ -1,6 +1,6 @@
 [package]
 name = "blastfurnace-ffi"
-description = "C ABI for the Smithy client core, for apps in Swift, Kotlin, C and others"
+description = "C ABI for the Blastfurnace client core, for apps in Swift, Kotlin, C and others"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

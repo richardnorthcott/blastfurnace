@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Smithy protocol types.
+//! Blastfurnace protocol types.
 //!
 //! Every change to a space is an [`Event`]: who made it, from which device,
 //! when, and one [`Op`]. Events are serialised as canonical JSON (keys sorted,
@@ -16,6 +16,7 @@
 
 pub mod anchor;
 pub mod canonical;
+pub mod capabilities;
 pub mod dht;
 pub mod firewall;
 pub mod keys;
@@ -29,10 +30,10 @@ use sha2::{Digest, Sha256};
 
 pub use keys::{DeviceKey, PublicDeviceKey};
 
-/// Protocol version carried by every event and advertised at `/.well-known/smithy`.
+/// Protocol version carried by every event and advertised at `/.well-known/blastfurnace`.
 pub const PROTOCOL_VERSION: u32 = 1;
 /// Context string for event signatures (FIPS 204 context; prefixed for Ed25519).
-pub const EVENT_CTX: &[u8] = b"smithy-event-v1";
+pub const EVENT_CTX: &[u8] = b"blastfurnace-event-v1";
 /// Largest body we accept for a post or comment, in bytes.
 pub const MAX_BODY: usize = 256 * 1024;
 /// Largest title, in bytes.

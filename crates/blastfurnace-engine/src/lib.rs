@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! The Smithy engine.
+//! The Blastfurnace engine.
 //!
 //! One SQLite database, always encrypted with SQLCipher (AES-256, a raw
 //! 256-bit key the caller keeps in the Keychain or a key file). The same
