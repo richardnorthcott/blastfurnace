@@ -30,11 +30,17 @@ All crates in the workspace share one version.
 5. The `Release` workflow builds the server and CLI for macOS and Linux
    (Apple silicon, Intel, x86-64 and Arm Linux) and publishes them, with
    SHA-256 sums and build provenance, as a GitHub release whose notes come
-   from the changelog entry. Add any security advisory to the notes.
+   from the changelog entry. Each archive has the web client's WebAssembly
+   in `web/`, and the release also carries it on its own as
+   `blastfurnace-web-vX.Y.Z.wasm`. Add any security advisory to the notes.
 6. Update the Homebrew formula in `richardnorthcott/homebrew-tap` through a
    pull request: set `url` to the tag's source archive and `sha256` to its
-   checksum. The tap's CI builds bottles; label the pull request `pr-pull`
-   to publish them. `packaging/homebrew/blastfurnace.rb` keeps a copy.
+   checksum, and the `web` resource to the release's
+   `blastfurnace-web-vX.Y.Z.wasm` and its checksum (Homebrew's Rust can't
+   build WebAssembly, so the formula installs the released module into
+   `share/blastfurnace/web`, where the server looks for it). The tap's CI
+   builds bottles; label the pull request `pr-pull` to publish them.
+   `packaging/homebrew/blastfurnace.rb` keeps a copy.
 
 Builds use `Cargo.lock` as committed (`cargo build --locked`) so anyone can
 rebuild a release from its tag.

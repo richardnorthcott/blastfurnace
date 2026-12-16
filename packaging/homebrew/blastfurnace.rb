@@ -22,9 +22,19 @@ class Blastfurnace < Formula
     depends_on "openssl@3"
   end
 
+  # From the first release that publishes it (see docs/RELEASING.md):
+  # resource "web" do
+  #   url "https://github.com/richardnorthcott/blastfurnace/releases/download/vX.Y.Z/blastfurnace-web-vX.Y.Z.wasm"
+  #   sha256 "…"
+  # end
+
   def install
     system "cargo", "install", *std_cargo_args(path: "crates/blastfurnace-server")
     system "cargo", "install", *std_cargo_args(path: "crates/blastfurnace-cli")
+    # The web client's WebAssembly, which the server serves at /web.
+    if resources.any? { |r| r.name == "web" }
+      resource("web").stage { (pkgshare/"web").install Dir["*.wasm"].first => "blastfurnace.wasm" }
+    end
   end
 
   def caveats
