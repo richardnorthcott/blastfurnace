@@ -93,6 +93,11 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
             button.label
         );
     }
+    // The server asks again for some (merging a stack, a swarm's bulk
+    // actions); the person's yes goes with the request.
+    if r["confirmed"] == true {
+        req["confirmed"] = json!(true);
+    }
     Ok(req)
 }
 

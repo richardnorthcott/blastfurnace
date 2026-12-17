@@ -682,7 +682,7 @@ or only reads:
 | Action | What a press does |
 | --- | --- |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is |
 | `form_submissions` | list a form's responses (space admins) |
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
@@ -994,7 +994,8 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`counter`, `files`, `forecourt`, `forge.merge`, `forge.review`,
+`counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
+`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
 `forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
 `search`, `skills`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
@@ -1283,6 +1284,22 @@ and MUST NOT repeat that when the forge's webhook reports the merge.
 Review text MUST pass the server's outbound secret filter, as comments
 do. `GET /v1/forge/pulls` lists the pull requests in the caller's spaces
 and MUST NOT include any from a space the caller isn't in.
+
+*Features `forge.stacks`, `forge.queue`, `forge.swarms`,
+`forge.releases`* (informative; see PROTOCOL.md). They add no events or
+operations: the server derives stacks (a change whose base branch is
+another open change's head branch, whose jj change's parent is another's
+change, or whose Radicle base is another's head) and swarms (changes
+naming the same post or task id) from its forge posts and shows them as
+`stack` and `swarm` cards; keeps a merge queue per connection; and turns
+releases into Release posts with a `release` card. `forge_action` gains
+`merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`,
+`swarm_close` and `swarm_queue`. A server MUST refuse `merge_stack`, the
+`swarm_` actions and `POST /v1/forge/releases` unless the request carries
+`confirmed: true`, and a client MUST send that only after the person said
+yes. A merge queue MUST NOT merge a pull request without reading it from
+the forge first, and MUST drop (not merge) one the forge says can't be
+merged. Lists MUST NOT include anything from a space the caller isn't in.
 
 ### 9.2 Workflow webhooks
 

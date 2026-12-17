@@ -16,8 +16,7 @@ use std::time::Duration;
 /// in trunk, leaving out an empty, undescribed working copy.
 pub const DEFAULT_REVSET: &str = "mutable() & ~(empty() & description(exact:\"\"))";
 
-const TEMPLATE: &str =
-    "change_id ++ \"\\t\" ++ commit_id ++ \"\\t\" ++ description.first_line() ++ \"\\n\"";
+const TEMPLATE: &str = "change_id ++ \"\\t\" ++ commit_id ++ \"\\t\" ++ parents.map(|c| c.change_id()).join(\",\") ++ \"\\t\" ++ description.first_line() ++ \"\\n\"";
 
 /// One jj change at one commit.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +24,8 @@ pub struct Change {
     pub change: String,
     pub commit: String,
     pub title: String,
+    /// The change it sits on (its first parent), or "" at a root.
+    pub parent: String,
 }
 
 fn jj_bin() -> Option<PathBuf> {
@@ -82,14 +83,27 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(out)
 }
 
-/// Parses `change \t commit \t title` lines.
+fn is_change(c: &str) -> bool {
+    (8..=64).contains(&c.len()) && c.bytes().all(|b| (b'k'..=b'z').contains(&b))
+}
+
+/// Parses `change \t commit \t parents \t title` lines (parents
+/// comma-separated), and the older `change \t commit \t title`.
 pub fn parse(out: &str) -> Vec<Change> {
     out.lines()
         .filter_map(|l| {
-            let mut p = l.splitn(3, '\t');
+            let mut p = l.splitn(4, '\t');
             let change = p.next()?.trim().to_string();
             let commit = p.next()?.trim().to_ascii_lowercase();
-            let title = p.next().unwrap_or("").trim().to_string();
+            let third = p.next().unwrap_or("").trim();
+            let (parent, title) = match p.next() {
+                Some(t) if third.is_empty() || third.split(',').all(is_change) => (
+                    third.split(',').next().unwrap_or("").to_string(),
+                    t.trim().to_string(),
+                ),
+                Some(t) => (String::new(), format!("{third}\t{t}").trim().to_string()),
+                None => (String::new(), third.to_string()),
+            };
             let ok = (8..=64).contains(&change.len())
                 && change.bytes().all(|b| (b'k'..=b'z').contains(&b))
                 && (commit.len() == 40 || commit.len() == 64)
@@ -98,6 +112,7 @@ pub fn parse(out: &str) -> Vec<Change> {
                 change,
                 commit,
                 title,
+                parent,
             })
         })
         .collect()
@@ -173,7 +188,7 @@ pub fn changes_json(dir: &Path, revset: Option<&str>, repo: Option<&str>) -> Res
     };
     Ok(json!({
         "repo": repo,
-        "changes": list.iter().map(|c| json!({"change": c.change, "commit": c.commit, "title": c.title})).collect::<Vec<_>>(),
+        "changes": list.iter().map(|c| json!({"change": c.change, "commit": c.commit, "title": c.title, "parent": c.parent})).collect::<Vec<_>>(),
     }))
 }
 
@@ -190,6 +205,13 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].title, "Add the thing");
         assert_eq!(c[1].commit, "0123456789abcdef0123456789abcdef01234567");
+        let c = parse("kxzpqrstuvwlmnoy\t0123456789abcdef0123456789abcdef01234567\tlmnopqrs,kkkkkkkk\tOn top\n\
+                       lmnopqrs\t0123456789abcdef0123456789abcdef01234567\t\tRoot\n");
+        assert_eq!(
+            (c[0].parent.as_str(), c[0].title.as_str()),
+            ("lmnopqrs", "On top")
+        );
+        assert_eq!((c[1].parent.as_str(), c[1].title.as_str()), ("", "Root"));
         assert_eq!(
             repo_from_url("git@github.com:acme/app.git").as_deref(),
             Some("acme/app")

@@ -110,7 +110,7 @@ fn forge_card(kind: &str, key: &str, url: &str, fields: Vec<(&str, String)>, ope
 
 /// Sets the card's State field and the buttons that fit it. The post id
 /// goes into each button's params when the card is stored (see `stamp`).
-fn set_open(c: &mut Card, state: &str, open: bool) {
+pub(crate) fn set_open(c: &mut Card, state: &str, open: bool) {
     c.fields.retain(|f| f.label != "State");
     c.fields.insert(
         0,
@@ -132,7 +132,9 @@ fn set_open(c: &mut Card, state: &str, open: bool) {
         action: "forge_action".into(),
         params,
     };
-    c.actions = if open && c.kind == "pull_request" {
+    // A stack card is the bottom pull request's own card with the stack
+    // added (forge_stacks), so it keeps a pull request's buttons.
+    c.actions = if open && matches!(c.kind.as_str(), "pull_request" | "stack") {
         vec![
             act("comment", "Comment"),
             settle(
@@ -165,7 +167,7 @@ fn set_open(c: &mut Card, state: &str, open: bool) {
 }
 
 /// Puts the post id into each forge_action button's params.
-fn stamp(c: &mut Card, post: &str) {
+pub(crate) fn stamp(c: &mut Card, post: &str) {
     for a in &mut c.actions {
         if matches!(
             a.action.as_str(),
@@ -380,8 +382,31 @@ pub struct Handled {
     pub woke: usize,
 }
 
-/// Turn one delivery into events.
+/// Turn one delivery into events, then bring the repository's stacks,
+/// merge queue and swarms up to date with it (`forge_flow`).
 pub fn handle(
+    store: &mut Store,
+    bot: &Bot,
+    hook: &str,
+    space: &str,
+    d: &Delivery,
+) -> Result<Handled> {
+    let mut h = handle_delivery(store, bot, hook, space, d)?;
+    let p: Value = serde_json::from_slice(d.body).context("webhook body is not JSON")?;
+    let mut cx = Ctx {
+        store,
+        bot,
+        hook,
+        space,
+        applied: Vec::new(),
+        woke: 0,
+    };
+    crate::forge_flow::after_delivery(&mut cx, d.event, &p)?;
+    h.applied.extend(cx.applied);
+    Ok(h)
+}
+
+fn handle_delivery(
     store: &mut Store,
     bot: &Bot,
     hook: &str,
@@ -745,22 +770,32 @@ pub fn handle(
         "release" => {
             if action == "published" {
                 let r = &p["release"];
-                let tag = s(r, &["tag_name"]);
-                let name = s(r, &["name"]);
-                let key = format!("{repo}@{tag}");
-                if cx.link("release", &key)?.is_none() {
-                    let title = if name.is_empty() || name == tag {
-                        format!("{repo} {tag}")
-                    } else {
-                        format!("{repo} {tag}: {name}")
-                    };
-                    let body = format!(
-                        "[{tag}]({}) published by {sender}\n\n{}",
-                        s(r, &["html_url"]),
-                        s(r, &["body"])
-                    );
-                    cx.create("release", &key, PostType::Release, title, body, None, None)?;
-                }
+                let assets = r["assets"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|x| {
+                                (
+                                    s(x, &["name"]).to_string(),
+                                    s(x, &["browser_download_url"]).to_string(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                crate::forge_releases::publish(
+                    &mut cx,
+                    &crate::forge_releases::Release {
+                        repo: repo.clone(),
+                        tag: s(r, &["tag_name"]).to_string(),
+                        name: s(r, &["name"]).to_string(),
+                        notes: s(r, &["body"]).to_string(),
+                        url: s(r, &["html_url"]).to_string(),
+                        assets,
+                        by: sender.clone(),
+                        draft: false,
+                    },
+                )?;
             }
         }
         "push" | "create" | "delete" | "fork" | "star" | "watch" | "repository" | "wiki" => {}
@@ -1022,22 +1057,27 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
         }
         "Release Hook" => {
             if action == "create" {
-                let tag = s(p, &["tag"]);
-                let name = s(p, &["name"]);
-                let key = format!("{repo}@{tag}");
-                if cx.link("release", &key)?.is_none() {
-                    let title = if name.is_empty() || name == tag {
-                        format!("{repo} {tag}")
-                    } else {
-                        format!("{repo} {tag}: {name}")
-                    };
-                    let body = format!(
-                        "[{tag}]({}) published\n\n{}",
-                        s(p, &["url"]),
-                        s(p, &["description"])
-                    );
-                    cx.create("release", &key, PostType::Release, title, body, None, None)?;
-                }
+                let assets = p["assets"]["links"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|x| (s(x, &["name"]).to_string(), s(x, &["url"]).to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                crate::forge_releases::publish(
+                    cx,
+                    &crate::forge_releases::Release {
+                        repo: repo.clone(),
+                        tag: s(p, &["tag"]).to_string(),
+                        name: s(p, &["name"]).to_string(),
+                        notes: s(p, &["description"]).to_string(),
+                        url: s(p, &["url"]).to_string(),
+                        assets,
+                        by: sender.clone(),
+                        draft: false,
+                    },
+                )?;
             }
         }
         "Push Hook"
