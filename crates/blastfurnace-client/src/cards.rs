@@ -85,6 +85,11 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
             }
         }
         "form_submissions" => {}
+        // The server finds the app and the custom_id on the card itself.
+        "app_action" => {
+            req["target"] = json!(target);
+            req["button"] = json!(id);
+        }
         _ => req["post"] = json!(post),
     }
     if needs_confirming(&req) && r["confirmed"] != true {
