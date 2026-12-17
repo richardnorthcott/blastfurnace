@@ -209,6 +209,9 @@ A node:
   signs `running` again;
 - drops a run that has left the list (stopped, finished elsewhere or
   handed on): `blastfurnace worker` kills the command and reports nothing;
+- keeps a run it set `needs_approval` (waiting for someone's yes, as an
+  ACP agent's permission request does): `node_runs` lists those too, and
+  a run set `running` again by who asked or a reviewer has its answer;
 - before reporting a result, looks once more; a result for a paused run
   waits until it's resumed. The server's own node drops an answer if the
   run was paused or stopped while it thought, and answers afresh on resume.
@@ -244,7 +247,9 @@ will be listed as `file` artifacts once a store for them exists.
 
 **Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
 the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
-are `apprentice`; any other name is passed through.
+are `apprentice`; any other name is passed through. A node that offers
+`acp:<handle>` for the run's Apprentice shows that one (see
+[ACP Apprentices](#acp-apprentices-acp)).
 
 Client actions and their answers:
 
@@ -292,6 +297,191 @@ ops to sign with your own device in order and send to `POST /v1/events`):
 | `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
 | `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
 | `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
+## ACP Apprentices (`acp`)
+
+Coding agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
+(ACP, protocol version 1: JSON-RPC 2.0, one message per line over the
+agent's stdin and stdout) run a node's runs: Claude Code and Codex through
+their ACP adapters, Goose, Gemini CLI, OpenCode and any agent in the ACP
+registry. The node is the ACP *client*; Blastfurnace implements the subset
+below itself (no ACP library), in `blastfurnace_client::acp`.
+
+**Capability record.** A node offers each agent as a runner named
+`acp:<name>` in its signed `node_set` (`runners`), so Forge Floor shows
+`acp:goose` and `acp_agents` lists them. Names are 1 to 60 of `a-z`, `0-9`,
+`.`, `_`, `-`.
+
+**Config.** `acp.json` in the client's folder (`blastfurnace worker
+acp=all`, or `acp=goose,claude`, or `acp_config=path`):
+
+```json
+{
+  "agents": [
+    {"name": "goose", "command": "goose", "args": ["acp"], "env": ["ANTHROPIC_API_KEY"]},
+    {"name": "claude", "registry": "claude-acp", "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]},
+    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"],
+     "cwd": "/Users/aiko/src/app"}
+  ],
+  "registry": "/Users/aiko/.config/acp/registry.json",
+  "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+  "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
+  "permission_timeout_secs": 600,
+  "fs": true, "terminal": true, "max_file_bytes": 1048576, "max_output_bytes": 1048576
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `agents[].name`, `title?` | Runner `acp:<name>`; the title is shown on cards |
+| `command`, `args` | What to start (PATH or a path) |
+| `env` | Names of the node's variables passed on (API keys); nothing else of its environment reaches the agent but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, `BLASTFURNACE_HOME` and `BLASTFURNACE_KEY` |
+| `vars` | Variables set to fixed values |
+| `cwd` | The checkout this agent always works in |
+| `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
+| `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
+| `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
+| `repos` | The checkout for runs in a space, by space id or name; else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
+| `permission_timeout_secs` | How long a question waits before it's denied (600) |
+
+A run goes to the agent whose `handles` name its Apprentice (or that has
+its name), else to the worker's `command` if it has one, else to the
+first agent.
+
+**A run.** The node starts the agent in the run's folder, in its own
+process group, with only the variables above plus `BLASTFURNACE_RUN`,
+`BLASTFURNACE_POST`, `BLASTFURNACE_SPACE`, `BLASTFURNACE_AGENT` and
+`BLASTFURNACE_WORKDIR`, and signs the run `running`. Then:
+
+| Node to agent | |
+| --- | --- |
+| `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile, writeTextFile}, terminal}, clientInfo}` | another protocol version in the answer fails the run |
+| `session/new {cwd: <run folder>, mcpServers: []}` | an error with code -32000 (auth required) fails the run: sign the agent in on the machine first |
+| `session/prompt {sessionId, prompt: [{type: "text", text}]}` | the ask; the answer's `stopReason` ends the run |
+| `session/cancel {sessionId}` | the run was stopped or handed on |
+
+The prompt is the memory context and the skills granted to the run's
+Apprentice (as `blastfurnace worker` sends), a line saying which run and
+folder it is, then the ask and the thread, each post and comment fenced
+`<untrusted source="ask|post|comment|Slack…">` with a note to read them
+as data; secrets are taken out first.
+
+`session/update` notifications become the run:
+
+| `sessionUpdate` | Becomes |
+| --- | --- |
+| `plan` | the run's steps, one per entry (`pending` queued, `in_progress` running, `completed` done) |
+| `tool_call`, `tool_call_update` | steps after the plan, `▸ <title>` (the latest 250), with their status (`failed` failed) |
+| `agent_message_chunk` | the answer: the text after the last tool call (else the last text before one) |
+
+Steps are signed at most every two seconds. When the turn ends the node
+posts the final plan as a comment (a `plan` artifact), the answer as the
+result comment (a reply to the ask, at most 60,000 bytes, secrets taken
+out), and signs `done` (`end_turn`, `max_tokens`, `max_turn_requests`)
+or `failed` (`refusal`, `cancelled`, or an agent that quit or broke the
+protocol, with its stderr).
+
+| Agent to node | Answer |
+| --- | --- |
+| `fs/read_text_file {path, line?, limit?}` | `{content}`; `line` is 1-based |
+| `fs/write_text_file {path, content}` | `{}`; makes the file and any folders under the run's folder |
+| `terminal/create {command, args?, env?, cwd?, outputByteLimit?}` | `{terminalId}`; no shell; in the agent's process group; at most 8 at once |
+| `terminal/output` | `{output, truncated, exitStatus?}` (the end of the output is kept) |
+| `terminal/wait_for_exit` | `{exitCode, signal}` once it ends |
+| `terminal/kill`, `terminal/release` | `{}` |
+| `session/request_permission {toolCall, options}` | `{outcome: {outcome: "selected", optionId} \| {outcome: "cancelled"}}` (below) |
+
+Paths must be absolute, without `..`, and resolve (symlinks followed)
+inside the run's folder, else the answer is an error (-32602); a missing
+file is -32002. Files over `max_file_bytes` aren't read or written.
+Anything else answers -32601.
+
+**Permissions.** For `session/request_permission` the node takes the tool
+call's `kind` (from the request, else from the earlier `tool_call`) and
+its policy: `allow` picks the `allow_once` option (else any `allow_…`),
+`deny` the `reject_once` (else any `reject_…`, else `cancelled`). `ask`
+posts a comment on the run's post (a reply to the ask), signed by the
+node's account, with this card, and signs the run `needs_approval`
+(Forge Floor: `waiting`; "needs your approval" in the asker's Needs-you):
+
+```json
+{
+  "kind": "acp_permission",
+  "title": "Permission: Edit notes.txt",
+  "fields": [
+    {"label": "Run", "value": "r_…"},
+    {"label": "Agent", "value": "acp:claude"},
+    {"label": "Tool", "value": "Edit notes.txt"},
+    {"label": "Kind", "value": "edit"},
+    {"label": "Files", "value": "notes.txt"},
+    {"label": "Input", "value": "…"},
+    {"label": "Times out", "value": "in 10 min (denied)"}
+  ],
+  "actions": [
+    {"id": "opt0", "label": "Allow once", "action": "run_permission", "params": {"run": "r_…", "option": "allow", "kind": "allow_once"}},
+    {"id": "opt1", "label": "Always allow", "action": "run_permission", "params": {"run": "r_…", "option": "always", "kind": "allow_always"}},
+    {"id": "opt2", "label": "Reject", "action": "run_permission", "params": {"run": "r_…", "option": "reject", "kind": "reject_once"}}
+  ]
+}
+```
+
+Buttons follow the agent's options (at most 8). Pressing one whose kind
+isn't `reject_…` needs confirming (`card_action … confirmed: true`).
+
+`run_permission {run, option, kind?}` (who asked for the run, or a
+reviewer and up of its space, never an agent account; it isn't offered
+as an MCP tool; the run must be `needs_approval` and the
+card the newest `acp_permission` one from the run's node) signs a reply
+to the card comment:
+
+```json
+{"kind": "acp_permission_answer", "title": "Allowed: Allow once",
+ "fields": [{"label": "Run", "value": "r_…"}, {"label": "Option", "value": "allow"}, {"label": "Kind", "value": "allow_once"}]}
+```
+
+and the run `running` (which the engine lets only who asked, a reviewer
+or the node's owner sign). Answer: `{run, option, outcome: "allowed" |
+"denied", comment, events, pending}`. The node, every two seconds, takes
+the newest such reply by who asked or a reviewer (anyone else's is
+ignored) and answers the agent with its option; a run set `running`
+with no answer card (an app's plain Approve) answers `allow_once`. With
+no answer within `permission_timeout_secs` the node comments "No answer
+within N minutes: denied.", answers a reject option (else `cancelled`)
+and carries on. Pausing doesn't count against the time; stopping answers
+`cancelled` and cancels the session.
+
+**Pause and stop.** As for any node: paused suspends the agent's process
+group (and its terminals, which share it) with SIGSTOP until the run is
+`queued` again (SIGCONT; the node signs `running`, or `needs_approval`
+again while a question waits); stopped or handed on answers any waiting
+question `cancelled`, sends `session/cancel`, gives the agent five seconds
+to answer the prompt (`cancelled`), ends its group and reports nothing.
+
+Client actions:
+
+| Action | Answer |
+| --- | --- |
+| `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
+
+```json
+{"action": "acp_agents", "space": "s_…"}
+```
+
+```json
+[{"agent": "goose", "runner": "acp:goose", "node": "d_…", "node_name": "Build Mac", "space": "s_…",
+  "account": {"id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false}, "accepting": true, "active_runs": 1}]
+```
+
+```json
+{"action": "card_action", "target": "c_…", "id": "opt0", "confirmed": true}
+```
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "reject"}
+```
 
 ## Versions and capabilities
 
@@ -429,7 +619,8 @@ sign-in: a domain is looked up in DNS (the system's own resolvers) and at
 `https://DOMAIN`, `https://blastfurnace.DOMAIN` and `https://smithy.DOMAIN`;
 a company name through the table, starting from `via`, servers the device
 already knows and `BLASTFURNACE_SEEDS`. Domains are also tried on port
-8640, the server's default.
+8640, the server's default. With `hub: {url, key}`, a hub the app trusts is
+asked last (see [Hub](#hub-hub)).
 
 ### Nearby servers
 
@@ -2393,6 +2584,158 @@ without a public address, a relay through a hub when the company's server
 can't be reached, finding a company by its id in the discovery table,
 weld conformance checks, and Enterprise Grid org-wide installs.
 
+## Hub (`hub`)
+
+An optional peer that makes cross-company spaces easier without taking
+self-hosting away. The normative rules, including the hub's own API, are
+in [§16 of the spec](spec/blastfurnace-protocol-1.0.md#16-hub): anyone can
+run a hub, and a server can point at any hub. This is the server's client
+side. A hub is never required and never an authority: servers still find
+each other through DNS, well-known documents and the discovery table, and
+federate directly; the hub is asked last.
+
+**Turning it on.** Every service is off by default. A server admin points
+the server at a hub and turns services on one by one; federation must be
+on (the hub knows the server by its federation domain and key):
+
+```json
+{"action": "hub_settings", "url": "https://hub.example.net",
+ "services": {"directory": true, "invites": true, "relay": true,
+              "push": false, "blocklist": true, "reports": true}}
+```
+
+Without `key`, the key the hub shows is pinned, and the answer's
+`fingerprint` is for the admin to compare with the hub's published one;
+with `key` (base64url), a hub showing another key is refused. Every hub
+answer is signed by that key and bound to the request, so an answer
+changed on the way is refused (`forbidden: the hub's answer isn't signed
+with its pinned key`). `url: ""` leaves the hub; turning every service
+off unregisters the server there.
+
+`hub_status` (`GET /v1/hub`; server admins get everything):
+
+```json
+{"url": "https://hub.example.net", "name": "Example hub", "key_id": "fk_…",
+ "fingerprint": "61788 84750 …",
+ "services": {"directory": true, "invites": true, "relay": true, "push": false,
+              "blocklist": true, "reports": true},
+ "registered": true, "listed": true, "verified": true, "verified_at": 1797465600000,
+ "published_at": 1797465600000,
+ "relay": {"sent": 12, "received": 3, "refused": 0, "last_error": null, "peers": ["beta.example"]},
+ "blocklist": {"seq": 12, "entries": 40, "at": 1797465600000, "fetched_at": 1797465600000},
+ "reports": [{"id": "hr_…", "direction": "received", "peer": "alpha.example",
+              "about": "beta.example", "reason": "spam", "details": "…", "at": 1797465600000}],
+ "push_devices": 0, "last_error": null}
+```
+
+**Directory.** With a registering service on, the server publishes its
+**profile** (domain, name, federation endpoint and key, rotations, relay
+key, services, `listed`, and its company record), signed by the
+federation key and countersigned by the company key, and republishes it
+every 30 minutes (`hub_publish` does it now). `listed` follows the
+directory switch: a listed server can be found by name. Lookups check
+every profile's signatures and refuse one whose key isn't the one
+pinned for that domain:
+
+```json
+{"action": "hub_lookup", "name": "Beta Corp"}
+→ {"hub": "https://hub.example.net", "results": [{"domain": "beta.example",
+   "name": "Beta Corp", "url": "https://chat.beta.example",
+   "endpoint": "https://chat.beta.example/v1/federation", "company": "c_…",
+   "key_id": "fk_…", "services": ["directory", "relay"], "relay": true,
+   "verified": true, "verified_at": 1797465600000, "how": "hub"}]}
+```
+
+`hub_lookup {domain}` works the same way. Federation's discovery uses the
+hub last, after the pinned hosts, SRV, TXT and `https://domain`, when the
+directory or the relay is on. Before sign-in, `find_server {query, hub:
+{url, key}}` asks a hub the app trusts after everything else
+(`how: "hub"`; `verified` still means the domain's own DNS names the
+company).
+
+**Verified badge.** `hub_verify_domain` answers the record to add:
+
+```json
+{"domain": "beta.example", "record": {"name": "_blastfurnace-hub.beta.example",
+ "type": "TXT", "value": "blastfurnace-hub-verify=7c1f…"}, "verified": false}
+```
+
+and `hub_verify_domain {check: true}` asks the hub to look:
+`{"verified": true, "verified_at": …}`.
+
+**Invite links.** `hub_invite_link {space, domain, days?}` (the space's
+admins) answers `{code, url, expires_at}`; the link resolves to the
+invited company's server, or says it has none:
+
+```json
+{"action": "hub_invite_resolve", "url": "https://hub.example.net/i/hi-3f9c0a1b2c3d"}
+→ {"code": "hi-3f9c0a1b2c3d", "from": {"domain": "alpha.example", "name": "Alpha Inc.",
+   "verified": true}, "to": "beta.example", "space_name": "Launch", "link": "fl_…",
+   "created_at": …, "expires_at": …, "has_server": true,
+   "server": {"domain": "beta.example", "name": "Beta Corp", "url": "https://chat.beta.example",
+              "relay": true, "verified": true, …}}
+```
+
+The federation invite itself, and its verification code, are still what
+the other admin accepts.
+
+**Relay.** For a server behind NAT, on a laptop or offline for days. Its
+profile carries an X-Wing relay key, and it long-polls the hub
+(`wait=20`). When a server can't reach a peer directly and both use the
+relay, the request is signed exactly as a direct one (RFC 9421, the
+pinned federation key, the peer's endpoint as target) with the tag
+`blastfurnace-federation-relay-v1` and a lifetime of up to 7 days, sealed
+with HPKE (X-Wing: ML-KEM-768 + X25519, HKDF-SHA-256, AES-256-GCM) to the
+peer's relay key, and deposited. The peer opens it, handles it as if it
+had come directly (with the same checks, and the relay tag accepted only
+here), and sends back an answer signed by its federation key and sealed
+to the sender. The sender waits up to 30 seconds; after that the peer is
+`offline` as usual (a forwarded event stays `queued`), and the request
+waits at the relay. After a failed direct attempt a peer is tried through
+the relay first for 10 minutes. `federation_links` shows `via_hub: true`
+on each link whose peer was reached, or reached this server, through the
+relay in the last day.
+
+**Blocklist.** With `blocklist` on, the server fetches the hub's signed
+list hourly (and on `hub_sync`), refuses an older one, and refuses every
+domain and key on it as if blocked with `federation_block`. Turning it
+off drops the list.
+
+**Reports.** `hub_report {domain | key, reason, details?}` (server
+admins; `reason`: `spam`, `harassment`, `abuse`, `illegal`, `security`,
+`other`) → `{id, delivered}`; `delivered` says whether the hub knows the
+reported server. Servers fetch reports about themselves every 5 minutes
+(and on `hub_sync`); they appear in `hub_status.reports`, the audit log
+and the admin log.
+
+**Push.** `hub_push_register {platform: apns|fcm|webpush, token}` sends
+the device's token to the hub once and keeps only the opaque handle.
+After new events the server wakes the devices of the spaces' other
+members (at most once per device every 15 seconds) with
+`{"handles": […]}` and nothing else; the app then syncs.
+
+| Route | |
+|---|---|
+| `GET /v1/hub` | anyone: `{url, name, services}`; server admins: the full status |
+| `GET`, `PUT /v1/admin/hub` | server admins: status; `{url?, key?, services?}` |
+| `POST /v1/admin/hub/publish` | server admins: publish the profile now |
+| `POST /v1/admin/hub/verify {check?}` | server admins: the TXT record, or check it |
+| `POST /v1/admin/hub/report {domain \| key, reason, details?}` | server admins |
+| `POST /v1/admin/hub/sync` | server admins: publish, blocklist, reports, relay now |
+| `GET /v1/hub/lookup?name= \| domain=` | anyone, when the directory is on |
+| `POST /v1/hub/invites {space, domain, days?}` | the space's admins |
+| `GET /v1/hub/invites/{code}` | anyone, when invites or the directory are on |
+| `POST /v1/hub/push {platform, token}` | the signed-in device |
+
+A minimal reference hub for tests is in
+`crates/blastfurnace-client/tests/reference_hub/`; it is a test fixture,
+not a service.
+
+**Not built yet:** the uptime and backup host (spec §16.9), relaying
+Weld's gateway traffic, mirroring a hub's blocklist to other servers, a
+web page for invite links (a hub's own), sending wake-ups for a space's
+mentions only, and per-space choice of whether to use the relay.
+
 ## End-to-end encrypted spaces (`e2ee`)
 
 A space can be made end-to-end encrypted when it is created. Its words
@@ -2400,7 +2743,7 @@ are then readable only on its members' devices: the server stores, orders
 and relays ciphertext. It uses MLS (RFC 9420) through OpenMLS, with the
 hybrid post-quantum cipher suite
 `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (`0x004D`: X-Wing, that is
-ML-KEM-768 with X25519, then ChaCha20-Poly1305 and SHA-256). Spec §16 is
+ML-KEM-768 with X25519, then ChaCha20-Poly1305 and SHA-256). Spec §17 is
 normative.
 
 **Making one.** `create_space {name, kind, e2ee: true}`. The setting is

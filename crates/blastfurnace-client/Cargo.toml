@@ -35,6 +35,7 @@ openmls_memory_storage = "0.5"
 openmls_traits = "0.5"
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
 base64.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "form", "query"] }
 tempfile.workspace = true

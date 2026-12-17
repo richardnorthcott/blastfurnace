@@ -1485,7 +1485,10 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP INDEX runs_seq;
+            "DROP TABLE mls_roster;
+             ALTER TABLE spaces DROP COLUMN e2ee;
+             ALTER TABLE spaces DROP COLUMN mls_epoch;
+             DROP INDEX runs_seq;
              DROP INDEX runs_requested_by;
              ALTER TABLE runs DROP COLUMN review;
              ALTER TABLE runs DROP COLUMN review_by;

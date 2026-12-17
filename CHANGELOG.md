@@ -32,6 +32,29 @@ All notable changes are recorded here. The format follows
   and ChaCha20-Poly1305, `hpke-rs` (MPL-2.0), `tls_codec`, `x25519-dalek`
   and a few RustCrypto crates (MIT/Apache-2.0/BSD-3-Clause); `cargo deny`
   passes.
+- **Hub** (feature `hub`, spec §16): the open protocol for an optional hub
+  between companies' servers, and the server's client for it. A hub is one
+  more peer, never an authority or a requirement: servers still find each
+  other through DNS, well-known documents and the discovery table and
+  federate directly. An admin points the server at any hub, pins its key
+  (every hub answer is signed and bound to its request) and turns each
+  service on separately; all are off by default (`hub_settings`,
+  `hub_status`, `hub_sync`). **Directory**: a profile signed by the
+  federation key and countersigned by the company key (`hub_publish`),
+  lookups by name or domain (`hub_lookup`, and the last step of
+  federation discovery; `find_server` takes an optional `hub`), and a
+  verified badge after a DNS TXT proof (`hub_verify_domain`). **Invite
+  links** that resolve to the invited company's server or say it has none
+  (`hub_invite_link`, `hub_invite_resolve`). **Relay**: a server behind
+  NAT or offline still federates; requests keep their RFC 9421 signature
+  (tag `blastfurnace-federation-relay-v1`, up to 7 days), are sealed with
+  HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key and
+  answered with signed, sealed replies, so the hub can neither read nor
+  forge them; links show `via_hub`. **Push**: content-free wake-ups by
+  opaque handle (`hub_push_register`). **Blocklist** (signed, opt-in,
+  added to federation's blocks) and **abuse reports** to the reported
+  server's admin (`hub_report`). The uptime and backup host is specified
+  as future work. A minimal reference hub is a test fixture only.
 - **Stacks, merge queue, swarms and releases** for forge posts (features
   `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
   docs/PROTOCOL.md). Stacked pull requests (by base branch, jj change
@@ -51,7 +74,26 @@ All notable changes are recorded here. The format follows
   `jj_publish` now also sends each change's parent. Exercised against
   stand-in Gitea and GitHub APIs; GitLab and GitHub's merge queue are from
   their documentation only.
-- **Weld** (feature `weld`, spec §16): link a space with a channel in
+- **ACP Apprentices** (feature `acp`): coding agents that speak the Agent
+  Client Protocol (Claude Code and Codex through their ACP adapters,
+  Goose, Gemini CLI, OpenCode and the ACP registry's others) run a node's
+  runs. `blastfurnace worker acp=all` reads `acp.json` (agents with
+  command, args, an environment allowlist, a checkout per space or agent,
+  Apprentice handles, registry ids, a permission policy) and offers each
+  agent as runner `acp:<name>` in the node's signed `node_set`; Forge
+  Floor shows it and `acp_agents` lists them. A run starts the agent in
+  its own process group, opens a session in the run's folder and sends
+  the ask with the thread fenced as untrusted; plan entries and tool calls
+  become steps, the plan a `plan` artifact, the last message the result
+  comment. File and terminal requests are served inside the run's folder
+  only (no `..`, no symlink escapes, size caps). Permission requests
+  follow the node's policy (read-only allowed, the rest ask) or become an
+  `acp_permission` card on the run's post with the run waiting
+  (`needs_approval`); who asked or a reviewer answers with `run_permission`
+  (a new card action, confirmed before allowing), and ten minutes without
+  an answer denies. Pause suspends the agent's group, stop sends
+  `session/cancel`. `node_runs` now includes runs waiting for approval.
+- **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app
   (`weld_gateway`: OAuth installs, a generated manifest, signed events and

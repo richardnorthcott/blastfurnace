@@ -280,6 +280,40 @@ confirming), and each is audited. Nothing approves a request from here:
 T3 Code itself refuses outside approvals, which keeps a stolen
 Blastfurnace session from widening what an agent may do.
 
+## ACP agents on nodes
+
+An ACP agent edits files and runs commands on the machine it runs on, so
+the node keeps it to the run:
+
+- It starts with an empty environment except `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, the node's
+  Blastfurnace folder (and key, if set by variable, so it can call
+  `blastfurnace`), the run's ids and the variables `acp.json` names. Its
+  own process group means pause and stop reach everything it starts,
+  terminals included.
+- File requests must use absolute paths without `..` that resolve, with
+  every symlink followed, inside the run's folder; a new file is made only
+  under a folder that resolves inside it. Reads and writes are capped
+  (1 MiB by default) and terminal output keeps only its end. Commands run
+  without a shell, in a folder inside the run's. A path swapped for a
+  symlink between the check and the use is not caught: the agent can run
+  commands in the folder anyway, so the folder is the boundary that
+  matters, not the file calls.
+- What reaches it from posts (the ask, the post, every comment) is fenced
+  as untrusted text and has secrets taken out; its answer passes the
+  secret firewall before it's posted.
+- Edits, commands and anything not read-only ask first by default. The
+  question is a card on the run's post; only the account that asked for
+  the run or a reviewer of the space can answer it, never an agent account
+  (`run_permission` isn't an MCP tool), and others' replies are
+  ignored by the node (the engine refuses their `run_set`); allowing
+  needs the person's confirmation in apps, and no answer within ten
+  minutes is a no. Anyone could post a lookalike card; `run_permission`
+  only answers the newest card from the run's own node.
+- The agent can still do anything its operating-system user can within
+  what it's allowed: use a checkout and an account you're happy for it to
+  use, and prefer the private folder for runs that don't need one.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)
@@ -515,6 +549,42 @@ sends: choose whom to share with as you would choose whom to email.
 Retention and AI promises are recorded on the link, not enforced on the
 other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
+
+## Hub
+
+A hub (spec §16) is optional, off by default, and never trusted for
+anything it could lie about. Each service is a separate switch. The admin
+pins the hub's key (or the key the hub first shows, with a fingerprint to
+compare); every answer is signed with it and bound to the request's
+nonce, so a changed or replayed answer is refused. Profiles in the
+directory are signed by each server's federation key and countersigned
+by its company key; a lookup refuses a profile whose key isn't the one
+already pinned for that domain. A hub can still withhold profiles, list
+a look-alike name, or answer for a domain nobody has pinned yet: a first
+contact through a hub trusts it as much as a well-known document, and
+the federation verification code is the out-of-band check. The verified
+badge is the hub's word that someone controlled the domain's DNS when it
+looked.
+
+Relayed requests are signed by the sender exactly as direct ones (RFC
+9421, the pinned federation key, the receiver's address) and sealed with
+HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key, with the
+addressing as associated data; answers come back signed by the receiver.
+So the hub can't read, change, redirect, forge or replay them. The relay
+tag allows a lifetime of 7 days and is accepted only on requests taken
+from the relay, never directly.
+
+**What a hub sees.** Even with everything sealed, a hub sees metadata:
+which servers use it and which services; the profile (domain, name,
+keys, server address, all public anyway); for the relay, **who sends to
+whom, when, how often and how much**, and when each server is online
+(its polls); for invite links, who invited which domain and when, and
+the space's name; for push, device tokens and when a server wakes them
+(never why); for reports, the reports and the domains named in them; and
+for lookups, who looked up whom. Privacy-sensitive companies can skip the
+hub and federate directly, which always works. A hub keeps relayed mail
+until it is acknowledged and at most 7 days. The blocklist applies only
+when the admin subscribed, and a report is an accusation, not a finding.
 
 
 - **The server can read content** of ordinary spaces. It must, to enforce

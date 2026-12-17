@@ -20,6 +20,16 @@
 //! it's paused (Forge Floor) the command's process group is suspended until
 //! the run is queued again, and when it's stopped or handed on the command
 //! is killed and nothing is reported.
+//!
+//! With `acp=goose,claude` (or `acp=all`) the node runs ACP agents instead
+//! (or as well): coding agents that speak the Agent Client Protocol, listed
+//! in `acp.json` in the Blastfurnace folder (or `acp_config=path`). They are
+//! offered as runners `acp:<name>`; a run goes to the agent whose `handles`
+//! name its Apprentice (or that has the Apprentice's name), else to
+//! `command` when there is one, else to the first agent. See
+//! `blastfurnace_client::acp`.
+//!
+//!     blastfurnace worker name="Build Mac" acp=all
 
 use anyhow::{bail, Context, Result};
 use blastfurnace_client::Client;
@@ -36,15 +46,44 @@ fn call(c: &Client, req: Value) -> Result<Value> {
 }
 
 pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
+    use blastfurnace_client::acp::AcpConfig;
     let get = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    let Some(command) = get("command") else {
-        bail!("worker needs command='…' (what to run for each job)")
+    let command = get("command");
+    // ACP agents: all of acp.json, or the ones named.
+    let acp = match get("acp") {
+        Some(names) => {
+            let path = get("acp_config")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| AcpConfig::path(c));
+            let mut cfg = AcpConfig::load(&path)?;
+            if names != "all" {
+                let want: Vec<&str> = names.split([',', ' ']).filter(|x| !x.is_empty()).collect();
+                for w in &want {
+                    if !cfg.agents.iter().any(|a| a.name == *w) {
+                        bail!("{} has no ACP agent named {w}", path.display());
+                    }
+                }
+                cfg.agents.retain(|a| want.contains(&a.name.as_str()));
+            }
+            if cfg.agents.is_empty() {
+                bail!("{} lists no ACP agents", path.display());
+            }
+            Some(cfg)
+        }
+        None => None,
     };
+    if command.is_none() && acp.is_none() {
+        bail!("worker needs command='…' (what to run for each job) or acp=<agents>|all (ACP agents from acp.json)")
+    }
     let name = get("name").unwrap_or_else(|| "Worker".into());
     let runner = get("runner").unwrap_or_else(|| "shell".into());
     let once = args.get("once").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut runners = acp.as_ref().map(AcpConfig::runners).unwrap_or_default();
+    if command.is_some() {
+        runners.push(runner);
+    }
     let mut offer =
-        json!({"action": "offer_node", "name": name, "runners": [runner], "accepting": true});
+        json!({"action": "offer_node", "name": name, "runners": runners, "accepting": true});
     if let Some(sp) = get("space") {
         offer["space"] = json!(sp);
     }
@@ -67,10 +106,24 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         );
         let runs = call(c, json!({"action": "node_runs"}))?;
         for r in runs.as_array().cloned().unwrap_or_default() {
-            if r["state"] == "queued" {
-                if let Err(e) = work(c, &r, &command) {
-                    eprintln!("blastfurnace worker: run {}: {e:#}", r["id"]);
+            if r["state"] != "queued" {
+                continue;
+            }
+            let handle = r["agent"]["handle"].as_str().unwrap_or("");
+            let agent = acp.as_ref().and_then(|a| {
+                a.agent_for(handle)
+                    .or_else(|| command.is_none().then(|| a.agents.first()).flatten())
+            });
+            let done = match (agent, &command) {
+                (Some(agent), _) => {
+                    let cfg = acp.as_ref().expect("an ACP agent comes from the config");
+                    blastfurnace_client::acp::run::work(c, &r, agent, cfg).map(|_| ())
                 }
+                (None, Some(command)) => work(c, &r, command),
+                (None, None) => Ok(()),
+            };
+            if let Err(e) = done {
+                eprintln!("blastfurnace worker: run {}: {e:#}", r["id"]);
             }
         }
         if once {
@@ -302,7 +355,7 @@ fn control(c: &Client, run: &str) -> Control {
         .map(|x| x["state"].as_str().unwrap_or("").to_string());
     match state.as_deref() {
         Some("paused") => Control::Hold,
-        Some("queued") | Some("running") => Control::Go,
+        Some("queued") | Some("running") | Some("needs_approval") => Control::Go,
         _ => Control::Drop,
     }
 }

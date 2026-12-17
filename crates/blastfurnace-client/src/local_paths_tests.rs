@@ -183,6 +183,8 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
 
     // Each one, called anyway with a path on the server, is refused.
     let tries: Vec<(&str, Value)> = vec![
+        // A node's ACP config is the machine's own.
+        ("acp_agents", json!({"local": true})),
         ("jj_changes", json!({"path": p(&disk)})),
         ("jj_publish", json!({"path": p(&disk), "repo": "x"})),
         ("log_escrow", json!({"cert": p(&secret)})),

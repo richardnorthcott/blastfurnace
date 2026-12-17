@@ -382,6 +382,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "axum",
  "base64 0.22.1",
  "bip39",
  "blastfurnace-engine",

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! End-to-end encrypted spaces on this device (feature `e2ee`, spec §16).
+//! End-to-end encrypted spaces on this device (feature `e2ee`, spec §17).
 //!
 //! Each encrypted space is one MLS group (RFC 9420, OpenMLS) of every
 //! device of every member, with the X-Wing (ML-KEM-768 + X25519) cipher

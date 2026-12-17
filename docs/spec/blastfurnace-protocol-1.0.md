@@ -41,7 +41,8 @@ one for what it covers.
 13. [Conformance](#13-conformance)
 14. [Federation](#14-federation)
 15. [Weld](#15-weld)
-16. [End-to-end encrypted spaces](#16-end-to-end-encrypted-spaces)
+16. [Hub](#16-hub)
+17. [End-to-end encrypted spaces](#17-end-to-end-encrypted-spaces)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -244,7 +245,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-federation-http-v1` | the RFC 9421 signature base of a server-to-server request | [§14.3](#143-signed-requests) |
 | `blastfurnace-federation-invite-v1` | the canonical bytes of an invite | [§14.5](#145-invites) |
 | `blastfurnace-federation-rotation-v1` | the canonical bytes of a federation key rotation | [§14.4](#144-keys-and-pinning) |
-| `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§16.1](#161-cipher-suite-and-credentials) |
+| `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 
 Other contexts are used by parts of the reference implementation outside
@@ -274,7 +275,7 @@ context with another context's string.
 | `device` | id | The device that signed it. Its key MUST belong to `author`. |
 | `ts` | integer | The author's clock ([§2.5](#25-time)). |
 | `op` | object | The operation: a `kind` member naming it, and that kind's members ([§5](#5-operations)). |
-| `e2ee` | object | Omit when absent. Feature `e2ee`: the sealed words of an event in an end-to-end encrypted space ([§16.2](#162-sealed-events)). |
+| `e2ee` | object | Omit when absent. Feature `e2ee`: the sealed words of an event in an end-to-end encrypted space ([§17.2](#172-sealed-events)). |
 
 ### 4.2 Field presence
 
@@ -435,7 +436,7 @@ Enumerations are written as lower-case strings:
 | `topic` | string | always | a body |
 | `space_kind` | space kind | always | |
 | `project` | boolean | always | |
-| `e2ee` | boolean | omit when false | feature `e2ee`: the space is end-to-end encrypted ([§16](#16-end-to-end-encrypted-spaces)) |
+| `e2ee` | boolean | omit when false | feature `e2ee`: the space is end-to-end encrypted ([§17](#17-end-to-end-encrypted-spaces)) |
 
 **`space_update`**: change the space.
 
@@ -714,6 +715,7 @@ or only reads:
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
 | `resolve` | resolve the post |
+| `run_permission` | answer the permission request an ACP agent's run on the post waits on (*feature `acp`*) |
 | `skill_review` | approve or send back the skill version whose review post the card is on |
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
@@ -733,7 +735,12 @@ the person's yes for that press first (in the reference client,
 with `confirmed: true`). A button's params win over input the person
 gives with the press, so a card can't be pressed into a different action.
 
-(see [§12](#12-security-considerations)). A press of `skill_review` with
+(see [§12](#12-security-considerations)). A press of `run_permission`
+whose `kind` param doesn't start with `reject` is such a press too: it
+lets an agent edit files or run commands on someone's machine. Clients
+MUST send the card's post with it and refuse it unless the run is on that
+post, and MUST refuse a `kind` that differs from the option's kind on the
+node's own card. A press of `skill_review` with
 `decision` other than `reject` is such a press: it approves text and
 scripts for every agent the skill is granted to. Clients MUST send the
 card's post with it, and servers MUST refuse it unless that post is the
@@ -968,6 +975,13 @@ nothing and suspend work under way), carry on with one it holds that is
 `queued` again, and drop one that is `stopped` or no longer placed on it,
 reporting nothing more for it.
 
+A node that signs a run it holds `needs_approval` (*feature `acp`*: an
+agent's permission request, PROTOCOL.md "ACP Apprentices") keeps it: a
+`run_set` to `running` by the account that asked or a checker is the
+answer, and the node takes the option from the newest reply to its
+`acp_permission` card comment that carries an `acp_permission_answer`
+card by such an account, ignoring anyone else's.
+
 ### 6.11 Task plans
 
 *Feature: `tasks.dependencies`.*
@@ -1080,13 +1094,14 @@ the core ops whether or not it does.
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
 | `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
-| `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§16](#16-end-to-end-encrypted-spaces) |
+| `hub` | The client side of the optional hub protocol | [§16](#16-hub) |
+| `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§17](#17-end-to-end-encrypted-spaces) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
-and are informative in this draft: `admin.health`, `admin.keys`,
+and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
@@ -1628,6 +1643,12 @@ output).
   outside Blastfurnace (the reference client needs `confirmed: true` for
   those). A card signed before the list existed may name other actions;
   clients MUST NOT run those.
+- **Agents on people's machines.** An ACP agent on a node (*feature
+  `acp`*) edits files and runs commands where it runs. Its node SHOULD
+  fence what reaches it from posts as untrusted, serve file and terminal
+  requests only inside the run's folder, and take an answer to a
+  permission request only from the account that asked for the run or a
+  checker; anyone can post a lookalike card or reply.
 - **Content is readable by the host.** This version has no end-to-end
   encryption; the host stores and can read every event of the spaces it
   hosts.
@@ -1781,7 +1802,9 @@ the first that gives a well-known document whose `federation.domain` is
 2. DNS SRV `_blastfurnace._tcp.D`, in order of priority then weight,
    `https://<target>:<port>`;
 3. the DNS TXT record of [§10.4](#104-dns), when it names a URL;
-4. `https://D`.
+4. `https://D`;
+5. a hub's directory ([§16.3](#163-profiles-and-the-directory)), only
+   when the server's admin turned a hub on (MAY be supported).
 
 A company id (`c_…`) MAY be given instead of a domain; it is resolved
 through the discovery table ([§10.2](#102-the-discovery-table)) and the
@@ -1872,7 +1895,7 @@ The **rules** are `{outside_agents, min_retention_days,
 max_retention_days, moderation, e2ee}`: whether the partner may add its
 agents, the retention range the partner must promise, a moderation note
 shown before accepting, and `e2ee`, which the host MUST set to whether
-the space is end-to-end encrypted ([§16](#16-end-to-end-encrypted-spaces));
+the space is end-to-end encrypted ([§17](#17-end-to-end-encrypted-spaces));
 a partner without feature `e2ee` MUST decline an invite with `e2ee` true.
 
 Both admins see a **verification code** and MAY compare it out of band:
@@ -2229,7 +2252,292 @@ bearer token:
 | `POST /v1/admin/weld/gateway/installs` `{bot_token}` | server admins: add an install by hand |
 | `GET /v1/weld/slack/install`, `GET /v1/weld/slack/oauth` | Slack's OAuth install |
 | `POST /v1/weld/slack/events`, `POST /v1/weld/slack/commands` | Slack's Events API and `/weld`, signed with the app's signing secret |
-## 16. End-to-end encrypted spaces
+## 16. Hub
+
+*Feature: `hub` (the server's client side).* A **hub** is an optional
+peer that servers MAY use to find each other, to reach a server that
+can't be reached directly, and to share abuse information. A hub is
+**never an authority and never required**: servers can always find each
+other through DNS, the well-known document and the discovery table
+([§10](#10-discovery), [§14.2](#142-discovery)) and federate directly, and
+nothing a hub says is trusted unless it is signed by the server it is
+about or by the hub key the server's admin pinned. Anyone MAY run a hub,
+and a server MAY point at any hub that speaks this section.
+
+A hub offers some of these **services**, and a server uses each only when
+its admin turns it on (every one is off by default):
+
+| Service | What it adds | What the hub sees |
+| --- | --- | --- |
+| `directory` | Find a company by name or domain; a verified badge after a DNS proof (§16.3, §16.4) | The profile: domain, name, keys, endpoint (all public anyway) |
+| `invites` | One link that resolves to the invited company's server, or says it has none (§16.6) | Who invited which domain, and when |
+| `relay` | Store and forward for servers behind NAT or offline (§16.5) | Who sends to whom, when and how much; never the content |
+| `push` | Content-free wake-ups for devices of servers without their own APNs or FCM keys (§16.8) | Device push tokens, and when a server wakes them |
+| `blocklist` | A signed list of abusive domains and keys (§16.7) | Nothing about the subscriber beyond the request |
+| `reports` | Abuse reports that reach the reported server's admin (§16.7) | The reports, and the domains named in them |
+
+An **uptime and backup host** (taking over hosting a space, read-only or
+as host, while the host server is down for long) is planned and not part
+of this version; see §16.9.
+
+### 16.1 Terms
+
+- The **hub key** is a hybrid key ([§3.1](#31-device-keys)); its id is
+  formed as a federation key id ([§14.1](#141-terms)). A server's admin
+  configures a hub by its base address and its key, or pins the key the
+  hub shows on first contact and compares its fingerprint out of band.
+- The **relay key** of a server is an X-Wing key pair (ML-KEM-768 with
+  X25519, as in HPKE RFC 9180 KEM `0x647a`), separate from its federation
+  key, whose public half (1216 bytes) it publishes in its profile.
+- A server is **registered** at a hub once the hub holds its profile
+  (§16.3); the hub then knows its federation key and accepts its signed
+  requests.
+
+### 16.2 Requests and answers
+
+A hub's API lives under `<hub>/hub/v1`. Every request a server makes to a
+hub is signed as in [§14.3](#143-signed-requests), with the server's
+federation key and domain, except that the `tag` is
+`blastfurnace-hub-v1` (so the signature can't be replayed at a server).
+A hub MUST refuse with 401 a request that fails §14.3's checks and with
+403 one whose key isn't the key registered for its domain (a new key is
+accepted only through rotations, [§14.4](#144-keys-and-pinning)). Reads
+marked *public* below need no signature; an unsigned reader passes a
+`nonce` query parameter instead.
+
+Every successful answer is a **signed answer**:
+
+```json
+{"v": 1, "hub": "fk_…", "nonce": "…", "at": 1797465600000, "body": { }, "sig": "<base64url>"}
+```
+
+`nonce` is the nonce of the request's signature (or its `nonce`
+parameter), `at` the hub's clock in ms, `body` the answer proper, and
+`sig` the hub key's signature, context `blastfurnace-hub-answer-v1`, over
+the canonical JSON of the answer with `sig` set to `""`. A server MUST
+check that `hub` is its pinned key's id, that `nonce` is its request's,
+that `at` is within 10 minutes of its clock and that the signature
+verifies with the pinned key, and MUST refuse the answer otherwise.
+Errors are `{"error": "…"}` with the usual status codes and are unsigned;
+a server treats them as a failure only.
+
+| Route | Service | Body → answer `body` |
+| --- | --- | --- |
+| `GET /hub/v1` | public | `{name, key, key_id, services, retention_days}` |
+| `PUT /hub/v1/servers/{domain}` | any but `blocklist` | a profile → `{registered, listed, verified, verified_at}` |
+| `DELETE /hub/v1/servers/{domain}` | | → `{removed}`; the hub forgets the server and its relayed mail |
+| `GET /hub/v1/directory?domain=` or `?name=` | public | `{results: [{profile, verified, verified_at}]}` |
+| `POST /hub/v1/verify` | `directory` | `{check?}` → `{domain, record: {name, type, value}, verified, verified_at}` |
+| `POST /hub/v1/invites` | `invites` | `{to, space_name, link?, days?}` → `{code, url, expires_at}` |
+| `GET /hub/v1/invites/{code}` | public | `{code, from: {domain, name, verified}, to, space_name, link, created_at, expires_at, target: {profile \| null, verified, verified_at}}` |
+| `POST /hub/v1/relay` | `relay` | `{id, to, enc, ct}` → `{id, expires_at}` |
+| `GET /hub/v1/relay?wait=` | `relay` | `{messages: [{id, from, to, enc, ct, at}]}` |
+| `POST /hub/v1/relay/ack` | `relay` | `{ids}` → `{deleted}` |
+| `POST /hub/v1/push/register` | `push` | `{platform, token}` → `{handle}` |
+| `POST /hub/v1/push/wake` | `push` | `{handles}` → `{sent}` |
+| `GET /hub/v1/blocklist` | public | `{list}` (§16.7) |
+| `POST /hub/v1/reports` | `reports` | `{about, reason, details}` → `{id, delivered}` |
+| `GET /hub/v1/reports?since=` | `reports` | `{reports: [{id, from, about, reason, details, at}]}` |
+
+A hub MAY serve a page for people at `<hub>/i/{code}` (§16.6); its form is
+the hub's own.
+
+### 16.3 Profiles and the directory
+
+A server registers by sending its **profile**, signed by its federation
+key:
+
+| Member | Meaning |
+| --- | --- |
+| `v` | `1` |
+| `domain`, `name` | the federation domain, and the company's name (at most 200 bytes) |
+| `endpoint` | the federation endpoint, as in the well-known document ([§14.2](#142-discovery)); it MAY be unreachable from outside (§16.5) |
+| `key`, `key_id`, `rotations` | the federation key, its id and its rotations ([§14.4](#144-keys-and-pinning)) |
+| `relay_key` | the relay public key, base64url, or `""` when the server takes no relayed traffic |
+| `services` | the hub services the server uses |
+| `listed` | whether it may be found by name |
+| `record` | the company record ([§10.1](#101-company-ids-and-records)), when it has one |
+| `at` | ms |
+| `company_sig` | when `record` is present, the company key's signature, context `blastfurnace-hub-profile-company-v1` |
+| `sig` | the federation key's signature, context `blastfurnace-hub-profile-v1` |
+
+Both signatures are over the canonical JSON of the profile with `sig` and
+`company_sig` set to `""`. The company countersignature binds the
+federation key to the company id. Anyone who reads a profile, from a hub
+or elsewhere, MUST check: the shape above; that `key_id` is `key`'s id;
+the federation signature; and, with a `record`, that the record is valid
+([§10.1](#101-company-ids-and-records)) — checked as of its `expires_at`
+if that has passed, since a server may be offline for longer than its
+record lives — and the company signature verifies with its key. A server that has pinned the domain's federation
+key ([§14.4](#144-keys-and-pinning)) MUST also refuse a profile whose key
+isn't the pinned one or reached from it by signed rotations. The hub
+MUST check the profile too, and that its domain is the request's.
+
+A server SHOULD republish its profile every 30 minutes while it uses a
+service that needs registration, and SHOULD unregister (`DELETE`) when
+its admin turns them all off.
+
+**Lookups.** `?domain=` answers the registered server of that domain,
+listed or not (whoever asks already knows the domain); `?name=` answers
+the listed servers whose name normalizes ([§10.3](#103-names)) to the
+query's. A hub can't forge a profile, but it can withhold one or answer
+another company's: a name match proves no more than in
+[§10.3](#103-names).
+
+**Discovery.** A server MAY use the hub as the last source of
+[§14.2](#142-discovery): when the configured address, SRV, TXT and
+`https://D` all fail, it asks the hub for the domain. The profile's
+`endpoint` and keys are then used as a well-known document would be,
+and on first contact the key is pinned as in
+[§14.4](#144-keys-and-pinning). Clients MAY likewise ask a hub they trust
+last when finding a server ([§10](#10-discovery)), after DNS, well-known
+documents and the discovery table.
+
+### 16.4 Verified domains
+
+A hub MAY mark a registered domain **verified**. `POST /hub/v1/verify`
+answers the TXT record that proves the domain:
+
+```
+_blastfurnace-hub.<domain>  TXT  "blastfurnace-hub-verify=<token>"
+```
+
+with a token the hub keeps per server. With `{"check": true}` the hub
+looks the record up in DNS and, if it is there, sets `verified` and
+`verified_at`, which it then includes in every lookup of that server. The
+badge is the hub's statement, signed in its answer; it means only that
+whoever registered the profile controlled the domain's DNS when checked.
+The `_blastfurnace` record of [§10.4](#104-dns) remains the hub-free
+proof.
+
+### 16.5 Relay
+
+A server behind NAT, on a laptop or offline for days can still federate:
+it registers with `relay` in its services and a `relay_key`, and polls
+the hub; other servers deposit their requests to it there.
+
+**Sending.** When a request of [§14](#14-federation) can't be delivered
+directly (the peer's endpoint doesn't answer), a sender that uses the
+relay and whose peer's profile (checked as in §16.3, against the pinned
+key) has a relay key and `relay` in its services MAY relay it:
+
+1. It signs the request exactly as for direct delivery
+   ([§14.3](#143-signed-requests)), to the same `@target-uri` (the peer's
+   endpoint), but with `tag="blastfurnace-federation-relay-v1"` and an
+   `expires` of at most 7 days (604800 seconds) after `created`.
+2. It makes the **relayed request** `{"kind": "request", method, target,
+   signature_input, signature, content_digest, from, body, reply}` (`body`
+   base64url; `reply` true when it waits for an answer), and **seals** its
+   JSON to the peer's relay key: HPKE (RFC 9180) base mode, KEM X-Wing,
+   KDF HKDF-SHA-256, AEAD AES-256-GCM, `info` =
+   `blastfurnace-hub-relay-v1`, associated data = the canonical JSON of
+   `{"from", "id", "to"}`.
+3. It deposits `{id, to, enc, ct}` (`id` is `rm_` and 24 hex digits;
+   `enc` and `ct` base64url) with `POST /hub/v1/relay`.
+
+The hub sets `from` to the depositor's domain and keeps the message until
+the receiver acknowledges it, and at most 7 days. It MUST NOT accept
+messages for a server that doesn't take relayed traffic.
+
+**Receiving.** The receiver polls `GET /hub/v1/relay?wait=N` (a long
+poll; the hub answers when a message arrives or after at most `N`
+seconds, 25 at most), and for each message:
+
+1. opens it with its relay key, using the message's `id`, `from` and `to`
+   as associated data, and drops it if it doesn't open, if `to` isn't
+   itself, or if the request's `from` isn't the message's;
+2. drops a `target` that isn't one of its own federation routes;
+3. handles the request exactly as if it had arrived at `target` directly
+   (§14.3's checks, its pinned keys, nonces, blocks and links), except
+   that it accepts the relay tag and lifetime — and only for requests
+   taken from the relay; a request that arrives directly with the relay
+   tag MUST be refused with 401;
+4. when `reply` is true, sends the answer back the same way: a **reply**
+   `{v: 1, in_reply_to, from, to, status, body, at, sig}` (`body` the
+   answer's JSON, base64url; `sig` its federation key's signature,
+   context `blastfurnace-hub-relay-reply-v1`, over the canonical JSON with
+   `sig` `""`), wrapped as `{"kind": "reply", …}` and sealed to the
+   sender's relay key (found and checked as in §16.3);
+5. acknowledges it (`POST /hub/v1/relay/ack`).
+
+A sender MUST check a reply's signature against the pinned key of its
+`from`. A sender that gets no reply in time treats the peer as away
+(`offline`, [§14.6](#146-replication)); the request still waits at the
+relay, and because every request of §14 is idempotent (events by id,
+pushes by cursor), sending it again later is harmless.
+
+So the hub can't read a relayed request (sealed to the receiver), can't
+change or redirect it (associated data and the inner signature), can't
+forge one (the inner RFC 9421 signature with the pinned federation key),
+can't replay one (nonces, kept until the signature expires), and can't
+make up an answer (signed replies). It does see who sends to whom, when,
+and how large each message is.
+
+A server records which peers it reached, or was reached by, through the
+relay, and SHOULD show it: the reference server answers `via_hub` on each
+link of `federation_links` and on a space's federation info.
+
+### 16.6 Invite links
+
+A space admin MAY ask the hub for an **invite link** for a domain
+(`POST /hub/v1/invites`): `{code, url, expires_at}`, with `link` the
+federation link id ([§14.5](#145-invites)) when the host already sent an
+invite. Resolving the code (`GET /hub/v1/invites/{code}`, public) answers
+who invited, which domain, and `target`: the invited domain's registered
+profile (checked as in §16.3), or `profile: null` when the hub knows no
+server for that domain — so the person can be offered a way to get one.
+The link proves nothing by itself: the federation invite, its signature
+and its verification code ([§14.5](#145-invites)) are what an admin
+accepts.
+
+### 16.7 Blocklist and reports
+
+**Blocklist.** `GET /hub/v1/blocklist` answers `{list}`:
+
+```json
+{"v": 1, "hub": "fk_…", "seq": 12, "at": 1797465600000,
+ "entries": [{"kind": "domain", "value": "spam.example", "reason": "spam"}],
+ "sig": "<base64url>"}
+```
+
+`kind` is `domain` or `key` (a federation key id); `sig` is the hub key's
+signature, context `blastfurnace-hub-blocklist-v1`, over the canonical
+JSON with `sig` `""`. A subscribed server MUST verify it with the pinned
+hub key, MUST refuse a list with a lower `seq` than the one it holds, and
+then treats every entry as one of its own blocks
+([§14.3](#143-signed-requests)) until the next list replaces it.
+Subscribing is the server admin's choice; a server MUST NOT apply a
+hub's list unless subscribed.
+
+**Reports.** `POST /hub/v1/reports {about, reason, details}` reports a
+domain or federation key id; `reason` is one of `spam`, `harassment`,
+`abuse`, `illegal`, `security`, `other`, and `details` at most 4000
+characters. The hub passes it to the reported server, which fetches the
+reports about its domain or key with `GET /hub/v1/reports?since=` and
+shows them to its admin. A hub MAY act on reports (its blocklist); a
+report is an accusation, not a finding.
+
+### 16.8 Push wake-ups
+
+A server without its own APNs or FCM credentials MAY register a device's
+push token with the hub (`POST /hub/v1/push/register`, `platform` one of
+`apns`, `fcm`, `webpush`) and keep only the opaque `handle` it answers.
+To wake devices it sends `POST /hub/v1/push/wake {handles}`: the body MUST
+have no other member, and the hub MUST send a push that carries no content
+(the app then syncs with its own server). The hub learns the tokens and
+when each server wakes them, not why.
+
+### 16.9 Not in this version
+
+An **uptime and backup host**: a hub (or any peer) that takes over a
+space while its host server is down for long — read-only, from the
+entries it was sent as a partner would be, or as host after a signed
+hand-over — is planned. It needs the hand-over of hosting that
+[§14](#14-federation) doesn't have yet, and will be specified with it.
+Until then a hub that keeps relayed mail for 7 days is the only
+availability a hub adds.
+
+## 17. End-to-end encrypted spaces
 
 *Feature: `e2ee`.* In an end-to-end encrypted space the words of posts,
 comments, tasks, goals, runs and lists are readable only by the devices of
@@ -2239,7 +2547,7 @@ outer, signed events.
 
 [RFC 9420]: https://www.rfc-editor.org/rfc/rfc9420
 
-### 16.1 Cipher suite and credentials
+### 17.1 Cipher suite and credentials
 
 Groups MUST use the cipher suite `0x004D`,
 `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`: the X-Wing hybrid KEM
@@ -2262,7 +2570,7 @@ the directory, belongs to a member and isn't revoked, and that the
 signature verifies with that device's key. This binds the classical MLS
 signature key to the post-quantum device key.
 
-### 16.2 Sealed events
+### 17.2 Sealed events
 
 An event in an encrypted space whose op is sealable — `post_create`,
 `post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
@@ -2296,7 +2604,7 @@ sealed event (it wasn't in the group at that epoch) applies the outer op
 with every text set to `[encrypted]`. A host MUST NOT apply the real op;
 it checks the outer op.
 
-### 16.3 Commits and key packages
+### 17.3 Commits and key packages
 
 **`mls_commit`** (*Feature: `e2ee`*): change the group.
 
@@ -2338,14 +2646,14 @@ each one-time package once, and the last-resort one when none is left.
 A partner company's packages are claimed from its server with the
 signed request of [§14.3](#143-signed-requests).
 
-### 16.4 What servers refuse
+### 17.4 What servers refuse
 
 A server MUST NOT offer features that need the words of an encrypted
 space: server search returns nothing from it, and the reference server
 refuses its AI, forge webhooks, and its bot account joining. An agent
 reads an encrypted space only as a member, with its own device.
 
-### 16.5 What servers see
+### 17.5 What servers see
 
 Servers still see: the space's name and topic, members, their devices
 and roles, who posted what kind of event when, post types and comment

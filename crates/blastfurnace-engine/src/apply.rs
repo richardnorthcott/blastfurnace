@@ -604,7 +604,7 @@ fn apply(
     } else {
         (false, 0)
     };
-    // End-to-end encrypted spaces (spec §16): words travel sealed, in the
+    // End-to-end encrypted spaces (spec §17): words travel sealed, in the
     // group's current epoch, from a device in the group.
     if ev.op.sealable() {
         match sealed {

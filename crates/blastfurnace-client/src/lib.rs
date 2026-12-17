@@ -13,6 +13,7 @@
 //! surface the CLI and agents use, so a feature added here reaches every
 //! client.
 
+pub mod acp;
 pub mod actions;
 mod attach;
 mod cards;
@@ -54,6 +55,7 @@ pub struct Session {
 /// Features this client core understands, each with its version. When the
 /// server lacks one, apps hide what needs it (see the `capabilities` action).
 pub const CLIENT_FEATURES: &[(&str, u32)] = &[
+    ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
     ("admin.logs", 1),
@@ -94,6 +96,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
+    ("hub", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
@@ -542,6 +545,8 @@ mod skills_tests;
 mod smelter_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_acp;
 #[cfg(test)]
 mod tests_e2ee;
 #[cfg(test)]

@@ -1,0 +1,1094 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! One run over ACP: `initialize`, `session/new` in the run's folder,
+//! `session/prompt` with the ask, and everything the agent sends meanwhile.
+//!
+//! - `session/update`: plan entries become the run's steps, tool calls more
+//!   steps after them, agent message chunks the answer (the text after the
+//!   last tool call). Steps are signed at most every two seconds.
+//! - `session/request_permission`: the node's policy allows or denies by
+//!   tool kind, or asks: a comment with an `acp_permission` card on the run's
+//!   post (a `run_permission` button per option) and the run `needs_approval`
+//!   until who asked or a reviewer answers, or the time runs out (denied).
+//! - `fs/*` and `terminal/*`: served inside the run's folder ([`super::sandbox`]).
+//!
+//! Every two seconds the node looks at the run: paused suspends the agent's
+//! process group (and its terminals), resumed continues it, stopped or
+//! handed on sends `session/cancel`, answers a waiting permission request
+//! `cancelled`, gives the agent five seconds and ends the group, reporting
+//! nothing more.
+
+use super::rpc::{Conn, Incoming, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_FOUND};
+use super::sandbox::{Sandbox, Terminals};
+use super::{AcpConfig, AgentConfig, ANSWER_CARD, PERMISSION_CARD, PROTOCOL_VERSION};
+use crate::Client;
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// How often the node looks at the run (pause, stop, answers).
+const CHECK: Duration = Duration::from_secs(2);
+/// How long `initialize` and `session/new` may take.
+const SETUP: Duration = Duration::from_secs(120);
+/// How long a stopped agent has to wind down.
+const GRACE: Duration = Duration::from_secs(5);
+/// The most of an answer that goes into a reply.
+const MAX_OUTPUT: usize = 60_000;
+/// Variables of the node's own environment every agent gets.
+const BASE_ENV: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "LC_ALL",
+];
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Failed,
+    /// Stopped or handed on while it ran: nothing was reported.
+    Stopped,
+}
+
+#[derive(Debug, Clone)]
+struct Tool {
+    id: String,
+    title: String,
+    kind: String,
+    status: String,
+}
+
+#[derive(Debug, Clone)]
+struct Opt {
+    id: String,
+    name: String,
+    kind: String,
+}
+
+struct Waiting {
+    rpc: Value,
+    comment: String,
+    options: Vec<Opt>,
+    title: String,
+    deadline: Instant,
+    /// The run has been seen `needs_approval` since we asked.
+    seen: bool,
+}
+
+enum Wait {
+    Answer(Value),
+    Error(Value),
+    Stopped,
+    Quit,
+}
+
+/// What the run's owner wants now.
+enum Control {
+    Go(String),
+    Hold,
+    Drop,
+}
+
+struct Driver<'a> {
+    c: &'a Client,
+    cfg: &'a AcpConfig,
+    agent: &'a AgentConfig,
+    run: &'a Value,
+    run_id: String,
+    post: String,
+    conn: Conn,
+    sb: Sandbox,
+    terms: Terminals,
+    env: Vec<(String, String)>,
+    session: Option<String>,
+    prompt_id: Option<u64>,
+    plan: Vec<(String, String)>,
+    tools: Vec<Tool>,
+    segments: Vec<String>,
+    cur: String,
+    dirty: bool,
+    last_check: Instant,
+    held: bool,
+    waiting: Option<Waiting>,
+    queue: VecDeque<(Value, Value)>,
+    waiters: Vec<(Value, Value)>,
+    log: Vec<Value>,
+}
+
+/// Status reactions on the ask (or the post): 👀 picked up, then ✅ or ❌.
+fn react(c: &Client, r: &Value, emoji: &str, on: bool) {
+    let target = r["request_comment"]
+        .as_str()
+        .or(r["post"].as_str())
+        .unwrap_or("");
+    let _ = c.call(&json!({"action": "react", "target": target, "emoji": emoji, "on": on}));
+}
+
+fn control(c: &Client, run: &str) -> Control {
+    let _ = c.call(&json!({"action": "sync", "wait": 0}));
+    let Ok(runs) = c.call(&json!({"action": "node_runs"})) else {
+        return Control::Go(String::new());
+    };
+    let state = runs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x["id"] == run)
+        .map(|x| x["state"].as_str().unwrap_or("").to_string());
+    match state.as_deref() {
+        Some("paused") => Control::Hold,
+        Some(s @ ("queued" | "running" | "needs_approval")) => Control::Go(s.to_string()),
+        _ => Control::Drop,
+    }
+}
+
+/// Signals the agent's whole process group.
+fn signal(pid: u32, sig: &str) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args([&format!("-{sig}"), "--", &format!("-{pid}")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, sig);
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut n = max.saturating_sub(1);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    format!("{}…", &s[..n])
+}
+
+fn step_state(status: &str) -> &'static str {
+    match status {
+        "in_progress" => "running",
+        "completed" => "done",
+        "failed" => "failed",
+        _ => "queued",
+    }
+}
+
+/// Runs `run` (a row from `node_runs`) with `agent`. Reports progress, the
+/// result and the end state on the run; answers how it ended.
+pub fn work(c: &Client, run: &Value, agent: &AgentConfig, cfg: &AcpConfig) -> Result<Outcome> {
+    let post = run["post"]
+        .as_str()
+        .context("run without post")?
+        .to_string();
+    let run_id = run["id"].as_str().context("run without id")?.to_string();
+    react(c, run, "👀", true);
+    let detail = c.call(&json!({"action": "tree", "post": post, "max_depth": 64}))?;
+    let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
+    let space_name: String = c
+        .call(&json!({"action": "spaces"}))
+        .ok()
+        .and_then(|v| {
+            v.as_array()?
+                .iter()
+                .find(|s| s["id"] == space.as_str())
+                .and_then(|s| s["name"].as_str().map(str::to_string))
+        })
+        .unwrap_or_default();
+    // The checkout this agent works in, or a private folder for the run
+    // that is sealed into the encrypted log and shredded afterwards.
+    let (root, private) = match cfg.repo_for(agent, &space, &space_name) {
+        Some(p) => (p, false),
+        None => {
+            let w = c.dir().join("work").join(&run_id);
+            std::fs::create_dir_all(&w)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o700));
+            }
+            (w, true)
+        }
+    };
+    let set = |state: &str, summary: &str| {
+        c.call(
+            &json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
+                       "state": state, "summary": summary}),
+        )
+    };
+    set("running", &format!("Working on it ({})", agent.runner()))?;
+    let started = blastfurnace_proto::now_ms();
+    let prompt = super::prompt(c, &detail, run, &root, agent);
+    let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
+        let sb = Sandbox::new(&root, cfg.max_file_bytes, cfg.max_output_bytes as usize)?;
+        let mut env: Vec<(String, String)> = BASE_ENV
+            .iter()
+            .chain(["BLASTFURNACE_KEY"].iter())
+            .chain(
+                agent
+                    .env
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .iter(),
+            )
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+            .collect();
+        // The node's own library, so the agent can call `blastfurnace`.
+        env.push(("BLASTFURNACE_HOME".into(), c.dir().display().to_string()));
+        env.extend(agent.vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+        env.extend([
+            ("BLASTFURNACE_RUN".to_string(), run_id.clone()),
+            ("BLASTFURNACE_POST".to_string(), post.clone()),
+            ("BLASTFURNACE_SPACE".to_string(), space.clone()),
+            (
+                "BLASTFURNACE_AGENT".to_string(),
+                run["agent"]["handle"].as_str().unwrap_or("").to_string(),
+            ),
+            (
+                "BLASTFURNACE_WORKDIR".to_string(),
+                sb.root.display().to_string(),
+            ),
+        ]);
+        let mut cmd = Command::new(agent.command.as_deref().unwrap_or(""));
+        cmd.args(&agent.args)
+            .current_dir(&sb.root)
+            .env_clear()
+            .envs(env.iter().map(|(k, v)| (k, v)));
+        // Its own process group, so pausing or stopping reaches everything
+        // it starts.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let conn = Conn::spawn(cmd).with_context(|| {
+            format!("couldn't start {}", agent.command.as_deref().unwrap_or(""))
+        })?;
+        let mut d = Driver {
+            c,
+            cfg,
+            agent,
+            run,
+            run_id: run_id.clone(),
+            post: post.clone(),
+            conn,
+            sb,
+            terms: Terminals::default(),
+            env,
+            session: None,
+            prompt_id: None,
+            plan: vec![],
+            tools: vec![],
+            segments: vec![],
+            cur: String::new(),
+            dirty: false,
+            last_check: Instant::now(),
+            held: false,
+            waiting: None,
+            queue: VecDeque::new(),
+            waiters: vec![],
+            log: vec![],
+        };
+        let r = d.converse(&prompt);
+        match r {
+            Ok(v) => Ok((d, v)),
+            Err(e) => {
+                let err = d.conn.stderr_text();
+                d.end();
+                Err(e.context(cut(err.trim(), 4000)))
+            }
+        }
+    })();
+    let (mut d, answer) = match result {
+        Ok(x) => x,
+        Err(e) => {
+            // Couldn't start, or the agent broke the protocol or quit.
+            let mut text = format!("{} couldn't finish: {}", agent.display(), e.root_cause());
+            let ctx = e.to_string();
+            if !ctx.trim().is_empty() && ctx != e.root_cause().to_string() {
+                text.push_str(&format!("\n\n```\n{}\n```", cut(ctx.trim(), 4000)));
+            }
+            let text = blastfurnace_proto::firewall::redact(&text).0;
+            let _ = c.write_log(
+                "run",
+                &[
+                    json!({"kind": "run", "run": run_id, "post": post, "agent": run["agent"]["handle"], "runner": agent.runner(),
+                           "started": started, "ended": blastfurnace_proto::now_ms(), "error": text}),
+                    json!({"kind": "prompt", "text": prompt}),
+                ],
+            );
+            if matches!(control(c, &run_id), Control::Drop) {
+                react(c, run, "👀", false);
+                return Ok(Outcome::Stopped);
+            }
+            let mut reply = json!({"action": "comment", "post": post, "body": text});
+            if let Some(rc) = run["request_comment"].as_str() {
+                reply["parent"] = json!(rc);
+            }
+            let posted = c.call(&reply)?;
+            react(c, run, "👀", false);
+            react(c, run, "❌", true);
+            c.call(&json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
+                           "state": "failed", "summary": "The agent couldn't finish", "result_comment": posted["comment"]}))?;
+            return Ok(Outcome::Failed);
+        }
+    };
+    let Some(answer) = answer else {
+        d.end();
+        react(c, run, "👀", false);
+        return Ok(Outcome::Stopped);
+    };
+    d.end();
+    let stop = answer["stopReason"]
+        .as_str()
+        .unwrap_or("end_turn")
+        .to_string();
+    let (ok, summary) = match stop.as_str() {
+        "end_turn" => (true, "Done".to_string()),
+        "max_tokens" => (true, "Done (stopped at the token limit)".to_string()),
+        "max_turn_requests" => (true, "Done (stopped at the turn limit)".to_string()),
+        "refusal" => (false, "The agent refused".to_string()),
+        "cancelled" => (false, "The agent cancelled the turn".to_string()),
+        other => (false, format!("The agent stopped: {}", cut(other, 60))),
+    };
+    let mut text = if !d.cur.trim().is_empty() {
+        d.cur.trim().to_string()
+    } else {
+        d.segments
+            .iter()
+            .rev()
+            .find(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    if text.is_empty() {
+        text = "(no answer)".into();
+    }
+    if text.len() > MAX_OUTPUT {
+        text = format!("{}\n\n…(cut)", cut(&text, MAX_OUTPUT));
+    }
+    // None of what it says goes back into the thread with a secret in it.
+    let text = blastfurnace_proto::firewall::redact(&text).0;
+    // The whole run, in the encrypted log.
+    let mut records = vec![
+        json!({"kind": "run", "run": run_id, "post": post, "agent": run["agent"]["handle"], "runner": agent.runner(),
+               "command": agent.command, "args": agent.args, "started": started, "ended": blastfurnace_proto::now_ms(),
+               "stop_reason": stop}),
+        json!({"kind": "prompt", "text": prompt}),
+        json!({"kind": "answer", "text": text}),
+        json!({"kind": "stderr", "text": blastfurnace_proto::firewall::redact(&d.conn.stderr_text()).0}),
+    ];
+    records.append(&mut d.log);
+    if private {
+        match crate::logs::seal_workdir(&d.sb.root) {
+            Ok(files) => records.extend(files),
+            Err(e) => records.push(json!({"kind": "error", "text": format!("couldn't seal the working folder: {e:#}")})),
+        }
+    }
+    if let Err(e) = c.write_log("run", &records) {
+        eprintln!("acp: couldn't write the run's log: {e:#}");
+    }
+    // Paused as it finished: hold the result until it's resumed or stopped.
+    loop {
+        match control(c, &run_id) {
+            Control::Go(_) => break,
+            Control::Hold => std::thread::sleep(CHECK),
+            Control::Drop => {
+                react(c, run, "👀", false);
+                return Ok(Outcome::Stopped);
+            }
+        }
+    }
+    let mut artifacts = vec![];
+    if !d.plan.is_empty() {
+        let body = format!(
+            "**Plan** ({})\n\n{}",
+            agent.display(),
+            d.plan
+                .iter()
+                .map(|(t, s)| format!("- [{}] {}", if s == "completed" { "x" } else { " " }, t))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let mut req = json!({"action": "comment", "post": post, "body": blastfurnace_proto::firewall::redact(&body).0});
+        if let Some(rc) = run["request_comment"].as_str() {
+            req["parent"] = json!(rc);
+        }
+        if let Ok(p) = c.call(&req) {
+            artifacts.push(json!({"kind": "plan", "title": "Plan", "comment": p["comment"]}));
+        }
+    }
+    let mut reply = json!({"action": "comment", "post": post, "body": text});
+    if let Some(rc) = run["request_comment"].as_str() {
+        reply["parent"] = json!(rc);
+    }
+    let posted = c.call(&reply)?;
+    react(c, run, "👀", false);
+    react(c, run, if ok { "✅" } else { "❌" }, true);
+    let mut req = json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
+                         "state": if ok { "done" } else { "failed" }, "steps": d.steps(), "summary": summary,
+                         "result_comment": posted["comment"]});
+    if !artifacts.is_empty() {
+        req["artifacts"] = json!(artifacts);
+    }
+    c.call(&req)?;
+    Ok(if ok { Outcome::Done } else { Outcome::Failed })
+}
+
+impl Driver<'_> {
+    /// initialize, session/new, session/prompt. `None`: stopped.
+    fn converse(&mut self, prompt: &str) -> Result<Option<Value>> {
+        let id = self.conn.request(
+            "initialize",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "clientCapabilities": {
+                    "fs": {"readTextFile": self.cfg.fs, "writeTextFile": self.cfg.fs},
+                    "terminal": self.cfg.terminal,
+                },
+                "clientInfo": {"name": "blastfurnace", "title": "Blastfurnace", "version": env!("CARGO_PKG_VERSION")},
+            }),
+        )?;
+        let init = match self.wait(id, Some(SETUP), "initialize")? {
+            Some(v) => v,
+            None => return Ok(None),
+        };
+        let v = init["protocolVersion"].as_u64().unwrap_or(0);
+        if v != PROTOCOL_VERSION {
+            bail!("the agent speaks ACP version {v}; this node speaks {PROTOCOL_VERSION}");
+        }
+        self.log.push(json!({"kind": "agent", "info": init["agentInfo"], "capabilities": init["agentCapabilities"]}));
+        let id = self.conn.request(
+            "session/new",
+            json!({"cwd": self.sb.root, "mcpServers": []}),
+        )?;
+        let new = match self.wait(id, Some(SETUP), "session/new")? {
+            Some(v) => v,
+            None => return Ok(None),
+        };
+        let sid = new["sessionId"]
+            .as_str()
+            .context("the agent's session/new answer has no sessionId")?
+            .to_string();
+        self.session = Some(sid.clone());
+        let id = self.conn.request(
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]}),
+        )?;
+        self.prompt_id = Some(id);
+        let r = self.wait(id, None, "session/prompt")?;
+        self.prompt_id = None;
+        Ok(r)
+    }
+
+    /// Handles everything until our request `id` is answered. `None`:
+    /// stopped.
+    fn wait(&mut self, id: u64, limit: Option<Duration>, what: &str) -> Result<Option<Value>> {
+        match self.pump(id, limit)? {
+            Wait::Answer(v) => Ok(Some(v)),
+            Wait::Error(e) => {
+                let msg = e["message"].as_str().unwrap_or("an error");
+                if e["code"] == -32000 {
+                    bail!("the agent needs signing in on this machine first ({what}: {msg}); run it once by hand");
+                }
+                bail!("the agent answered {what} with an error: {}", cut(msg, 500))
+            }
+            Wait::Stopped => Ok(None),
+            Wait::Quit => bail!("the agent quit during {what}"),
+        }
+    }
+
+    fn pump(&mut self, id: u64, limit: Option<Duration>) -> Result<Wait> {
+        let since = Instant::now();
+        loop {
+            if let Some(m) = self.conn.recv(Duration::from_millis(100)) {
+                match m {
+                    Incoming::Response { id: rid, result } if rid == id => {
+                        return Ok(match result {
+                            Ok(v) => Wait::Answer(v),
+                            Err(e) => Wait::Error(e),
+                        })
+                    }
+                    Incoming::Response { .. } => {}
+                    Incoming::Request { id, method, params } => self.request(id, &method, params),
+                    Incoming::Notification { method, params } => {
+                        if method == "session/update" {
+                            self.update(&params);
+                        }
+                    }
+                    Incoming::Closed => return Ok(Wait::Quit),
+                }
+            }
+            self.finish_waits();
+            if self.last_check.elapsed() >= CHECK && !self.check()? {
+                self.stop();
+                return Ok(Wait::Stopped);
+            }
+            if let Some(l) = limit {
+                if since.elapsed() > l && !self.held {
+                    bail!("the agent didn't answer within {} seconds", l.as_secs());
+                }
+            }
+        }
+    }
+
+    /// Answers `terminal/wait_for_exit` requests whose command has ended.
+    fn finish_waits(&mut self) {
+        let mut still = vec![];
+        for (rpc, params) in std::mem::take(&mut self.waiters) {
+            match self.terms.exited(&params) {
+                Ok(Some(e)) => self.conn.respond(&rpc, e),
+                Ok(None) => still.push((rpc, params)),
+                Err(e) => self.conn.respond_error(&rpc, NOT_FOUND, &e.to_string()),
+            }
+        }
+        self.waiters = still;
+    }
+
+    fn request(&mut self, id: Value, method: &str, params: Value) {
+        if let (Some(s), Some(mine)) = (params["sessionId"].as_str(), self.session.as_deref()) {
+            if s != mine {
+                self.conn
+                    .respond_error(&id, INVALID_PARAMS, "unknown session");
+                return;
+            }
+        }
+        let pgid = self.conn.pid();
+        let r = match method {
+            "session/request_permission" => {
+                self.permission(id, params);
+                return;
+            }
+            "fs/read_text_file" if self.cfg.fs => self.sb.read_text_file(&params),
+            "fs/write_text_file" if self.cfg.fs => {
+                let r = self.sb.write_text_file(&params);
+                self.log
+                    .push(json!({"kind": "write", "path": params["path"], "ok": r.is_ok()}));
+                r
+            }
+            "terminal/create" if self.cfg.terminal => {
+                let r = self.terms.create(&self.sb, &params, &self.env, pgid);
+                self.log.push(json!({"kind": "terminal", "command": params["command"], "args": params["args"], "ok": r.is_ok()}));
+                r
+            }
+            "terminal/output" if self.cfg.terminal => self.terms.output(&params),
+            "terminal/wait_for_exit" if self.cfg.terminal => match self.terms.exited(&params) {
+                Ok(Some(e)) => Ok(e),
+                Ok(None) => {
+                    self.waiters.push((id, params));
+                    return;
+                }
+                Err(e) => Err(e),
+            },
+            "terminal/kill" if self.cfg.terminal => self.terms.kill(&params),
+            "terminal/release" if self.cfg.terminal => self.terms.release(&params),
+            _ => {
+                self.conn
+                    .respond_error(&id, METHOD_NOT_FOUND, &format!("{method} isn't offered"));
+                return;
+            }
+        };
+        match r {
+            Ok(v) => self.conn.respond(&id, v),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                let code = if msg.starts_with("not found") {
+                    NOT_FOUND
+                } else if msg.starts_with("outside")
+                    || msg.starts_with("invalid")
+                    || msg.starts_with("too large")
+                    || msg.starts_with("not a")
+                    || msg.starts_with("busy")
+                {
+                    INVALID_PARAMS
+                } else {
+                    INTERNAL_ERROR
+                };
+                self.conn.respond_error(&id, code, &msg);
+            }
+        }
+    }
+
+    fn update(&mut self, params: &Value) {
+        let u = &params["update"];
+        match u["sessionUpdate"].as_str().unwrap_or("") {
+            "agent_message_chunk" => {
+                if u["content"]["type"] == "text" {
+                    self.cur
+                        .push_str(u["content"]["text"].as_str().unwrap_or(""));
+                }
+            }
+            "tool_call" | "tool_call_update" => {
+                let id = u["toolCallId"].as_str().unwrap_or("").to_string();
+                if u["sessionUpdate"] == "tool_call" && !self.cur.trim().is_empty() {
+                    self.segments.push(std::mem::take(&mut self.cur));
+                }
+                let pos = self.tools.iter().position(|t| t.id == id);
+                let t = match pos {
+                    Some(i) => &mut self.tools[i],
+                    None => {
+                        self.tools.push(Tool {
+                            id,
+                            title: String::new(),
+                            kind: "other".into(),
+                            status: "pending".into(),
+                        });
+                        self.tools.last_mut().expect("just pushed")
+                    }
+                };
+                if let Some(x) = u["title"].as_str() {
+                    t.title = x.to_string();
+                }
+                if let Some(x) = u["kind"].as_str() {
+                    t.kind = x.to_string();
+                }
+                if let Some(x) = u["status"].as_str() {
+                    t.status = x.to_string();
+                }
+                self.dirty = true;
+            }
+            "plan" => {
+                self.plan = u["entries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| {
+                        (
+                            e["content"].as_str().unwrap_or("").to_string(),
+                            e["status"].as_str().unwrap_or("pending").to_string(),
+                        )
+                    })
+                    .collect();
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// The run's steps: the plan, then the latest tool calls.
+    fn steps(&self) -> Vec<Value> {
+        let mut v: Vec<Value> = self
+            .plan
+            .iter()
+            .take(200)
+            .map(|(t, s)| json!({"text": cut(t, 300), "state": step_state(s)}))
+            .collect();
+        let room = 250usize.min(500 - v.len());
+        let skip = self.tools.len().saturating_sub(room);
+        v.extend(self.tools.iter().skip(skip).map(|t| {
+            let title = if t.title.is_empty() {
+                "a tool"
+            } else {
+                &t.title
+            };
+            json!({"text": cut(&format!("▸ {title}"), 300), "state": step_state(&t.status)})
+        }));
+        v
+    }
+
+    fn sign(&self, state: &str, summary: &str) {
+        let _ = self.c.call(&json!({"action": "run", "run": self.run_id, "post": self.post,
+            "agent": self.run["agent"]["id"], "state": state, "steps": self.steps(), "summary": summary}));
+    }
+
+    fn state_now(&self) -> String {
+        if self.waiting.is_some() {
+            "needs_approval".into()
+        } else {
+            "running".into()
+        }
+    }
+
+    fn summary_now(&self) -> String {
+        match &self.waiting {
+            Some(w) => format!("Waiting for permission: {}", cut(&w.title, 200)),
+            None => format!("Working on it ({})", self.agent.runner()),
+        }
+    }
+
+    /// Looks at the run. `false`: drop it.
+    fn check(&mut self) -> Result<bool> {
+        self.last_check = Instant::now();
+        let state = match control(self.c, &self.run_id) {
+            Control::Drop => return Ok(false),
+            Control::Hold => {
+                if !self.held {
+                    signal(self.conn.pid(), "STOP");
+                    self.held = true;
+                }
+                if let Some(w) = &mut self.waiting {
+                    // A paused run's request doesn't time out meanwhile.
+                    w.deadline += CHECK;
+                }
+                return Ok(true);
+            }
+            Control::Go(s) => s,
+        };
+        let resumed = self.held;
+        if self.held {
+            signal(self.conn.pid(), "CONT");
+            self.held = false;
+        }
+        if self.waiting.is_some() {
+            if state == "needs_approval" {
+                if let Some(w) = &mut self.waiting {
+                    w.seen = true;
+                }
+            }
+            if let Some((opt, who)) = self.answer()? {
+                self.reply(&opt, &format!("answered by {who}"));
+            } else if state == "running" && self.waiting.as_ref().is_some_and(|w| w.seen) {
+                // Approved in an app without the card (the run set running
+                // by who asked or a reviewer): allow once.
+                let opt = self
+                    .waiting
+                    .as_ref()
+                    .and_then(|w| pick(&w.options, "allow"));
+                match opt {
+                    Some(o) => self.reply(&o.id, "approved"),
+                    None => self.reply_cancelled(),
+                }
+            } else if self
+                .waiting
+                .as_ref()
+                .is_some_and(|w| Instant::now() >= w.deadline)
+            {
+                self.time_out();
+            } else if resumed || state == "queued" {
+                self.sign("needs_approval", &self.summary_now());
+                if let Some(w) = &mut self.waiting {
+                    w.seen = false;
+                }
+                self.dirty = false;
+            }
+        } else if resumed || state == "queued" {
+            self.sign("running", &self.summary_now());
+            self.dirty = false;
+        }
+        if self.dirty {
+            self.sign(&self.state_now(), &self.summary_now());
+            self.dirty = false;
+        }
+        Ok(true)
+    }
+
+    /// A valid answer to the waiting request: `(option id, who)`.
+    fn answer(&self) -> Result<Option<(String, String)>> {
+        let Some(w) = &self.waiting else {
+            return Ok(None);
+        };
+        let info = super::run_info(self.c, &self.run_id)?;
+        let rows: Vec<(String, String, String)> = self.c.with_store(|st| {
+            let mut q = st.conn().prepare(
+                "SELECT c.author, c.card, coalesce(a.name, c.author) FROM comments c LEFT JOIN accounts a ON a.id = c.author
+                 WHERE c.parent = ?1 AND c.deleted = 0 AND c.card IS NOT NULL ORDER BY c.seq DESC",
+            )?;
+            let v = q
+                .query_map([&w.comment], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })?;
+        for (author, card, name) in rows {
+            let Ok(card) = serde_json::from_str::<blastfurnace_proto::Card>(&card) else {
+                continue;
+            };
+            if card.kind != ANSWER_CARD {
+                continue;
+            }
+            let field = |l: &str| {
+                card.fields
+                    .iter()
+                    .find(|f| f.label == l)
+                    .map(|f| f.value.clone())
+                    .unwrap_or_default()
+            };
+            if field("Run") != self.run_id {
+                continue;
+            }
+            let opt = field("Option");
+            if !w.options.iter().any(|o| o.id == opt) {
+                continue;
+            }
+            if super::may_answer(self.c, &info, &author)? {
+                return Ok(Some((opt, name)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Answers the waiting request with `option` and carries on.
+    fn reply(&mut self, option: &str, how: &str) {
+        let Some(w) = self.waiting.take() else {
+            return;
+        };
+        self.conn.respond(
+            &w.rpc,
+            json!({"outcome": {"outcome": "selected", "optionId": option}}),
+        );
+        self.log
+            .push(json!({"kind": "permission", "tool": w.title, "option": option, "how": how}));
+        self.sign("running", &self.summary_now());
+        self.dirty = false;
+        self.next_permission();
+    }
+
+    fn reply_cancelled(&mut self) {
+        if let Some(w) = self.waiting.take() {
+            self.conn
+                .respond(&w.rpc, json!({"outcome": {"outcome": "cancelled"}}));
+            self.log.push(
+                json!({"kind": "permission", "tool": w.title, "option": null, "how": "cancelled"}),
+            );
+        }
+        self.sign("running", &self.summary_now());
+        self.next_permission();
+    }
+
+    /// No answer in time: deny (an agent's reject option, else cancelled).
+    fn time_out(&mut self) {
+        let Some(w) = &self.waiting else { return };
+        let (choice, comment) = (pick(&w.options, "reject"), w.comment.clone());
+        let mins = self.cfg.permission_timeout_secs.div_ceil(60).max(1);
+        let body = format!(
+            "No answer within {} minute{}: denied.",
+            mins,
+            if mins == 1 { "" } else { "s" }
+        );
+        let _ = self.c.call(
+            &json!({"action": "comment", "post": self.post, "parent": comment, "body": body}),
+        );
+        match choice {
+            Some(o) => self.reply(&o.id, "timed out"),
+            None => self.reply_cancelled(),
+        }
+    }
+
+    fn next_permission(&mut self) {
+        if let Some((id, params)) = self.queue.pop_front() {
+            self.permission(id, params);
+        }
+    }
+
+    /// `session/request_permission`: by the node's policy, or ask.
+    fn permission(&mut self, id: Value, params: Value) {
+        if self.waiting.is_some() {
+            self.queue.push_back((id, params));
+            return;
+        }
+        let tc = &params["toolCall"];
+        let tid = tc["toolCallId"].as_str().unwrap_or("");
+        let known = self.tools.iter().find(|t| t.id == tid).cloned();
+        let kind = tc["kind"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| known.as_ref().map(|t| t.kind.clone()))
+            .unwrap_or_else(|| "other".into());
+        let title = tc["title"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| known.as_ref().map(|t| t.title.clone()))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "a tool".into());
+        let options: Vec<Opt> = params["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| {
+                Some(Opt {
+                    id: o["optionId"].as_str()?.to_string(),
+                    name: o["name"].as_str().unwrap_or("").to_string(),
+                    kind: o["kind"].as_str().unwrap_or("").to_string(),
+                })
+            })
+            .filter(|o| !o.id.is_empty() && o.id.len() <= 200)
+            .take(8)
+            .collect();
+        let decided = match self.cfg.decision(&kind) {
+            super::Decision::Allow => Some(pick(&options, "allow")),
+            super::Decision::Deny => Some(pick(&options, "reject")),
+            super::Decision::Ask => None,
+        };
+        if let Some(choice) = decided {
+            let outcome = match &choice {
+                Some(o) => json!({"outcome": "selected", "optionId": o.id}),
+                None => json!({"outcome": "cancelled"}),
+            };
+            self.conn.respond(&id, json!({ "outcome": outcome }));
+            self.log.push(
+                json!({"kind": "permission", "tool": title, "tool_kind": kind,
+                                 "option": choice.map(|o| o.id), "how": "policy"}),
+            );
+            return;
+        }
+        // Ask on the run's post.
+        let files: Vec<String> = tc["locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["path"].as_str())
+            .map(|p| {
+                std::path::Path::new(p)
+                    .strip_prefix(&self.sb.root)
+                    .map(|r| r.display().to_string())
+                    .unwrap_or_else(|_| p.to_string())
+            })
+            .collect();
+        let input = match &tc["rawInput"] {
+            Value::Null => String::new(),
+            Value::Object(o) if o.get("command").is_some() => match &o["command"] {
+                Value::String(s) => s.clone(),
+                v => v.to_string(),
+            },
+            v => v.to_string(),
+        };
+        let mins = self.cfg.permission_timeout_secs.div_ceil(60).max(1);
+        let mut fields = vec![
+            json!({"label": "Run", "value": self.run_id}),
+            json!({"label": "Agent", "value": self.agent.runner()}),
+            json!({"label": "Tool", "value": cut(&title, 400)}),
+            json!({"label": "Kind", "value": kind}),
+        ];
+        if !files.is_empty() {
+            fields.push(json!({"label": "Files", "value": cut(&files.join(", "), 400)}));
+        }
+        if !input.is_empty() {
+            fields.push(json!({"label": "Input", "value": cut(&input, 400)}));
+        }
+        fields.push(json!({"label": "Times out", "value": format!("in {mins} min (denied)")}));
+        let actions: Vec<Value> = options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let label = if o.name.trim().is_empty() {
+                    o.kind.replace('_', " ")
+                } else {
+                    o.name.clone()
+                };
+                json!({"id": format!("opt{i}"), "label": cut(&label, 60), "action": "run_permission",
+                       "params": {"run": self.run_id, "option": o.id, "kind": o.kind}})
+            })
+            .collect();
+        let mut card = json!({"kind": PERMISSION_CARD, "title": cut(&format!("Permission: {title}"), 200),
+                              "fields": fields, "actions": actions});
+        if let Ok(mut parsed) = serde_json::from_value::<blastfurnace_proto::Card>(card.clone()) {
+            for t in parsed.texts_mut() {
+                *t = blastfurnace_proto::firewall::redact(t).0;
+            }
+            card = json!(parsed);
+        }
+        let body = blastfurnace_proto::firewall::redact(&format!(
+            "**{} asks permission**: {}",
+            self.agent.display(),
+            title
+        ))
+        .0;
+        let mut req = json!({"action": "comment", "post": self.post, "body": body, "card": card});
+        if let Some(rc) = self.run["request_comment"].as_str() {
+            req["parent"] = json!(rc);
+        }
+        let posted = match self.c.call(&req) {
+            Ok(p) => p,
+            Err(e) => {
+                // Can't ask: deny.
+                self.log.push(
+                    json!({"kind": "error", "text": format!("couldn't ask for permission: {e:#}")}),
+                );
+                let outcome = match pick(&options, "reject") {
+                    Some(o) => json!({"outcome": "selected", "optionId": o.id}),
+                    None => json!({"outcome": "cancelled"}),
+                };
+                self.conn.respond(&id, json!({ "outcome": outcome }));
+                return;
+            }
+        };
+        self.waiting = Some(Waiting {
+            rpc: id,
+            comment: posted["comment"].as_str().unwrap_or("").to_string(),
+            options,
+            title,
+            deadline: Instant::now() + Duration::from_secs(self.cfg.permission_timeout_secs),
+            seen: false,
+        });
+        self.sign("needs_approval", &self.summary_now());
+        self.dirty = false;
+        if super::run_info(self.c, &self.run_id).is_ok_and(|i| i.state == "needs_approval") {
+            if let Some(w) = &mut self.waiting {
+                w.seen = true;
+            }
+        }
+    }
+
+    /// Stopped or handed on: cancel the turn, give the agent a moment, end it.
+    fn stop(&mut self) {
+        if self.held {
+            signal(self.conn.pid(), "CONT");
+            self.held = false;
+        }
+        if let Some(w) = self.waiting.take() {
+            self.conn
+                .respond(&w.rpc, json!({"outcome": {"outcome": "cancelled"}}));
+        }
+        for (id, _) in std::mem::take(&mut self.queue) {
+            self.conn
+                .respond(&id, json!({"outcome": {"outcome": "cancelled"}}));
+        }
+        if let Some(sid) = self.session.clone() {
+            let _ = self
+                .conn
+                .notify("session/cancel", json!({ "sessionId": sid }));
+        }
+        if let Some(pid) = self.prompt_id {
+            let since = Instant::now();
+            while since.elapsed() < GRACE {
+                match self.conn.recv(Duration::from_millis(100)) {
+                    Some(Incoming::Response { id, .. }) if id == pid => break,
+                    Some(Incoming::Request { id, method, .. }) => {
+                        if method == "session/request_permission" {
+                            self.conn
+                                .respond(&id, json!({"outcome": {"outcome": "cancelled"}}));
+                        } else {
+                            self.conn
+                                .respond_error(&id, INVALID_PARAMS, "the run was stopped");
+                        }
+                    }
+                    Some(Incoming::Closed) => break,
+                    _ => {}
+                }
+            }
+        }
+        self.log.push(json!({"kind": "stopped"}));
+    }
+
+    /// Ends the agent and everything it started.
+    fn end(&mut self) {
+        self.terms.kill_all();
+        self.conn.close_input();
+        if self.conn.child.try_wait().ok().flatten().is_none() {
+            signal(self.conn.pid(), "CONT");
+            signal(self.conn.pid(), "TERM");
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_secs(2) {
+                if self.conn.child.try_wait().ok().flatten().is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        signal(self.conn.pid(), "KILL");
+        let _ = self.conn.child.kill();
+        let _ = self.conn.child.wait();
+    }
+}
+
+/// The option of a kind (`allow`, `reject`): the `_once` one first.
+fn pick(options: &[Opt], kind: &str) -> Option<Opt> {
+    options
+        .iter()
+        .find(|o| o.kind == format!("{kind}_once"))
+        .or_else(|| options.iter().find(|o| o.kind.starts_with(kind)))
+        .cloned()
+}

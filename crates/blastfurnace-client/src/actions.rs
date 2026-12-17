@@ -55,7 +55,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
@@ -88,7 +88,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("share", "{file | text+name, start?, end?, post? | space?, title?, note?}: send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to"),
     ("offer_node", "{name, runners?, accepting?, space?}: this device runs agents (in one space, or all of yours)"),
     ("hand_off", "{run, node}: move a run to another node (a device id, or \"here\")"),
-    ("node_runs", "Runs placed on this device that are waiting or under way"),
+    ("node_runs", "Runs placed on this device that are waiting, under way, paused or waiting for approval"),
+    ("acp_agents", "{space?, node?, local?}: ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: \"acp:<name>\", node, node_name, space, account, accepting, active_runs}]; node is a device id or \"here\"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos}"),
+    ("run_permission", "{run, option, kind?}: answer the permission request an ACP agent's run waits on (who asked for the run, or a reviewer): option is an optionId from the request's acp_permission card; signs an acp_permission_answer comment and sets the run running -> {run, option, outcome: allowed|denied, comment}"),
     ("search", "{query, space?, limit?}"),
     ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space, before:/after:YYYY-MM-DD, \"phrases\", any: (match any word)"),
     ("reindex", "Rebuild this device's search index"),
@@ -194,7 +196,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("follow", "{post, on?}"),
     ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
     ("versions", "{target}: earlier versions of a post or comment"),
-    ("find_server", "{query?, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
+    ("find_server", "{query?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
     ("connect_radicle", "{space, rid, httpd, web?}: follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI"),
@@ -323,6 +325,16 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("federation_block", "{domain | key, on?}: refuse a domain or a federation key (key id fk_… or public key) for every request and link; on false unblocks (server admins)"),
     ("federation_rotate_key", "Replace this server's federation key; the change is signed by the old key and announced to every pinned peer (server admins)"),
     ("federation_sync", "Push, forward and pull shared spaces now instead of waiting (server admins) -> {pushed, forwarded, pulled, errors}"),
+    ("hub_status", "The optional hub this server uses (spec §16): {url, name, services: {directory, invites, relay, push, blocklist, reports}}; server admins also get {key_id, fingerprint, registered, listed, verified, verified_at, relay: {sent, received, refused, last_error, peers}, blocklist: {seq, entries}, reports, push_devices, last_error}. Every service is off until an admin turns it on"),
+    ("hub_settings", "{url?, key?, services?: {directory?, invites?, relay?, push?, blocklist?, reports?}}: point this server at a hub and turn its services on or off (server admins). Without key, the key the hub shows is pinned (compare the fingerprint); with key, a hub showing another is refused. An empty url leaves the hub. -> hub_status"),
+    ("hub_publish", "Publish this server's signed profile (domain, name, federation key, company record, relay key) to the hub now; it is refreshed every 30 minutes while a service is on (server admins) -> hub_status"),
+    ("hub_lookup", "{name | domain}: find a company through the hub's directory (needs the directory service) -> {results: [{domain, name, url, endpoint, company, key_id, services, relay, verified, verified_at, how: hub}], hub}; every profile is checked against its own signatures and any pinned key. verified means the hub saw the domain's TXT proof"),
+    ("hub_verify_domain", "{check?}: get the verified badge (server admins): without check -> {domain, record: {name, type: TXT, value}, verified}; add that record to DNS, then call with check true -> {verified, verified_at}"),
+    ("hub_invite_link", "{space, domain, days?}: a hub link for inviting a company to a space you admin (needs the invites service) -> {code, url, expires_at}; the link resolves to that company's server, or says it has none yet"),
+    ("hub_invite_resolve", "{code | url}: what a hub invite link leads to -> {code, from: {domain, name, verified}, to, space_name, link, expires_at, has_server, server: {domain, name, url, relay, verified} | null}"),
+    ("hub_report", "{domain | key, reason?: spam|harassment|abuse|illegal|security|other, details?}: send an abuse report through the hub to that server's admin (server admins; needs the reports service) -> {id, delivered}"),
+    ("hub_push_register", "{platform: apns|fcm|webpush, token}: register this device for content-free wake-ups through the hub (needs the push service); the server keeps only the hub's opaque handle -> {registered, platform}"),
+    ("hub_sync", "Publish, fetch the blocklist and reports, and take relayed messages now instead of waiting (server admins) -> hub_status with sync: {published, blocklist, reports, relayed}"),
     ("weld_status", "Weld (a space linked with another company's Slack channel): {admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}"),
     ("weld_gateway", "{enabled?, product?, app_name?, client_id?, client_secret?, signing_secret?, listed?, bot_token?}: run this server as a Weld gateway, the Slack-facing end (server admins). With no settings, shows them (never secrets) with the Slack app manifest, the install, events, commands and redirect addresses, installs and links; bot_token adds a Slack workspace's install by hand (a self-run app) -> {enabled, product, app_name, manifest, install_url, events_url, commands_url, installs, links, queued}"),
     ("weld_invite", "{space, gateway?, company_name?, retention_days?, days?}: weld a space with a channel in another company's Slack (server admins): gateway is the domain of the server running the Slack app, or direct for this server's own; adds @furnace to the space. company_name is how you're named in Slack; retention_days how long their messages stay (365). -> {link, code, expires_at, app_name, install, how}: give code to the Slack workspace's admin, who runs /weld connect <code> in the channel"),
@@ -758,6 +770,7 @@ impl Client {
 /// the person's own machine; a client running inside a server (a
 /// connector's `/mcp`) refuses them, so no one reaches the server's disk.
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
+    ("acp_agents", Some("local")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -2267,6 +2280,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             };
             c.submit_now(&space, op)
         }
+        "acp_agents" => crate::acp::agents_action(c, r),
+        "run_permission" => crate::acp::permission_action(c, r),
         "node_runs" => {
             let sess = c.require_session()?;
             c.with_store(|st| Ok(serde_json::to_value(st.runs_on_node(&sess.device)?)?))
@@ -3191,6 +3206,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
+        a if a.starts_with("hub_") => hub(c, a, r),
         other => {
             let _ = normalize_server;
             bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
@@ -3358,6 +3374,89 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let _ = c.sync(0);
             Ok(out)
         }
+        other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
+    }
+}
+
+/// The optional hub (spec §16): the server does the work; these call its
+/// routes.
+fn hub(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let t = Duration::from_secs(60);
+    let pick = |keys: &[&str]| {
+        let mut b = json!({});
+        for k in keys {
+            if let Some(v) = r.get(*k).filter(|v| !v.is_null()) {
+                b[*k] = v.clone();
+            }
+        }
+        b
+    };
+    match action {
+        "hub_status" => c.get(&sess, "/v1/hub", t),
+        "hub_settings" => {
+            let b = pick(&["url", "key", "services"]);
+            if b.as_object().is_some_and(|o| o.is_empty()) {
+                c.get(&sess, "/v1/admin/hub", t)
+            } else {
+                c.put(&sess, "/v1/admin/hub", &b)
+            }
+        }
+        "hub_publish" => c.post_long(&sess, "/v1/admin/hub/publish", &json!({}), t),
+        "hub_lookup" => {
+            let q = match (os(r, "domain"), os(r, "name")) {
+                (Some(d), _) => format!("domain={}", urlencoding(&d)),
+                (None, Some(n)) => format!("name={}", urlencoding(&n)),
+                _ => bail!("invalid: give name or domain"),
+            };
+            c.get(&sess, &format!("/v1/hub/lookup?{q}"), t)
+        }
+        "hub_verify_domain" => c.post_long(
+            &sess,
+            "/v1/admin/hub/verify",
+            &json!({"check": r["check"].as_bool().unwrap_or(false)}),
+            t,
+        ),
+        "hub_invite_link" => {
+            s(r, "space")?;
+            s(r, "domain")?;
+            c.post_long(
+                &sess,
+                "/v1/hub/invites",
+                &pick(&["space", "domain", "days"]),
+                t,
+            )
+        }
+        "hub_invite_resolve" => {
+            let raw = os(r, "code")
+                .or_else(|| os(r, "url"))
+                .context("invalid: give code or url")?;
+            let code = raw
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            c.get(&sess, &format!("/v1/hub/invites/{}", urlencoding(&code)), t)
+        }
+        "hub_report" => c.post_long(
+            &sess,
+            "/v1/admin/hub/report",
+            &pick(&["domain", "key", "reason", "details"]),
+            t,
+        ),
+        "hub_push_register" => c.post_long(
+            &sess,
+            "/v1/hub/push",
+            &json!({"platform": s(r, "platform")?, "token": s(r, "token")?}),
+            t,
+        ),
+        "hub_sync" => c.post_long(
+            &sess,
+            "/v1/admin/hub/sync",
+            &json!({}),
+            Duration::from_secs(120),
+        ),
         other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
     }
 }

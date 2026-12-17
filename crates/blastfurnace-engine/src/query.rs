@@ -917,12 +917,13 @@ impl Store {
         self.run_rows("WHERE post = ?1 ORDER BY created_at", post)
     }
 
-    /// Runs placed on a node (a device id) that are waiting, under way or
-    /// paused. A node starts `queued` ones, holds `paused` ones, and drops
-    /// one that has left this list (stopped, finished or handed on).
+    /// Runs placed on a node (a device id) that are waiting, under way,
+    /// paused or waiting for someone's approval (`needs_approval`). A node
+    /// starts `queued` ones, holds `paused` ones, and drops one that has left
+    /// this list (stopped, finished or handed on).
     pub fn runs_on_node(&self, device: &str) -> Result<Vec<RunRow>> {
         self.run_rows(
-            "WHERE node = ?1 AND state IN ('queued', 'running', 'paused') ORDER BY created_at",
+            "WHERE node = ?1 AND state IN ('queued', 'running', 'paused', 'needs_approval') ORDER BY created_at",
             device,
         )
     }

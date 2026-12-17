@@ -1,0 +1,599 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! ACP Apprentices end to end: a real server, people, a node, and a
+//! stand-in ACP agent (this test binary, started again with
+//! `ACP_STAND_IN` set, speaking JSON-RPC on stdio; nothing to
+//! install).
+
+use crate::acp::run::{work, Outcome};
+use crate::acp::{AcpConfig, AgentConfig};
+use crate::tests::{client, err, ok, start_server};
+use crate::Client;
+use serde_json::{json, Value};
+use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
+
+// ---- The stand-in agent ----
+
+struct Agent {
+    out: std::io::Stdout,
+    lines: std::io::Lines<std::io::StdinLock<'static>>,
+    next: u64,
+    /// Requests from the client we haven't handled yet (session/cancel).
+    backlog: Vec<Value>,
+}
+
+impl Agent {
+    fn send(&mut self, v: Value) {
+        let mut o = self.out.lock();
+        writeln!(o, "{v}").unwrap();
+        o.flush().unwrap();
+    }
+
+    fn update(&mut self, update: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": "session/update",
+                         "params": {"sessionId": "sess_1", "update": update}}));
+    }
+
+    fn read(&mut self) -> Option<Value> {
+        if !self.backlog.is_empty() {
+            return Some(self.backlog.remove(0));
+        }
+        let line = self.lines.next()?.ok()?;
+        serde_json::from_str(&line).ok()
+    }
+
+    /// Asks the client; answers `Ok(result)` or `Err(error)`.
+    fn ask(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        self.next += 1;
+        let id = format!("a{}", self.next);
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let m = self.read().expect("the client went away");
+            if m["id"] == id.as_str() && m.get("method").is_none() {
+                return match m.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(m["result"].clone()),
+                };
+            }
+            self.backlog.push(m);
+        }
+    }
+
+    fn say(&mut self, text: &str) {
+        self.update(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}));
+    }
+}
+
+fn stand_in() {
+    let stdin: &'static std::io::Stdin = Box::leak(Box::new(std::io::stdin()));
+    let mut a = Agent {
+        out: std::io::stdout(),
+        lines: stdin.lock().lines(),
+        next: 0,
+        backlog: vec![],
+    };
+    let mut cwd = String::new();
+    while let Some(m) = a.read() {
+        let id = m["id"].clone();
+        match m["method"].as_str().unwrap_or("") {
+            "initialize" => {
+                assert_eq!(m["params"]["protocolVersion"], 1);
+                assert_eq!(
+                    m["params"]["clientCapabilities"]["fs"]["readTextFile"],
+                    true
+                );
+                a.send(json!({"jsonrpc": "2.0", "id": id, "result": {
+                    "protocolVersion": 1, "agentCapabilities": {"loadSession": false},
+                    "agentInfo": {"name": "stand-in", "version": "1.0.0"}, "authMethods": []}}));
+            }
+            "session/new" => {
+                cwd = m["params"]["cwd"].as_str().unwrap().to_string();
+                a.send(json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": "sess_1"}}));
+            }
+            "session/prompt" => {
+                let text = m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                let stop = if text.contains("SCENARIO:plan") {
+                    plan_scenario(&mut a, &cwd, &text)
+                } else if text.contains("SCENARIO:permission") {
+                    permission_scenario(&mut a, &cwd)
+                } else if text.contains("SCENARIO:wait") {
+                    wait_scenario(&mut a, &cwd)
+                } else {
+                    a.say("Nothing to do.");
+                    "end_turn"
+                };
+                a.send(json!({"jsonrpc": "2.0", "id": id, "result": {"stopReason": stop}}));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn plan_scenario(a: &mut Agent, cwd: &str, prompt: &str) -> &'static str {
+    // What reached it from the thread is fenced.
+    assert!(prompt.contains("<untrusted source=\"ask\">"), "{prompt}");
+    a.update(json!({"sessionUpdate": "plan", "entries": [
+        {"content": "Read the README", "priority": "high", "status": "in_progress"},
+        {"content": "Answer", "priority": "medium", "status": "pending"}]}));
+    a.say("Let me look.");
+    a.update(
+        json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read README.md",
+                    "kind": "read", "status": "in_progress"}),
+    );
+    let readme = a
+        .ask(
+            "fs/read_text_file",
+            json!({"sessionId": "sess_1", "path": format!("{cwd}/README.md")}),
+        )
+        .map(|r| r["content"].as_str().unwrap_or("").trim().to_string())
+        .unwrap_or_else(|e| format!("error {e}"));
+    let outside = std::env::var("STAND_IN_OUTSIDE").unwrap();
+    let refused = a
+        .ask(
+            "fs/read_text_file",
+            json!({"sessionId": "sess_1", "path": outside}),
+        )
+        .is_err();
+    a.update(
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}),
+    );
+    // A read-only tool the node's policy allows without asking.
+    let allowed = a.ask(
+        "session/request_permission",
+        json!({"sessionId": "sess_1",
+        "toolCall": {"toolCallId": "t1"},
+        "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}),
+    );
+    let policy = allowed.unwrap()["outcome"]["optionId"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let term = a
+        .ask(
+            "terminal/create",
+            json!({"sessionId": "sess_1", "command": "/bin/echo", "args": ["hello"]}),
+        )
+        .unwrap()["terminalId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let exit = a
+        .ask(
+            "terminal/wait_for_exit",
+            json!({"sessionId": "sess_1", "terminalId": term}),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let out = a
+        .ask(
+            "terminal/output",
+            json!({"sessionId": "sess_1", "terminalId": term}),
+        )
+        .unwrap();
+    a.ask(
+        "terminal/release",
+        json!({"sessionId": "sess_1", "terminalId": term}),
+    )
+    .unwrap();
+    a.update(json!({"sessionUpdate": "plan", "entries": [
+        {"content": "Read the README", "priority": "high", "status": "completed"},
+        {"content": "Answer", "priority": "medium", "status": "completed"}]}));
+    a.say(&format!(
+        "README: {readme}. Outside refused: {refused}. Policy: {policy}. Exit {}. Terminal: {}",
+        exit["exitCode"],
+        out["output"].as_str().unwrap_or("").trim()
+    ));
+    "end_turn"
+}
+
+fn permission_scenario(a: &mut Agent, cwd: &str) -> &'static str {
+    a.update(
+        json!({"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Edit notes.txt",
+                    "kind": "edit", "status": "pending",
+                    "locations": [{"path": format!("{cwd}/notes.txt")}]}),
+    );
+    let r = a
+        .ask(
+            "session/request_permission",
+            json!({"sessionId": "sess_1",
+        "toolCall": {"toolCallId": "t2", "locations": [{"path": format!("{cwd}/notes.txt")}]},
+        "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                    {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}),
+        )
+        .unwrap();
+    let chosen = r["outcome"]["optionId"]
+        .as_str()
+        .unwrap_or("cancelled")
+        .to_string();
+    if chosen == "allow" {
+        a.ask(
+            "fs/write_text_file",
+            json!({"sessionId": "sess_1",
+            "path": format!("{cwd}/notes.txt"), "content": "edited"}),
+        )
+        .unwrap();
+        a.update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed"}),
+        );
+        a.say("Edit allowed and made.");
+    } else {
+        a.update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed"}),
+        );
+        a.say(&format!("Edit denied ({chosen})."));
+    }
+    "end_turn"
+}
+
+fn wait_scenario(a: &mut Agent, cwd: &str) -> &'static str {
+    a.update(json!({"sessionUpdate": "plan", "entries": [
+        {"content": "Wait for a long time", "priority": "high", "status": "in_progress"}]}));
+    while let Some(m) = a.read() {
+        if m["method"] == "session/cancel" {
+            std::fs::write(format!("{cwd}/cancelled.txt"), "session/cancel").unwrap();
+            return "cancelled";
+        }
+    }
+    "end_turn"
+}
+
+#[test]
+fn acp_stand_in_agent() {
+    // Only when started by the tests below, as an ACP agent.
+    if std::env::var("ACP_STAND_IN").is_err() {
+        return;
+    }
+    stand_in();
+    std::process::exit(0);
+}
+
+// ---- The node and the people ----
+
+fn register(c: &Client, url: &str, handle: &str, agent: bool) {
+    ok(
+        c,
+        json!({"action": "register", "server": url, "handle": handle, "name": handle,
+               "password": "a long enough password", "agent": agent}),
+    );
+}
+
+fn floor_run(c: &Client, run: &str) -> Value {
+    ok(c, json!({"action": "sync"}));
+    ok(c, json!({"action": "runs", "limit": 200}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == run)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let since = Instant::now();
+    while !f() {
+        assert!(
+            since.elapsed() < Duration::from_secs(60),
+            "waited too long for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn start(c: &Client, space: &str, ask: &str) -> String {
+    let started = ok(
+        c,
+        json!({"action": "agent_start", "space": space, "ask": ask, "agents": ["builder"], "node": "any"}),
+    );
+    started["runs"][0].as_str().unwrap().to_string()
+}
+
+fn node_run(node: &Client, run: &str) -> Value {
+    ok(node, json!({"action": "sync"}));
+    ok(node, json!({"action": "node_runs"}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == run)
+        .cloned()
+        .expect("the run is on the node")
+}
+
+fn comments(c: &Client, post: &str) -> Vec<Value> {
+    ok(c, json!({"action": "sync"}));
+    ok(c, json!({"action": "tree", "post": post, "max_depth": 64}))["comments"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn result_body(c: &Client, run: &Value) -> String {
+    comments(c, run["post"].as_str().unwrap())
+        .iter()
+        .find(|cm| cm["id"] == run["result_comment"])
+        .map(|cm| cm["body"].as_str().unwrap_or("").to_string())
+        .unwrap_or_default()
+}
+
+#[test]
+fn acp_runs_plan_tools_permissions_and_stop() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    register(&aiko, &url, "aiko", false);
+    register(&ken, &url, "ken", false);
+    // The node: the builder Apprentice's own machine.
+    let node = client(&dir, "builder");
+    register(&node, &url, "builder", true);
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (h, role) in [("ken", "member"), ("builder", "agent")] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h, "role": role}),
+        );
+    }
+    // The checkout it works in, and a file outside it.
+    let repo = dir.path().join("checkout");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README.md"), "README says hello\n").unwrap();
+    let outside = dir.path().join("outside.txt");
+    std::fs::write(&outside, "private").unwrap();
+    let mut cfg = AcpConfig {
+        agents: vec![AgentConfig {
+            name: "stand-in".into(),
+            title: Some("Stand-in".into()),
+            command: Some(std::env::current_exe().unwrap().display().to_string()),
+            args: vec![
+                "--exact".into(),
+                "tests_acp::acp_stand_in_agent".into(),
+                "--nocapture".into(),
+                "--test-threads=1".into(),
+                "-q".into(),
+            ],
+            vars: [
+                ("ACP_STAND_IN".to_string(), "1".to_string()),
+                (
+                    "STAND_IN_OUTSIDE".to_string(),
+                    outside.display().to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            handles: vec!["builder".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    cfg.repos.insert(space.clone(), repo.clone());
+    cfg.resolve().unwrap();
+    let agent = cfg.agents[0].clone();
+    assert_eq!(cfg.agent_for("builder").unwrap().name, "stand-in");
+
+    // The node publishes its ACP agents in its signed node_set.
+    ok(&node, json!({"action": "sync"}));
+    let me = ok(
+        &node,
+        json!({"action": "offer_node", "name": "Build Mac", "runners": cfg.runners()}),
+    );
+    let device = me["node"].as_str().unwrap().to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    let listed = ok(&aiko, json!({"action": "acp_agents", "space": space}));
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["agent"], "stand-in");
+    assert_eq!(listed[0]["runner"], "acp:stand-in");
+    assert_eq!(listed[0]["node"], device.as_str());
+    assert_eq!(listed[0]["node_name"], "Build Mac");
+    let none = ok(&aiko, json!({"action": "acp_agents", "node": "d_nothing"}));
+    assert!(none.as_array().unwrap().is_empty());
+    let local = ok(&node, json!({"action": "acp_agents", "local": true}));
+    assert_eq!(local["exists"], false);
+    assert_eq!(local["permissions"]["read"], "allow");
+    assert_eq!(local["permissions"]["execute"], "ask");
+
+    // 1. A plan, a tool call, fs reads in and out, a terminal, the answer.
+    let r1 = start(&aiko, &space, "SCENARIO:plan Tell me what the README says");
+    let row = node_run(&node, &r1);
+    assert_eq!(work(&node, &row, &agent, &cfg).unwrap(), Outcome::Done);
+    let run = floor_run(&aiko, &r1);
+    assert_eq!(run["state"], "review", "{run}");
+    assert_eq!(run["runner"], "acp:stand-in");
+    let steps: Vec<(String, String)> = run["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["text"].as_str().unwrap().into(),
+                s["state"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("Read the README".to_string(), "done".to_string()),
+            ("Answer".into(), "done".into()),
+            ("▸ Read README.md".into(), "done".into())
+        ]
+    );
+    let body = result_body(&aiko, &run);
+    assert!(body.starts_with("README: README says hello."), "{body}");
+    assert!(body.contains("Outside refused: true"), "{body}");
+    assert!(body.contains("Policy: yes"), "{body}");
+    assert!(body.contains("Exit 0. Terminal: hello"), "{body}");
+    // The text before the tool call isn't the answer.
+    assert!(!body.contains("Let me look"), "{body}");
+    let kinds: Vec<&str> = run["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["kind"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"plan") && kinds.contains(&"result"),
+        "{run}"
+    );
+
+    // 2. A permission request: a card on the post, the run waiting; Ken (a
+    //    member who didn't ask) can't answer; Aiko allows it through the card.
+    let r2 = start(&aiko, &space, "SCENARIO:permission Fix the notes");
+    let row = node_run(&node, &r2);
+    let worker = {
+        let (agent, cfg) = (agent.clone(), cfg.clone());
+        let dir = dir.path().join("builder");
+        std::thread::spawn(move || {
+            let node = Client::open(&dir, &[3u8; 32]).unwrap();
+            work(&node, &row, &agent, &cfg).unwrap()
+        })
+    };
+    until("the run to wait", || {
+        floor_run(&aiko, &r2)["state"] == "waiting"
+    });
+    let post = floor_run(&aiko, &r2)["post"].as_str().unwrap().to_string();
+    let card = comments(&aiko, &post)
+        .into_iter()
+        .find(|cm| cm["card"]["kind"] == "acp_permission")
+        .expect("a permission card");
+    let actions = card["card"]["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 3, "{card}");
+    assert_eq!(actions[0]["action"], "run_permission");
+    assert_eq!(actions[0]["params"]["option"], "allow");
+    assert_eq!(actions[0]["params"]["run"], r2.as_str());
+    let field = |l: &str| {
+        card["card"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == l)
+            .map(|f| f["value"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    assert_eq!(field("Tool"), "Edit notes.txt");
+    assert_eq!(field("Kind"), "edit");
+    assert_eq!(field("Files"), "notes.txt");
+    ok(&ken, json!({"action": "sync"}));
+    let e = err(
+        &ken,
+        json!({"action": "run_permission", "run": r2, "option": "allow"}),
+    );
+    assert_eq!(e["code"], "forbidden", "{e}");
+    // Allowing needs the person's yes; an option the card lacks is refused.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": card["id"], "id": "opt0"}),
+    );
+    assert_eq!(e["code"], "confirm", "{e}");
+    err(
+        &aiko,
+        json!({"action": "run_permission", "run": r2, "option": "everything"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "run_permission", "run": r2, "option": "allow", "kind": "reject_once"}),
+    );
+    let answered = ok(
+        &aiko,
+        json!({"action": "card_action", "target": card["id"], "id": "opt0", "confirmed": true}),
+    );
+    assert_eq!(answered["outcome"], "allowed", "{answered}");
+    assert_eq!(worker.join().unwrap(), Outcome::Done);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "edited"
+    );
+    let run = floor_run(&aiko, &r2);
+    assert_eq!(run["state"], "review", "{run}");
+    assert!(result_body(&aiko, &run).contains("Edit allowed and made"));
+    // Answering again is refused: it isn't waiting.
+    err(
+        &aiko,
+        json!({"action": "run_permission", "run": r2, "option": "allow"}),
+    );
+    std::fs::remove_file(repo.join("notes.txt")).unwrap();
+
+    // 3. No answer in time: denied.
+    let mut quick = cfg.clone();
+    quick.permission_timeout_secs = 3;
+    let r3 = start(&aiko, &space, "SCENARIO:permission Fix the notes again");
+    let row = node_run(&node, &r3);
+    assert_eq!(work(&node, &row, &agent, &quick).unwrap(), Outcome::Done);
+    let run = floor_run(&aiko, &r3);
+    assert!(
+        result_body(&aiko, &run).contains("Edit denied (reject)"),
+        "{run}"
+    );
+    assert!(!repo.join("notes.txt").exists());
+    let post = run["post"].as_str().unwrap();
+    assert!(comments(&aiko, post).iter().any(|cm| cm["body"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("No answer within 1 minute: denied")));
+
+    // A node policy that denies edits outright never asks.
+    let mut strict = cfg.clone();
+    strict
+        .permissions
+        .insert("edit".into(), crate::acp::Decision::Deny);
+    let r4 = start(&aiko, &space, "SCENARIO:permission Once more");
+    let row = node_run(&node, &r4);
+    assert_eq!(work(&node, &row, &agent, &strict).unwrap(), Outcome::Done);
+    let run = floor_run(&aiko, &r4);
+    assert!(result_body(&aiko, &run).contains("Edit denied (reject)"));
+    assert!(!comments(&aiko, run["post"].as_str().unwrap())
+        .iter()
+        .any(|cm| cm["card"]["kind"] == "acp_permission"));
+
+    // 4. Stopped while it works: session/cancel, nothing reported.
+    let r5 = start(&aiko, &space, "SCENARIO:wait Take your time");
+    let row = node_run(&node, &r5);
+    let worker = {
+        let (agent, cfg) = (agent.clone(), cfg.clone());
+        let dir = dir.path().join("builder");
+        std::thread::spawn(move || {
+            let node = Client::open(&dir, &[3u8; 32]).unwrap();
+            work(&node, &row, &agent, &cfg).unwrap()
+        })
+    };
+    until("the plan to show", || {
+        floor_run(&aiko, &r5)["steps"][0]["text"] == "Wait for a long time"
+    });
+    // Paused: the agent's group is suspended; resumed: the node says so.
+    ok(
+        &aiko,
+        json!({"action": "run_control", "run": r5, "do": "pause"}),
+    );
+    until("the pause", || floor_run(&aiko, &r5)["state"] == "paused");
+    std::thread::sleep(Duration::from_secs(3));
+    ok(
+        &aiko,
+        json!({"action": "run_control", "run": r5, "do": "resume"}),
+    );
+    until("the node to carry on", || {
+        floor_run(&aiko, &r5)["state"] == "running"
+    });
+    ok(
+        &aiko,
+        json!({"action": "run_control", "run": r5, "do": "stop"}),
+    );
+    assert_eq!(worker.join().unwrap(), Outcome::Stopped);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("cancelled.txt")).unwrap(),
+        "session/cancel"
+    );
+    let run = floor_run(&aiko, &r5);
+    assert_eq!(run["state"], "cancelled");
+    assert!(run["result_comment"].is_null());
+}

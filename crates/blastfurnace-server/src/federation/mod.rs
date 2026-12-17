@@ -182,7 +182,7 @@ pub fn key(s: &Store) -> Result<DeviceKey> {
     Ok(k)
 }
 
-fn rotations(s: &Store) -> Vec<Rotation> {
+pub(crate) fn rotations(s: &Store) -> Vec<Rotation> {
     s.meta_get("fed_rotations")
         .ok()
         .flatten()
@@ -381,12 +381,15 @@ pub fn home_of(s: &Store, account: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Whether a domain or key is blocked: by this server's admin, or by the
+/// hub's blocklist when the admin subscribed to it (spec §16.7).
 pub fn blocked(s: &Store, kind: &str, value: &str) -> Result<bool> {
-    Ok(s.conn().query_row(
+    let own: bool = s.conn().query_row(
         "SELECT EXISTS(SELECT 1 FROM fed_blocks WHERE kind = ?1 AND value = ?2)",
         params![kind, value],
         |r| r.get(0),
-    )?)
+    )?;
+    Ok(own || crate::hub::blocked(s, kind, value)?)
 }
 
 // MARK: peers and discovery
@@ -496,7 +499,22 @@ async fn probe(url: &str) -> Result<(Value, Value)> {
 /// record (discovery, §10.4), then `https://DOMAIN`. Each candidate's
 /// well-known document must name the same domain and a well-formed key.
 /// A company id (`c_…`) is found through the discovery table instead.
+/// When none answers and a hub's directory or relay is on, the hub is
+/// asked last (spec §16.3).
 pub async fn discover(srv: &Shared, target: &str) -> Result<Peer> {
+    match discover_direct(srv, target).await {
+        Ok(p) => Ok(p),
+        Err(e) if !target.trim().starts_with("c_") => {
+            match crate::hub::discover(srv, target).await {
+                Ok(Some(p)) => Ok(p),
+                _ => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn discover_direct(srv: &Shared, target: &str) -> Result<Peer> {
     let target = normalize_domain(target);
     if target.starts_with("c_") {
         let rec = crate::dht::resolve(srv, &target)
@@ -593,6 +611,11 @@ fn peer_from(domain: &str, probed: &str, f: &Value) -> Result<Peer> {
 /// Send a signed request to a peer and read its JSON answer. Errors from
 /// the peer keep its text; a peer that can't be reached gives an error
 /// starting `offline:`.
+///
+/// When the peer can't be reached and this server uses a hub's relay, the
+/// request goes through the relay instead (spec §16.5), signed and sealed
+/// to the peer; after a failed direct attempt the relay is used first for
+/// a while.
 pub async fn send(
     srv: &Shared,
     peer_url: &str,
@@ -601,15 +624,47 @@ pub async fn send(
     body: Option<&Value>,
 ) -> Result<Value> {
     ensure!(url_ok(peer_url), "invalid: {peer_url} isn't https");
+    let bytes = match body {
+        Some(b) => serde_json::to_vec(b)?,
+        None => Vec::new(),
+    };
+    let relay_first = srv
+        .with_store(|s| Ok(crate::hub::prefer_relay(s, peer_url)))
+        .unwrap_or(false);
+    if relay_first {
+        if let Some(v) = crate::hub::relay_send(srv, peer_url, method, path, &bytes).await? {
+            return Ok(v);
+        }
+    }
+    match send_direct(srv, peer_url, method, path, bytes.clone()).await? {
+        Ok(v) => Ok(v),
+        Err(unreachable) => {
+            let _ = srv.with_store(|s| crate::hub::direct_failed(s, peer_url));
+            if relay_first {
+                return Err(unreachable);
+            }
+            match crate::hub::relay_send(srv, peer_url, method, path, &bytes).await? {
+                Some(v) => Ok(v),
+                None => Err(unreachable),
+            }
+        }
+    }
+}
+
+/// One direct attempt. The inner error is a peer that couldn't be reached
+/// at all; the outer one everything else (including the peer's refusal).
+async fn send_direct(
+    srv: &Shared,
+    peer_url: &str,
+    method: &str,
+    path: &str,
+    bytes: Vec<u8>,
+) -> Result<Result<Value>> {
     let (k, me) = srv.with_store(|s| Ok((key(s)?, settings(s).domain)))?;
     ensure!(
         valid_domain(&me),
         "invalid: set this server's federation domain first"
     );
-    let bytes = match body {
-        Some(b) => serde_json::to_vec(b)?,
-        None => Vec::new(),
-    };
     let target = format!("{}{path}", peer_url.trim_end_matches('/'));
     let nonce = hex::encode(rand::random::<[u8; 16]>());
     let h = httpsig::sign(
@@ -634,7 +689,10 @@ pub async fn send(
     .header("signature", h.signature)
     .header("content-digest", h.content_digest)
     .header(httpsig::FROM_HEADER, h.from);
-    let r = req.send().await.map_err(|e| anyhow!("offline: {e}"))?;
+    let r = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return Ok(Err(anyhow!("offline: {e}"))),
+    };
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -647,7 +705,7 @@ pub async fn send(
         }
         bail!("{msg}");
     }
-    Ok(v)
+    Ok(Ok(v))
 }
 
 /// Requests per peer per 5 minutes, across this process (keyed by our
@@ -689,7 +747,19 @@ pub async fn verify(
     ensure!(body.len() <= MAX_BODY, "invalid: request too large");
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
     let target = format!("{}{path_and_query}", st.url.trim_end_matches('/'));
-    let c = httpsig::check(
+    // A request taken from a hub's relay may have waited there: it carries
+    // the relay tag and may live as long as the relay keeps it. The tag is
+    // refused on requests that arrive directly.
+    let relay_tag = [
+        (httpsig::TAG, httpsig::MAX_LIFETIME_S),
+        (httpsig::RELAY_TAG, httpsig::MAX_RELAY_LIFETIME_S),
+    ];
+    let tags: &[(&str, i64)] = if crate::hub::relayed() {
+        &relay_tag
+    } else {
+        &relay_tag[..1]
+    };
+    let c = httpsig::check_tagged(
         method,
         &target,
         hv("signature-input"),
@@ -698,6 +768,7 @@ pub async fn verify(
         hv(httpsig::FROM_HEADER),
         body,
         now_ms() / 1000,
+        tags,
     )?;
     let domain = normalize_domain(&c.from);
     ensure!(valid_domain(&domain), "unsigned: bad Blastfurnace-From");
@@ -1530,6 +1601,7 @@ pub fn link_json(s: &Store, l: &Link) -> Result<Value> {
         l.peer.clone()
     });
     v["peer_key_id"] = json!(pinned(s, &l.peer)?.map(|p| p.key_id));
+    v["via_hub"] = json!(crate::hub::via_hub(s, &l.peer));
     Ok(v)
 }
 

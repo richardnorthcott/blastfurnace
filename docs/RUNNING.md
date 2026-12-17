@@ -141,6 +141,68 @@ blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 ```
 
+#### Coding agents over ACP
+
+Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
+run as ACP Apprentices: the worker talks to them over stdio, shows their
+plan and tool calls as the run's steps, serves their file and terminal
+requests inside the run's folder, and asks on the run's post before an
+edit or a command. List them in `acp.json` in the CLI's library folder
+(`~/Library/Application Support/Blastfurnace CLI/acp.json` on macOS,
+`~/.local/share/blastfurnace/acp.json` elsewhere, or `BLASTFURNACE_HOME`),
+or give `acp_config=path`:
+
+```json
+{
+  "agents": [
+    {"name": "claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp"],
+     "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]},
+    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"]},
+    {"name": "goose", "command": "goose", "args": ["acp"], "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"]},
+    {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
+    {"name": "opencode", "command": "opencode", "args": ["acp"]}
+  ],
+  "repos": {"Osaka app": "/Users/aiko/src/osaka"}
+}
+```
+
+```bash
+blastfurnace worker name="Build Mac" acp=all
+```
+
+Notes:
+
+- Claude Code and Codex don't speak ACP themselves; their adapters do.
+  The ACP registry lists them as `claude-acp`
+  (`@agentclientprotocol/claude-agent-acp`, which uses the Claude Agent
+  SDK and your Claude Code sign-in or `ANTHROPIC_API_KEY`) and `codex-acp`
+  (`@agentclientprotocol/codex-acp`); older releases were published as
+  `@zed-industries/claude-code-acp` and `@zed-industries/codex-acp`. Goose
+  (`goose acp`), Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`)
+  speak it natively. Check each agent's own documentation for the
+  current flag.
+- With a local copy of the ACP registry's `registry.json` (`"registry":
+  "/path/registry.json"`), an agent can name its registry id instead:
+  `{"name": "claude", "registry": "claude-acp"}` fills in `npx -y
+  <package>` for `npx` and `uvx` agents. Nothing is downloaded by
+  Blastfurnace; `npx` and `uvx` fetch the adapter themselves the first
+  time, so run each agent once by hand and sign it in.
+- Only the variables named in `env` (and `vars`, set to fixed values)
+  reach the agent, besides `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+  `TMPDIR`, `TERM`, `LANG` and `LC_ALL`.
+- `repos` maps a space (id or name) to the checkout its runs work in; an
+  agent's own `cwd` wins. Without one, each run gets a private folder
+  that is sealed into the encrypted log and shredded afterwards.
+- A run goes to the agent whose `handles` include its Apprentice (or that
+  is named like it); with `command` as well, the others run that command.
+  `acp=goose,claude` offers only those agents.
+- `permissions` sets `allow`, `ask` or `deny` by tool kind (`read`,
+  `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`,
+  `switch_mode`, `other`, and `default`). Reads, searches and thinking go
+  ahead; the rest ask on the run's post and are denied after
+  `permission_timeout_secs` (600) with no answer.
+- `acp_agents local=true` shows what the worker would offer.
+
 ### File stores
 
 To connect Google Drive, OneDrive and SharePoint, Dropbox, Box or Notion
@@ -509,6 +571,47 @@ free Slack workspace (`slack_plan=free|paid` on `weld_accept` or
 `weld_update` overrides what Slack reported). The space's AI label
 becomes `local_only`: only a model on this server answers there.
 `weld_disconnect link=wl_…` ends it; so does `/weld disconnect` in Slack.
+
+### Using a hub
+
+A hub is an optional helper between companies' servers (see
+[PROTOCOL.md](PROTOCOL.md#hub-hub)); you never need one, and you can use
+any hub that speaks the open protocol. Federation must be on first
+(`federation_settings`). Point the server at the hub, compare the
+fingerprint it shows with the one the hub's operator publishes, and turn
+on only the services you want:
+
+```bash
+blastfurnace hub_settings url=https://hub.example.net
+blastfurnace hub_settings services='{"directory":true,"invites":true,"relay":true,"blocklist":true,"reports":true}'
+blastfurnace hub_status
+```
+
+Give `key=<base64url>` the first time instead if the operator published
+the hub's key; the server then refuses a hub showing another.
+
+- **Behind NAT, on a laptop, or offline at night:** turn on `relay`.
+  Keep `federation_settings url=` the address your people use; partners
+  that can't reach it send through the hub, sealed to this server, and
+  the server collects it by polling the hub (outgoing HTTPS only, no
+  open port). Partners must use the relay too. Mail waits at the hub for
+  up to 7 days.
+- **Be found by name:** turn on `directory`, then get the verified badge:
+  `blastfurnace hub_verify_domain` prints a TXT record
+  (`_blastfurnace-hub.<domain>`); add it to your DNS, then run
+  `blastfurnace hub_verify_domain check=true`.
+- **Blocklist:** with `blocklist` on, the hub's signed list is fetched
+  every hour and its domains and keys are refused like your own
+  `federation_block`s. Turn it off to drop it.
+- **Reports** about your server show in `hub_status` and the audit log;
+  send one with `blastfurnace hub_report domain=… reason=spam details="…"`.
+- **Push** (`push`): apps register with `hub_push_register`; the hub gets
+  only device tokens and content-free wake-ups.
+
+`blastfurnace hub_sync` does the background work now. To leave, turn every
+service off (the hub forgets the server) or `hub_settings url=""`. The
+hub sees who talks to whom and when, even though it can't read relayed
+requests; see [SECURITY.md](SECURITY.md#hub).
 
 ### Messaging channels (Tuyeres)
 
