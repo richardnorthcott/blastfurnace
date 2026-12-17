@@ -31,6 +31,23 @@ All notable changes are recorded here. The format follows
   (`tool_action`, `tool_statuses`, `tool_people`); our own comments don't
   come back twice. Also `tool_connections`, `tool_sync`,
   `disconnect_tool`. Feature `tongs`.
+- Intake forms: space admins build a form (title, description, up to 20
+  fields of short or long text, choice, multiple choice, email, date,
+  number, checkbox or file link) in a page the server hosts, or with
+  `form_create`, `forms`, `form_update`, `form_delete` and
+  `form_submissions`. Each response becomes a task on a chosen post, a
+  Request post or a Counter ticket, written by @furnace with a
+  `form_submission` card. Internal forms take answers from anyone signed in;
+  public ones from anyone with the link, behind the Counter's
+  proof-of-work stamp, honeypot and rate limits (`forms`).
+- Workflows can start on a Bellows nudge, a reminder coming due or a
+  Bellows level changing (`workflows.bellows`), and on a form's response
+  (`workflows.forms`).
+- Simulate a workflow: try it against the space's latest fitting event, or
+  one you give, and see which conditions match and which steps would run
+  with their text filled in, without acting (`workflow_simulate`,
+  `workflows.simulate`).
+
 - Bellows daily digest: at each person's digest hour, @furnace sends a
   direct message listing the nudges that waited for it (`bellows.digest`).
 - `when_build` reminders: fire when a pull request's CI turns green or red,

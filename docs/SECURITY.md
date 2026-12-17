@@ -145,6 +145,27 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   strict Content-Security-Policy, and the firewall on everything posted.
   Ticket links carry their token in the URL fragment, which isn't sent to
   servers.
+- Public intake forms (`/form/{slug}`, behind an unguessable slug) use
+  the Counter's controls: a proof-of-work stamp bound to the form, single
+  use, at the form's difficulty; a honeypot; at most 10 responses per
+  address an hour, 300 per form an hour and, for tickets, 20 per email
+  address a day; a 256 KB body limit and per-field limits (one line of 500
+  characters, 10,000 for long text, 64 KB of answers); answers checked
+  against the form (options, dates, numbers, email addresses, http(s)
+  links only) and unknown fields refused. Every answer passes the prompt
+  firewall before it's stored or posted, so secrets never reach agents or
+  workflows, and `@mentions` in public answers are neutralised. Responses
+  are written by @furnace; the public is told only the confirmation (and,
+  for a ticket, its private follow link). Internal forms answer only
+  people signed in to the server.
+- The form pages (`/forms/builder`, `/form/{slug}`) build every element
+  with `textContent` (never HTML from data), under a strict
+  Content-Security-Policy with no third-party origins and
+  `frame-ancestors 'none'`. Apps open them with a grant in the URL
+  fragment: an HMAC over account, scope and expiry (12 hours), which
+  reaches only the form endpoints, for one space (the builder, space
+  admins) or one form (filling it in), and is checked again against the
+  person's role on every call.
 - Mail into The Counter and webhook workflows must be signed with
   HMAC-SHA256 using their own secrets.
 - Workflows run as @furnace and act only in their own space (or a space

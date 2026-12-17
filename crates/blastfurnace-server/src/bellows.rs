@@ -293,6 +293,10 @@ pub fn set_level(
         }
         _ => bail!("give a space or a post"),
     };
+    let was = match post {
+        Some(p) => post_level(s, &sp, p)?,
+        None => space_level(s, &sp)?,
+    };
     s.conn().execute(
         "INSERT INTO srv_bellows_level(target, space, level, set_by, at) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(target) DO UPDATE SET level = excluded.level, set_by = excluded.set_by, at = excluded.at",
@@ -304,6 +308,20 @@ pub fn set_level(
         "bellows_set",
         &format!("{target} {}", level_name(n)),
     )?;
+    if was != n {
+        let who = s.person(actor)?;
+        crate::workflow::enqueue(
+            s,
+            &sp,
+            "bellows_level",
+            json!({
+                "author": { "id": who.id, "handle": who.handle, "name": who.name, "agent": who.agent },
+                "level": { "from": level_name(was), "to": level_name(n), "rising": n > was },
+                "target": { "kind": if post.is_some() { "post" } else { "space" }, "id": target },
+                "post_id": post,
+            }),
+        )?;
+    }
     Ok(json!({ "target": target, "level": level_name(n) }))
 }
 
@@ -786,6 +804,24 @@ impl Server {
                 "INSERT INTO srv_nudges(id, account, space, post, task, reminder, why, level, delivered, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![id, p.account, p.space, p.post, p.task, p.reminder, p.why, level, if to_thread { "thread" } else { "digest" }, now],
             )?;
+            // Workflows can act on it too (triggers bellows_nudge and reminder_due).
+            let who = s.person(&p.account)?;
+            crate::workflow::enqueue(
+                s,
+                &p.space,
+                if p.reminder.is_some() {
+                    "reminder_due"
+                } else {
+                    "bellows_nudge"
+                },
+                json!({
+                    "person": { "id": who.id, "handle": who.handle, "name": who.name, "agent": who.agent },
+                    "nudge": { "id": id, "why": p.why, "level": level_name(level), "delivered": if to_thread { "thread" } else { "digest" } },
+                    "reminder": p.reminder.as_ref().map(|r| json!({ "id": r })),
+                    "task": p.task.as_ref().map(|t| json!({ "id": t })),
+                    "post_id": p.post,
+                }),
+            )?;
         }
         let digests = self.send_digests(s, now)?;
         Ok(
@@ -1141,20 +1177,22 @@ struct LevelB {
 
 async fn put_level(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<LevelB>) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    Ok(Json(
-        blocking(move || {
-            srv.with_store(|s| {
-                set_level(
-                    s,
-                    &a.account,
-                    b.space.as_deref(),
-                    b.post.as_deref(),
-                    &b.level,
-                )
-            })
+    let s2 = srv.clone();
+    let out = blocking(move || {
+        s2.with_store(|s| {
+            set_level(
+                s,
+                &a.account,
+                b.space.as_deref(),
+                b.post.as_deref(),
+                &b.level,
+            )
         })
-        .await?,
-    ))
+    })
+    .await?;
+    // Wakes the workflows, for bellows_level triggers.
+    srv.notify_pub();
+    Ok(Json(out))
 }
 
 async fn put_me(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Value>) -> ApiResult {

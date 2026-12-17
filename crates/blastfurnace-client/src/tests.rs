@@ -3518,3 +3518,437 @@ fn gantt_goals_and_portfolios() {
     let list = ok(&ken, json!({"action": "portfolios"}));
     assert!(list["portfolios"].as_array().unwrap().is_empty());
 }
+
+/// Solves (or, with `fail`, deliberately misses) a proof-of-work stamp.
+fn solve_stamp(stamp: &str, bits: u32, fail: bool) -> String {
+    use sha2::Digest;
+    let zeros = |h: &[u8]| {
+        let mut n = 0;
+        for b in h {
+            if *b == 0 {
+                n += 8;
+            } else {
+                return n + b.leading_zeros();
+            }
+        }
+        n
+    };
+    (0u64..)
+        .map(|i| i.to_string())
+        .find(|n| (zeros(&sha2::Sha256::digest(format!("{stamp}:{n}").as_bytes())) >= bits) != fail)
+        .unwrap()
+}
+
+/// Waits for a comment on a post whose body contains `text`.
+fn wait_for_comment(c: &Client, post: &str, text: &str) -> serde_json::Value {
+    for _ in 0..40 {
+        ok(c, json!({"action": "sync"}));
+        let tree = ok(c, json!({"action": "tree", "post": post}));
+        if let Some(x) = tree["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["body"].as_str().unwrap_or("").contains(text))
+        {
+            return x.clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    panic!("no comment with “{text}” on {post}");
+}
+
+#[test]
+fn intake_forms_turn_answers_into_work() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "correct horse battery"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "IT", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fields = json!([
+        {"id": "what", "label": "What do you need?", "kind": "short_text", "required": true},
+        {"id": "os", "label": "Computer", "kind": "choice", "options": ["Mac", "PC"]},
+        {"id": "ok", "label": "My manager agrees", "kind": "checkbox", "required": true}
+    ]);
+    let laptops = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Laptop requests"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // @furnace writes the responses, so it must be in the space.
+    let e = err(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "IT request", "fields": fields, "target": {"kind": "task", "post": laptops}}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("@furnace"), "{e}");
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    // Only space admins make forms.
+    err(
+        &ken,
+        json!({"action": "form_create", "space": space, "title": "IT request", "fields": fields, "target": {"kind": "post"}}),
+    );
+    err(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "IT request", "fields": [{"label": "Pick", "kind": "choice"}], "target": {"kind": "post"}}),
+    );
+
+    // An internal form: each response is a task on a post.
+    let it = ok(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "IT request", "description": "Ask IT for kit.",
+               "fields": fields, "target": {"kind": "task", "post": laptops, "owner": "aiko"}}),
+    );
+    let it_id = it["id"].as_str().unwrap().to_string();
+    assert!(it["url"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("{url}/form/")));
+    // Anyone signed in to the server may answer, even outside the space.
+    err(
+        &ken,
+        json!({"action": "form_submit", "form": it_id, "answers": {"what": "A laptop"}}),
+    );
+    err(
+        &ken,
+        json!({"action": "form_submit", "form": it_id, "answers": {"what": "A laptop", "os": "Amiga", "ok": true}}),
+    );
+    let r = ok(
+        &ken,
+        json!({"action": "form_submit", "form": it_id, "answers": {"what": "A laptop", "os": "Mac", "ok": true}}),
+    );
+    assert_eq!(r["post"], laptops.as_str());
+    let c = wait_for_comment(&aiko, &laptops, "A laptop");
+    assert_eq!(c["author"]["handle"], "furnace");
+    assert_eq!(c["card"]["kind"], "form_submission");
+    assert_eq!(c["card"]["fields"][0]["label"], "What do you need?");
+    assert_eq!(c["card"]["fields"][0]["value"], "A laptop");
+    assert_eq!(c["card"]["fields"][2]["value"], "Yes");
+    assert_eq!(c["card"]["actions"][0]["action"], "form_submissions");
+    let tasks = ok(&aiko, json!({"action": "tasks", "space": space}));
+    assert!(
+        tasks.to_string().contains("IT request: A laptop"),
+        "{tasks}"
+    );
+
+    // A public form: each response is a Request post, behind the Counter's
+    // abuse controls.
+    let fb = ok(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "Feedback", "public": true, "pow_bits": 8,
+               "confirmation": "Thank you!",
+               "fields": [{"id": "name", "label": "Your name", "kind": "short_text", "required": true},
+                          {"id": "say", "label": "Tell us", "kind": "long_text"},
+                          {"id": "mail", "label": "Email", "kind": "email"}],
+               "target": {"kind": "post", "title": "Feedback from {{answers.name}}"}}),
+    );
+    let fb_id = fb["id"].as_str().unwrap().to_string();
+    let slug = fb["slug"].as_str().unwrap().to_string();
+    // A workflow answers each response to this form.
+    let wf = ok(
+        &aiko,
+        json!({"action": "workflow_save", "space": space, "name": "Thank feedback",
+               "workflow": {"trigger": {"on": "form_submitted", "form": fb_id},
+                            "steps": [{"do": "comment", "body": "Thanks {{submission.answers.name}}, we read every note."}]}}),
+    );
+    let wf_id = wf["id"].as_str().unwrap().to_string();
+
+    let http = reqwest::blocking::Client::new();
+    let api = format!("{url}/v1/public/form/{slug}");
+    let page: serde_json::Value = http.get(&api).send().unwrap().json().unwrap();
+    assert_eq!(page["title"], "Feedback");
+    assert!(page.get("id").is_none(), "{page}");
+    let stamp = |http: &reqwest::blocking::Client| -> (String, u32) {
+        let s: serde_json::Value = http
+            .get(format!("{api}/stamp"))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        (
+            s["stamp"].as_str().unwrap().to_string(),
+            s["bits"].as_u64().unwrap() as u32,
+        )
+    };
+    let answers = json!({"name": "Mika", "say": "Love it. cc @aiko", "mail": "mika@example.com"});
+    // A stamp whose work isn't done is refused.
+    let (st, bits) = stamp(&http);
+    let bad = http
+        .post(&api)
+        .json(&json!({"answers": answers, "stamp": st, "nonce": solve_stamp(&st, bits, true)}))
+        .send()
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    assert!(bad.text().unwrap().contains("work isn't done"));
+    // So is a forged one.
+    let bad = http
+        .post(&api)
+        .json(&json!({"answers": answers, "stamp": "1.abcd", "nonce": "1"}))
+        .send()
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    // A valid stamp goes through, once.
+    let (st, bits) = stamp(&http);
+    let body = json!({"answers": answers, "stamp": st, "nonce": solve_stamp(&st, bits, false)});
+    let good = http.post(&api).json(&body).send().unwrap();
+    assert_eq!(good.status(), 200);
+    let good: serde_json::Value = good.json().unwrap();
+    assert_eq!(good["confirmation"], "Thank you!");
+    assert!(
+        good.get("post").is_none(),
+        "the public doesn't see inside: {good}"
+    );
+    let again = http.post(&api).json(&body).send().unwrap();
+    assert_eq!(again.status(), 400);
+    assert!(again.text().unwrap().contains("used already"));
+    // A bot that fills the hidden field looks accepted, and nothing is kept.
+    let (st, bits) = stamp(&http);
+    let trap = http
+        .post(&api)
+        .json(&json!({"answers": answers, "stamp": st, "nonce": solve_stamp(&st, bits, false), "website": "spam.example"}))
+        .send()
+        .unwrap();
+    assert_eq!(trap.status(), 200);
+    // An internal form isn't there for the public.
+    let it_slug = it["slug"].as_str().unwrap();
+    assert_eq!(
+        http.get(format!("{url}/v1/public/form/{it_slug}"))
+            .send()
+            .unwrap()
+            .status(),
+        404
+    );
+
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let posts = feed["posts"]
+        .as_array()
+        .or(feed.as_array())
+        .unwrap()
+        .clone();
+    let req = posts
+        .iter()
+        .find(|p| p["title"] == "Feedback from Mika")
+        .unwrap_or_else(|| panic!("{feed}"));
+    assert_eq!(req["post_type"], "request");
+    assert_eq!(req["card"]["kind"], "form_submission");
+    let req_id = req["id"].as_str().unwrap().to_string();
+    let tree = ok(&aiko, json!({"action": "tree", "post": req_id}));
+    let text = tree["body"].as_str().unwrap();
+    assert!(
+        text.contains("cc ＠aiko") && !text.contains(" @aiko"),
+        "public answers mention no one: {text}"
+    );
+    // The workflow fired for the response.
+    let thanks = wait_for_comment(&aiko, &req_id, "Thanks Mika");
+    assert_eq!(thanks["author"]["handle"], "furnace");
+    let subs = ok(&aiko, json!({"action": "form_submissions", "form": fb_id}));
+    assert_eq!(subs["responses"].as_array().unwrap().len(), 1, "{subs}");
+    assert_eq!(subs["responses"][0]["via"], "public");
+    assert_eq!(subs["responses"][0]["answers"]["name"], "Mika");
+    err(&ken, json!({"action": "form_submissions", "form": fb_id}));
+
+    // Simulating: the most recent response, without acting.
+    let sim = ok(&aiko, json!({"action": "workflow_simulate", "id": wf_id}));
+    assert_eq!(sim["source"], "recent", "{sim}");
+    assert_eq!(sim["matched"], true);
+    assert_eq!(sim["would_act"], true);
+    assert_eq!(sim["steps"][0]["would_run"], true);
+    assert_eq!(
+        sim["steps"][0]["resolved"]["body"],
+        "Thanks Mika, we read every note."
+    );
+    // A draft with a condition, against an event given by hand.
+    let sim = ok(
+        &aiko,
+        json!({"action": "workflow_simulate", "space": space,
+               "workflow": {"trigger": {"on": "post"}, "when": [{"field": "post.title", "op": "contains", "value": "outage"}],
+                            "steps": [{"do": "comment", "body": "Paging on-call for {{post.title}}"}]},
+               "event": {"post": laptops}}),
+    );
+    assert_eq!(sim["matched"], false, "{sim}");
+    assert_eq!(sim["conditions"][0]["have"], "Laptop requests");
+    assert_eq!(sim["conditions"][0]["matched"], false);
+    assert_eq!(sim["steps"][0]["would_run"], false);
+    assert_eq!(
+        sim["steps"][0]["resolved"]["body"],
+        "Paging on-call for Laptop requests"
+    );
+    // A step that would fail says why.
+    let sim = ok(
+        &aiko,
+        json!({"action": "workflow_simulate", "space": space,
+               "workflow": {"trigger": {"on": "manual"}, "steps": [{"do": "comment", "body": "hi"}, {"do": "react", "emoji": "👍"}]}}),
+    );
+    assert_eq!(sim["matched"], true);
+    assert_eq!(sim["steps"][0]["would_run"], false);
+    assert!(sim["steps"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("no post"));
+    assert_eq!(sim["steps"][1]["would_run"], false);
+    let runs = ok(&aiko, json!({"action": "workflow_runs", "id": wf_id}));
+    assert_eq!(
+        runs.as_array().unwrap().len(),
+        1,
+        "simulating ran nothing: {runs}"
+    );
+    err(&ken, json!({"action": "workflow_simulate", "id": wf_id}));
+
+    // A Bellows trigger: the level of a post changing.
+    ok(
+        &aiko,
+        json!({"action": "workflow_save", "space": space, "name": "Stoke",
+               "workflow": {"trigger": {"on": "bellows_level"}, "when": [{"field": "level.to", "op": "equals", "value": "full"}],
+                            "steps": [{"do": "comment", "body": "Bellows now {{level.to}} (was {{level.from}}), set by {{author.name}}"}]}}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "bellows_set", "post": laptops, "level": "full"}),
+    );
+    wait_for_comment(&aiko, &laptops, "Bellows now full (was off), set by Aiko");
+    err(
+        &aiko,
+        json!({"action": "workflow_save", "space": space, "name": "Bad",
+               "workflow": {"trigger": {"on": "post", "form": fb_id}, "steps": [{"do": "react", "emoji": "x"}]}}),
+    );
+
+    // A form whose responses open tickets in the space's Counter.
+    err(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "Support", "fields": fields, "target": {"kind": "ticket"}}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "counter_setup", "space": space, "slug": "it-desk", "name": "IT desk"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "Support", "fields": fields, "target": {"kind": "ticket"}}),
+    );
+    let sup = ok(
+        &aiko,
+        json!({"action": "form_create", "space": space, "title": "Support", "target": {"kind": "ticket", "ticket_kind": "bug"},
+               "fields": [{"id": "what", "label": "What broke?", "kind": "short_text", "required": true},
+                          {"id": "mail", "label": "Email", "kind": "email", "required": true}]}),
+    );
+    let t = ok(
+        &ken,
+        json!({"action": "form_submit", "form": sup["id"], "answers": {"what": "Printer jammed", "mail": "ken@example.com"}}),
+    );
+    assert!(t["ticket"].as_i64().unwrap() >= 1000, "{t}");
+    assert!(t["follow"].as_str().unwrap().contains("/desk/it-desk#t="));
+    let desk = ok(&aiko, json!({"action": "counter", "space": space}));
+    let tk = &desk["tickets"][0];
+    assert_eq!(tk["kind"], "bug");
+    assert_eq!(tk["email"], "ken@example.com");
+    assert!(tk["subject"].as_str().unwrap().contains("Printer jammed"));
+
+    // The builder page, and its grant reaching only its own space.
+    let b = ok(&aiko, json!({"action": "form_builder", "space": space}));
+    let burl = b["url"].as_str().unwrap();
+    assert!(burl.starts_with(&format!("{url}/forms/builder#space={space}&k=")));
+    let grant = burl.split("&k=").nth(1).unwrap();
+    let html = http.get(format!("{url}/forms/builder")).send().unwrap();
+    assert!(html.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("frame-ancestors 'none'"));
+    let listed: serde_json::Value = http
+        .get(format!("{url}/v1/forms?space={space}"))
+        .header("x-blastfurnace-grant", grant)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(listed["forms"].as_array().unwrap().len(), 3, "{listed}");
+    assert_eq!(listed["counter"], true);
+    let other = ok(&aiko, json!({"action": "create_space", "name": "Other"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        http.get(format!("{url}/v1/forms?space={other}"))
+            .header("x-blastfurnace-grant", grant)
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        http.post(format!("{url}/v1/forms/{it_id}/submit"))
+            .header("x-blastfurnace-grant", grant)
+            .json(&json!({"answers": {"what": "x", "ok": true}}))
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    err(&ken, json!({"action": "form_builder", "space": space}));
+    // A fill-in link for an internal form shows it to its holder only.
+    let o = ok(&ken, json!({"action": "form_open", "form": it_id}));
+    let k = o["url"]
+        .as_str()
+        .unwrap()
+        .split("#k=")
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let seen: serde_json::Value = http
+        .get(format!("{url}/v1/public/form/{it_slug}"))
+        .header("x-blastfurnace-grant", &k)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(seen["id"], it_id.as_str());
+    assert_eq!(seen["signed_in"], true);
+
+    // Closing and deleting.
+    ok(
+        &aiko,
+        json!({"action": "form_update", "form": fb_id, "open": false}),
+    );
+    let (st, bits) = stamp(&http);
+    let closed = http
+        .post(&api)
+        .json(&json!({"answers": answers, "stamp": st, "nonce": solve_stamp(&st, bits, false)}))
+        .send()
+        .unwrap();
+    assert_eq!(closed.status(), 400);
+    assert!(closed.text().unwrap().contains("isn't taking responses"));
+    let forms = ok(&aiko, json!({"action": "forms", "space": space}));
+    let f = forms["forms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == fb_id.as_str())
+        .unwrap();
+    assert_eq!(f["form"]["open"], false);
+    assert_eq!(f["responses"], 1);
+    ok(&aiko, json!({"action": "form_delete", "form": fb_id}));
+    assert_eq!(
+        ok(&aiko, json!({"action": "forms", "space": space}))["forms"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

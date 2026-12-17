@@ -128,10 +128,19 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("files_sync", "{id}: fetch changes now"),
     ("files_disconnect", "{id}: disconnect and take its cards out of the Library"),
     ("workflows", "{space?}: workflows you can see, with their webhook secret if you run the space"),
-    ("workflow_save", "{id?, space, name, workflow: {trigger: {on: post|comment|reaction|task_done|list_item|schedule|webhook|manual, every_minutes?, at?}, when?: [{field, op, value}], steps: [{do: comment|react|resolve|reopen|create_post|add_list_item|assign_task|ask_agent|call_url, ...}]}, enabled?}: make or change a workflow (space admins); text takes {{post.title}} and other event fields"),
+    ("workflow_save", "{id?, space, name, workflow: {trigger: {on: post|comment|reaction|task_done|list_item|schedule|webhook|manual|bellows_nudge|reminder_due|bellows_level|form_submitted, every_minutes?, at?, form?}, when?: [{field, op, value}], steps: [{do: comment|react|resolve|reopen|create_post|add_list_item|assign_task|ask_agent|call_url, ...}]}, enabled?}: make or change a workflow (space admins); text takes {{post.title}} and other event fields"),
     ("workflow_remove", "{id}"),
     ("workflow_runs", "{id}: the last 50 runs and what each step did"),
     ("workflow_run", "{id, post?, input?}: run it now (space admins)"),
+    ("workflow_simulate", "{id?, space?, workflow?, event?, post?}: try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins)"),
+    ("forms", "{space?}: intake forms in your spaces, with their links and how many responses; with a space, also its open posts (for a task form) and whether it's a Counter"),
+    ("form_create", "{space, title, description?, fields: [{id?, label, kind: short_text|long_text|choice|multi_choice|email|date|number|checkbox|file_link, required?, options?, help?}], target: {kind: task|post|ticket, post?, owner?, title?, ticket_kind?}, public?, open?, pow_bits?, confirmation?}: make an intake form (space admins); each response becomes a task on a post, a Request post or a Counter ticket, written by @furnace with a form_submission card"),
+    ("form_update", "{form, title?, description?, fields?, target?, public?, open?, pow_bits?, confirmation?}: change a form (space admins); open false stops responses"),
+    ("form_delete", "{form}: remove a form and its list of responses; the posts, tasks and tickets it made stay"),
+    ("form_submissions", "{form, limit?}: a form's responses, newest first (space admins)"),
+    ("form_submit", "{form, answers}: answer a form as yourself; answers are {field id: value}"),
+    ("form_builder", "{space}: a link to the form builder page for a space (space admins), for a web panel; good for 12 hours"),
+    ("form_open", "{form}: a link to fill in a form as yourself, for a web panel; good for 12 hours"),
     ("spend", "{by?: person|space|vendor|kind|item|month, days?}: AI and SaaS spend you can see, with what's missing"),
     ("spend_lines", "{limit?}: the latest spend lines"),
     ("spend_add", "{vendor, item?, kind?: ai|saas|seat|infra|other, amount?, currency?, tokens_in?, tokens_out?, person?, space?, note?}: record spend; AI usage is priced from the model"),
@@ -1601,6 +1610,73 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             let input = r.get("input").cloned().unwrap_or_else(|| json!({"post": os(r, "post")}));
             c.post(&sess, &format!("/v1/workflows/{}", s(r, "id")?), &input)
+        }
+        "workflow_simulate" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"id": os(r, "id"), "space": os(r, "space"), "post": os(r, "post")});
+            for k in ["workflow", "event"] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    b[k] = if let Some(t) = v.as_str() { serde_json::from_str(t).with_context(|| format!("{k} isn't valid JSON"))? } else { v.clone() };
+                }
+            }
+            c.post(&sess, "/v1/workflows/simulate", &b)
+        }
+        "forms" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", pct(&sp))).unwrap_or_default();
+            let mut out = c.get(&sess, &format!("/v1/forms{q}"), std::time::Duration::from_secs(20))?;
+            if let Some(fs) = out["forms"].as_array_mut() {
+                for f in fs {
+                    let slug = f["slug"].as_str().unwrap_or_default().to_string();
+                    f["url"] = json!(format!("{}/form/{slug}", sess.server.trim_end_matches('/')));
+                }
+            }
+            Ok(out)
+        }
+        "form_create" | "form_update" => {
+            let sess = c.require_session()?;
+            let mut form = serde_json::Map::new();
+            for k in ["title", "description", "fields", "target", "public", "open", "pow_bits", "confirmation"] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    let v = match (k, v.as_str()) {
+                        ("fields" | "target", Some(t)) => serde_json::from_str(t).with_context(|| format!("{k} isn't valid JSON"))?,
+                        _ => v.clone(),
+                    };
+                    form.insert(k.into(), v);
+                }
+            }
+            let mut out = if action == "form_create" {
+                c.post(&sess, "/v1/forms", &json!({"space": s(r, "space")?, "form": form}))?
+            } else {
+                c.put(&sess, &format!("/v1/forms/{}", pct(s(r, "form")?)), &Value::Object(form))?
+            };
+            let slug = out["slug"].as_str().unwrap_or_default().to_string();
+            out["url"] = json!(format!("{}/form/{slug}", sess.server.trim_end_matches('/')));
+            Ok(out)
+        }
+        "form_delete" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/forms/{}", pct(s(r, "form")?)))
+        }
+        "form_submissions" => {
+            let sess = c.require_session()?;
+            let limit = r.get("limit").and_then(Value::as_i64).unwrap_or(100);
+            c.get(&sess, &format!("/v1/forms/{}/submissions?limit={limit}", pct(s(r, "form")?)), std::time::Duration::from_secs(20))
+        }
+        "form_submit" => {
+            let sess = c.require_session()?;
+            let answers = r.get("answers").cloned().context("answers are required: {field id: value}")?;
+            let answers = if let Some(t) = answers.as_str() { serde_json::from_str(t).context("answers isn't valid JSON")? } else { answers };
+            c.post(&sess, &format!("/v1/forms/{}/submit", pct(s(r, "form")?)), &json!({"answers": answers}))
+        }
+        "form_builder" | "form_open" => {
+            let sess = c.require_session()?;
+            let b = if action == "form_builder" { json!({"space": s(r, "space")?}) } else { json!({"form": s(r, "form")?}) };
+            let mut out = c.post(&sess, "/v1/forms/grant", &b)?;
+            if let Some(p) = out["path"].as_str().map(str::to_string) {
+                out["url"] = json!(format!("{}{p}", sess.server.trim_end_matches('/')));
+            }
+            Ok(out)
         }
         "spend_prices" => {
             let sess = c.require_session()?;
