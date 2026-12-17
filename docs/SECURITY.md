@@ -15,6 +15,19 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - The device id is derived from its public keys. The **safety number**
   (Settings ▸ Security) is a fingerprint of them that people can compare
   in person.
+- When a post or comment is deleted, the server erases its words and
+  card from the log as well (redaction). A redacted entry can't carry a
+  valid signature any more, so it comes with the signed delete that
+  redacted it: a replica checks that delete, that it names the item, that
+  the entry has no words left, and, when the delete reaches it in order,
+  that its author could delete the item. The server can't pass off an
+  unsigned event as a redacted one; it could still alter the structure
+  (parent, kind) of a deleted item for a replica that never saw it.
+- Cards (structured content with buttons) can be posted by any writer, so
+  their buttons may only run a short list of actions that act on the
+  card's own post (react, resolve, comment on or close the linked issue,
+  and the like), only when pressed, and the app asks before one that
+  changes something outside.
 - Device private keys are stored only inside the encrypted library and
   are zeroized in memory when dropped. Revoking a device (Settings ▸
   Security) ends its sign-in and the server stops accepting its events.
@@ -53,7 +66,9 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - Registration: the first account becomes the admin; after that only by
   one-time invite (7 days) unless the server runs with
   `--open-registration`.
-- Sign-in is rate limited to 20 attempts per address per 5 minutes.
+- Sign-in is rate limited to 20 attempts per address per 5 minutes;
+  changing a password counts too, since it checks the old one. Every
+  limit answers 429 with `Retry-After`.
 - Every account and security change goes into an **audit log** whose
   entries are hash-chained; `blastfurnace-server audit-verify` checks the chain.
 
