@@ -710,6 +710,7 @@ or only reads:
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
 | `resolve` | resolve the post |
+| `run_permission` | answer the permission request an ACP agent's run on the post waits on (*feature `acp`*) |
 | `skill_review` | approve or send back the skill version whose review post the card is on |
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
@@ -729,7 +730,12 @@ the person's yes for that press first (in the reference client,
 with `confirmed: true`). A button's params win over input the person
 gives with the press, so a card can't be pressed into a different action.
 
-(see [§12](#12-security-considerations)). A press of `skill_review` with
+(see [§12](#12-security-considerations)). A press of `run_permission`
+whose `kind` param doesn't start with `reject` is such a press too: it
+lets an agent edit files or run commands on someone's machine. Clients
+MUST send the card's post with it and refuse it unless the run is on that
+post, and MUST refuse a `kind` that differs from the option's kind on the
+node's own card. A press of `skill_review` with
 `decision` other than `reject` is such a press: it approves text and
 scripts for every agent the skill is granted to. Clients MUST send the
 card's post with it, and servers MUST refuse it unless that post is the
@@ -964,6 +970,13 @@ nothing and suspend work under way), carry on with one it holds that is
 `queued` again, and drop one that is `stopped` or no longer placed on it,
 reporting nothing more for it.
 
+A node that signs a run it holds `needs_approval` (*feature `acp`*: an
+agent's permission request, PROTOCOL.md "ACP Apprentices") keeps it: a
+`run_set` to `running` by the account that asked or a checker is the
+answer, and the node takes the option from the newest reply to its
+`acp_permission` card comment that carries an `acp_permission_answer`
+card by such an account, ignoring anyone else's.
+
 ### 6.11 Task plans
 
 *Feature: `tasks.dependencies`.*
@@ -1081,7 +1094,7 @@ the core ops whether or not it does.
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
-and are informative in this draft: `admin.health`, `admin.keys`,
+and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
@@ -1623,6 +1636,12 @@ output).
   outside Blastfurnace (the reference client needs `confirmed: true` for
   those). A card signed before the list existed may name other actions;
   clients MUST NOT run those.
+- **Agents on people's machines.** An ACP agent on a node (*feature
+  `acp`*) edits files and runs commands where it runs. Its node SHOULD
+  fence what reaches it from posts as untrusted, serve file and terminal
+  requests only inside the run's folder, and take an answer to a
+  permission request only from the account that asked for the run or a
+  checker; anyone can post a lookalike card or reply.
 - **Content is readable by the host.** This version has no end-to-end
   encryption; the host stores and can read every event of the spaces it
   hosts.

@@ -40,9 +40,12 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // They write into the folders of the machine the client runs on.
     "skills_sync",
     "skill_pull",
+    // An agent never answers an ACP agent's permission request.
+    "run_permission",
 ];
 
 const READ_ONLY: &[&str] = &[
+    "acp_agents",
     "status",
     "server_info",
     "spaces",

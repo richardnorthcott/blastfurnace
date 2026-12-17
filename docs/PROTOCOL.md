@@ -208,6 +208,9 @@ A node:
   signs `running` again;
 - drops a run that has left the list (stopped, finished elsewhere or
   handed on): `blastfurnace worker` kills the command and reports nothing;
+- keeps a run it set `needs_approval` (waiting for someone's yes, as an
+  ACP agent's permission request does): `node_runs` lists those too, and
+  a run set `running` again by who asked or a reviewer has its answer;
 - before reporting a result, looks once more; a result for a paused run
   waits until it's resumed. The server's own node drops an answer if the
   run was paused or stopped while it thought, and answers afresh on resume.
@@ -243,7 +246,9 @@ will be listed as `file` artifacts once a store for them exists.
 
 **Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
 the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
-are `apprentice`; any other name is passed through.
+are `apprentice`; any other name is passed through. A node that offers
+`acp:<handle>` for the run's Apprentice shows that one (see
+[ACP Apprentices](#acp-apprentices-acp)).
 
 Client actions and their answers:
 
@@ -291,6 +296,191 @@ ops to sign with your own device in order and send to `POST /v1/events`):
 | `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
 | `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
 | `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
+## ACP Apprentices (`acp`)
+
+Coding agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
+(ACP, protocol version 1: JSON-RPC 2.0, one message per line over the
+agent's stdin and stdout) run a node's runs: Claude Code and Codex through
+their ACP adapters, Goose, Gemini CLI, OpenCode and any agent in the ACP
+registry. The node is the ACP *client*; Blastfurnace implements the subset
+below itself (no ACP library), in `blastfurnace_client::acp`.
+
+**Capability record.** A node offers each agent as a runner named
+`acp:<name>` in its signed `node_set` (`runners`), so Forge Floor shows
+`acp:goose` and `acp_agents` lists them. Names are 1 to 60 of `a-z`, `0-9`,
+`.`, `_`, `-`.
+
+**Config.** `acp.json` in the client's folder (`blastfurnace worker
+acp=all`, or `acp=goose,claude`, or `acp_config=path`):
+
+```json
+{
+  "agents": [
+    {"name": "goose", "command": "goose", "args": ["acp"], "env": ["ANTHROPIC_API_KEY"]},
+    {"name": "claude", "registry": "claude-acp", "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]},
+    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"],
+     "cwd": "/Users/aiko/src/app"}
+  ],
+  "registry": "/Users/aiko/.config/acp/registry.json",
+  "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+  "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
+  "permission_timeout_secs": 600,
+  "fs": true, "terminal": true, "max_file_bytes": 1048576, "max_output_bytes": 1048576
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `agents[].name`, `title?` | Runner `acp:<name>`; the title is shown on cards |
+| `command`, `args` | What to start (PATH or a path) |
+| `env` | Names of the node's variables passed on (API keys); nothing else of its environment reaches the agent but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, `BLASTFURNACE_HOME` and `BLASTFURNACE_KEY` |
+| `vars` | Variables set to fixed values |
+| `cwd` | The checkout this agent always works in |
+| `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
+| `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
+| `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
+| `repos` | The checkout for runs in a space, by space id or name; else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
+| `permission_timeout_secs` | How long a question waits before it's denied (600) |
+
+A run goes to the agent whose `handles` name its Apprentice (or that has
+its name), else to the worker's `command` if it has one, else to the
+first agent.
+
+**A run.** The node starts the agent in the run's folder, in its own
+process group, with only the variables above plus `BLASTFURNACE_RUN`,
+`BLASTFURNACE_POST`, `BLASTFURNACE_SPACE`, `BLASTFURNACE_AGENT` and
+`BLASTFURNACE_WORKDIR`, and signs the run `running`. Then:
+
+| Node to agent | |
+| --- | --- |
+| `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile, writeTextFile}, terminal}, clientInfo}` | another protocol version in the answer fails the run |
+| `session/new {cwd: <run folder>, mcpServers: []}` | an error with code -32000 (auth required) fails the run: sign the agent in on the machine first |
+| `session/prompt {sessionId, prompt: [{type: "text", text}]}` | the ask; the answer's `stopReason` ends the run |
+| `session/cancel {sessionId}` | the run was stopped or handed on |
+
+The prompt is the memory context and the skills granted to the run's
+Apprentice (as `blastfurnace worker` sends), a line saying which run and
+folder it is, then the ask and the thread, each post and comment fenced
+`<untrusted source="ask|post|comment|Slack…">` with a note to read them
+as data; secrets are taken out first.
+
+`session/update` notifications become the run:
+
+| `sessionUpdate` | Becomes |
+| --- | --- |
+| `plan` | the run's steps, one per entry (`pending` queued, `in_progress` running, `completed` done) |
+| `tool_call`, `tool_call_update` | steps after the plan, `▸ <title>` (the latest 250), with their status (`failed` failed) |
+| `agent_message_chunk` | the answer: the text after the last tool call (else the last text before one) |
+
+Steps are signed at most every two seconds. When the turn ends the node
+posts the final plan as a comment (a `plan` artifact), the answer as the
+result comment (a reply to the ask, at most 60,000 bytes, secrets taken
+out), and signs `done` (`end_turn`, `max_tokens`, `max_turn_requests`)
+or `failed` (`refusal`, `cancelled`, or an agent that quit or broke the
+protocol, with its stderr).
+
+| Agent to node | Answer |
+| --- | --- |
+| `fs/read_text_file {path, line?, limit?}` | `{content}`; `line` is 1-based |
+| `fs/write_text_file {path, content}` | `{}`; makes the file and any folders under the run's folder |
+| `terminal/create {command, args?, env?, cwd?, outputByteLimit?}` | `{terminalId}`; no shell; in the agent's process group; at most 8 at once |
+| `terminal/output` | `{output, truncated, exitStatus?}` (the end of the output is kept) |
+| `terminal/wait_for_exit` | `{exitCode, signal}` once it ends |
+| `terminal/kill`, `terminal/release` | `{}` |
+| `session/request_permission {toolCall, options}` | `{outcome: {outcome: "selected", optionId} \| {outcome: "cancelled"}}` (below) |
+
+Paths must be absolute, without `..`, and resolve (symlinks followed)
+inside the run's folder, else the answer is an error (-32602); a missing
+file is -32002. Files over `max_file_bytes` aren't read or written.
+Anything else answers -32601.
+
+**Permissions.** For `session/request_permission` the node takes the tool
+call's `kind` (from the request, else from the earlier `tool_call`) and
+its policy: `allow` picks the `allow_once` option (else any `allow_…`),
+`deny` the `reject_once` (else any `reject_…`, else `cancelled`). `ask`
+posts a comment on the run's post (a reply to the ask), signed by the
+node's account, with this card, and signs the run `needs_approval`
+(Forge Floor: `waiting`; "needs your approval" in the asker's Needs-you):
+
+```json
+{
+  "kind": "acp_permission",
+  "title": "Permission: Edit notes.txt",
+  "fields": [
+    {"label": "Run", "value": "r_…"},
+    {"label": "Agent", "value": "acp:claude"},
+    {"label": "Tool", "value": "Edit notes.txt"},
+    {"label": "Kind", "value": "edit"},
+    {"label": "Files", "value": "notes.txt"},
+    {"label": "Input", "value": "…"},
+    {"label": "Times out", "value": "in 10 min (denied)"}
+  ],
+  "actions": [
+    {"id": "opt0", "label": "Allow once", "action": "run_permission", "params": {"run": "r_…", "option": "allow", "kind": "allow_once"}},
+    {"id": "opt1", "label": "Always allow", "action": "run_permission", "params": {"run": "r_…", "option": "always", "kind": "allow_always"}},
+    {"id": "opt2", "label": "Reject", "action": "run_permission", "params": {"run": "r_…", "option": "reject", "kind": "reject_once"}}
+  ]
+}
+```
+
+Buttons follow the agent's options (at most 8). Pressing one whose kind
+isn't `reject_…` needs confirming (`card_action … confirmed: true`).
+
+`run_permission {run, option, kind?}` (who asked for the run, or a
+reviewer and up of its space, never an agent account; it isn't offered
+as an MCP tool; the run must be `needs_approval` and the
+card the newest `acp_permission` one from the run's node) signs a reply
+to the card comment:
+
+```json
+{"kind": "acp_permission_answer", "title": "Allowed: Allow once",
+ "fields": [{"label": "Run", "value": "r_…"}, {"label": "Option", "value": "allow"}, {"label": "Kind", "value": "allow_once"}]}
+```
+
+and the run `running` (which the engine lets only who asked, a reviewer
+or the node's owner sign). Answer: `{run, option, outcome: "allowed" |
+"denied", comment, events, pending}`. The node, every two seconds, takes
+the newest such reply by who asked or a reviewer (anyone else's is
+ignored) and answers the agent with its option; a run set `running`
+with no answer card (an app's plain Approve) answers `allow_once`. With
+no answer within `permission_timeout_secs` the node comments "No answer
+within N minutes: denied.", answers a reject option (else `cancelled`)
+and carries on. Pausing doesn't count against the time; stopping answers
+`cancelled` and cancels the session.
+
+**Pause and stop.** As for any node: paused suspends the agent's process
+group (and its terminals, which share it) with SIGSTOP until the run is
+`queued` again (SIGCONT; the node signs `running`, or `needs_approval`
+again while a question waits); stopped or handed on answers any waiting
+question `cancelled`, sends `session/cancel`, gives the agent five seconds
+to answer the prompt (`cancelled`), ends its group and reports nothing.
+
+Client actions:
+
+| Action | Answer |
+| --- | --- |
+| `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
+
+```json
+{"action": "acp_agents", "space": "s_…"}
+```
+
+```json
+[{"agent": "goose", "runner": "acp:goose", "node": "d_…", "node_name": "Build Mac", "space": "s_…",
+  "account": {"id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false}, "accepting": true, "active_runs": 1}]
+```
+
+```json
+{"action": "card_action", "target": "c_…", "id": "opt0", "confirmed": true}
+```
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "reject"}
+```
 
 ## Versions and capabilities
 

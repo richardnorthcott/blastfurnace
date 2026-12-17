@@ -358,6 +358,7 @@ pub fn router(srv: Shared) -> Router {
 /// number when it gains requests or fields (old requests must keep working);
 /// add a name for something new. See `blastfurnace_proto::capabilities`.
 pub const FEATURES: &[(&str, u32)] = &[
+    ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
     ("admin.logs", 1),
