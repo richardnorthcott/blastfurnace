@@ -9,6 +9,31 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Everyday chat** (see [docs/PARITY.md](docs/PARITY.md) for how
+  Blastfurnace lines up with Slack and Discord). Pins (`pin`, `pins`,
+  feature `pins`); saved items with notes (`save`, `saved`; feature `saved`);
+  custom status, presence and do not disturb, which the Bellows treat as
+  quiet hours (`set_status`, `presence`; feature `status`); user groups mentioned
+  like people, and `@here`, `@channel`, `@everyone` reaching the whole
+  space (`usergroup`, `usergroups`, `usergroup_delete`; feature `usergroups`);
+  keyword notifications in Needs you (`set_keywords`, `keywords`; feature `keywords`);
+  scheduled messages, signed by your device and sent by the server at
+  their time (`schedule`, `scheduled`, `schedule_cancel`; feature `scheduled`);
+  link previews fetched with SSRF protection and never for encrypted
+  spaces (`unfurl`; feature `unfurl`); group direct messages (`dm`); forwarding
+  with attribution (`forward`); and spaces from templates (`templates`,
+  `create_from_template`, `space_template`). Handles of user groups and
+  `here`, `channel`, `everyone` can no longer be registered. No engine
+  migration: the lanes read group handles and keywords from the
+  replica's meta.
+
+- **Discord import.** The Smelter reads DiscordChatExporter's JSON (one
+  file, or a ZIP with media): channels and forum posts become spaces and
+  posts, replies and threads comments, with reactions, embeds on the
+  card, pins, and attachments as links (never downloaded); roles are
+  listed in the preview and kept for mapping later
+  (`smelter_preview {source: "discord", …}`).
+
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry
   `via: {kind: connector | integration | space_hook, name}` next to

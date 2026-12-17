@@ -264,6 +264,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## Getting around
 
+- **Everyday chat.** Pin posts and comments to a space (`pin`, `pins`);
+  save things for later with a note (`save`, `saved`); a custom status
+  and do not disturb (`set_status`, `presence`; while it's on, the
+  Bellows stay quiet); user groups you can mention like a person
+  (`usergroup`, `usergroups`: `@design` reaches its members, and `@here`,
+  `@channel` and `@everyone` the whole space); keywords that put new posts
+  in Needs you (`set_keywords`); messages scheduled for later, signed now
+  and sent by the server at their time (`schedule`, `scheduled`,
+  `schedule_cancel`); link previews the server fetches safely, never in
+  encrypted spaces (`unfurl`); group direct messages (`dm`); forwarding a
+  post or comment with where it came from (`forward`); and spaces from
+  templates (`templates`, `create_from_template`, `space_template`).
+  Features `pins`, `saved`, `status`, `usergroups`, `keywords`,
+  `scheduled`, `unfurl`. How these line up with Slack and Discord is in
+  [PARITY.md](PARITY.md).
+
 - **Find your team's server.** Type a domain, an address or a company
   name when creating an account (`find_server`). A domain is checked
   against its `_blastfurnace` DNS record and the server's signed company
@@ -375,7 +391,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   find each other and federate directly without one. Feature `hub`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
-  reactions, files as links, people matched to accounts), or Jira, Asana,
+  reactions, files as links, people matched to accounts), a Discord
+  server's DiscordChatExporter JSON (channels and forums to spaces,
+  replies and threads to comments, pins, embeds and reactions; roles kept
+  as a mapping), or Jira, Asana,
   Trello, monday.com, Linear, ClickUp and Basecamp projects through their
   API or an export file (Trello JSON; Jira, Asana, Linear, ClickUp and
   monday.com CSV): issues become Request posts with a task (status,
