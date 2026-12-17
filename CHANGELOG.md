@@ -238,6 +238,13 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Connectors can't reach the server's disk.** Through `/mcp`, actions
+  run inside the server, so `skill_propose dir`, `tool_submit dir`,
+  `share file`, `spend_import file`, `tool_install`, `skills_sync`,
+  `memory_folder`, `jj_*` and the log actions would have used the server's
+  own files. A connector's client now refuses every action and parameter
+  that names a local path, in one check in the dispatch path, and doesn't
+  offer such tools; they work only on the person's own computer.
 - **Redacted log entries must be backed by a signed delete.** A replica
   used to accept a redacted entry with no signature at all, so a dishonest
   host could slip in unsigned events. Now the host sends, with each

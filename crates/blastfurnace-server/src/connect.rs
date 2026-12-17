@@ -488,6 +488,7 @@ fn create_connector(
         admin: false,
     };
     let c = Client::open(&library_dir(srv, &id), &lib)?;
+    c.set_server_side();
     c.adopt(&sess, &key)?;
     clients()
         .lock()
@@ -621,6 +622,7 @@ fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, 
         .try_into()
         .map_err(|_| anyhow::anyhow!("bad library key"))?;
     let c = Client::open(&library_dir(srv, id), &lib)?;
+    c.set_server_side();
     // A fresh session token each time the server starts.
     let mut sess = c
         .session()?

@@ -690,6 +690,10 @@ in the encrypted log.
 tools as `blastfurnace mcp`. `<server>/mcp?space=<id>` signs in for one
 workspace. Without a token it answers 401 with
 `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource"`.
+Tools that work on local files are refused there with `forbidden`, as is
+any argument that names a local path (`dir`, `folder`, `file`, `path`,
+`dest`, `local_file`, …): it would name a file on the server's machine.
+Send contents instead (`files`, `text`, `csv`).
 
 | Route | |
 |---|---|

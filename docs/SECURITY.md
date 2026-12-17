@@ -100,6 +100,18 @@ out ends its tokens at once. The server does hold that device key: a
 connector's posts are signed by the server on the person's behalf, which
 the device's name makes plain.
 
+A connector runs inside the server, so nothing it is sent may name a path
+on the server's machine. Its client is marked as server-side, and the
+client's dispatch refuses, with a `forbidden` error, every action that
+works on local files (`skills_sync`, `skill_pull`, `tool_install`,
+`memory_folder`, `jj_changes`, `jj_publish`, the device log actions) and
+every local path parameter (`skill_propose dir`/`folder`, `tool_submit
+dir` or its working-folder default, `share file`, `spend_import file`, and
+`local_file`, `local_path`, `download_to` or `save_to` on any action).
+Whole actions of that kind aren't listed in `tools/list` either. Send
+contents instead (`files`, `text`, `csv`); paths work only in the app or
+CLI on the person's own computer.
+
 ## Forge webhooks
 
 Each hook has its own random secret. Deliveries must carry a valid
@@ -304,8 +316,11 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   The page runs under a strict Content-Security-Policy and only ever sets
   text from the server as text. Signing out forgets the key; the device
   stays listed on your account until removed.
-- Skill proposals and `tool_submit` take a `dir` to read files from.
-  Through the server's own `/mcp` connector that folder would be on the
-  server's machine; it is limited to what the server's user can read, but
-  should be refused there. To do.
+- Closed: actions that read or write local files (`skill_propose dir`,
+  `tool_submit dir`, `share file`, `skills_sync`, `tool_install`, …) used
+  to reach the server's own disk when called through `/mcp`. A connector's
+  client is now marked as running in the server and refuses them all in
+  one check in the dispatch path (see "Connectors" above). The list lives
+  in `LOCAL_ONLY` in the client's `actions.rs`; a new action that takes a
+  path must be added there.
 - There is no third-party audit yet. Do one before a public launch.

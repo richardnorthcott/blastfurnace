@@ -671,6 +671,56 @@ impl Client {
     }
 }
 
+/// What reads or writes this machine's files: a whole action (`None`), or
+/// an action when it's given that parameter. Allowed only in a client on
+/// the person's own machine; a client running inside a server (a
+/// connector's `/mcp`) refuses them, so no one reaches the server's disk.
+pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
+    ("jj_changes", None),
+    ("jj_publish", None),
+    ("log_escrow", None),
+    ("log_read", None),
+    ("log_retention", None),
+    ("logs", None),
+    ("logs_wipe", None),
+    ("memory_folder", None),
+    ("share", Some("file")),
+    ("skill_propose", Some("dir")),
+    ("skill_propose", Some("folder")),
+    ("skill_pull", None),
+    ("skills_sync", None),
+    ("spend_import", Some("file")),
+    ("tool_install", None),
+    ("tool_submit", Some("dir")),
+];
+
+/// Parameters that name a local file in any action (present or future),
+/// refused server-side whatever the action.
+const LOCAL_KEYS: &[&str] = &["local_file", "local_path", "download_to", "save_to"];
+
+fn refuse_local(action: &str, r: &Value) -> Result<()> {
+    let has = |k: &str| r.get(k).is_some_and(|v| !v.is_null());
+    for (a, p) in LOCAL_ONLY {
+        if *a != action {
+            continue;
+        }
+        match p {
+            None => bail!("forbidden: {action} uses files on the machine it runs on, so it works only in the app or CLI on your own computer, not through a connector"),
+            Some(k) if has(k) => bail!("forbidden: {action} can't take {k} here: it names a file on the server's machine. Send the contents instead, or run it from your own computer"),
+            _ => {}
+        }
+    }
+    // Without files, tool_submit would read the working folder from the
+    // environment, which inside a server is the server's.
+    if action == "tool_submit" && !has("files") {
+        bail!("forbidden: tool_submit needs files {{path: text}} here; a folder can only be sent from your own computer");
+    }
+    if let Some(k) = LOCAL_KEYS.iter().find(|k| has(k)) {
+        bail!("forbidden: {k} names a file on the server's machine; it works only on your own computer");
+    }
+    Ok(())
+}
+
 pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
     let allow = r
         .get("allow_secrets")
@@ -724,6 +774,9 @@ pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
 
 fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
     let action = r["action"].as_str().context("action is required")?;
+    if c.is_server_side() {
+        refuse_local(action, r)?;
+    }
     match action {
         "find_server" => {
             let known: Vec<String> = c.session()?.map(|s| vec![s.server]).unwrap_or_default();
