@@ -37,6 +37,29 @@ pub struct SpaceSummary {
     /// End-to-end encrypted (feature `e2ee`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub e2ee: bool,
+    /// Muted by the viewer (meta `mutes`, kept by the app; feature `mute`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+}
+
+/// What the viewer muted (meta `mutes`, a JSON list the app keeps from the
+/// server: `[{target, kind: "space" | "post", until, mentions}]`). A muted
+/// space or post raises nothing in Needs you, Following or the rest, except
+/// direct mentions of you when `mentions` is true; ended mutes don't count.
+#[derive(Debug, Clone, Default)]
+pub struct Mutes {
+    /// Target → whether direct mentions still come through.
+    pub on: HashMap<String, bool>,
+}
+
+impl Mutes {
+    /// `None` when nothing mutes the post; else whether mentions of you pass.
+    pub fn of(&self, space: &str, post: &str) -> Option<bool> {
+        match (self.on.get(space), self.on.get(post)) {
+            (None, None) => None,
+            (a, b) => Some(a.copied().unwrap_or(true) && b.copied().unwrap_or(true)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -713,9 +736,33 @@ impl Store {
                 unread_posts: r.get(8)?,
                 open_tasks: r.get(9)?,
                 e2ee: r.get(10)?,
+                muted: false,
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mutes = self.mutes()?;
+        let mut out: Vec<SpaceSummary> = rows.collect::<Result<_, _>>()?;
+        for sp in &mut out {
+            sp.muted = mutes.on.contains_key(&sp.id);
+        }
+        Ok(out)
+    }
+
+    /// The viewer's mutes in force now (see [`Mutes`]).
+    pub fn mutes(&self) -> Result<Mutes> {
+        let now = blastfurnace_proto::now_ms();
+        let raw = self.meta_get("mutes")?.unwrap_or_default();
+        let list: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
+        let mut m = Mutes::default();
+        for v in list {
+            let Some(t) = v["target"].as_str() else {
+                continue;
+            };
+            if v["until"].as_i64().is_some_and(|u| u <= now) {
+                continue;
+            }
+            m.on.insert(t.to_string(), v["mentions"].as_bool().unwrap_or(true));
+        }
+        Ok(m)
     }
 
     /// Open spaces the viewer could join (host only knows these).
@@ -739,6 +786,7 @@ impl Store {
                 unread_posts: 0,
                 open_tasks: 0,
                 e2ee: r.get(7)?,
+                muted: false,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1288,8 +1336,30 @@ impl Store {
         let handle = self.handle_of(viewer)?;
         let via = self.via()?;
         let now = blastfurnace_proto::now_ms();
+        let mutes = self.mutes()?;
+        // Posts muted (directly or by their space): whether a direct
+        // mention of you still comes through.
+        let muted: HashMap<String, bool> = if mutes.on.is_empty() {
+            HashMap::new()
+        } else {
+            let mut st = self.conn.prepare(
+                "SELECT p.id, p.space FROM posts p JOIN members m ON m.space = p.space AND m.account = ?1",
+            )?;
+            let rows: Vec<(String, String)> = st
+                .query_map([viewer], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            rows.into_iter()
+                .filter_map(|(p, sp)| mutes.of(&sp, &p).map(|m| (p, m)))
+                .collect()
+        };
         let mut reasons: HashMap<String, (Vec<String>, i64)> = HashMap::new();
         let mut add = |post: String, why: String, weight: i64| {
+            // Muted: only direct mentions, and only when the mute lets them.
+            if let Some(m) = muted.get(&post) {
+                if !(*m && why.ends_with("mentioned you")) {
+                    return;
+                }
+            }
             let e = reasons.entry(post).or_insert((Vec::new(), 0));
             if !e.0.contains(&why) {
                 e.0.push(why);
@@ -1471,6 +1541,7 @@ impl Store {
                 .collect::<Result<_, _>>()?;
             for (post, who, state) in rows {
                 if taken.contains(&post)
+                    || muted.contains_key(&post)
                     || agent_reports.iter().any(|i: &LaneItem| i.card.id == post)
                 {
                     continue;
@@ -1515,7 +1586,7 @@ impl Store {
                 .chain(agent_reports.iter().map(|i| i.card.id.clone()))
                 .collect();
             for raw in raws {
-                if done.contains(&raw.id) {
+                if done.contains(&raw.id) || muted.contains_key(&raw.id) {
                     continue;
                 }
                 let card = self.card(viewer, raw, &via)?;

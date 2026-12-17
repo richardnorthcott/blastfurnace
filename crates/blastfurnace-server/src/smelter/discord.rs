@@ -58,8 +58,17 @@ const SKIP: &[&str] = &[
     "StageTopic",
 ];
 
-/// Reads every DiscordChatExporter JSON file in a ZIP.
+/// Files from an export attached, at most this many bytes each.
+pub const MEDIA_FILE_MAX: u64 = 25 * 1024 * 1024;
+/// And at most this many bytes in all.
+pub const MEDIA_TOTAL_MAX: u64 = 512 * 1024 * 1024;
+
+/// Reads every DiscordChatExporter JSON file in a ZIP, or a Discord data
+/// package (a person's own messages: `messages/c…/channel.json`).
 pub fn read<R: Read + Seek>(mut a: Archive<R>) -> Result<Bundle> {
+    if a.entries.iter().any(|e| is_package_channel(&e.name)) {
+        return read_package(a);
+    }
     let names: HashSet<String> = a.entries.iter().map(|e| e.name.clone()).collect();
     let mut files = vec![];
     for e in a.entries.clone() {
@@ -67,7 +76,290 @@ pub fn read<R: Read + Seek>(mut a: Archive<R>) -> Result<Bundle> {
             files.push((e.name.clone(), a.read(&e)?));
         }
     }
-    read_files(files, &names)
+    let mut b = read_files(files, &names)?;
+    take_media(&mut a, &mut b)?;
+    Ok(b)
+}
+
+/// Reads the files the messages name that are in the export (exported
+/// with media), to attach them: within the limits, the rest stay listed.
+fn take_media<R: Read + Seek>(a: &mut Archive<R>, b: &mut Bundle) -> Result<()> {
+    let mut wanted: Vec<(String, String, String)> = vec![];
+    let mut scan = |id: &str, body: &str| {
+        for line in body.lines() {
+            let Some(rest) = line.strip_prefix("- ") else {
+                continue;
+            };
+            let Some((name, path)) = rest.split_once(" (in the export at `") else {
+                continue;
+            };
+            if let Some(path) = path.strip_suffix("`)") {
+                wanted.push((id.to_string(), name.to_string(), path.to_string()));
+            }
+        }
+    };
+    for it in &b.items {
+        scan(&it.id, &it.body);
+        for c in &it.comments {
+            scan(&c.id, &c.body);
+        }
+    }
+    let mut total = 0u64;
+    let mut left = 0usize;
+    for (id, name, path) in wanted {
+        let e = a
+            .find(&path)
+            .or_else(|| a.find(&path.replace("%20", " ")))
+            .cloned();
+        let Some(e) = e else {
+            continue;
+        };
+        if e.size > MEDIA_FILE_MAX || total + e.size > MEDIA_TOTAL_MAX {
+            left += 1;
+            continue;
+        }
+        total += e.size;
+        let bytes = a.read(&e)?;
+        b.media.push((id, name, bytes));
+    }
+    if left > 0 {
+        b.warnings.push(format!(
+            "{left} files in the export are too big to attach (over {} MB each, or {} MB in all); they stay listed.",
+            MEDIA_FILE_MAX >> 20,
+            MEDIA_TOTAL_MAX >> 20
+        ));
+    }
+    Ok(())
+}
+
+fn is_package_channel(name: &str) -> bool {
+    let n = name.trim_start_matches("package/");
+    let mut parts = n.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(m), Some(c), Some("channel.json"), None)
+            if m.eq_ignore_ascii_case("messages") && c.starts_with('c')
+    )
+}
+
+/// A Discord data package (Settings ▸ Data & Privacy ▸ Request data): the
+/// person's own messages, one folder per channel
+/// (`messages/c<id>/channel.json` and `messages.json`, or `messages.csv`
+/// in older packages), `messages/index.json` naming each channel, and
+/// `account/user.json` for whose it is. Only direct and group messages
+/// are taken; a server channel's messages are only the person's own, so
+/// they are left out (export the server with DiscordChatExporter instead).
+/// Each message is a post by the person, in a direct message with the
+/// same people here (those matched to accounts).
+pub fn read_package<R: Read + Seek>(mut a: Archive<R>) -> Result<Bundle> {
+    let mut b = Bundle::new(Source::Discord);
+    let find = |a: &Archive<R>, name: &str| -> Option<super::zip::Entry> {
+        a.find(name)
+            .or_else(|| a.find(&format!("package/{name}")))
+            .cloned()
+    };
+    let json_of = |a: &mut Archive<R>, name: &str| -> Result<Value> {
+        match find(a, name) {
+            Some(e) => Ok(serde_json::from_slice(&a.read(&e)?).unwrap_or(Value::Null)),
+            None => Ok(Value::Null),
+        }
+    };
+    let user = json_of(&mut a, "account/user.json")?;
+    let me = user["id"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| user["id"].as_u64().map(|n| n.to_string()))
+        .unwrap_or_else(|| "me".into());
+    let my_name = user["global_name"]
+        .as_str()
+        .or(user["username"].as_str())
+        .unwrap_or("Me")
+        .to_string();
+    b.scope = format!("package:{me}");
+    b.people.push(Person {
+        id: me.clone(),
+        name: my_name.clone(),
+        email: user["email"].as_str().map(str::to_string),
+        handle: user["username"].as_str().map(str::to_string),
+    });
+    b.owner = Some(me.clone());
+    let index = json_of(&mut a, "messages/index.json")?;
+    let channels: Vec<super::zip::Entry> = a
+        .entries
+        .iter()
+        .filter(|e| is_package_channel(&e.name))
+        .cloned()
+        .collect();
+    let mut guild_channels = 0usize;
+    let mut people: HashMap<String, Person> = HashMap::new();
+    for e in channels {
+        let dir = e
+            .name
+            .rsplit_once('/')
+            .map(|x| x.0.to_string())
+            .unwrap_or_default();
+        let ch: Value = serde_json::from_slice(&a.read(&e)?).unwrap_or(Value::Null);
+        let id = ch["id"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| ch["id"].as_u64().map(|n| n.to_string()))
+            .unwrap_or_else(|| {
+                dir.rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches('c')
+                    .to_string()
+            });
+        let kind = match &ch["type"] {
+            Value::String(t) => t.to_ascii_uppercase(),
+            Value::Number(n) => match n.as_u64() {
+                Some(1) => "DM".into(),
+                Some(3) => "GROUP_DM".into(),
+                _ => "GUILD".into(),
+            },
+            _ => "GUILD".into(),
+        };
+        if !matches!(kind.as_str(), "DM" | "GROUP_DM") || ch["guild"].is_object() {
+            guild_channels += 1;
+            continue;
+        }
+        let label = index[&id].as_str().unwrap_or("").to_string();
+        // "Direct Message with name#0" names the other person.
+        let other_name = label
+            .strip_prefix("Direct Message with ")
+            .map(|n| n.split('#').next().unwrap_or(n).to_string());
+        let mut others = vec![];
+        for r in ch["recipients"].as_array().into_iter().flatten() {
+            let rid = match r {
+                Value::String(x) => x.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Object(_) => r["id"].as_str().unwrap_or("").to_string(),
+                _ => continue,
+            };
+            if rid.is_empty() || rid == me {
+                continue;
+            }
+            let name = r["username"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| (kind == "DM").then(|| other_name.clone()).flatten())
+                .unwrap_or_else(|| format!("Discord user {rid}"));
+            let p = people.entry(rid.clone()).or_insert(Person {
+                id: rid.clone(),
+                name: name.clone(),
+                email: None,
+                handle: (!name.starts_with("Discord user ")).then(|| name.clone()),
+            });
+            if p.name.starts_with("Discord user ") && !name.starts_with("Discord user ") {
+                p.name = name.clone();
+                p.handle = Some(name);
+            }
+            others.push(rid);
+        }
+        let cname = ch["name"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .or_else(|| (!label.is_empty()).then(|| label.clone()))
+            .unwrap_or_else(|| {
+                let names: Vec<String> = others
+                    .iter()
+                    .map(|o| people.get(o).map(|p| p.name.clone()).unwrap_or_default())
+                    .collect();
+                format!("Direct Message with {}", names.join(", "))
+            });
+        let msgs = match find(&a, &format!("{dir}/messages.json")) {
+            Some(m) => serde_json::from_slice::<Value>(&a.read(&m)?)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default(),
+            None => match find(&a, &format!("{dir}/messages.csv")) {
+                Some(m) => {
+                    let text = String::from_utf8_lossy(&a.read(&m)?).into_owned();
+                    let t = super::csv::Table::new(super::csv::parse(&text)?);
+                    t.rows
+                        .iter()
+                        .map(|r| {
+                            serde_json::json!({
+                                "ID": t.get(r, &["ID"]).unwrap_or(""),
+                                "Timestamp": t.get(r, &["Timestamp"]).unwrap_or(""),
+                                "Contents": t.get(r, &["Contents"]).unwrap_or(""),
+                                "Attachments": t.get(r, &["Attachments"]).unwrap_or(""),
+                            })
+                        })
+                        .collect()
+                }
+                None => vec![],
+            },
+        };
+        b.containers.push(Container {
+            id: id.clone(),
+            name: cname.clone(),
+            kind: "dm".into(),
+            topic: String::new(),
+        });
+        b.dms.insert(id.clone(), others);
+        for m in msgs {
+            let mid = match &m["ID"] {
+                Value::String(x) => x.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => continue,
+            };
+            let mut body = m["Contents"].as_str().unwrap_or("").to_string();
+            let mut files = vec![];
+            let mut local = vec![];
+            for u in m["Attachments"].as_str().unwrap_or("").split_whitespace() {
+                let bare = u.split(['?', '#']).next().unwrap_or(u);
+                let name = bare.rsplit('/').next().unwrap_or("file").to_string();
+                // A package can carry the file beside the messages.
+                let here = format!("{dir}/{name}");
+                if a.find(&here).is_some() {
+                    local.push(format!("{name} (in the export at `{here}`)"));
+                } else if bare.starts_with("https://") {
+                    files.push((name, bare.to_string()));
+                }
+            }
+            body.push_str(&local_text(&local));
+            let mut title = text::title_of(&body);
+            if title.is_empty() {
+                title = format!("{my_name} in {cname}");
+            }
+            b.items.push(Item {
+                id: format!("{id}:{mid}"),
+                container: id.clone(),
+                title,
+                body,
+                author: me.clone(),
+                created: super::model::time_of(m["Timestamp"].as_str().unwrap_or("")),
+                url: format!("https://discord.com/channels/@me/{id}/{mid}"),
+                files,
+                ..Item::default()
+            });
+        }
+    }
+    let mut ps: Vec<Person> = people.into_values().collect();
+    ps.sort_by(|x, y| x.id.cmp(&y.id));
+    b.people.extend(ps);
+    ensure!(
+        !b.containers.is_empty(),
+        "invalid: the Discord data package has no direct messages{}",
+        if guild_channels > 0 {
+            " (only server channels; export a server with DiscordChatExporter)"
+        } else {
+            ""
+        }
+    );
+    if guild_channels > 0 {
+        b.warnings.push(format!(
+            "{guild_channels} server channels are left out: a data package has only your own messages in them. Export a server with DiscordChatExporter instead."
+        ));
+    }
+    b.warnings.push(
+        "A data package has only your own messages; the other side of each conversation isn't in it.".into(),
+    );
+    b.items.sort_by_key(|i| i.created);
+    take_media(&mut a, &mut b)?;
+    Ok(b)
 }
 
 struct Export {
@@ -573,6 +865,54 @@ fn comment(cx: &Cx, e: &Export, cid: &str, m: &Value) -> Comment {
     }
 }
 
+/// A Discord data package for tests: the person's account, a direct
+/// message with ken (JSON, with a photo beside it), a group message (the
+/// older CSV), and a server channel to leave out; synthetic.
+#[cfg(any(test, debug_assertions))]
+pub fn sample_package(me_username: &str, other_username: &str) -> Vec<u8> {
+    use serde_json::json;
+    let user = json!({"id": "900000000000000001", "username": me_username, "global_name": "Aiko"});
+    let index = json!({
+        "700000000000000001": format!("Direct Message with {other_username}#0"),
+        "700000000000000002": "Weekend plans",
+        "700000000000000003": "general in Test Guild",
+    });
+    let dm = json!({"id": "700000000000000001", "type": "DM",
+        "recipients": ["900000000000000001", "900000000000000002"]});
+    let dm_msgs = json!([
+        {"ID": "800000000000000001", "Timestamp": "2026-03-01 10:00:00.000000+00:00",
+         "Contents": "Did the budget sheet ever land?", "Attachments": ""},
+        {"ID": "800000000000000002", "Timestamp": "2026-03-01T10:05:00.000+00:00",
+         "Contents": "Here's the whiteboard photo",
+         "Attachments": "https://cdn.discordapp.com/attachments/1/2/board.png?ex=abc&is=def&hm=0"},
+    ]);
+    let group = json!({"id": "700000000000000002", "type": 3, "name": "Weekend plans",
+        "recipients": ["900000000000000001", "900000000000000002", "900000000000000003"]});
+    let csv = "ID,Timestamp,Contents,Attachments\n800000000000000003,2026-03-02 09:00:00.000000+00:00,\"Picnic, then a film?\",\n";
+    let guild = json!({"id": "700000000000000003", "type": 0, "name": "general",
+        "guild": {"id": "600000000000000001", "name": "Test Guild"}});
+    let guild_msgs = json!([{"ID": "800000000000000009", "Timestamp": "2026-03-03 09:00:00+00:00",
+        "Contents": "only mine", "Attachments": ""}]);
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n synthetic test image";
+    let s = |v: &Value| v.to_string().into_bytes();
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("account/user.json", s(&user)),
+        ("messages/index.json", s(&index)),
+        ("messages/c700000000000000001/channel.json", s(&dm)),
+        ("messages/c700000000000000001/messages.json", s(&dm_msgs)),
+        ("messages/c700000000000000001/board.png", png.to_vec()),
+        ("messages/c700000000000000002/channel.json", s(&group)),
+        (
+            "messages/c700000000000000002/messages.csv",
+            csv.as_bytes().to_vec(),
+        ),
+        ("messages/c700000000000000003/channel.json", s(&guild)),
+        ("messages/c700000000000000003/messages.json", s(&guild_msgs)),
+    ];
+    let entries: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    super::zip::write(&entries)
+}
+
 /// A DiscordChatExporter export for tests: a server with a text channel,
 /// a thread off one of its messages, and a forum post; synthetic.
 #[cfg(any(test, debug_assertions))]
@@ -709,6 +1049,55 @@ mod tests {
         assert_eq!(b.roles[0].name, "Moderator");
         assert_eq!(b.roles[0].members, vec!["920000000000000001"]);
         assert!(b.warnings.iter().any(|w| w.contains("system messages")));
+        // The photo in the export comes along, to attach.
+        assert_eq!(b.media.len(), 1);
+        assert_eq!(b.media[0].0, launch.id);
+        assert_eq!(b.media[0].1, "photo.png");
+        assert_eq!(b.media[0].2, b"not really a png");
+    }
+
+    #[test]
+    fn data_package_direct_messages() {
+        let a = Archive::open(
+            std::io::Cursor::new(sample_package("aiko", "ken")),
+            Default::default(),
+        )
+        .unwrap();
+        let b = read(a).unwrap();
+        assert_eq!(b.owner.as_deref(), Some("900000000000000001"));
+        assert_eq!(b.scope, "package:900000000000000001");
+        let names: Vec<(&str, &str)> = b
+            .containers
+            .iter()
+            .map(|c| (c.name.as_str(), c.kind.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![("Direct Message with ken#0", "dm"), ("Weekend plans", "dm")]
+        );
+        assert_eq!(b.dms["700000000000000001"], vec!["900000000000000002"]);
+        assert_eq!(b.dms["700000000000000002"].len(), 2);
+        let ken = b.person("900000000000000002").unwrap();
+        assert_eq!(ken.handle.as_deref(), Some("ken"));
+        assert_eq!(b.items.len(), 3);
+        assert!(b.items.iter().all(|i| i.author == "900000000000000001"));
+        assert_eq!(b.items[0].created, 1_772_359_200_000);
+        assert_eq!(b.items[1].created, 1_772_359_500_000);
+        assert_eq!(b.items[2].body, "Picnic, then a film?");
+        assert_eq!(b.media.len(), 1);
+        assert_eq!(b.media[0].1, "board.png");
+        assert!(b.warnings.iter().any(|w| w.contains("1 server channels")));
+        // Only a server channel: nothing to import.
+        let only = super::super::zip::write(&[
+            (
+                "messages/c1/channel.json",
+                br#"{"id":"1","type":0,"guild":{"id":"2"}}"#,
+            ),
+            ("messages/c1/messages.json", b"[]"),
+        ]);
+        let e = read(Archive::open(std::io::Cursor::new(only), Default::default()).unwrap())
+            .unwrap_err();
+        assert!(e.to_string().contains("no direct messages"), "{e}");
     }
 
     #[test]

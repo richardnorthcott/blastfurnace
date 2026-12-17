@@ -22,7 +22,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("outbox", "Changes waiting to be sent, and ones the server refused"),
     ("discard", "{id}: drop a refused change from the outbox"),
     ("retry", "Try refused changes again"),
-    ("spaces", "Your spaces with unread counts"),
+    ("spaces", "Your spaces with unread counts; muted: true for spaces you muted, folder and folder_name for your own folders"),
     ("joinable", "Open spaces you could join"),
     ("join", "{space}"),
     ("leave", "{space}"),
@@ -92,7 +92,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("acp_agents", "{space?, node?, local?}: ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: \"acp:<name>\", node, node_name, space, account, accepting, active_runs}]; node is a device id or \"here\"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos}"),
     ("run_permission", "{run, option, kind?}: answer the permission request an ACP agent's run waits on (who asked for the run, or a reviewer): option is an optionId from the request's acp_permission card; signs an acp_permission_answer comment and sets the run running -> {run, option, outcome: allowed|denied, comment}"),
     ("search", "{query, space?, limit?}"),
-    ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space, before:/after:YYYY-MM-DD, \"phrases\", any: (match any word)"),
+    ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space-id, in:#space-name, in:@handle (a direct message), before:/after:/on:YYYY-MM-DD, during:YYYY-MM or YYYY, has:file|link|image|poll|task|pin, is:unread|saved|pinned|thread|mine, mentions:@handle (or me), \"phrases\", -word and -\"phrase\" (leave out), any: (match any word). Filters run on this device, so they work in encrypted spaces too (feature search 2)"),
     ("reindex", "Rebuild this device's search index"),
     ("lists", "{space?, pinned?: a post id, event id or \"space\", archived?}: lists (trackers) you can see"),
     ("list", "{list}: a list's columns and items"),
@@ -214,7 +214,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("versions", "{target}: earlier versions of a post or comment"),
     ("pin", "{target, on?}: pin a post or comment in its space (members), or unpin it with on: false (feature pins)"),
     ("pins", "{space}: the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}]"),
-    ("save", "{target, on?, note?, done?}: save a post or comment for later (only you see it), or take it off with on: false (feature saved)"),
+    ("save", "{target, on?, note?, done?, remind_at? (ms or RFC 3339; null takes it away) | remind_in_minutes?}: save a post or comment for later (only you see it), or take it off with on: false; remind_at sets a Bellows reminder about it then (feature saved)"),
     ("saved", "{done?}: your saved items, newest first; done ones too with done: true"),
     ("set_status", "{emoji?, text?, until? (ms) | in_minutes?, clear?, dnd_minutes? | dnd_until?}: your custom status, and do not disturb (quiet like quiet hours until it ends; dnd_minutes: 0 ends it) (feature status)"),
     ("presence", "{handles?}: status and presence of people (all, or these handles): [{handle, emoji, text, until, dnd_until, presence: active|away|dnd, last_active}]"),
@@ -223,9 +223,27 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("usergroup_delete", "{handle}: delete a user group you made (server admins: any)"),
     ("keywords", "Your notification keywords (feature keywords)"),
     ("set_keywords", "{keywords: [words or phrases]}: new posts and comments with any of them show in Needs you"),
-    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes}: sign a post or comment now to go out later; the server sends it then (not in encrypted spaces) (feature scheduled)"),
-    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week: [{id, kind, space, post?, title?, body, at, state: pending|sent|failed, error}]"),
+    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes}: sign a post or comment now to go out later; the server sends it then. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled)"),
+    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week, and those held on this device for encrypted spaces: [{id, kind, space, post?, title?, body, at, state: pending|held|sent|failed, error, on_device?}]"),
     ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out"),
+    ("mute", "{target: space or post, until? (ms) | in_minutes?, mentions?: true}: mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute)"),
+    ("unmute", "{target}: end a mute"),
+    ("mutes", "Your mutes in force: [{target, kind: space|post, name, until, mentions, muted_at}]"),
+    ("folders", "Your own folders of spaces, in order (only you see them): [{id, name, position, spaces}] (feature folders)"),
+    ("folder", "{id?, name?, spaces?: [space ids, in order], position?}: make a folder of yours (no id) or change one; a space is in one folder at a time"),
+    ("folder_delete", "{id}: delete a folder of yours (its spaces stay)"),
+    ("personal", "Your mutes, folders and settings as the server keeps them for all your devices: {rev, mutes, folders, prefs: {read_receipts, translate_to, auto_translate}}"),
+    ("personal_prefs", "{read_receipts?: bool (null: the default, on), translate_to?: language tag, auto_translate?: bool}: your own settings; turning read receipts off also hides others' from you"),
+    ("categories", "The server's categories of spaces, in order, each with the spaces in it you can see: [{id, name, position, spaces: [{space, name, kind, position}]}] (feature categories)"),
+    ("category", "{id?, name?, position?, delete?}: make, rename, move or delete a server category (server admins)"),
+    ("space_category", "{space, category: id | null, position?}: put a space in a category or take it out (manage.space in that space, or a server admin)"),
+    ("receipts", "{post | space}: who in the space has read a post and how far down its comments: {shown, why?, readers: [{handle, name, upto, upto_kind, all, seen_at}], unread: [handles]}; with space, whether receipts show there (feature receipts)"),
+    ("receipts_set", "{space, on}: turn read receipts on or off for a space (manage.space; in a direct message, anyone in it). Off by default, direct messages too; in an encrypted space they show only when every member turned theirs on"),
+    ("translate", "{target, to?: language tag (default: your translate_to)}: a post or comment translated by the server's AI, kept per language -> {text, to, cached, model}; in an encrypted space it isn't asked ({skipped: \"e2ee\"}); refused where the space turned it off (feature translate)"),
+    ("translate_set", "{space, on}: let the server's AI translate in this space or not (manage.space)"),
+    ("space_export", "{space, scope?: space | mine}: start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export)"),
+    ("space_exports", "{export?}: your exports (or one): [{export, space, scope, state: queued|running|done|failed|expired, size, digest, download, expires_at}]"),
+    ("space_export_download", "{export, save_to: a path or folder on this device}: download a finished export -> {path, size, sha256}"),
     ("unfurl", "{url, space?}: a link's preview: {url, title, description, site_name, image, kind: page|oembed, card}; the server fetches it safely; in an encrypted space it isn't asked ({skipped: \"e2ee\"}) (feature unfurl)"),
     ("dm", "{handles: [..], name?}: the direct message with exactly these people (a group one with several), made if there isn't one -> {space, created}"),
     ("forward", "{target, space | post, note?, title?}: share a post or comment in another space (a new post) or thread (a comment), quoted, with a forwarded card; never out of an encrypted space into one that isn't"),
@@ -1099,7 +1117,8 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "spaces" => {
             let sess = c.require_session()?;
-            c.with_store(|st| Ok(serde_json::to_value(st.spaces(&sess.account)?)?))
+            let v = c.with_store(|st| Ok(serde_json::to_value(st.spaces(&sess.account)?)?))?;
+            crate::everyday::with_folders(c, v)
         }
         "joinable" => {
             let sess = c.require_session()?;
@@ -3561,6 +3580,10 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         | "unfurl" | "dm" | "forward" | "templates" | "space_template" | "create_from_template") => {
             crate::chat::action(c, a, r)
         }
+        a @ ("mute" | "unmute" | "mutes" | "folders" | "folder" | "folder_delete" | "personal"
+        | "personal_prefs" | "categories" | "category" | "space_category" | "receipts"
+        | "receipts_set" | "translate" | "translate_set" | "space_export" | "space_exports"
+        | "space_export_download") => crate::everyday::action(c, a, r),
         "voice_rooms" | "voice_room" | "voice_room_create" | "voice_room_update" | "voice_room_delete"
         | "huddle_start" | "huddle_end" | "voice_join" | "voice_leave" | "voice_state" | "voice_signal"
         | "voice_poll" | "voice_token" | "voice_ice" | "voice_moderate" | "voice_stage" | "voice_settings" => {

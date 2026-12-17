@@ -31,6 +31,37 @@ All notable changes are recorded here. The format follows
   "Not in this version" is now §16.10). The reference hub fixture
   serves listings. Tests: `crates/blastfurnace-client/tests/federation_platform.rs`
   (two and three servers, and a hub).
+- **Mutes, folders, categories, read receipts, translation and space
+  exports** (features `mute`, `folders`, `categories`, `receipts`,
+  `translate`, `space_export`). Mute a space or post for yourself, with an
+  end time, letting direct mentions through unless you say not; mutes,
+  your folders of spaces and your settings are the same on every device
+  (`GET /v1/personal?since=`). Server categories of spaces, ordered, made
+  by server admins, a space put in one with `manage.space`. Read receipts,
+  off by default (direct messages too), turned on per space; turning
+  yours off hides others'; in encrypted spaces only when everyone opted
+  in. `translate` by the server's AI, cached per language, off per space,
+  never in encrypted spaces. Space exports (whole space for admins, your
+  own for anyone) as a ZIP with Markdown, HTML, JSON, files, the signed
+  events and a signed manifest, downloadable for 7 days. Client actions
+  `mute`, `unmute`, `mutes`, `folder`, `folders`, `folder_delete`,
+  `personal`, `personal_prefs`, `categories`, `category`,
+  `space_category`, `receipts`, `receipts_set`, `translate`,
+  `translate_set`, `space_export`, `space_exports`,
+  `space_export_download`.
+- **Search filters** (`search` 2): `has:file|link|image|poll|task|pin`,
+  `is:unread|saved|pinned|thread|mine`, `mentions:`, `in:#name`,
+  `in:@handle`, `on:`, `during:`, and `-word` / `-"phrase"` to leave out;
+  on the device, so encrypted spaces too. The grammar is in PROTOCOL.md.
+- **Saved-item reminders** (`saved` 2): `save {remind_at}` sets a Bellows
+  reminder. **Scheduled messages in encrypted spaces** (`scheduled` 2):
+  held on the device and sealed when they go out.
+- **Discord data packages and media** (`smelter` 2): anyone imports their
+  own direct and group messages from Discord's data package, as direct
+  messages here; files in a DiscordChatExporter export (or beside a
+  package's messages) are attached.
+- **A link preview limit per person**: `unfurls_per_hour` (Settings ▸
+  Limits, default 120).
 
 - **Custom roles, moderation, auto-mod, custom emoji, polls and
   community events** (features `roles`, `moderation`, `automod`, `emoji`,

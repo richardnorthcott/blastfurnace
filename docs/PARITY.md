@@ -18,7 +18,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Channel | Text channel | A space (`create_space`); `open` ones can be joined, `closed` and `secret` ones are invite-only |
 | Message | Message | A post (`post`): a title and a body. Short messages get a title from their first line |
 | Thread | Thread, reply | Comments on the post (`comment`), which can nest (`parent`) |
-| — | Category | No folders of spaces yet (missing); the Smelter puts a Discord category in a space's name when two channels share one |
+| — | Category | Categories (`categories`, `category`, `space_category`): the server's, ordered, made by server admins; and your own folders (`folder`, `folders`), the same on all your devices |
 | — | Forum channel | A space whose posts are the topics; public ones are The Forecourt (`forecourt`) |
 | DM, group DM | DM, group DM | A `dm` space: `dm {handles}` finds or makes it |
 
@@ -39,14 +39,14 @@ progress** (being built now) or **missing**. Actions are the client actions
 | `@here`, `@channel`, `@everyone` | **new** | Mention every member of the space; shows in Needs you as "mentioned @everyone". No one can take those handles |
 | User groups (`@design`) | **new** | `usergroup {handle, members}`, `usergroups`, `usergroup_delete`; mentioning `@design` reaches its members in that space. Feature `usergroups` |
 | Pins | **new** | `pin {target}`, `pins {space}`: posts and comments, shown to the space. Feature `pins` |
-| Saved items, bookmarks | **new** | `save {target, note?}`, `saved`; only you see them. Feature `saved` |
-| Scheduled messages | **new** | `schedule {space, title, … | post, body; at | in_minutes}`, `scheduled`, `schedule_cancel`. Your device signs it now; the server sends it then. Feature `scheduled` |
+| Saved items, bookmarks | **new** | `save {target, note?, remind_at?}`, `saved`; only you see them. `remind_at` (or `remind_in_minutes`) sets a Bellows reminder about it. Feature `saved` 2 |
+| Scheduled messages | **new** | `schedule {space, title, … | post, body; at | in_minutes}`, `scheduled`, `schedule_cancel`. Your device signs it now; the server sends it then. In an encrypted space your device keeps it and sends it, sealed, at its first sync after the time. Feature `scheduled` 2 |
 | Reminders | yes | `remind` (at a time, repeating, if no one replies, until resolved, when a build finishes), `nudge` |
 | Link previews (unfurls) | **new** | `unfurl {url, space?}`: Open Graph and oEmbed, fetched safely by the server (see SECURITY.md); never in encrypted spaces. Feature `unfurl` |
 | File previews | yes | Attachments (`files.attachments`) keep type, size and image dimensions; apps preview them |
 | Message forwarding, share message | **new** | `forward {target, space | post, note?}`: quoted, with a `forwarded` card saying who wrote it and where |
 | Message links | yes | Every post and comment has an id; `blastfurnace://` links open it (cards.links) |
-| Translation | missing | — (the server's AI, `ai_complete`, can be asked; no built-in button) |
+| Translation | **new** | `translate {target, to?}`: the server's AI, kept per post and language; `personal_prefs {translate_to, auto_translate}`; a space admin turns it off (`translate_set`). Never in encrypted spaces (apps translate on the device). Feature `translate` |
 | Polls | in progress | Being built with roles and events |
 | Custom emoji, stickers | in progress | Being built with roles |
 | Slash commands | in progress | Bot apps with their own slash commands are being built |
@@ -56,13 +56,13 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
 | Unread markers | yes | Unread counts per space (`spaces`), `mark_read`, `mark_unread`, `mark_space_read`, the same on every device (`readstate`) |
-| Read receipts (who has seen it) | missing | Your own read state syncs; others' isn't shown. Delivery receipts exist for messaging channels (`delivery_receipts`) |
+| Read receipts (who has seen it) | **new** | `receipts {post}`: who has read it and how far down its comments. Off until a space admin turns them on (`receipts_set`; in a direct message either person); off by default in direct messages too, as neither Slack nor Discord has them. `personal_prefs {read_receipts: false}` keeps yours private and hides others' from you. In an encrypted space only when every member turned theirs on. Feature `receipts` |
 | Presence | **new** | `presence`: active, away or dnd, from when someone last used the server. Feature `status` |
 | Custom status | **new** | `set_status {emoji, text, until | in_minutes}` |
 | Do not disturb | **new** | `set_status {dnd_minutes}`: quiet like quiet hours until it ends |
 | Notification schedule | yes | Quiet hours and time zone (`bellows_me`, `delivery_prefs`) |
 | Keyword notifications | **new** | `set_keywords`, `keywords`: new posts and comments with them show in Needs you. Feature `keywords` |
-| Mute a channel | missing | Snooze a thread (`snooze`) and turn a space's Bellows off (`bellows_set level: off`); no per-person mute of a whole space yet |
+| Mute a channel | **new** | `mute {target: space or post, until? | in_minutes?, mentions?}`, `unmute`, `mutes`: nothing in Needs you or off the app, except direct mentions (unless `mentions: false`); the same on all your devices. Feature `mute` |
 | Follow a thread | yes | `follow`, the Following lane |
 | Notification digest | yes | The Bellows' daily digest, and mail digests (`stakeholder_digest`) |
 
@@ -74,7 +74,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 | `from:` | yes | `from:handle` (or `by:`) |
 | `in:` | yes | `in:space-id` (or `space:`) |
 | `before:`, `after:` | yes | `before:2026-12-01`, `after:2026-11-01` |
-| `has:link`, `has:file`, `is:pinned` | missing | Kinds work (`kind:code`, `kind:task`, …); `has:` filters are a follow-up |
+| `has:`, `is:`, `mentions:`, `in:#name`, `during:` | **new** | `has:file|link|image|poll|task|pin`, `is:unread|saved|pinned|thread|mine`, `mentions:@x`, `in:#name`, `in:@handle`, `on:`/`during:`, `"phrases"`, `-word`. On the device, so encrypted spaces too (PROTOCOL.md, Search). Feature `search` 2 |
 
 ## Calls
 
@@ -115,25 +115,23 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
 | Import from Slack | yes | The Smelter: a workspace export (`smelter_preview`, `smelter_import`) |
-| Import from Discord | **new** | The Smelter: DiscordChatExporter's JSON (`source: discord`); see PROTOCOL.md |
-| Export your data | partial | Every device keeps a full encrypted replica; the Library and memory can be plain Markdown files; spend and Counter reports export CSV. A one-click export of a space is a follow-up |
+| Import from Discord | **new** | The Smelter: DiscordChatExporter's JSON (`source: discord`), with its media attached; and anyone's own data package (their direct and group messages, as direct messages here); see PROTOCOL.md |
+| Export your data | **new** | `space_export {space, scope: space | mine}`: a ZIP of Markdown, HTML, JSON and the files, with a bundle of the signed events and a signed manifest; `space_exports`, `space_export_download`; kept 7 days. Admins export the space, anyone their own words. Not encrypted spaces (every device has the replica). Feature `space_export` |
 | End-to-end encryption | yes | `create_space e2ee: true` (Slack and Discord have none) |
 | Accessibility | partial | The apps use the platforms' own controls (VoiceOver, Dynamic Type); the actions are all text, so anything can drive them. No audit yet |
 
 ## Follow-ups
 
-In order of everyday use:
+Done: muting, search filters, read receipts, folders and categories, space
+export, translation, saved-item reminders, scheduled messages in encrypted
+spaces, the Discord data package and media, and a link preview limit per
+person (`unfurls_per_hour`).
 
-1. Mute a space for yourself (and see muted spaces apart), like snoozing a
-   thread.
-2. `has:link`, `has:file`, `has:reaction`, `is:pinned`, `is:saved` and
-   `in:#name` in `find`.
-3. Read receipts: who in a direct message has read it.
-4. Categories: folders of spaces, in the apps and the Smelter.
-5. Export a space (posts, comments, files) as JSON and Markdown.
-6. Translate a post with the server's AI, in one action.
-7. The Discord data package: your own direct messages (`messages/c*/`).
-8. Media from a Discord export as attachments (today they're listed by
-   their path in the export; nothing is downloaded).
-9. Saved items with a reminder time (today: `save`, then `remind`).
-10. Scheduled messages in encrypted spaces (held on the device instead).
+Left:
+
+1. `has:reaction` in `find`.
+2. The Smelter putting a Discord channel's category into a server category
+   (today it stays in the space's name).
+3. Read receipts in encrypted spaces kept by the devices themselves (today
+   the server's read state, shown only when everyone agreed).
+4. Translating in encrypted spaces on the device (the apps' job).

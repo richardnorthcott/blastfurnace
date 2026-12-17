@@ -231,6 +231,15 @@ fn may_import(s: &Store, account: &str) -> Result<bool> {
             .exists([account])?)
 }
 
+/// Anyone may bring in their own Discord direct messages (a data
+/// package): people, not agents. Whether the file is such a package is
+/// checked once it's read ([`plan`]).
+fn may_import_own(s: &Store, account: &str, source: Option<&str>) -> Result<bool> {
+    Ok(may_import(s, account)?
+        || (source.is_none_or(|x| x.eq_ignore_ascii_case("discord"))
+            && s.account(account)?.is_some_and(|a| !a.agent)))
+}
+
 // MARK: uploads
 
 fn dir(srv: &crate::Server) -> PathBuf {
@@ -267,7 +276,7 @@ fn make_dir(srv: &crate::Server) -> Result<()> {
 fn upload_new(srv: &Shared, account: &str, bytes: &[u8]) -> Result<Value> {
     srv.with_store(|s| {
         ensure!(
-            may_import(s, account)?,
+            may_import_own(s, account, None)?,
             "forbidden: space admins and server admins import"
         );
         let n: i64 = s.conn().query_row(
@@ -711,6 +720,13 @@ enum Target {
     New {
         name: String,
     },
+    /// A direct message with these accounts (the importer among them):
+    /// the one there is with exactly them and @furnace, or a new one.
+    Dm {
+        name: String,
+        members: Vec<String>,
+        existing: Option<String>,
+    },
     Skip,
     Missing,
 }
@@ -764,6 +780,10 @@ fn account_of(s: &Store, v: &str) -> Result<Option<(String, String)>> {
 
 fn plan(s: &Store, bot: &str, actor: &str, req: &Req, b: &Bundle) -> Result<Plan> {
     let admin = db::is_admin(s, actor)?;
+    ensure!(
+        b.owner.is_some() || may_import(s, actor)?,
+        "forbidden: space admins and server admins import; anyone may import their own Discord data package"
+    );
     if let Some(sp) = &req.space {
         ensure!(space_name(s, sp)?.is_some(), "not found: no such space");
         ensure!(
@@ -791,6 +811,11 @@ fn plan(s: &Store, bot: &str, actor: &str, req: &Req, b: &Bundle) -> Result<Plan
             .map(|m| m.0)
             .filter(|sp| space_name(s, sp).ok().flatten().is_some());
         let t = match over.map(|o| o.trim()) {
+            None if made.is_none() && b.dms.contains_key(&c.id) => Target::Dm {
+                name: c.name.clone(),
+                members: vec![],
+                existing: None,
+            },
             Some("skip") => Target::Skip,
             Some("new") => match made {
                 Some(sp) => existing(&sp, false)?,
@@ -860,6 +885,19 @@ fn plan(s: &Store, bot: &str, actor: &str, req: &Req, b: &Bundle) -> Result<Plan
     }
     let mut people = HashMap::new();
     for p in &b.people {
+        // A data package's owner is the person importing it.
+        if b.owner.as_deref() == Some(p.id.as_str()) {
+            let handle = s.account(actor)?.map(|a| a.handle).unwrap_or_default();
+            people.insert(
+                p.id.clone(),
+                Matched {
+                    account: actor.to_string(),
+                    handle,
+                    by: "owner",
+                },
+            );
+            continue;
+        }
         let over = [Some(&p.id), Some(&p.name), p.email.as_ref()]
             .into_iter()
             .flatten()
@@ -879,6 +917,59 @@ fn plan(s: &Store, bot: &str, actor: &str, req: &Req, b: &Bundle) -> Result<Plan
         };
         if let Some(m) = m {
             people.insert(p.id.clone(), m);
+        }
+    }
+    // Direct messages: with the people matched to accounts; the one
+    // there is already (with @furnace, which signs) or a new one.
+    for (cid, t) in spaces.iter_mut() {
+        let Target::Dm {
+            members, existing, ..
+        } = t
+        else {
+            continue;
+        };
+        let mut m: Vec<String> = vec![actor.to_string()];
+        for o in b.dms.get(cid).into_iter().flatten() {
+            if let Some(x) = people.get(o) {
+                if !m.contains(&x.account) {
+                    m.push(x.account.clone());
+                }
+            }
+        }
+        m.sort();
+        let mut want = m.clone();
+        want.push(bot.to_string());
+        want.sort();
+        let dms: Vec<String> = s
+            .conn()
+            .prepare(
+                "SELECT s.id FROM spaces s JOIN members me ON me.space = s.id AND me.account = ?1
+                 WHERE s.kind = 'dm' AND s.archived = 0",
+            )?
+            .query_map([actor], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for d in dms {
+            let mut have: Vec<String> = s
+                .conn()
+                .prepare("SELECT account FROM members WHERE space = ?1")?
+                .query_map([&d], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            have.sort();
+            if have == want {
+                *existing = Some(d);
+                break;
+            }
+        }
+        *members = m;
+    }
+    if b.owner.is_some() && !admin {
+        // Someone's own package makes only direct messages, or goes into
+        // spaces they manage (checked above).
+        for (cid, t) in &spaces {
+            ensure!(
+                !matches!(t, Target::New { .. }),
+                "forbidden: only server admins make spaces in an import ({cid})"
+            );
         }
     }
     let mut statuses = HashMap::new();
@@ -977,6 +1068,8 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
                     furnace,
                 }) => json!({"space": id, "name": name, "as_label": label, "furnace": furnace}),
                 Some(Target::New { name }) => json!({"new": true, "name": name}),
+                Some(Target::Dm { name, members, existing }) => json!({"dm": true, "name": name,
+                    "members": members, "space": existing, "new": existing.is_none()}),
                 Some(Target::Skip) => json!({"skip": true}),
                 _ => json!({"missing": true}),
             };
@@ -1042,7 +1135,7 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
 pub async fn preview(srv: &Shared, actor: &str, req: &Req) -> Result<Value> {
     source_of(&req.source)?;
     ensure!(
-        srv.with_store(|s| may_import(s, actor))?,
+        srv.with_store(|s| may_import_own(s, actor, Some(&req.source)))?,
         "forbidden: space admins and server admins import"
     );
     let (b, conn_space) = read(srv, actor, req).await?;
@@ -1075,10 +1168,13 @@ struct Counts {
     comments_skipped: usize,
     spaces_created: usize,
     members_added: usize,
+    /// Files from the export attached.
+    files: usize,
     errors: usize,
 }
 
 struct W<'a> {
+    srv: &'a crate::Server,
     s: &'a mut Store,
     bot: &'a db::Bot,
     b: &'a Bundle,
@@ -1189,6 +1285,40 @@ impl W<'_> {
             t.push_str(&format!("\n- [{}]({u})", n.replace(['[', ']'], "")));
         }
         t
+    }
+
+    /// Attaches the files that came in the export for a message, signed
+    /// by @furnace, which stores them. A file the server refuses (too big,
+    /// a type it won't keep) stays listed in the text.
+    fn attach_media(&mut self, space: &str, source_id: &str, target: &str) -> Result<()> {
+        for (id, name, bytes) in &self.b.media {
+            if id != source_id {
+                continue;
+            }
+            let f = match crate::attachments::keep_bytes(
+                self.srv,
+                self.s,
+                &self.bot.account,
+                name,
+                None,
+                bytes,
+            ) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            apply(
+                self.s,
+                self.bot,
+                space,
+                Op::Attach {
+                    target: target.to_string(),
+                    file: f,
+                    on: true,
+                },
+            )?;
+            self.n.files += 1;
+        }
+        Ok(())
     }
 
     fn react(&mut self, space: &str, target: &str, names: &[String]) -> Result<()> {
@@ -1319,6 +1449,7 @@ impl W<'_> {
             self.n.comments += 1;
             let r = c.reactions.clone();
             self.react(space, &cid, &r)?;
+            self.attach_media(space, &c.id, &cid)?;
         }
         Ok(())
     }
@@ -1406,6 +1537,7 @@ impl W<'_> {
             },
         )?;
         self.n.posts += 1;
+        self.attach_media(space, &it.id, &post)?;
         let mut task_id = None;
         if let Some(t) = &it.task {
             let status = self.p.status(t);
@@ -1496,6 +1628,53 @@ fn make_spaces(
         match p.spaces.get(&c.id) {
             Some(Target::Space { id, label, .. }) => {
                 out.insert(c.id.clone(), (id.clone(), label.then(|| c.name.clone())));
+            }
+            Some(Target::Dm {
+                existing: Some(id), ..
+            }) => {
+                out.insert(c.id.clone(), (id.clone(), None));
+            }
+            Some(Target::Dm { name, members, .. }) => {
+                let id = new_id("s");
+                apply(
+                    s,
+                    bot,
+                    &id,
+                    Op::SpaceCreate {
+                        name: title_ok(name, "Direct message"),
+                        topic: format!("Imported from {}", b.source.name()),
+                        space_kind: SpaceKind::Dm,
+                        project: false,
+                        e2ee: false,
+                    },
+                )?;
+                for m in members {
+                    apply(
+                        s,
+                        bot,
+                        &id,
+                        Op::MemberSet {
+                            account: m.clone(),
+                            role: Role::Member,
+                        },
+                    )?;
+                }
+                map_set(
+                    s,
+                    b.source.id(),
+                    &b.scope,
+                    "container",
+                    &c.id,
+                    None,
+                    &id,
+                    "",
+                    None,
+                    None,
+                    job,
+                )?;
+                db::audit(s, actor, "smelter_dm_created", &id)?;
+                n.spaces_created += 1;
+                out.insert(c.id.clone(), (id, None));
             }
             Some(Target::New { name }) => {
                 let id = new_id("s");
@@ -1687,7 +1866,7 @@ pub async fn import(srv: &Shared, actor: &str, req: Req) -> Result<Value> {
     let src = source_of(&req.source)?;
     srv.with_store(|s| {
         ensure!(
-            may_import(s, actor)?,
+            may_import_own(s, actor, Some(&req.source))?,
             "forbidden: space admins and server admins import"
         );
         if let Some(sp) = &req.space {
@@ -1825,6 +2004,7 @@ fn write_all(
             for it in chunk {
                 let (space, label) = &spaces[&it.container];
                 let r = W {
+                    srv,
                     s: &mut *s,
                     bot,
                     b,

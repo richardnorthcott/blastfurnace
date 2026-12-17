@@ -11,11 +11,20 @@
 //! already has, so it can always be rebuilt.
 //!
 //! Query language: free words (all must match; the last is a prefix as you
-//! type), "quoted phrases", `kind:post|comment|code|task|run|list|library|memory|event`,
-//! `from:handle`, `in:space-id`, `before:2026-12-01`, `after:2026-11-01`, and
-//! `any:` at the start to rank by how many words match instead of needing all
-//! (question mode, for "meaning" search where an AI or the caller adds
-//! synonyms and translations).
+//! type), "quoted phrases", `-word` and `-"phrase"` (must not match),
+//! `kind:post|comment|code|task|run|list|library|memory|event` (or `is:`
+//! with a kind), `from:handle`, `in:space-id`, `before:2026-12-01`,
+//! `after:2026-11-01`, `on:2026-11-05` (that day), `during:2026-11` or
+//! `during:2026` (that month or year), and `any:` at the start to rank by
+//! how many words match instead of needing all (question mode, for
+//! "meaning" search where an AI or the caller adds synonyms and
+//! translations).
+//!
+//! Filters the index can't answer by itself are split off by
+//! [`split_filters`] for the caller, who knows the rest of the replica:
+//! `has:file|link|image|poll|task|pin`, `is:unread|saved|pinned|thread|mine`,
+//! `mentions:@handle` and `in:#space-name` / `in:@handle` (a direct
+//! message). See docs/PROTOCOL.md, "Search", for the whole grammar.
 
 pub mod crypt_dir;
 pub mod tokenizer;
@@ -380,6 +389,41 @@ impl SearchIndex {
             }
         }
         let mut must: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        // Phrases to leave out are found on their own and dropped after:
+        // a phrase query can't be a MustNot clause (its scorer can't be
+        // asked to go back).
+        let mut excluded: Vec<Box<dyn Query>> = vec![];
+        for (t, quoted) in &q.not {
+            let x: Box<dyn Query> = if *quoted || t.chars().any(tokenizer::is_cjk) {
+                excluded.push(self.phrase(t, &all));
+                continue;
+            } else {
+                let toks: Vec<(Occur, Box<dyn Query>)> = query_tokens(t)
+                    .iter()
+                    .map(|tok| {
+                        let q: Box<dyn Query> = match tok {
+                            QueryToken::Word(w) => {
+                                let mut any: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+                                for &(field, _) in &all {
+                                    any.push((
+                                        Occur::Should,
+                                        Box::new(TermQuery::new(
+                                            Term::from_field_text(field, w),
+                                            IndexRecordOption::Basic,
+                                        )),
+                                    ));
+                                }
+                                Box::new(BooleanQuery::new(any))
+                            }
+                            c => self.cjk(c, &all),
+                        };
+                        (Occur::Must, q)
+                    })
+                    .collect();
+                Box::new(BooleanQuery::new(toks))
+            };
+            must.push((Occur::MustNot, x));
+        }
         if q.any && !text.is_empty() {
             must.push((
                 Occur::Must,
@@ -435,9 +479,13 @@ impl SearchIndex {
         let query = BooleanQuery::new(must);
         let searcher = self.reader.searcher();
         let now = now_ms();
+        let mut drop: std::collections::HashSet<tantivy::DocAddress> = Default::default();
+        for x in &excluded {
+            drop.extend(searcher.search(x.as_ref(), &tantivy::collector::DocSetCollector)?);
+        }
         let has_text = !q.terms.is_empty();
-        let collector =
-            TopDocs::with_limit(limit.max(1)).tweak_score(move |seg: &SegmentReader| {
+        let collector = TopDocs::with_limit(limit.max(1) + drop.len()).tweak_score(
+            move |seg: &SegmentReader| {
                 let at = seg.fast_fields().i64("at").unwrap().first_or_default_col(0);
                 move |doc: DocId, score: Score| {
                     let age_days = ((now - at.get_val(doc)).max(0) as f32) / 86_400_000.0;
@@ -447,8 +495,24 @@ impl SearchIndex {
                         at.get_val(doc) as f32
                     }
                 }
-            });
+            },
+        );
         let (top, total) = searcher.search(&query, &(collector, Count))?;
+        let total = if drop.is_empty() {
+            total
+        } else {
+            total.saturating_sub(
+                searcher
+                    .search(&query, &tantivy::collector::DocSetCollector)?
+                    .intersection(&drop)
+                    .count(),
+            )
+        };
+        let top: Vec<_> = top
+            .into_iter()
+            .filter(|(_, a)| !drop.contains(a))
+            .take(limit.max(1))
+            .collect();
         let mut hits = Vec::new();
         for (score, addr) in top {
             let d: TantivyDocument = searcher.doc(addr)?;
@@ -479,6 +543,8 @@ fn now_ms() -> i64 {
 #[derive(Debug, Default, PartialEq)]
 struct Parsed {
     terms: Vec<(String, bool)>,
+    /// Words and phrases that must not match (`-word`, `-"a phrase"`).
+    not: Vec<(String, bool)>,
     open: bool,
     any: bool,
     kinds: Vec<String>,
@@ -508,6 +574,135 @@ fn day_ms(s: &str) -> Option<i64> {
     Some((era * 146_097 + doe - 719_468) * 86_400_000)
 }
 
+/// The first day of a month or year (`2026-11`, `2026`) and the day after
+/// its end, as ms.
+fn span_ms(s: &str) -> Option<(i64, i64)> {
+    if let Some(d) = day_ms(s) {
+        return Some((d, d + 86_400_000));
+    }
+    let mut it = s.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    if !(1970..=9999).contains(&y) {
+        return None;
+    }
+    match it.next() {
+        None => Some((
+            day_ms(&format!("{y}-01-01"))?,
+            day_ms(&format!("{}-01-01", y + 1))?,
+        )),
+        Some(m) => {
+            let m: u32 = m.parse().ok()?;
+            if it.next().is_some() || !(1..=12).contains(&m) {
+                return None;
+            }
+            let next = if m == 12 {
+                format!("{}-01-01", y + 1)
+            } else {
+                format!("{y}-{:02}-01", m + 1)
+            };
+            Some((day_ms(&format!("{y}-{m:02}-01"))?, day_ms(&next)?))
+        }
+    }
+}
+
+/// Kinds of document in the index; `is:` with one of these is `kind:`.
+pub const KINDS: &[&str] = &[
+    "post", "comment", "code", "task", "run", "list", "library", "memory", "event",
+];
+
+/// Filters for the caller to apply (see the module's notes).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Filters {
+    /// `has:` values: file, link, image, poll, task, pin.
+    pub has: Vec<String>,
+    /// `is:` values other than kinds: unread, saved, pinned, thread, mine.
+    pub is: Vec<String>,
+    /// `mentions:` handles, without the `@` (`me` is left as it is).
+    pub mentions: Vec<String>,
+    /// `in:#name`: spaces by name, without the `#`.
+    pub in_names: Vec<String>,
+    /// `in:@handle`: direct messages with these people.
+    pub in_dms: Vec<String>,
+}
+
+impl Filters {
+    pub fn is_empty(&self) -> bool {
+        *self == Filters::default()
+    }
+}
+
+pub const HAS: &[&str] = &["file", "link", "image", "poll", "task", "pin"];
+pub const IS: &[&str] = &["unread", "saved", "pinned", "thread", "mine"];
+
+/// Splits the filters the index can't answer out of a query: answers the
+/// query for [`SearchIndex::search`] and the filters. Unknown `has:` and
+/// `is:` values stay in the query as words.
+pub fn split_filters(input: &str) -> (String, Filters) {
+    let mut f = Filters::default();
+    let mut rest: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut chars = input.chars().peekable();
+    let take = |w: String, f: &mut Filters, rest: &mut Vec<String>| {
+        if w.is_empty() {
+            return;
+        }
+        let lower = w.to_lowercase();
+        let keep = match lower.split_once(':') {
+            Some(("has", v)) if HAS.contains(&v) => {
+                f.has.push(v.into());
+                false
+            }
+            Some(("is", v)) if IS.contains(&v) => {
+                f.is.push(v.into());
+                false
+            }
+            Some(("mentions", v)) if !v.trim_start_matches('@').is_empty() => {
+                f.mentions.push(v.trim_start_matches('@').into());
+                false
+            }
+            Some(("in", v)) if v.starts_with('#') && v.len() > 1 => {
+                f.in_names.push(w[4..].to_string());
+                false
+            }
+            Some(("in", v)) if v.starts_with('@') && v.len() > 1 => {
+                f.in_dms.push(v[1..].to_string());
+                false
+            }
+            _ => true,
+        };
+        if keep {
+            rest.push(w);
+        }
+    };
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            // A phrase (maybe after `-`), kept whole with its quotes.
+            cur.push('"');
+            for x in chars.by_ref() {
+                cur.push(x);
+                if x == '"' {
+                    break;
+                }
+            }
+            if !cur.ends_with('"') || cur.len() == 1 || cur == "-\"" {
+                cur.push('"');
+            }
+            rest.push(std::mem::take(&mut cur));
+        } else if c.is_whitespace() {
+            take(std::mem::take(&mut cur), &mut f, &mut rest);
+        } else {
+            cur.push(c);
+        }
+    }
+    take(cur, &mut f, &mut rest);
+    let mut q = rest.join(" ");
+    // Typing goes on at the end: keep a trailing space as it was.
+    if input.ends_with(' ') && !q.is_empty() {
+        q.push(' ');
+    }
+    (q, f)
+}
+
 fn parse(input: &str) -> Parsed {
     let mut p = Parsed {
         open: !input.ends_with(' ') && !input.ends_with('"'),
@@ -525,8 +720,20 @@ fn parse(input: &str) -> Parsed {
             return;
         }
         let word = std::mem::take(w);
+        if let Some(neg) = word.strip_prefix('-').filter(|n| !n.is_empty()) {
+            p.not.push((neg.to_string(), false));
+            return;
+        }
         match word.split_once(':') {
-            Some(("kind" | "is", v)) if !v.is_empty() => p.kinds.push(v.to_lowercase()),
+            Some(("kind", v)) if !v.is_empty() => p.kinds.push(v.to_lowercase()),
+            Some(("is", v)) if KINDS.contains(&v.to_lowercase().as_str()) => {
+                p.kinds.push(v.to_lowercase())
+            }
+            Some(("on" | "during", v)) if span_ms(v).is_some() => {
+                let (a, b) = span_ms(v).unwrap_or_default();
+                p.after = Some(p.after.map_or(a, |x| x.max(a)));
+                p.before = Some(p.before.map_or(b, |x| x.min(b)));
+            }
             Some(("from" | "by", v)) if !v.is_empty() => {
                 p.from.push(v.trim_start_matches('@').to_string())
             }
@@ -538,10 +745,18 @@ fn parse(input: &str) -> Parsed {
     };
     while let Some(c) = chars.next() {
         if c == '"' {
+            let negated = cur == "-";
+            if negated {
+                cur.clear();
+            }
             flush(&mut cur, &mut p);
             let phrase: String = chars.by_ref().take_while(|x| *x != '"').collect();
             if !phrase.trim().is_empty() {
-                p.terms.push((phrase, true));
+                if negated {
+                    p.not.push((phrase, true));
+                } else {
+                    p.terms.push((phrase, true));
+                }
             }
         } else if c.is_whitespace() {
             flush(&mut cur, &mut p);
@@ -640,11 +855,54 @@ mod tests {
         assert_eq!(keys("kind:library outbox"), vec!["library:Specs/Sync.md"]);
         assert!(keys("\"outbox retry\"").contains(&"post:1".to_string()));
         assert_eq!(keys("any: invoice conflict").len(), 1);
+        // Not this word, not this phrase.
+        assert!(keys("outbox").contains(&"post:1".to_string()));
+        assert!(!keys("outbox -duplicating").contains(&"post:1".to_string()));
+        assert!(!keys("outbox -\"retry keeps\"").contains(&"post:1".to_string()));
+        assert!(keys("outbox -\"retry never\"").contains(&"post:1".to_string()));
+        let y = chrono_year();
+        assert!(keys(&format!("during:{y} duplicating")).contains(&"post:1".to_string()));
+        assert!(keys("during:1999 duplicating").is_empty());
+        assert!(keys("on:1999-01-02 duplicating").is_empty());
+        assert_eq!(keys("is:code fix"), vec!["comment:3"]);
         let only = ix.search("fix", Some(&["s1".to_string()]), 10).unwrap().0;
         assert!(only.is_empty(), "space filter");
         ix.delete_post("post:1").unwrap();
         ix.commit().unwrap();
         assert!(keys("duplicating").is_empty());
+    }
+
+    fn chrono_year() -> i64 {
+        // Days since 1970 to a year, near enough for a test (not on 1 Jan).
+        let days = now_ms() / 86_400_000;
+        1970 + (days * 400 / 146_097)
+    }
+
+    #[test]
+    fn filters_split_and_dates() {
+        let (q, f) = split_filters("has:file is:unread budget in:#design in:@ken mentions:@mia \"next week\" -draft is:post");
+        assert_eq!(q, "budget \"next week\" -draft is:post");
+        assert_eq!(f.has, vec!["file"]);
+        assert_eq!(f.is, vec!["unread"]);
+        assert_eq!(f.in_names, vec!["design"]);
+        assert_eq!(f.in_dms, vec!["ken"]);
+        assert_eq!(f.mentions, vec!["mia"]);
+        let (q, f) = split_filters("has:nothing is:pinned ");
+        assert_eq!(q, "has:nothing ");
+        assert_eq!(f.is, vec!["pinned"]);
+        let p = parse("during:2026-02 x");
+        assert_eq!(p.after, day_ms("2026-02-01"));
+        assert_eq!(p.before, day_ms("2026-03-01"));
+        let p = parse("during:2026-12");
+        assert_eq!(p.before, day_ms("2027-01-01"));
+        let p = parse("on:2026-11-05");
+        assert_eq!(p.before.unwrap() - p.after.unwrap(), 86_400_000);
+        let p = parse("a -b -\"c d\"");
+        assert_eq!(p.terms, vec![("a".to_string(), false)]);
+        assert_eq!(
+            p.not,
+            vec![("b".to_string(), false), ("c d".to_string(), true)]
+        );
     }
 
     #[test]

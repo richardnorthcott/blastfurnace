@@ -308,16 +308,43 @@ impl Client {
                 .collect::<Result<_, _>>()?;
             Ok(v)
         })?;
+        // Filters the index can't answer: this device's replica (and, for
+        // pins and saved items, the server's lists) answers them, so they
+        // work in encrypted spaces too.
+        let (rest, filters) = blastfurnace_search::split_filters(query);
         let mut allowed = mine.clone();
         allowed.push(String::new()); // my memory
+        if !filters.in_names.is_empty() || !filters.in_dms.is_empty() {
+            allowed = self.spaces_named(&sess.account, &filters)?;
+        }
         let q = match space {
-            Some(sp) => format!("in:{sp} {query}"),
-            None => query.to_string(),
+            Some(sp) => format!("in:{sp} {rest}"),
+            None => rest.clone(),
         };
-        let (hits, total) = self.with_index(|ix| ix.search(&q, Some(&allowed), limit))?;
-        let plain_q = query
+        let want = if filters.is_empty() {
+            limit
+        } else {
+            (limit * 20).clamp(200, 2_000)
+        };
+        let (mut hits, mut total) = if allowed.is_empty() {
+            (vec![], 0)
+        } else {
+            self.with_index(|ix| ix.search(&q, Some(&allowed), want))?
+        };
+        if !filters.is_empty() {
+            let mut cx = FilterCx::default();
+            let mut kept = vec![];
+            for h in hits {
+                if self.passes(&sess, &h, &filters, &mut cx)? {
+                    kept.push(h);
+                }
+            }
+            total = kept.len();
+            hits = kept;
+        }
+        let plain_q = rest
             .split_whitespace()
-            .filter(|w| !w.contains(':'))
+            .filter(|w| !w.contains(':') && !w.starts_with('-'))
             .collect::<Vec<_>>()
             .join(" ");
         let mut out: Vec<Value> = Vec::new();
@@ -329,10 +356,10 @@ impl Client {
         }
         // The server's side: the Library, the team's memory and the calendar.
         let mut remote_total = 0;
-        if team && space.is_none() {
+        if team && space.is_none() && filters.is_empty() {
             let path = format!(
                 "/v1/search?q={}&limit={limit}",
-                crate::actions::pct_pub(query)
+                crate::actions::pct_pub(&rest)
             );
             if let Ok(v) = self.get(&sess, &path, std::time::Duration::from_secs(15)) {
                 remote_total = v["total"].as_u64().unwrap_or(0) as usize;
@@ -349,6 +376,148 @@ impl Client {
         });
         out.truncate(limit);
         Ok(json!({ "hits": out, "total": total + remote_total }))
+    }
+
+    /// The viewer's spaces an `in:#name` or `in:@handle` names.
+    fn spaces_named(&self, viewer: &str, f: &blastfurnace_search::Filters) -> Result<Vec<String>> {
+        self.with_store(|s| {
+            let mut out: Option<BTreeSet<String>> = None;
+            let mut narrow = |ids: BTreeSet<String>| {
+                out = Some(match out.take() {
+                    None => ids,
+                    Some(o) => o.intersection(&ids).cloned().collect(),
+                });
+            };
+            for n in &f.in_names {
+                let ids: BTreeSet<String> = s
+                    .conn()
+                    .prepare(
+                        "SELECT s.id FROM spaces s JOIN members m ON m.space = s.id AND m.account = ?1
+                         WHERE lower(s.name) = lower(?2) OR lower(replace(s.name, ' ', '-')) = lower(?2)",
+                    )?
+                    .query_map(rusqlite::params![viewer, n], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                narrow(ids);
+            }
+            for h in &f.in_dms {
+                let ids: BTreeSet<String> = s
+                    .conn()
+                    .prepare(
+                        "SELECT s.id FROM spaces s JOIN members m ON m.space = s.id AND m.account = ?1
+                         JOIN members o ON o.space = s.id JOIN accounts a ON a.id = o.account
+                         WHERE s.kind = 'dm' AND lower(a.handle) = lower(?2) AND o.account != ?1",
+                    )?
+                    .query_map(rusqlite::params![viewer, h.trim_start_matches('@')], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                narrow(ids);
+            }
+            Ok(out.unwrap_or_default().into_iter().collect())
+        })
+    }
+
+    /// Whether a hit passes every `has:`, `is:` and `mentions:` filter.
+    fn passes(
+        &self,
+        sess: &crate::Session,
+        h: &blastfurnace_search::Hit,
+        f: &blastfurnace_search::Filters,
+        cx: &mut FilterCx,
+    ) -> Result<bool> {
+        let (kind, id) = h.key.split_once(':').unwrap_or(("", ""));
+        // Tasks and runs stand for their post; lists, the Library and memory
+        // have none of these things.
+        let target = match kind {
+            "post" | "comment" => id.to_string(),
+            "task" | "run" if !h.post.is_empty() => h.post.clone(),
+            _ => return Ok(false),
+        };
+        let is_post = target == h.post;
+        let row: Option<(String, String, i64)> = self.with_store(|s| {
+            let sql = if is_post {
+                "SELECT title || ' ' || body, author, seq FROM posts WHERE id = ?1"
+            } else {
+                "SELECT body, author, seq FROM comments WHERE id = ?1"
+            };
+            Ok(s.conn()
+                .query_row(sql, [&target], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .ok())
+        })?;
+        let Some((body, author, seq)) = row else {
+            return Ok(false);
+        };
+        for want in &f.has {
+            let ok = match want.as_str() {
+                "link" => body.contains("http://") || body.contains("https://"),
+                "file" | "image" => {
+                    let files = cx.files(self, &h.space)?;
+                    files.iter().any(|(t, mime)| {
+                        *t == target && (want == "file" || mime.starts_with("image/"))
+                    })
+                }
+                "poll" => self.with_store(|s| {
+                    Ok(s.conn()
+                        .prepare("SELECT 1 FROM polls WHERE post = ?1")?
+                        .exists([&h.post])?)
+                })?,
+                "task" => self.with_store(|s| {
+                    Ok(s.conn()
+                        .prepare("SELECT 1 FROM tasks WHERE post = ?1")?
+                        .exists([&h.post])?)
+                })?,
+                "pin" => cx.pinned(self, sess, &h.space)?.contains(&target),
+                _ => true,
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        for want in &f.is {
+            let ok = match want.as_str() {
+                "mine" => author == sess.account,
+                "pinned" => cx.pinned(self, sess, &h.space)?.contains(&target),
+                "saved" => cx.saved(self, sess)?.contains(&target),
+                "thread" => {
+                    !is_post
+                        || self.with_store(|s| {
+                            Ok(s.conn()
+                                .prepare("SELECT 1 FROM comments WHERE post = ?1 AND deleted = 0")?
+                                .exists([&target])?)
+                        })?
+                }
+                "unread" => {
+                    author != sess.account
+                        && self.with_store(|s| {
+                            let seen: i64 = s.conn().query_row(
+                                "SELECT coalesce((SELECT seen_seq FROM readstate WHERE account = ?1 AND post = ?2), 0)",
+                                rusqlite::params![sess.account, h.post],
+                                |r| r.get(0),
+                            )?;
+                            Ok(seq > seen)
+                        })?
+                }
+                _ => true,
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        for who in &f.mentions {
+            let handle = if who.eq_ignore_ascii_case("me") {
+                self.with_store(|s| Ok(s.account(&sess.account)?.map(|a| a.handle)))?
+                    .unwrap_or_default()
+            } else {
+                who.to_lowercase()
+            };
+            let ok = self.with_store(|s| {
+                Ok(s.conn()
+                    .prepare("SELECT 1 FROM mentions WHERE source = ?1 AND lower(handle) = ?2")?
+                    .exists(rusqlite::params![target, handle])?)
+            })?;
+            if !ok {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn describe_hit(
@@ -418,6 +587,73 @@ impl Client {
             };
             Ok(v)
         })
+    }
+}
+
+/// What filtering a search fetched once: pins per space, saved items,
+/// files per space.
+#[derive(Default)]
+struct FilterCx {
+    pins: std::collections::HashMap<String, BTreeSet<String>>,
+    saved: Option<BTreeSet<String>>,
+    files: std::collections::HashMap<String, Vec<(String, String)>>,
+}
+
+impl FilterCx {
+    fn pinned(
+        &mut self,
+        c: &Client,
+        sess: &crate::Session,
+        space: &str,
+    ) -> Result<&BTreeSet<String>> {
+        if !self.pins.contains_key(space) {
+            let v = c
+                .get(
+                    sess,
+                    &format!("/v1/spaces/{}/pins", crate::actions::pct_pub(space)),
+                    std::time::Duration::from_secs(15),
+                )
+                .unwrap_or(json!([]));
+            let set = v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["target"].as_str().map(str::to_string))
+                .collect();
+            self.pins.insert(space.to_string(), set);
+        }
+        Ok(&self.pins[space])
+    }
+
+    fn saved(&mut self, c: &Client, sess: &crate::Session) -> Result<&BTreeSet<String>> {
+        if self.saved.is_none() {
+            let v = c.get(
+                sess,
+                "/v1/saved?done=true",
+                std::time::Duration::from_secs(15),
+            )?;
+            self.saved = Some(
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p["target"].as_str().map(str::to_string))
+                    .collect(),
+            );
+        }
+        Ok(self.saved.as_ref().expect("just set"))
+    }
+
+    fn files(&mut self, c: &Client, space: &str) -> Result<&Vec<(String, String)>> {
+        if !self.files.contains_key(space) {
+            let v = c.with_store(|s| {
+                Ok(s.attachments(Some(space), None, None)?
+                    .into_iter()
+                    .map(|a| (a.target, a.file.mime))
+                    .collect::<Vec<_>>())
+            })?;
+            self.files.insert(space.to_string(), v);
+        }
+        Ok(&self.files[space])
     }
 }
 

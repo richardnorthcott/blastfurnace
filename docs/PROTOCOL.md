@@ -1328,7 +1328,10 @@ reference}]}`. Ids are `channel:message`, the scope is the guild's id.
 - **Attachments**: a link on Discord's CDN keeps its path without the
   query (its `ex`, `is`, `hm` signature); a file in the export is named
   with its path in the export ("photo.png (in the export at
-  export_Files/photo-1A2B.png)"); nothing is downloaded.
+  export_Files/photo-1A2B.png)") and attached to its post or comment
+  (`attach`, signed by @furnace) when it is at most 25 MiB and the
+  export's attached files at most 512 MiB in all; nothing is downloaded.
+  `counts.files` says how many were attached.
 - **Embeds** are `Embed` facts on the imported card (title, description,
   up to five fields, link); on a comment, quoted lines.
 - **Reactions** with a standard emoji are added; a server's own emoji
@@ -1346,6 +1349,28 @@ reference}]}`. Ids are `channel:message`, the scope is the guild's id.
   account, handle}]}]`, highest first, and an import also keeps them in
   `srv_smelter_roles (source, scope, role, name, color, position, members,
   job)`. `counts` adds `roles` and `pinned`.
+
+**A data package** (Discord's Settings ▸ Data & Privacy ▸ Request
+data, as its ZIP) is recognised by `messages/c<id>/channel.json`. Each
+channel folder has `channel.json` (`{id, type: "DM" | "GROUP_DM" | 1 |
+3 | …, name?, recipients: [ids], guild?}`) and `messages.json`
+(`[{ID, Timestamp, Contents, Attachments}]`, attachments a space-separated
+list of links) or, in older packages, `messages.csv` with those columns;
+`messages/index.json` names channels (`"Direct Message with name#0"`), and
+`account/user.json` (`{id, username, global_name}`) says whose it is. Only
+direct and group messages are read (a server channel has only the
+person's own messages; `warnings` says how many were left out). The
+person (the bundle's owner) is the importer; the others are people to
+match by username. Each conversation is a `dm` container and becomes a
+direct message here with the importer and the matched people, the one
+there already (with exactly them and @furnace) or a new one; the preview
+shows `target: {dm: true, name, members, space, new}`. Each message is a
+post by the importer (the imported card says so), its link
+`https://discord.com/channels/@me/<channel>/<message>`, ids
+`channel:message`, the scope `package:<user id>`. A file beside the
+messages (`messages/c<id>/<name>`) is attached. Anyone who isn't an agent
+may upload and import their own package; other exports still need an
+admin.
 
 ## Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)
 
@@ -1457,6 +1482,135 @@ its posts (pinning those marked `pin`) and lists from a template:
 view, columns}]}`; `templates` lists the built-in ones (`community`,
 `incident`, `project`, `support`, `team`) and `space_template {space}`
 makes one from a space.
+
+## More everyday chat (`mute`, `folders`, `categories`, `receipts`, `translate`, `space_export`, `saved` 2, `scheduled` 2, `search` 2)
+
+Server-kept like the features above, none an op. Routes need a session.
+
+**Personal state, kept in step** (`mute`, `folders`). Mutes, folders and
+settings are a person's own, the same on all their devices. Each change
+bumps a revision; a device asks `GET /v1/personal?since=<rev>` on every
+sync and gets `{rev, changed: false}` or `{rev, changed: true, mutes,
+folders, prefs}`, and keeps them in its library (meta `mutes`, `folders`,
+`personal_prefs`).
+
+| Route | |
+|---|---|
+| `PUT /v1/mutes {target, on?, until?, mentions?}` | mute (default) or unmute a space you're in, or a post or comment you can read (a comment mutes its post); `until` (ms) ends it; `mentions` (default true) lets direct mentions of you through → `{target, kind: space\|post, muted, until, mentions}` |
+| `GET /v1/mutes` | `[{target, kind, name, until, mentions, muted_at}]`, ended ones left out |
+| `GET /v1/folders`, `PUT /v1/folders {id?, name?, spaces?, position?}`, `DELETE /v1/folders/{id}` | your folders, `[{id, name, position, spaces: [space ids, in order]}]`; a space is in one folder at a time (putting it in one takes it out of another); at most 100 |
+| `PUT /v1/personal/prefs {read_receipts?, translate_to?, auto_translate?}` | `read_receipts` true, false or null (the default, on); `translate_to` a language tag (`en`, `pt-BR`) or null; `auto_translate` needs `translate_to` → `{read_receipts, read_receipts_set, translate_to, auto_translate}` |
+
+A muted space's or post's activity is left out of Needs you, agent
+reports, Following and the rest of the lanes, and off-app deliveries of
+mentions (the Tuyeres) skip it, except a direct mention of you ("…
+mentioned you") when `mentions` is true. `@everyone`, groups and keywords
+stay quiet. `spaces` marks `muted: true`.
+
+**Categories** (`categories`). The server's ordered categories of spaces,
+like Discord's.
+
+| Route | |
+|---|---|
+| `GET /v1/categories` | `[{id, name, position, spaces: [{space, name, kind, position}]}]`, each with only the spaces the caller is in or could join |
+| `POST /v1/categories {id?, name?, position?, delete?}` | server admins: make (no id), rename, move or delete one (its spaces are then in none); audited |
+| `PUT /v1/spaces/{id}/category {category: id \| null, position?}` | `manage.space` there (`perms::can`) or a server admin; `position` puts it at that place and numbers the rest again |
+
+**Read receipts** (`receipts`).
+
+| Route | |
+|---|---|
+| `PUT /v1/spaces/{id}/receipts {on}` | `manage.space`; in a `dm` space any member |
+| `GET /v1/spaces/{id}/receipts` | `{space, on, e2ee, shown, why}`: `why` says in words why they don't show (off here, you turned yours off, or not everyone in an encrypted space turned theirs on) |
+| `GET /v1/receipts?post=` | `{…status, post, readers: [{account, handle, name, upto, upto_kind: post\|comment, all, seen_at}], unread: [handles]}` |
+
+Off by default everywhere, direct messages included (Slack and Discord
+have none; a direct message turns them on with one switch). Readers come
+from `readstate` (`seen_seq`): `upto` is the last comment they had seen
+(or the post), `all` whether they had seen everything. People who set
+`read_receipts: false` are left out and see no one's. In an encrypted
+space they show only when every person in it has set `read_receipts:
+true` themselves.
+
+**Translation** (`translate`).
+
+| Route | |
+|---|---|
+| `POST /v1/translate {target, to?}` | a post's (title and body) or a comment's text in `to` (default: your `translate_to`) by the server's AI (`ai.complete`: its limits and spend apply) → `{target, kind, to, text, model, cached}`; kept per text (SHA-256) and language. Refused in encrypted spaces and where the space turned it off |
+| `PUT /v1/spaces/{id}/translate {on}` | `manage.space`; off deletes what was kept |
+
+`auto_translate` is a preference for apps: translate what isn't in
+`translate_to` as it's shown. In an encrypted space the client action
+answers `{skipped: "e2ee"}` without asking.
+
+**Space exports** (`space_export`).
+
+| Route | |
+|---|---|
+| `POST /v1/exports {space, scope: space \| mine}` | `space`: `manage.space` or `community.manage`; `mine`: any member. Not encrypted spaces; two at a time per person → `{export, state: queued}` |
+| `GET /v1/exports`, `GET /v1/exports/{id}` | yours: `{export, space, scope, state: queued\|running\|done\|failed\|expired, error, size, digest, created_at, expires_at, download}` |
+| `GET /v1/exports/{id}/download` | the ZIP (`application/zip`), only to whoever asked, for 7 days |
+
+The ZIP has `space.json` (`{format: "blastfurnace.space-export",
+version: 1, scope, space, members, pins, posts: [{id, title, body,
+author, comments, reactions, files}]}`; in `mine`, others' posts keep only
+their title, for context, with your comments), `space.md`, `index.html`,
+`files/<id>-<name>` (256 MiB in all; past that a file is `left_out`),
+`bundle.json` (`{bundle: {format, entries: signed events, devices:
+[{id, account, public}]}, digest, sig}`; in `mine` only your events) and
+`manifest.json` (`{manifest: {format, version, export, files: {path:
+sha256}, key}, digest, sig}`). `sig` is the @furnace key's signature
+(base64url) over the canonical JSON of `manifest` with context
+`blastfurnace-space-export-v1` (`bundle`: `blastfurnace-space-bundle-v1`).
+
+**Saved-item reminders** (`saved` 2). `POST /v1/saved` takes `remind_at`
+(ms): a Bellows reminder ("Saved: …") at that time; `null` takes it away,
+and unsaving does too. `GET /v1/saved` adds `remind_at` and `reminder`.
+
+**Scheduled messages in encrypted spaces** (`scheduled` 2). The server
+still refuses them. The client keeps the op (not signed or sealed yet) in
+its library (meta `held_scheduled`) and, at the first sync after its
+time, signs, seals and sends it; `schedule` answers `{id: hs_…, state:
+held, on_device: true}`, and `scheduled` and `schedule_cancel` cover
+them. Sealing when it goes, not when it's written, keeps it readable: an
+MLS message is bound to the group's epoch and the sender's ratchet when
+it's sealed, and members may join or leave in between.
+
+**Link previews** are limited to `unfurls_per_hour` fresh fetches per
+person (an admin setting, default 120); past it, 429 `slow down`.
+
+### Search (`search` 2)
+
+Search runs on the device, over its own encrypted index, so it works the
+same in encrypted spaces. `find {query}`:
+
+```
+query    = term *(" " term)
+term     = word | "-" word | phrase | "-" phrase | filter | "any:"
+phrase   = DQUOTE text DQUOTE
+filter   = "kind:" kind | "is:" kind | "from:" handle | "by:" handle
+         | "in:" space-id | "space:" space-id | "in:#" space-name | "in:@" handle
+         | "before:" day | "after:" day | "on:" day | "during:" (year | year "-" month)
+         | "has:" ("file" | "link" | "image" | "poll" | "task" | "pin")
+         | "is:" ("unread" | "saved" | "pinned" | "thread" | "mine")
+         | "mentions:" ["@"] (handle | "me")
+kind     = "post" | "comment" | "code" | "task" | "run" | "list" | "library" | "memory" | "event"
+day      = YYYY "-" MM "-" DD
+```
+
+All words and phrases must match (the last word as a prefix), except
+after `any:`; `-word` and `-"a phrase"` must not. Filters of one name
+narrow together (`in:#a in:#b` is spaces named both). `in:#name` matches
+a space's name (spaces as `-` too, any case); `in:@ken` is the direct
+message with Ken. `has:` and `is:` (other than kinds) and `mentions:`
+are answered from the replica after the index: attachments (`image` is an
+`image/*` one), links (`http://` or `https://` in the text), polls and
+tasks on the post, pins and saved items (asked of the server once per
+search), read marks (`unread`: newer than you last saw, not yours),
+comments (`thread`: a comment, or a post with any), authorship (`mine`)
+and mention records. Only posts, comments, tasks and runs pass these
+filters, and the Library, team memory and calendar aren't searched with
+them. An unknown `has:` or `is:` value is an ordinary word.
 
 ## Flux: Buzz and Nostr (`flux`)
 
