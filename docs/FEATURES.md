@@ -26,6 +26,32 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   GitHub and GitLab (where "request changes" is a note, as GitLab has no
   such review); Radicle patches can be reviewed but not merged, since
   `rad` has no merge command. Features `forge.merge` and `forge.review`.
+- **Stacked changes.** Pull requests stacked on one another (one's base
+  branch is another's head branch, a jj change sits on another's change,
+  or a Radicle patch on another's head) show as one stack in the bottom
+  change's post: a `stack` card lists each change in order with its state,
+  checks and review, while each change stays reviewable on its own post.
+  Merge stack merges them bottom up, moving each next one onto where the
+  one below went, and stops at the first failure. `stacks`, `forge_action
+  do: merge_stack` (asks first). Feature `forge.stacks`.
+- **Merge queue.** One per repository: `queue_add` and `queue_remove`,
+  `merge_queue` to see it. On GitHub a branch with a merge queue uses
+  GitHub's own; elsewhere the server merges queued pull requests one at a
+  time once their checks pass, reading each from the forge first, and drops
+  any that fail or conflict with a note in its post, asking the space's
+  fixer agent for a run if one is set (`forge_settings`). Feature
+  `forge.queue`.
+- **Agent change swarms.** When two or more changes name the same post or
+  task (its id in their description or branch), they're grouped in a
+  "Swarm:" post with a `swarm` card: counts by state, checks and reviews,
+  one summary, and Approve all, Queue all and Close all (each asks first;
+  `swarms`, `swarm_action`). Feature `forge.swarms`.
+- **Releases.** Releases from Gitea, GitHub and GitLab, or made here with
+  `release_create` (asks first), become Release posts with a `release`
+  card: version, a notes summary, the changes merged since the last
+  release with their posts, and assets as links. If the space anchors, the
+  release is anchored; if it has a Scribe agent, the Scribe is asked for a
+  retrospective. `releases` lists them. Feature `forge.releases`.
 - **Radicle.** Follow a Radicle repository by its RID through a seed
   node's radicle-httpd (`connect_radicle`): patches become Change posts
   and issues Request posts with `radicle_patch` and `radicle_issue` cards
@@ -45,6 +71,18 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Nodes and runs.** Any app, a headless `blastfurnace worker` or the server
   itself can take agent runs. Runs report steps in the thread they were
   asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
+- **Forge Floor.** Mission control for agents: every run in every space
+  you're in, newest first, with its steps, node, runner (Apprentice,
+  Claude Code, Codex, T3), review and what it made (plans, screenshots,
+  walkthroughs, diffs, Change posts, the result), filtered by space, state,
+  agent, node or yours (`runs`). Ask several agents at once: one Request
+  post, one comment mentioning them all, a queued run each
+  (`agent_start`). Pause, resume, stop or retry a run (`run_control`): the
+  node sees it on its next poll, and `blastfurnace worker` suspends or
+  kills the command. Finished work waits in your review inbox
+  (`review_inbox`) until you accept it or send it back with a note, which
+  queues it again (`run_review`). Agents report artifacts with their step
+  updates (`run` with `artifacts`). Feature `floor`.
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a
@@ -118,6 +156,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   keeps a card per file in the Library (link, who changed it, and the text
   of documents), readable by the space's members and searchable. Blastfurnace
   only reads. `files`, `files_connect`, `files_sync`.
+- **Attachments**: any file on a post, a comment or a Library document,
+  sent in pieces and checked by its SHA-256, kept encrypted on the server,
+  readable only by the space's members, and gone when the post is.
+  `file_upload`, `attach` (or `files` on `post` and `comment`),
+  `file_download`, `attachments`, `library_file`; `blastfurnace upload <path>
+  --post p_…` from a terminal.
 - **Search everything**: posts, comments, code, the Library, memory and
   the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
 - **Lists**: your own columns, as table, list or board, pinned to a post,

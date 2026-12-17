@@ -881,6 +881,7 @@ pub async fn sync(srv: &Shared, hook: &str) -> Result<usize> {
                 woke: 0,
             };
             apply(&mut cx, &repo, &items, c.since)?;
+            crate::forge_flow::refresh(&mut cx)?;
             let n = cx.applied.len();
             s.conn().execute(
                 "UPDATE srv_radicle SET last_sync = ?2, error = NULL WHERE hook = ?1",

@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod anchor;
+pub mod attachments;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
@@ -24,9 +25,14 @@ pub mod dht;
 pub mod errors;
 pub mod federation;
 pub mod files;
+pub mod floor;
 pub mod flux;
 pub mod forge;
+pub mod forge_flow;
 pub mod forge_prs;
+pub mod forge_queue;
+pub mod forge_releases;
+pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
@@ -316,11 +322,13 @@ pub fn router(srv: Shared) -> Router {
         .merge(workflow::routes())
         .merge(forms::routes())
         .merge(files::routes())
+        .merge(attachments::routes())
         .merge(tools::routes())
         .merge(skills::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(forge_prs::routes())
+        .merge(forge_flow::routes())
         .merge(readstate::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
@@ -333,6 +341,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(floor::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
         .merge(federation::routes::routes())
@@ -375,12 +384,18 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("files.attachments", 1),
+    ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.merge", 1),
+    ("forge.queue", 1),
     ("forge.radicle", 1),
+    ("forge.releases", 1),
     ("forge.review", 1),
+    ("forge.stacks", 1),
+    ("forge.swarms", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -957,6 +972,7 @@ async fn webhook(
         .or(hv("x-hub-signature-256"))
         .or(hv("x-gitlab-token"));
     let s2 = srv.clone();
+    let hook_id = id.clone();
     let n = blocking(move || {
         let bot = &s2.bot;
         s2.with_store(|s| {
@@ -984,6 +1000,8 @@ async fn webhook(
     })
     .await?;
     srv.notify();
+    // A check finishing (say) can let the merge queue move.
+    forge_queue::kick(&srv, &hook_id);
     Ok(Json(json!({ "ok": true, "events": n })))
 }
 
@@ -1601,8 +1619,10 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
+    attachments::spawn(srv.clone());
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
+    forge_queue::spawn(srv.clone());
     tongs::spawn(srv.clone());
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());

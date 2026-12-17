@@ -208,6 +208,23 @@ pub(crate) fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
         )
         .optional()?
         .context("invalid: that post isn't linked to a pull request or issue")?;
+    let mr = key.contains('!');
+    let (repo, number) = key
+        .rsplit_once(if mr { '!' } else { '#' })
+        .and_then(|(r, n)| Some((r.to_string(), n.parse::<i64>().ok()?)))
+        .context("invalid: that link has no issue number")?;
+    let mut t = hook_target(s, actor, &hook, &repo)?;
+    t.pr = kind == "pr";
+    t.mr = t.forge == "gitlab" && mr;
+    t.number = number;
+    Ok(t)
+}
+
+/// Where an action on repository `repo` of forge connection `hook` goes,
+/// and with which token, after checking the actor may act on it. The
+/// target's number is 0 until the caller sets it.
+pub(crate) fn hook_target(s: &Store, actor: &str, hook: &str, repo: &str) -> Result<Target> {
+    let hook = hook.to_string();
     let (space, forge, repo_url, app_token): (String, String, Option<String>, Option<String>) = s
         .conn()
         .query_row(
@@ -222,15 +239,10 @@ pub(crate) fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
         matches!(role.as_str(), "member" | "reviewer" | "admin" | "owner"),
         "forbidden: guests and agents can't act on the forge"
     );
-    let mr = forge == "gitlab" && key.contains('!');
-    let (repo, number) = key
-        .rsplit_once(if mr { '!' } else { '#' })
-        .and_then(|(r, n)| Some((r.to_string(), n.parse::<i64>().ok()?)))
-        .context("invalid: that link has no issue number")?;
     let repo_url = repo_url.context(
         "invalid: the forge hasn't sent a delivery yet, so its address isn't known; set repo_url on the connection",
     )?;
-    let web = web_base(&repo_url, &repo);
+    let web = web_base(&repo_url, repo);
     let personal: Option<String> = s
         .conn()
         .query_row(
@@ -251,12 +263,12 @@ pub(crate) fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
     Ok(Target {
         hook,
         space,
-        pr: kind == "pr",
-        mr,
+        pr: false,
+        mr: false,
         api: api_base(&forge, &web),
         forge,
-        repo,
-        number,
+        repo: repo.to_string(),
+        number: 0,
         token,
         personal: is_personal,
         who,
@@ -279,6 +291,24 @@ pub(crate) struct ActionB {
     /// review: approve, request_changes or comment.
     #[serde(default)]
     pub(crate) event: Option<String>,
+    /// merge_stack and the swarm actions: the person said yes.
+    #[serde(default)]
+    pub(crate) confirmed: Option<bool>,
+}
+
+impl ActionB {
+    /// A request made by the server itself (a stack or swarm, the queue).
+    pub(crate) fn new(action: &str) -> Self {
+        Self {
+            action: action.into(),
+            body: None,
+            labels: None,
+            method: None,
+            delete_branch: None,
+            event: None,
+            confirmed: None,
+        }
+    }
 }
 
 /// Makes one call on the forge with the target's token, and returns what
@@ -344,14 +374,31 @@ async fn post_action(
             crate::forge_prs::act(&srv, &a.account, &post, b).await?,
         ));
     }
+    // Stacks, the merge queue and swarms.
+    if crate::forge_flow::ACTIONS.contains(&b.action.as_str()) {
+        return Ok(Json(
+            crate::forge_flow::act(&srv, &a.account, &post, b).await?,
+        ));
+    }
+    Ok(Json(simple_action(&srv, &a.account, &post, b).await?))
+}
+
+/// Comment, close, reopen or label on the forge.
+pub(crate) async fn simple_action(
+    srv: &Shared,
+    account: &str,
+    post: &str,
+    b: ActionB,
+) -> Result<Value, ApiError> {
+    let post = post.to_string();
     // Radicle has no REST writes; its own module runs `rad`.
     let p = post.clone();
     if srv.with_store(|s| crate::radicle::is_radicle_post(s, &p))? {
-        let out = crate::radicle::act(&srv, &a.account, &post, &b.action, b.body.as_deref());
-        return Ok(Json(out.await?));
+        let out = crate::radicle::act(srv, account, &post, &b.action, b.body.as_deref());
+        return Ok(out.await?);
     }
     let s2 = srv.clone();
-    let acct = a.account.clone();
+    let acct = account.to_string();
     let p = post.clone();
     let action = b.action.clone();
     // Work out the call (and firewall the text) under the store lock.
@@ -397,10 +444,11 @@ async fn post_action(
     let remote = out["id"].as_i64().map(|i| i.to_string());
     let (hook, actor, action, post2) = (
         t.hook.clone(),
-        a.account.clone(),
+        account.to_string(),
         b.action.clone(),
         post.clone(),
     );
+    let srv = srv.clone();
     let target_name = t.name();
     let personal = t.personal;
     let tn = target_name.clone();
@@ -424,13 +472,13 @@ async fn post_action(
         })
     })
     .await?;
-    Ok(Json(json!({
+    Ok(json!({
         "ok": true,
         "target": target_name,
         "action": b.action,
         "as": if t.personal { "you" } else { "the connection" },
         "url": if out["html_url"].is_null() { out["web_url"].clone() } else { out["html_url"].clone() },
-    })))
+    }))
 }
 
 /// Whether the server itself posted this forge comment (so the webhook

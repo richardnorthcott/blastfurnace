@@ -437,6 +437,14 @@ impl Store {
             let post_id = match kind.as_str() {
                 "comment_create" | "post_create" | "post_edit" | "post_set_state" | "task_set"
                 | "run_set" => op["post"].as_str().map(str::to_string),
+                "run_review" | "run_artifacts" => self
+                    .conn
+                    .query_row(
+                        "SELECT post FROM runs WHERE id = ?1",
+                        [op["run"].as_str().unwrap_or("")],
+                        |r| r.get(0),
+                    )
+                    .ok(),
                 "branch" => op["new_post"].as_str().map(str::to_string),
                 "comment_edit" => self.post_of_comment(op["comment"].as_str().unwrap_or(""))?,
                 "react" => {
@@ -482,9 +490,20 @@ impl Store {
                         "done" => format!("finished work on “{title}”"),
                         "failed" => format!("hit a problem on “{title}”"),
                         "needs_approval" => format!("needs approval on “{title}”"),
+                        "paused" => format!("paused work on “{title}”"),
+                        "stopped" => format!("stopped work on “{title}”"),
+                        "queued" => format!("queued work on “{title}”"),
                         _ => format!("is working on “{title}”"),
                     },
                 ),
+                "run_review" => (
+                    "run",
+                    match op["verdict"].as_str().unwrap_or("") {
+                        "accepted" => format!("accepted the work on “{title}”"),
+                        _ => format!("sent back the work on “{title}”"),
+                    },
+                ),
+                "run_artifacts" => ("run", format!("shared what it made on “{title}”")),
                 "post_set_state" => (
                     "resolved",
                     match op["state"].as_str().unwrap_or("") {

@@ -41,6 +41,8 @@ encodings, the rules every replica applies, and test vectors, is
   sent as `{seq, event, redacted: true, redaction}` with `redaction` the
   signed `delete`. Replicas check that delete instead of the entry's own
   signature, which no longer verifies (spec §4.6).
+  The `attach` entries of files on the post or comment are redacted too
+  (the file's name becomes `[deleted]`), which takes the files off.
 
 ## Operations (`op.kind`)
 
@@ -59,11 +61,14 @@ encodings, the rules every replica applies, and test vectors, is
 | `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
 | `goal_link` | goal, target (a task or post), on |
 | `react` | target, emoji, on |
-| `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped), steps, summary?, request_comment?, result_comment?, node? |
+| `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped, paused), steps, summary?, request_comment?, result_comment?, node? |
 | `node_set` | name, runners, accepting: this device offers to run agents in the space |
+| `run_review` | run, verdict (accepted, sent_back), note?, request_comment? (with sent_back only): see [Forge Floor](#forge-floor-floor) |
+| `run_artifacts` | run, artifacts: [{kind, title, url?, post?, comment?}]: what a run made (see [Forge Floor](#forge-floor-floor)) |
 | `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
 | `list_item_set` | item, list, values, position?, removed |
 | `delete` | target (post or comment) |
+| `attach` | target (post or comment), file {id, name, mime, size, sha256, width?, height?}, on (see [File attachments](#file-attachments-filesattachments)) |
 
 ### Cards (feature `cards`)
 
@@ -157,6 +162,136 @@ task due within a week waits for unfinished work, or nothing has happened
 for a week with tasks open; else `on_track`. `reasons` says which, worst
 first.
 
+## Forge Floor (`floor`)
+
+Mission control for agents: every run in every space you're in, in one
+place; one ask to several agents at once; pause, resume, stop and retry;
+and a review inbox for finished work.
+
+Runs stay signed events. Pausing, resuming, stopping and retrying are
+`run_set` events; a review is a `run_review` event; what a run made is a
+`run_artifacts` event. So every change reaches every member's devices on
+the ordinary long-poll (`GET /v1/events`), and the activity list says
+what happened ("paused work on …", "sent back the work on …").
+
+**States.** Forge Floor shows a run's state as one of `queued`, `running`,
+`paused`, `waiting` (stored `needs_approval`), `done`, `failed`,
+`cancelled` (stored `stopped`) or `review` (`done`, with a result comment,
+not yet reviewed). The filter `active` is queued, running, paused and
+waiting. `paused` is a new stored state: an app from before `floor` can't
+read an event that carries it.
+
+**Control** (`run_control {run, do, node?}`): who asked for the run, a
+space admin, or the account that offered the run's node may:
+
+| do | from | to |
+| --- | --- | --- |
+| `pause` | queued, running, waiting | paused |
+| `resume` | paused | queued (the node holding the work carries on; another starts afresh) |
+| `stop` | queued, running, waiting, paused | stopped (cancelled) |
+| `retry` | done, failed, stopped | queued, with no steps, on the same node, on `node` (a device id), or on `"any"` node taking work (the least busy) |
+
+Every replica enforces, besides the run rules below: the account that
+offered a node may update runs on it from any of its devices; and a
+paused or stopped run changes state only by who asked, a reviewer, or the
+node's owner from a device other than the node itself. A node can't carry
+on with a run it was told to drop.
+
+**Nodes and pause or stop.** A node polls `node_runs` (runs placed on it)
+after each sync. That list now has `queued`, `running` and `paused` runs.
+A node:
+
+- starts a `queued` run it isn't working on, and signs `running`;
+- holds a `paused` run: doesn't start it, and suspends work under way
+  (`blastfurnace worker` suspends the command's process group);
+- carries on with a run it holds that comes back `queued` (resumed), and
+  signs `running` again;
+- drops a run that has left the list (stopped, finished elsewhere or
+  handed on): `blastfurnace worker` kills the command and reports nothing;
+- before reporting a result, looks once more; a result for a paused run
+  waits until it's resumed. The server's own node drops an answer if the
+  run was paused or stopped while it thought, and answers afresh on resume.
+
+**Starting agents** (`agent_start {space, ask, agents, node?, title?,
+post?}`): signs a Request post (title: `title`, else the ask's first
+line; body: the ask) unless `post` names one in the space, one comment
+`@a @b … ask` mentioning every agent, and one `queued` run each, all with
+that comment as `request_comment`. Agents are ids or handles of agent
+accounts in the space (1 to 10). `node` is a device id, `"here"`, or
+`"any"`; left out, the least busy node taking work, or no node when there
+is none (the agent's own account takes it). Answers `{post, comment, runs:
+[r_…], node, events, pending}`.
+
+**Reviews** (`run_review {run, verdict: accept|send_back, note?}`): a
+finished run with a result comment waits for review by who asked for it
+(or a space admin). `accept` signs `run_review {verdict: accepted, note}`.
+`send_back` signs a comment `@agent note` (a reply to the result) and
+`run_review {verdict: sent_back, note, request_comment}`, which every
+replica applies by queueing the run again with that comment as its ask.
+When the run is next `done` (or retried), the review starts over.
+`review_inbox` lists runs waiting for the caller's review.
+
+**Artifacts.** A node or agent adds what a run made with `run_artifacts`
+(or `artifacts` on the `run` action, sent with a step update):
+`{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url?,
+post?, comment?}`, at least one of url (http or https), post or comment
+(in the space); up to 20 at a time and 100 a run, duplicates ignored.
+Forge Floor adds the result comment (`{kind: "result", title: "Result",
+comment}`) and Change posts made since the run started that name the run
+id, or that the agent made and that name the run's post. Attached files
+will be listed as `file` artifacts once a store for them exists.
+
+**Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
+the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
+are `apprentice`; any other name is passed through.
+
+Client actions and their answers:
+
+| Action | Answer |
+| --- | --- |
+| `runs {space?, state?, agent?, mine?, node?, limit?, before?}` | `[run]`, newest activity first. `agent`: id or handle; `mine`: runs you asked for; `node`: a device id or `"here"`; `limit` 1 to 200 (50); `before`: the last run's `seq`, for the next page |
+| `run_control {run, do, node?}` | `{run, state, events, pending}` |
+| `agent_start {space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, events, pending}` |
+| `run_review {run, verdict, note?}` | `{run, state, review, request_comment, events, pending}` |
+| `review_inbox` | `[run]` |
+
+A run:
+
+```json
+{
+  "id": "r_…", "post": "p_…", "post_title": "Fix the flaky login test",
+  "space": "s_…", "space_name": "Osaka app",
+  "agent": { "id": "a_…", "handle": "builder", "name": "Builder", "agent": true },
+  "requested_by": { "id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false },
+  "state": "review",
+  "steps": [{ "text": "Reproduce", "state": "done" }, { "text": "Fix", "state": "done" }],
+  "summary": "Done", "request_comment": "c_…", "result_comment": "c_…",
+  "node": "d_…", "node_name": "Build Mac", "runner": "claude-code",
+  "started_at": 1797241166378, "updated_at": 1797241266378, "seq": 4182,
+  "review": { "state": "pending", "by": null, "note": null, "at": null },
+  "artifacts": [
+    { "kind": "plan", "title": "Plan", "url": "https://example.com/plan.md" },
+    { "kind": "result", "title": "Result", "comment": "c_…" }
+  ]
+}
+```
+
+`review` is there once a run has a result (`pending`, `accepted` or
+`sent_back`, with who, the note and when); `artifacts` when there are
+any.
+
+Over HTTP, for clients with no replica (the same rules; the server never
+signs for anyone, so the routes that change something answer `sign`, the
+ops to sign with your own device in order and send to `POST /v1/events`):
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/runs` | `?space&state&agent&mine&node&limit&before` | `{runs, next_before}` (`next_before` is null on the last page) |
+| `GET /v1/reviews/inbox` | | `{runs}` |
+| `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
+| `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
+| `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
 ## Versions and capabilities
 
 Servers, apps and other servers of different ages must work together,
@@ -224,8 +359,12 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/admin/audit` | The audit log (server admins) |
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
-| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests |
+| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests; `merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`, `swarm_queue` (with `confirmed`): see Stacks, the merge queue, swarms and releases |
 | `GET /v1/forge/pulls?space=&state=&limit=` | Pull requests in your spaces (`forge.merge`): see Settling pull requests |
+| `GET /v1/forge/stacks?space=&repo=`, `GET /v1/forge/swarms?space=` | Stacked changes (`forge.stacks`) and agent change swarms (`forge.swarms`): see Stacks, the merge queue, swarms and releases |
+| `GET /v1/forge/queue?space=&repo=` | The merge queues (`forge.queue`); `forge_action` `queue_add`/`queue_remove` change them |
+| `GET/POST /v1/forge/releases` | Releases in your spaces; POST `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` makes one on the forge (`forge.releases`) |
+| `GET/PUT /v1/forge/settings?space=` | `{space, fixer?, scribe?, anchor_releases?}`: the space's fixer and Scribe agents and whether releases are anchored |
 | `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
@@ -249,8 +388,10 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/workflow-hook/{id}` | Start a webhook workflow (HMAC-SHA256 of the body in `X-Blastfurnace-Signature`) |
 | `GET/POST /v1/forms`, `PUT/DELETE /v1/forms/{id}`, `GET /v1/forms/{id}/submissions`, `POST /v1/forms/{id}/submit`, `POST /v1/forms/grant` | Intake forms (`forms`); see below |
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
-| `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores |
+| `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores (ids `fs_…`) |
+| `POST /v1/files/uploads`, `POST/DELETE /v1/files/uploads/{id}`, `POST /v1/files/uploads/{id}/finish`, `GET /v1/files/{id}` (ids `f_…`), `GET /v1/files/{id}/info`, `GET /v1/files/{id}/text`, `GET /v1/files/attached`, `POST /v1/files/{id}/library` | File attachments (`files.attachments`); see below |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
+| `GET /v1/runs`, `GET /v1/reviews/inbox`, `POST /v1/runs/{id}/control`, `POST /v1/runs/{id}/review`, `POST /v1/agents/start` | Forge Floor (`floor`); see below |
 
 ## Discovery
 
@@ -459,6 +600,93 @@ same way, and `disconnect` or a dropped socket reconnects.
 **Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
 its `Retry-After` and tries again, up to three times (a wait over 60
 seconds fails the call and is recorded on the connection).
+## File attachments (`files.attachments`)
+
+Any file can go on a post, a comment or a Library document. The bytes go
+to the host server first, in pieces; a signed `attach` event then puts the
+file on a post or comment, naming it by id and pinning its content by
+SHA-256.
+
+**Uploading.** Each request stays under the server's request limit (the
+`upload_limit_mb` setting, 4 MB unless changed), and the whole file under
+the same limit. The client sends 900 KiB pieces.
+
+| Route | |
+|---|---|
+| `POST /v1/files/uploads` (raw bytes) | the first piece → `{upload: "fu_…", size}`. At most 20 open per person; deleted after a day if not finished |
+| `POST /v1/files/uploads/{id}?offset=N` (raw bytes) | the next piece; `N` is the bytes received so far (a piece sent twice is taken once) → `{upload, size}`. Past the limit the upload is refused and deleted (`too big:`) |
+| `POST /v1/files/uploads/{id}/finish {sha256, name, mime?}` | checks the hash (a mismatch is refused and the upload deleted) → `{file}` |
+| `DELETE /v1/files/uploads/{id}` | abandons it |
+
+```json
+{"file": {"id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "width": 1920, "height": 1080}}
+```
+
+`name` is cut to its last path part, without control characters or
+text-direction marks, at most 255 bytes (`file` if nothing is left).
+`mime` is what the sender said when well formed, else what the first bytes
+or the name say, else `application/octet-stream`; a file whose bytes are
+HTML, SVG or XML but that says it is an image, plain text, CSV, JSON or
+PDF is refused. `width` and `height` are read from PNG, GIF and JPEG
+headers. A finished file nobody attaches is deleted after a day.
+
+**Attaching** is the `attach` op:
+
+```json
+{ "kind": "attach", "target": "p_…", "on": true,
+  "file": { "id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+            "sha256": "9f86…0a08", "width": 1920, "height": 1080 } }
+```
+
+`width` and `height` are left out when absent. The target's author
+attaches (an agent or up in the space); `on: false` takes a file off (the
+author or a space admin). The host refuses an `attach` whose file it
+doesn't hold, whose hash, size, type or dimensions differ from the
+upload's, or whose author neither uploaded the file nor can read it
+already. A file is on a target while the latest `attach` for that pair
+says `on` and hasn't been redacted. Deleting a post or comment redacts
+the `attach` events on it and its comments (the name becomes
+`[deleted]`), so access ends at once, and the server deletes the file
+(and its stored blob once no other file shares it) within seconds.
+
+**Reading.** A person may read a file that is on a post or comment in a
+space they belong to, on a Library document they may read, or that they
+uploaded and haven't attached yet. Anything else is `404 not found`.
+
+| Route | |
+|---|---|
+| `GET /v1/files/{id}` | the bytes. One `Range: bytes=a-b` (or `a-`, `-n`) gives `206` with `Content-Range`; outside the file `416`. Always `Content-Disposition: attachment; filename="…"; filename*=UTF-8''…`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, `ETag` and `X-Blastfurnace-Sha256` (the hash). HTML, SVG, XML and script types are sent as `application/octet-stream` |
+| `GET /v1/files/{id}/info` | `{file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}` (only where you can see) |
+| `GET /v1/files/{id}/text` | the first 256 KiB of a UTF-8 text file, secrets redacted by the firewall: `{file, text, truncated, untrusted: true}` |
+| `GET /v1/files/attached?space=&post=` | `{files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}`, newest first, in your spaces |
+| `POST /v1/files/{id}/library {path, note?}` | writes a Library document at `path` that links to the file (`blastfurnace-file:f_…`); whoever may read the document may read the file → `{file, path}`. Taking the document out lets the file go |
+
+Client actions: `file_upload {local_file, name?, mime?, post? | comment?}`
+→ `{file, attached?}`; `attach {target, file | files, off?}`; `post` and
+`comment` take `files: [file object | "f_…" | local path]` (paths are
+uploaded first; the post is signed only once every file is up);
+`file_download {file, to, range?}` → `{path, size, sha256, mime, range,
+verified}` (a whole file's hash is checked) or with `text: true` the text
+extract; `attachments {space?, post?}`; `file_info {file}`; `library_file {file
+| local_file, path, note?}`. `tree` answers `attachments: [{space, target,
+post, file, by, at, seq}]` from the device's copy. From a terminal:
+`blastfurnace upload ./plan.pdf --post p_…`.
+
+**Storage.** Uploads are encrypted piece by piece as they land; a
+finished file becomes a blob of 64 KiB AES-256-GCM chunks with its own
+random key, wrapped by the server's file key in the encrypted database,
+named by an HMAC of its hash (the same content is stored once). See
+[SECURITY.md](SECURITY.md#attached-files).
+
+**Federation and bridges.** In a space another server hosts, `attach`
+is refused for now (the host can't check a file it doesn't hold). The
+plan: the host records which server holds the file and fetches it on
+demand with a signed server-to-server request, checking the hash in the
+event; partners do the same for their readers. Bridges (Slack, Flux,
+the Tuyeres) carry a link to the post, not the bytes.
+
 ## Importing history: the Smelter (`smelter`)
 
 The Smelter moves a team's history into Blastfurnace: a Slack workspace
@@ -1169,6 +1397,350 @@ statuses, check runs and suites, GitLab pipelines; `mergeable` and GitLab's
 made here; each is `null` until known, and checks go back to `null` when
 new commits arrive.
 
+## Stacks, the merge queue, swarms and releases (`forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`)
+
+Built on pull request posts. All four are server features: an app shows
+the cards and calls the actions; nothing here is a new event or
+operation. New `forge_action` values (`POST /v1/forge/{post}/action`,
+same roles, tokens, audit log and secret firewall as merging) are
+`merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`
+and `swarm_queue`; no new card action was needed. `merge_stack` and the
+`swarm_` ones change several pull requests at once, so the server itself
+refuses them without `confirmed: true` in the request (`confirm: …`, 400),
+as well as the card's button carrying `confirm: true`; `card_action`
+passes the person's `confirmed: true` on. `release_create` asks the same
+way.
+
+### Stacked changes (`forge.stacks`)
+
+Among a connection's **open** changes, one is stacked on another when
+
+- its base branch is the other's head branch (GitHub, Gitea, Forgejo,
+  GitLab: how stacking tools that push a branch per change, and jj
+  stacks pushed with a bookmark per change, usually look). The
+  branches come from the card's Branch field, which the server now keeps
+  current when a pull request's base changes (GitHub and Gitea `edited`
+  with `changes.base`, GitLab updates with `changes.target_branch`; a note
+  says "Its base is now `main`");
+- its jj change's parent is the other's jj change: `jj_publish` now sends
+  each change's first parent (`{change, commit, title, parent}`; `parent:
+  ""` at a root, left out by older clients, which keeps what's known), so
+  pull requests that all target `main` but carry a jj stack are found;
+- (Radicle) its base commit is the other's head commit (the patch card's
+  Base/Head).
+
+Sapling's own pull requests (each against `main`, the stack described only
+in a footer of the description) aren't recognised yet.
+
+A stack is a bottom change and everything stacked on it, in order (a
+change with two changes on it gives a tree, listed depth first). The
+**bottom change's post is the stack's post**: its card becomes a `stack`
+card, which is the pull request's own card (State, Repository, Author,
+Branch, Link and the usual buttons) with a Stack field, a numbered line per
+change and a Merge stack button. Every other change keeps its own post
+and `pull_request` card, still reviewed and merged piece by piece with
+the existing buttons, plus a Stack field saying where it sits. When the
+bottom merges, the next change's post becomes the stack's post; a change
+left alone loses the stack fields. Cards are refreshed after every forge
+delivery, every merge, review, queue change or stack merge from here.
+
+```json
+{
+  "kind": "stack",
+  "title": "enfour/butter#1",
+  "fields": [
+    { "label": "State", "value": "Open" },
+    { "label": "Repository", "value": "enfour/butter" },
+    { "label": "Author", "value": "ken" },
+    { "label": "Branch", "value": "stack/a → main" },
+    { "label": "Link", "value": "https://git.example/enfour/butter/pulls/1" },
+    { "label": "Stack", "value": "3 changes, bottom first" },
+    { "label": "1. #1", "value": "Parse the header · open · checks passed" },
+    { "label": "2. #2", "value": "Use it in search · open · approved · queued #1" },
+    { "label": "3. #3", "value": "Show it · open · can't be merged" }
+  ],
+  "actions": [
+    { "id": "comment", "label": "Comment", "action": "forge_action", "params": { "do": "comment", "post": "p_…" } },
+    { "id": "approve", "label": "Approve", "action": "forge_action", "params": { "do": "review", "event": "approve", "confirm": true, "post": "p_…" } },
+    { "id": "request_changes", "label": "Request changes", "action": "forge_action", "params": { "do": "review", "event": "request_changes", "confirm": true, "post": "p_…" } },
+    { "id": "merge", "label": "Merge", "action": "forge_action", "params": { "do": "merge", "confirm": true, "post": "p_…" } },
+    { "id": "merge_stack", "label": "Merge stack", "action": "forge_action", "params": { "do": "merge_stack", "confirm": true, "post": "p_…" } },
+    { "id": "label", "label": "Label", "action": "forge_action", "params": { "do": "label", "post": "p_…" } },
+    { "id": "close", "label": "Close", "action": "forge_action", "params": { "do": "close", "post": "p_…" } }
+  ]
+}
+```
+
+A line is the title, then the state, `checks <pending|passed|failed>`,
+`approved` or `changes requested`, `can't be merged` and `queued #n` when
+known. A field label is `<n>. <#number | !iid | patch id>`; with more
+changes than fit in 20 fields the last line says how many more. Another
+change's Stack field reads `2 of 3 in the stack on #1 (p_…)`.
+
+`stacks {space?, repo?}` (`GET /v1/forge/stacks?space=&repo=`) lists them
+in the caller's spaces:
+
+```json
+[{
+  "post": "p_…", "space": "s_…", "space_name": "Butter", "hook": "h_…",
+  "forge": "gitea", "repo": "enfour/butter", "via": "branch", "title": "Parse the header",
+  "changes": [
+    { "post": "p_…", "number": 1, "label": "#1", "title": "Parse the header", "state": "open",
+      "checks": "passed", "mergeable": true, "review": null, "head": "stack/a", "base": "main",
+      "on": null, "queued": null, "url": "https://git.example/enfour/butter/pulls/1" },
+    { "post": "p_…", "number": 2, "label": "#2", "title": "Use it in search", "state": "open",
+      "checks": null, "mergeable": null, "review": "approved", "head": "stack/b", "base": "stack/a",
+      "on": "p_…", "queued": 1, "url": "…" }
+  ]
+}]
+```
+
+`via` is `branch`, `change` (jj) or `patch` (Radicle); `on` is the post of
+the change it sits on.
+
+**Merging a stack.** `forge_action {post, do: "merge_stack", method?,
+delete_branch?, confirmed: true}` on any change of the stack merges all
+its open changes bottom first, each exactly as `do: "merge"` would (the
+forge read first, refused if closed or unmergeable, the post marked
+merged at once). Before merging a change whose base branch was the head
+of a change just merged, the server moves its base to where that change
+went (GitHub and Gitea `PATCH /repos/{o}/{r}/pulls/{n}` `{base}`, GitLab
+`PUT …/merge_requests/{iid}` `{target_branch}`), so it doesn't merge into
+a branch that's done. `delete_branch` is honoured only for changes nothing
+else sits on, so no branch is deleted from under the next change. It stops
+at the first failure:
+
+```json
+{ "ok": false, "stack": "p_…", "method": "squash",
+  "merged": [{ "post": "p_…", "number": 1, "label": "#1", "sha": null }, { "post": "p_…", "number": 2, "label": "#2", "sha": null }],
+  "failed": { "post": "p_…", "number": 3, "label": "#3", "error": "the forge refused that (409 Conflict): Required status check \"ci\" is expected" },
+  "skipped": [] }
+```
+
+and a note in the stack's post says what happened ("Aiko merged the stack
+from Blastfurnace (squash); merged #1, #2; stopped at #3: …"). Radicle
+stacks are listed but can't be merged (`rad` has no merge command).
+
+### The merge queue (`forge.queue`)
+
+One queue per forge connection (repository), kept by the server.
+`queue_add {post, method?: merge|squash|rebase}` (or `forge_action do:
+"queue_add"`) puts an open pull request in it; `queue_remove {post}` takes
+it out (not while it is being merged). Members, reviewers and admins may;
+the merge happens later as the person who queued it (their own token, else
+the connection's).
+
+- **GitHub's own queue.** If the base branch's rules include a merge
+  queue (`GET /repos/{o}/{r}/rules/branches/{branch}` has a rule of type
+  `merge_queue`), the pull request is put in GitHub's queue with GraphQL
+  `enqueuePullRequest(input: {pullRequestId})` (its `node_id`; GraphQL at
+  `https://api.github.com/graphql`, or `<host>/api/graphql` for GitHub
+  Enterprise) and taken out with `dequeuePullRequest(input: {id})`. The item
+  is in state `forge`; GitHub merges it, and the server marks it merged when
+  the `pull_request` `closed` (merged) delivery comes. A `pull_request`
+  `dequeued` delivery drops it with GitHub's `reason`.
+- **The server's queue** everywhere else (and on GitHub without a queue
+  rule). The first waiting item is merged when its checks have passed,
+  or the forge says it has none; checks come from webhooks as they arrive
+  (`checks` in the pull request list) and, when none have arrived, from the
+  forge (Gitea and GitHub `GET /repos/{o}/{r}/commits/{sha}/status`, GitHub
+  also `…/check-runs`; GitLab the merge request's `head_pipeline.status`).
+  While they are pending it waits. Then it merges with `do: "merge"`'s
+  path, which reads the pull request from the forge first, so one that the
+  previous merge put in conflict is refused, not merged. Then the next.
+  An item is **dropped** when its checks fail, the forge says it can't be
+  merged, the merge is refused, or the person who queued it can no longer
+  act on it; one closed or merged elsewhere leaves the queue too.
+
+A drop posts a note in the change's post, "Dropped from the merge queue:
+<reason>." If the space has a **fixer** agent (`forge_settings {space,
+fixer}`), the server also asks it for a run: a comment `@fixer the merge
+queue dropped this pull request (<reason>). Please fix it, …` and a queued
+run request (`run_set`, state `queued`, on the node most recently offering
+work in the space if any) answering it. Without one, the note ends "No
+fixer agent is set for this space (forge_settings fixer), so nobody was
+asked to fix it; fix it and queue it again." Every change in or out of the
+queue is a note in the change's post ("Aiko added this to the merge queue
+(squash); 2 of 3", "Merged by the merge queue", "Aiko took this out of the
+merge queue"), and stack and swarm card lines say `queued #n`.
+
+The queue moves when an item is added, after every delivery from that
+forge (a check finishing), and once a minute; one connection's queue is
+only ever moved by one task at a time, and an item left `merging` by a
+restart waits again.
+
+`merge_queue {space?, repo?}` (`GET /v1/forge/queue?space=&repo=`) answers
+the queues with anything in them lately (or that repository's):
+
+```json
+[{
+  "hook": "h_…", "space": "s_…", "space_name": "Butter", "forge": "gitea", "repo": "enfour/butter",
+  "mode": "server",
+  "items": [{ "post": "p_…", "number": 3, "label": "#3", "title": "Show it", "state": "queued",
+              "position": 1, "checks": "pending", "mergeable": true, "review": null, "method": "squash",
+              "added_by": "aiko", "added_at": 1797000000000, "updated_at": 1797000000000, "reason": null,
+              "url": "…" }],
+  "recent": [{ "post": "p_…", "number": 2, "state": "dropped", "position": null,
+               "reason": "it conflicts with the target branch (the forge says it can't be merged)", "…": "…" }]
+}]
+```
+
+Item states: `queued`, `merging`, `forge` (in GitHub's queue) while in the
+queue; `merged`, `dropped`, `removed` after (the last ten are `recent`).
+`queue_add` answers `{ok, post, mode: "server" | "github", position,
+queue}`, `queue_remove` `{ok, post, queue}`. Radicle patches can't be
+queued.
+
+### Agent change swarms (`forge.swarms`)
+
+When one task produces many changes, they are grouped. A change belongs
+to the swarm of a post when its title, description or head branch names
+that post's id (`p_` and 24 hex digits) or the id of a task on it (`t_…`),
+the post is in the same space and isn't itself a forge post. Agents
+working for a task should put the id in the pull request's description
+(`Blastfurnace: p_…`) or branch (`agent/p_…-retry`). Whether the author is
+a person or an agent isn't checked: forges don't reliably say.
+
+With two or more changes, the server makes a post of its own, "Swarm:
+<task title>" (type `change`), and a note in the task's post pointing to
+it. (Only a post's author or a space admin may change its card, so the
+card can't live on the person's task post itself.) Its `swarm` card:
+
+```json
+{
+  "kind": "swarm",
+  "title": "Swarm: Retry failed sends",
+  "fields": [
+    { "label": "Task", "value": "Retry failed sends (p_…)" },
+    { "label": "Changes", "value": "3: 2 open, 1 merged, 0 closed" },
+    { "label": "Checks", "value": "0 passed, 1 failed, 0 pending" },
+    { "label": "Reviews", "value": "0 approved, 0 changes requested" },
+    { "label": "Queued", "value": "0" },
+    { "label": "Summary", "value": "3 agent changes for “Retry failed sends”: 1 merged, 2 open (1 failing checks), 0 closed" },
+    { "label": "enfour/butter#10", "value": "Add the retry loop · open · checks failed" },
+    { "label": "enfour/butter#11", "value": "Back off · open" },
+    { "label": "enfour/butter#12", "value": "Docs · merged" }
+  ],
+  "actions": [
+    { "id": "approve_all", "label": "Approve all", "action": "forge_action", "params": { "do": "swarm_approve", "confirm": true, "post": "p_…" } },
+    { "id": "queue_all", "label": "Queue all", "action": "forge_action", "params": { "do": "swarm_queue", "confirm": true, "post": "p_…" } },
+    { "id": "close_all", "label": "Close all", "action": "forge_action", "params": { "do": "swarm_close", "confirm": true, "post": "p_…" } }
+  ]
+}
+```
+
+Checks and reviews count open changes only; the buttons go when nothing
+is open. `swarms {space?}` (`GET /v1/forge/swarms?space=`) lists them:
+`[{task_post, task_title, space, swarm_post, summary, counts: {total,
+open, merged, closed, checks: {passed, failed, pending}, approved,
+changes_requested, queued}, changes: [{post, forge, repo, number, label,
+title, state, checks, mergeable, review, queued, url}]}]`.
+
+`swarm_action {post, do: approve|close|queue, method?, confirmed: true}`
+(or `forge_action do: swarm_approve|swarm_close|swarm_queue`), on the
+swarm's post or the task's, does it to every open change, each as its own
+action would (a review approving, a close, `queue_add`), skipping ones
+already approved or queued and carrying on past failures; a note in the
+swarm's post says how it went:
+
+```json
+{ "ok": true, "swarm": "p_…", "task_post": "p_…", "do": "approve",
+  "done": [{ "post": "p_…", "repo": "enfour/butter", "number": 10, "label": "#10" }],
+  "skipped": [{ "post": "p_…", "repo": "enfour/butter", "number": 11, "label": "#11", "why": "already approved" }],
+  "failed": [] }
+```
+
+### Releases (`forge.releases`)
+
+A release published on the forge (GitHub and Gitea `release` deliveries
+with action `published`; GitLab Release Hook `create`) or made here
+becomes a Release post, titled `<repo> <tag>` (`: <name>` when it has
+one), with a `release` card:
+
+```json
+{
+  "kind": "release",
+  "title": "enfour/butter v1.1",
+  "fields": [
+    { "label": "State", "value": "Published" },
+    { "label": "Version", "value": "v1.1" },
+    { "label": "Repository", "value": "enfour/butter" },
+    { "label": "Notes", "value": "Faster search" },
+    { "label": "Changes", "value": "2 since v1.0" },
+    { "label": "Change #3", "value": "Parse the header (p_…)" },
+    { "label": "Change #4", "value": "Use it in search (p_…)" },
+    { "label": "Asset: Butter.dmg", "value": "https://git.example/attachments/…/Butter.dmg" },
+    { "label": "Link", "value": "https://git.example/enfour/butter/releases/tag/v1.1" }
+  ]
+}
+```
+
+State is Published or Draft. Notes is the first paragraph of the release
+notes as one line (heading marks dropped, 300 bytes at most). The changes
+are the connection's pull requests first seen merged after its previous
+published release (all merged ones for the first: "2 (first release
+here)"), each with its post; the post's body lists them all under
+"**Changes since v1.0**". Assets (up to five) are links: GitHub and Gitea
+`assets[].browser_download_url`, GitLab `assets.links[].url`. The card has
+no buttons.
+
+Then, once published:
+
+- **Anchoring.** If the space anchors, the release's thread is marked for
+  the next anchoring batch (as `anchor` would, marked by the server) and a
+  note says so. The space anchors when `forge_settings anchor_releases` is
+  true, or, left unset, when any thread in the space has been marked for
+  anchoring before.
+- **The Scribe's retrospective.** If the space has a Scribe agent
+  (`forge_settings scribe`), the server asks it for a run: a comment
+  `@scribe please write a short retrospective of <repo> <tag>: what
+  shipped …, what went well, what got in the way, and what to change next
+  time.` and a queued run request answering it. Without one it is skipped.
+
+`release_create {space, repo, tag, name?, notes?, draft?, target?,
+confirmed: true}` (`POST /v1/forge/releases`) makes the release on the
+forge of the space's connection for `repo` and the post at once (members
+and up; the notes pass the secret firewall and, through the connection's
+token, end `*Published by <name> from Blastfurnace*`):
+
+| Forge | Call |
+| --- | --- |
+| Gitea, Forgejo | `POST /repos/{o}/{r}/releases` `{tag_name, name, body, draft, prerelease: false, target_commitish?}` |
+| GitHub | the same path and body |
+| GitLab | `POST /projects/{id}/releases` `{tag_name, name, description, ref?}`; no drafts (refused) |
+| Radicle | refused: no releases |
+
+`target` is the branch or commit to tag when the tag doesn't exist yet.
+It answers `{ok, post, tag, url, draft, changes, anchored, retrospective
+(the run's id or null), as}`. The forge's own delivery for it then adds
+nothing; a draft's post has State Draft until the forge reports it
+published, when it becomes Published (a note says who) and is anchored and
+written up. `releases {space?, repo?}` (`GET /v1/forge/releases`) lists
+them, newest first: `[{post, space, repo, tag, name, url, draft, changes,
+published_at, notes}]`.
+
+### Settings
+
+`forge_settings {space}` (`GET /v1/forge/settings?space=`, members) answers
+`{space, fixer, scribe, anchor_releases, anchors}` (handles or null;
+`anchors` is the answer after the default); `forge_settings {space,
+fixer?, scribe?, anchor_releases?}` (`PUT`, space admins) changes the
+members given (`null` clears). Fixer and Scribe must be agent accounts in
+the space; one removed from the space later counts as not set.
+
+### What was checked
+
+Exercised end to end against stand-in Gitea and GitHub APIs only; no live
+forge was contacted. The calls are from each forge's API documentation:
+Gitea's and GitHub's pull request `PATCH {base}`, commit status, release
+creation and release webhook (`assets[].browser_download_url`) shapes;
+GitHub's `check-runs`, branch rules (`type: merge_queue`), GraphQL
+`enqueuePullRequest`/`dequeuePullRequest` and the `pull_request`
+`dequeued` action with its `reason`; GitLab's merge request
+`target_branch` update, `head_pipeline`, release creation and Release
+Hook `assets.links`. The GitLab paths and GitHub's merge queue are the
+least sure: neither has been tried against the real service.
+
 ## Radicle (`forge.radicle`)
 
 Radicle has no webhooks, so the server reads a seed node's radicle-httpd
@@ -1578,7 +2150,9 @@ rewrite. When a pull request opens or its head moves, the server links its
 post to the change at the head if it knows it; when a mapping arrives
 later, it links the posts of pull requests whose head is that commit.
 Only members' devices can record mappings, and posts are only listed to
-people who can see them.
+people who can see them. Each change may carry `parent`, the change it sits
+on (its first parent; `""` at a root; left out keeps what the server
+knew), which is how jj stacks are found (see Stacked changes).
 
 ## Anchoring
 

@@ -35,8 +35,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("feed", "{space?, before?, limit?, unread_only?}"),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
-    ("post", "{space, title, body?, type?, no_bump?, card?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post"),
-    ("comment", "{post, parent?, body, kind?, anchor?, card?}"),
+    ("post", "{space, title, body?, type?, no_bump?, card?, files?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post"),
+    ("comment", "{post, parent?, body, kind?, anchor?, card?, files?}: files as for post"),
     ("edit_post", "{post, title?, body?, card?}: card replaces the post's card"),
     ("edit_comment", "{comment, body}"),
     ("delete", "{target}: a post or comment"),
@@ -55,7 +55,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
     ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
-    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
+    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
+    ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
+    ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
+    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}"),
+    ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
+    ("review_inbox", "Finished runs you asked for that wait for your review"),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
     ("memory_write", "{path, body, scope?}: add or replace a note (Markdown)"),
@@ -269,6 +274,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day"),
+    ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}"),
+    ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}"),
+    ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}"),
+    ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
+    ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
     ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
     ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
@@ -276,11 +287,20 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("smelter_job", "{id}: one import's progress, counts and errors"),
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
-    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
-    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
+    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit and the change it sits on; {repo, changes: [{change, commit, title, parent}]}. Reads only"),
+    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label|merge|review, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. Comments and reviews go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label|merge|review|merge_stack|queue_add|queue_remove|swarm_approve|swarm_close|swarm_queue, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment, confirmed?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts \"confirm:\". Comments and reviews go through the secret firewall"),
+    ("stacks", "{space?, repo?}: stacked changes in your spaces (a pull request whose base is another's head branch, a jj change on another's change, a Radicle patch on another's head): [{post (the stack's post: the bottom change's), space, space_name, hook, forge, repo, via: branch|change|patch, title, changes: [{post, number, label, title, state, checks, mergeable, review, head, base, on, queued, url}] bottom first}]"),
+    ("merge_queue", "{space?, repo?}: the merge queues of your spaces' forge connections (those with anything queued lately, or the one repo): [{hook, space, space_name, forge, repo, mode: server|github, items: [{post, number, label, title, state: queued|merging|forge, position, checks, mergeable, review, method, added_by, added_at, updated_at, reason, url}], recent: [the last 10 merged, dropped or removed, with reason]}]"),
+    ("queue_add", "{post, method?: merge|squash|rebase}: put an open pull request in its repository's merge queue: GitHub's own when the base branch has one, else the server's, which merges queued pull requests one at a time once checks pass, dropping (with a note, and a run asked of the space's fixer agent if set) any that fail or conflict; {ok, post, mode, position, queue}"),
+    ("queue_remove", "{post}: take a pull request out of the merge queue; {ok, post, queue}"),
+    ("swarms", "{space?}: agent change swarms (two or more changes naming the same post or task id) in your spaces: [{task_post, task_title, space, swarm_post, summary, counts: {total, open, merged, closed, checks: {passed, failed, pending}, approved, changes_requested, queued}, changes: [{post, forge, repo, number, label, title, state, checks, mergeable, review, queued, url}]}]"),
+    ("swarm_action", "{post, do: approve|close|queue, method?, confirmed}: approve, close or queue every open change of the swarm (post: the swarm's post or its task's); needs confirmed: true, else the error starts \"confirm:\"; carries on past failures: {ok, swarm, task_post, do, done, skipped: [{…, why}], failed: [{…, error}]}"),
+    ("release_create", "{space, repo, tag, name?, notes?, draft?, target?, confirmed}: publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts \"confirm:\"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as}"),
+    ("releases", "{space?, repo?}: releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}]"),
+    ("forge_settings", "{space, fixer?, scribe?, anchor_releases?}: the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors}"),
     ("pull_requests", "{space?, state?: open|merged|closed, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url}]"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
@@ -651,7 +671,7 @@ impl Client {
         })
     }
 
-    fn space_of_target(&self, target: &str) -> Result<String> {
+    pub(crate) fn space_of_target(&self, target: &str) -> Result<String> {
         self.with_store(|s| {
             s.conn()
                 .query_row(
@@ -684,8 +704,24 @@ impl Client {
         })
     }
 
+    /// Signs and sends a Forge Floor plan's ops in order; answers the plan's
+    /// own answer with the events sent.
+    fn submit_plan(&self, plan: blastfurnace_engine::FloorPlan) -> Result<Value> {
+        let mut events = Vec::new();
+        let mut pending = false;
+        for op in plan.ops {
+            let sent = self.submit_now(&plan.space, op)?;
+            pending |= sent["pending"].as_bool().unwrap_or(false);
+            events.push(sent["event"].clone());
+        }
+        let mut out = plan.out;
+        out["events"] = json!(events);
+        out["pending"] = json!(pending);
+        Ok(out)
+    }
+
     /// Queue an op and try to send it straight away; offline is fine.
-    fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
+    pub(crate) fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
         let id = self.submit(space, op)?;
         let sent = match self.require_session().and_then(|sess| self.push(&sess)) {
             Ok(_) => true,
@@ -998,9 +1034,14 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     .collect::<Vec<_>>())
             })?;
             v["pending"] = json!(pending);
+            v["attachments"] = json!(c.with_store(|st| st.attachments(None, Some(post), None))?);
             Ok(v)
         }
+        "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" => {
+            crate::attach::action(c, action, r)
+        }
         "post" => {
+            let files = c.files_from_request(r)?;
             let post = new_id("p");
             let op = Op::PostCreate {
                 post: post.clone(),
@@ -1012,11 +1053,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(s(r, "space")?, op)?;
             out["post"] = json!(post);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(s(r, "space")?, &post, &files, true)?);
+            }
             Ok(out)
         }
         "comment" => {
             let post = s(r, "post")?;
             let space = c.space_of_post(post)?;
+            let files = c.files_from_request(r)?;
             let comment = new_id("c");
             let op = Op::CommentCreate {
                 comment: comment.clone(),
@@ -1029,6 +1074,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(&space, op)?;
             out["comment"] = json!(comment);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(&space, &comment, &files, true)?);
+            }
             Ok(out)
         }
         "edit_post" => {
@@ -1412,9 +1460,59 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 result_comment: os(r, "result_comment"),
                 node: c.node_id(os(r, "node"))?,
             };
+            // What the run made goes with the step update (feature `floor`).
+            let artifacts = match r.get("artifacts").filter(|v| !v.is_null()) {
+                Some(a) => {
+                    let list: Vec<RunArtifact> =
+                        serde_json::from_value(a.clone()).map_err(|_| anyhow!("invalid: artifacts are [{{kind, title, url|post|comment}}]"))?;
+                    let extra = Op::RunArtifacts { run: run.clone(), artifacts: list };
+                    extra.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+                    Some(extra)
+                }
+                None => None,
+            };
             let mut out = c.submit_now(&space, op)?;
+            if let Some(extra) = artifacts {
+                c.submit_now(&space, extra)?;
+            }
             out["run"] = json!(run);
             Ok(out)
+        }
+        "runs" => {
+            let sess = c.require_session()?;
+            let mut q: blastfurnace_engine::FloorQuery = serde_json::from_value(r.clone()).map_err(|e| anyhow!("invalid: {e}"))?;
+            if q.node.as_deref() == Some("here") {
+                q.node = Some(sess.device.clone());
+            }
+            c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))
+        }
+        "review_inbox" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.review_inbox(&sess.account)?)?))
+        }
+        "run_control" => {
+            let sess = c.require_session()?;
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| st.plan_run_control(&sess.account, s(r, "run")?, s(r, "do")?, node.as_deref()))?;
+            c.submit_plan(plan)
+        }
+        "agent_start" => {
+            let sess = c.require_session()?;
+            let agents: Vec<String> = match &r["agents"] {
+                Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+                Value::String(t) => t.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect(),
+                _ => bail!("invalid: agents is a list of ids or @handles"),
+            };
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| {
+                st.plan_agent_start(&sess.account, s(r, "space")?, s(r, "ask")?, &agents, node.as_deref(), r["title"].as_str(), r["post"].as_str())
+            })?;
+            c.submit_plan(plan)
+        }
+        "run_review" => {
+            let sess = c.require_session()?;
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str()))?;
+            c.submit_plan(plan)
         }
         "share" => {
             // Either a file on disk, or text straight from an editor (name says what it is).
@@ -2888,8 +2986,67 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 &sess,
                 &format!("/v1/forge/{post}/action"),
                 &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
-                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event")}),
+                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event"),
+                    "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
             )
+        }
+        "stacks" | "merge_queue" | "swarms" | "releases" => {
+            let sess = c.require_session()?;
+            let path = match action {
+                "stacks" => "stacks",
+                "merge_queue" => "queue",
+                "swarms" => "swarms",
+                _ => "releases",
+            };
+            let mut q = vec![];
+            for k in ["space", "repo"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            c.get(&sess, &format!("/v1/forge/{path}?{}", q.join("&")), std::time::Duration::from_secs(20))
+        }
+        "queue_add" | "queue_remove" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": action, "method": os(r, "method")}))
+        }
+        "swarm_action" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let what = s(r, "do")?;
+            anyhow::ensure!(matches!(what, "approve" | "close" | "queue"), "invalid: do is approve, close or queue");
+            c.post(
+                &sess,
+                &format!("/v1/forge/{post}/action"),
+                &json!({"action": format!("swarm_{what}"), "method": os(r, "method"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "release_create" => {
+            let sess = c.require_session()?;
+            c.post(
+                &sess,
+                "/v1/forge/releases",
+                &json!({"space": s(r, "space")?, "repo": s(r, "repo")?, "tag": s(r, "tag")?, "name": os(r, "name"), "notes": os(r, "notes"),
+                    "draft": r.get("draft").and_then(|v| v.as_bool()), "target": os(r, "target"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "forge_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let mut body = json!({"space": space});
+            let mut change = false;
+            for k in ["fixer", "scribe", "anchor_releases"] {
+                if let Some(v) = r.get(k) {
+                    body[k] = v.clone();
+                    change = true;
+                }
+            }
+            if change {
+                c.put(&sess, "/v1/forge/settings", &body)
+            } else {
+                c.get(&sess, &format!("/v1/forge/settings?space={}", urlencoding(space)), std::time::Duration::from_secs(20))
+            }
         }
         "pull_requests" => {
             let sess = c.require_session()?;

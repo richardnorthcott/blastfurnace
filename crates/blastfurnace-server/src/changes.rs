@@ -80,6 +80,10 @@ pub struct Seen {
     pub commit: String,
     #[serde(default)]
     pub title: String,
+    /// The change this one sits on (its first parent): what makes a jj
+    /// stack (`forge_stacks`). Left out keeps what's known; "" clears it.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// The change a commit belongs to, if someone has said.
@@ -120,6 +124,19 @@ pub fn put(s: &Store, account: &str, repo: &str, seen: &[Seen]) -> Result<(usize
              WHERE srv_changes.change != excluded.change OR srv_changes.title != excluded.title",
             params![repo, commit, x.change, title, account, now],
         )?;
+        // Left out keeps what's known; "" says it sits on nothing sent.
+        match x.parent.as_deref() {
+            Some(p) if valid_change(p) && p != x.change => s.conn().execute(
+                "INSERT INTO srv_change_parents(repo, change, parent, at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(repo, change) DO UPDATE SET parent = excluded.parent, at = excluded.at",
+                params![repo, x.change, p, now],
+            )?,
+            Some(_) => s.conn().execute(
+                "DELETE FROM srv_change_parents WHERE repo = ?1 AND change = ?2",
+                params![repo, x.change],
+            )?,
+            None => 0,
+        };
         // Pull requests in this repository with this commit at their head.
         let posts: Vec<String> = s
             .conn()

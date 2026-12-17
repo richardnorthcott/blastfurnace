@@ -32,6 +32,25 @@ All notable changes are recorded here. The format follows
   added to federation's blocks) and **abuse reports** to the reported
   server's admin (`hub_report`). The uptime and backup host is specified
   as future work. A minimal reference hub is a test fixture only.
+- **Stacks, merge queue, swarms and releases** for forge posts (features
+  `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
+  docs/PROTOCOL.md). Stacked pull requests (by base branch, jj change
+  parent, or Radicle base) show in the bottom change's post as a `stack`
+  card and merge bottom up with `forge_action do: merge_stack` (retargeting
+  each next one, stopping at the first failure). A merge queue per
+  repository (`queue_add`, `queue_remove`, `merge_queue`) uses GitHub's
+  own where the branch has one, else merges serially when checks pass and
+  drops conflicts and failures with a note and, if the space has a fixer
+  agent, a run request. Changes naming the same task are grouped in a
+  `swarm` card with bulk approve, queue and close (`swarms`,
+  `swarm_action`). Releases from forge webhooks or `release_create`
+  become Release posts with a `release` card (changes since the last
+  release, notes summary, assets), anchored if the space anchors, with a
+  retrospective asked of the space's Scribe agent if set
+  (`forge_settings`). Bulk and release actions need `confirmed: true`.
+  `jj_publish` now also sends each change's parent. Exercised against
+  stand-in Gitea and GitHub APIs; GitLab and GitHub's merge queue are from
+  their documentation only.
 - **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app
@@ -52,6 +71,42 @@ All notable changes are recorded here. The format follows
   (the server's AI then refuses cloud models), and agents receive Slack
   text fenced as untrusted. The gateway starts as an unlisted beta: the
   Slack Marketplace lists an app only after 10 active installs.
+- **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
+  agent run in the spaces you're in, newest activity first, filtered by
+  space, state (`active`, `queued`, `running`, `paused`, `waiting`,
+  `done`, `failed`, `cancelled`, `review`), agent, node or `mine`, paged
+  by `before`, each with its post, space, agent, who asked, steps, node,
+  runner, review and artifacts. `agent_start` asks several agents at once
+  (a Request post, one comment mentioning them all, a queued run each).
+  `run_control` pauses, resumes, stops or retries a run (who asked, space
+  admins or the node's owner). `run_review` accepts a finished run or
+  sends it back with a note, which queues it again; `review_inbox` lists
+  what waits for your review. New: the run state `paused`, and the signed
+  ops `run_review` and `run_artifacts` (what a run made: plans,
+  screenshots, walkthroughs, diffs, Change posts, files). Nodes see pause
+  and stop on their next poll of `node_runs`, which now lists paused runs
+  too; `blastfurnace worker` suspends a paused command's process group and
+  kills a stopped one; the server's AI drops an answer for a run paused or
+  stopped meanwhile. Over HTTP: `GET /v1/runs`, `GET /v1/reviews/inbox`,
+  and `POST /v1/runs/{id}/control`, `/v1/runs/{id}/review` and
+  `/v1/agents/start`, which answer the ops for the caller to sign. Apps
+  from before this can't read events with the new state or ops.
+- **File attachments** (feature `files.attachments`): any file on a post,
+  a comment or a Library document. Files go up in pieces under the upload
+  limit (`/v1/files/uploads`, finished with a SHA-256 check, the whole at
+  most `upload_limit_mb`) and are kept encrypted (AES-256-GCM, a key per
+  blob wrapped by a server key in the encrypted database, the same
+  content stored once). A new signed op, `attach {target, file: {id, name,
+  mime, size, sha256, width?, height?}, on}`, puts a file on a post or
+  comment; deleting the post or comment redacts it, ends access and
+  deletes the file. Members download with `GET /v1/files/{id}` (ranges,
+  always as a download, `nosniff`, sandboxed). Client actions
+  `file_upload`, `attach`, `file_download`, `attachments`, `file_info`,
+  `library_file`, and `files` on `post` and `comment`; `tree` lists
+  attachments; `blastfurnace upload <path> --post p_…`. Attaching in a
+  space another server hosts isn't supported yet. New direct dependencies
+  `aes-gcm` and `http-body` (already in the lock file).
+
 - **The Smelter: importing history** (feature `smelter`). A Slack
   workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
   Basecamp projects (through their API with the live connectors' clients,

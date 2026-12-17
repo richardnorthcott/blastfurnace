@@ -7,6 +7,7 @@
 //!     blastfurnace post space=s_123 title="Release 1.2" type=announcement
 //!     blastfurnace '{"action": "comment", "post": "p_…", "body": "Looks good"}'
 //!     echo '{"action":"lanes"}' | blastfurnace -
+//!     blastfurnace upload ./plan.pdf --post p_…
 //!
 //!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 //!     blastfurnace worker name="Build Mac" runner=codex command='codex exec'
@@ -109,6 +110,35 @@ fn parse_value(v: &str) -> Value {
     }
 }
 
+/// `upload <path> [--post p_…] [--comment c_…] [--name n] [--mime t]`:
+/// `file_upload`, attaching the file when a post or comment is given.
+fn upload_request(args: &[String]) -> Result<Value> {
+    let mut m = Map::new();
+    m.insert("action".into(), json!("file_upload"));
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(k) = a.strip_prefix("--") {
+            ensure!(
+                matches!(k, "post" | "comment" | "name" | "mime"),
+                "upload takes --post, --comment, --name and --mime"
+            );
+            let v = it.next().with_context(|| format!("--{k} needs a value"))?;
+            m.insert(k.into(), json!(v));
+        } else if let Some((k, v)) = a.split_once('=').filter(|(k, _)| !k.contains('/')) {
+            m.insert(k.into(), json!(v));
+        } else {
+            ensure!(!m.contains_key("local_file"), "upload one file at a time");
+            let p = std::fs::canonicalize(a).with_context(|| format!("no file {a}"))?;
+            m.insert("local_file".into(), json!(p.to_string_lossy()));
+        }
+    }
+    ensure!(
+        m.contains_key("local_file"),
+        "usage: blastfurnace upload <path> [--post p_…]"
+    );
+    Ok(Value::Object(m))
+}
+
 fn request(args: &[String]) -> Result<Value> {
     let Some(first) = args.first() else {
         return Ok(json!({"action": "help"}));
@@ -125,6 +155,9 @@ fn request(args: &[String]) -> Result<Value> {
         if let Some(r) = skills_request(&args[1..])? {
             return Ok(r);
         }
+    }
+    if first == "upload" {
+        return upload_request(&args[1..]);
     }
     let mut m = Map::new();
     m.insert("action".into(), json!(first));

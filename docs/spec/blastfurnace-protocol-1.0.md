@@ -345,7 +345,10 @@ When a post or comment is deleted ([§5.12](#512-delete)), the host
 `post_edit`, `comment_create` and `comment_edit` entry for that post or
 comment (for a post, also those of every comment on it) it replaces
 `op.title` and `op.body` (where present) with `"[deleted]"`, removes
-`op.card`, and marks the entry `redacted: true`. Everything else stays as
+`op.card`, and marks the entry `redacted: true`. It also redacts every
+`attach` entry ([§5.14](#514-attachments)) whose `target` is that post, one
+of its comments, or that comment, replacing `op.file.name` with
+`"[deleted]"`. Everything else stays as
 signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
 and `sig`. A host MUST NOT redact entries of any other kind.
 
@@ -360,10 +363,12 @@ entry unless all hold:
    and its op is a `delete` in the entry's space.
 2. The delete's `target` is the entry's post (`post_create`, `post_edit`)
    or comment (`comment_create`, `comment_edit`), or the post that comment
+   is on; for `attach`, its `target`, or the post that target (a comment)
    is on.
-3. The entry is one of those four kinds; its `op.title` and `op.body`,
-   where present, are exactly `"[deleted]"`; and it has no `op.card`. So a
-   host can't put words in a redacted entry.
+3. The entry is one of those five kinds; its `op.title` and `op.body`,
+   where present, are exactly `"[deleted]"`; it has no `op.card`; and an
+   `attach` entry's `op.file.name` is exactly `"[deleted]"`. So a host
+   can't put words in a redacted entry.
 4. Checks 1 to 4 of [§4.5](#45-verifying-an-event) hold for the entry: its
    version, ids and device are what an event of its author's would have.
 
@@ -413,7 +418,8 @@ Enumerations are written as lower-case strings:
 | comment kind | `comment`, `decision`, `task`, `question`, `run_result`, `moved`, `system` |
 | task status | `todo`, `doing`, `done`, `cancelled` |
 | goal status | `on_track`, `at_risk`, `off_track`, `done` |
-| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped` |
+| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped`, `paused` (*feature `floor`*) |
+| review verdict | `accepted`, `sent_back` |
 | branch mode | `copy`, `move` |
 | list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
 
@@ -603,6 +609,23 @@ agents in the space.
 | `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
 | `accepting` | boolean | always | |
 
+**`run_review`** (*feature `floor`*): who asked for a finished run accepts
+its result or sends it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `verdict` | review verdict | always | |
+| `note` | string | omit when absent | a body |
+| `request_comment` | id | present exactly when `verdict` is `sent_back` | |
+
+**`run_artifacts`** (*feature `floor`*): add what a run made.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `artifacts` | array | always | 1 to 20 of `{kind, title, url?, post?, comment?}`: `kind` one of `plan`, `screenshot`, `walkthrough`, `diff`, `change_post`, `file`; `title` a title-sized string (may be empty); `url` an `http://` or `https://` link of at most 2048 bytes; `post`, `comment` ids; at least one of `url`, `post`, `comment`; absent members omitted |
+
 ### 5.11 Lists
 
 *Feature: `lists`.*
@@ -683,7 +706,7 @@ or only reads:
 | Action | What a press does |
 | --- | --- |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is |
 | `form_submissions` | list a form's responses (space admins) |
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
@@ -712,6 +735,42 @@ gives with the press, so a card can't be pressed into a different action.
 scripts for every agent the skill is granted to. Clients MUST send the
 card's post with it, and servers MUST refuse it unless that post is the
 named version's review post.
+
+### 5.14 Attachments
+
+*Feature: `files.attachments`.*
+
+**`attach`**: put a file on a post or comment (`on: true`), or take it off
+(`on: false`). The file's bytes are uploaded to the host first
+([§8.8](#88-other-feature-apis)); the event carries a reference that pins
+the content by its hash.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `target` | id | always | a post or comment |
+| `file` | object | always | a file reference, below |
+| `on` | boolean | always | |
+
+A file reference is `{id, name, mime, size, sha256, width?, height?}`:
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `id` | id | always | starts `f_`; given by the host when the upload finished |
+| `name` | string | always | 1 to 255 bytes; no `/`, `\`, control characters or text-direction marks (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069, U+FEFF); no white space at either end; not `.` or `..` |
+| `mime` | string | always | `type/subtype`, each 1 to 63 of lower-case ASCII letters, digits and ``!#$&^_.+-``; no parameters |
+| `size` | integer | always | bytes, 0 to 2^40 |
+| `sha256` | string | always | SHA-256 of the content, 64 lower-case hex digits |
+| `width`, `height` | integer | omit when absent | pixels, 1 to 1000000 |
+
+A file is on a target while the latest `attach` event for that target and
+file id says `on: true` and isn't redacted. Host rules: the author MUST be
+a writer ([§6.2](#62-roles)), the target MUST be in the event's space and
+not deleted, `on: true` needs the target's author, and `on: false` the
+target's author or a manager. Before ordering an `attach` with `on: true`
+the host MUST check that it holds a file with that id whose `sha256`,
+`size`, `mime`, `width` and `height` are the ones given, and that the
+author uploaded it or may already read it ([§12](#12-security-considerations));
+otherwise it refuses the event (`not found:` or `invalid:`).
 
 ## 6. Applying events
 
@@ -770,8 +829,9 @@ starts `forbidden:`.
 | `post_set_state` | the post's author, or checkers |
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
 | `comment_edit` | the comment's author only |
-| `react`, `node_set`, `run_set` | members, and see [§6.10](#610-runs-on-nodes) |
+| `react`, `node_set`, `run_set`, `run_review`, `run_artifacts` | members, and see [§6.10](#610-runs-on-nodes) |
 | `delete` | the author of the post or comment, or managers |
+| `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
 
@@ -821,7 +881,13 @@ each op says.
 - `react`: a set of (target, account, emoji); `on` adds, `off` takes away.
 - `run_set`: replaces `state` and `steps`; `summary`, `result_comment` and
   `node` keep their value when absent. A run stays in its space with its
-  agent.
+  agent. A `run_set` that moves a run into `done`, or from `done`,
+  `failed` or `stopped` into `queued`, clears its review.
+- `run_review`: `accepted` records the verdict, the signer, `note` and
+  the event's `ts`; `sent_back` records them too and sets the run's
+  `state` to `queued` and its `request_comment` to the given one.
+- `run_artifacts`: adds each artifact not already on the run (equal in
+  every member); a run keeps at most 100.
 - Edits of a deleted post or comment are refused.
 
 ### 6.7 Comment paths
@@ -858,8 +924,10 @@ branch title; further replies to a moved comment are refused.
 Deleting a post erases its title, body and card, erases every comment on
 it, and cancels its tasks. Deleting a comment erases its body and card.
 Both remove the item's reactions and earlier versions, and the host
-redacts the log entries that carried the words and cards
-([§4.6](#46-log-entries-and-redaction)).
+redacts the log entries that carried the words and cards, and the
+`attach` entries of the files on them ([§4.6](#46-log-entries-and-redaction)),
+which takes those files off. A host deletes a file's bytes once nothing
+holds it.
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes
@@ -876,6 +944,26 @@ refused. Once a run exists:
   account that asked, or a checker;
 - updates of a run on no node need its agent, the account that asked, or a
   checker.
+
+With *feature `floor`*:
+
+- the account that made a node's `node_set` counts, from any of its
+  devices, as that node for the rules above;
+- a `run_set` that changes the state of a `paused` or `stopped` run needs
+  the account that asked, a checker, or the node's account signing from a
+  device other than the node;
+- `run_review` needs the account that asked or a manager, a run in the
+  event's space whose state is `done` and that has a `result_comment`;
+  with `sent_back`, `request_comment` MUST be a comment on the run's post;
+- `run_artifacts` needs what an update of the run needs (above, without
+  the `paused` rule), and each `post` and `comment` MUST be in the event's
+  space.
+
+A node SHOULD look at the runs placed on it after each sync, start a
+`queued` one it isn't working on, hold one that is `paused` (start
+nothing and suspend work under way), carry on with one it holds that is
+`queued` again, and drop one that is `stopped` or no longer placed on it,
+reporting nothing more for it.
 
 ### 6.11 Task plans
 
@@ -975,7 +1063,9 @@ the core ops whether or not it does.
 | `goals` | `goal_set`, `goal_link` | [§5.8](#58-goals) |
 | `runs` | `run_set` | [§5.10](#510-runs-and-nodes) |
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views (PROTOCOL.md) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
+| `files.attachments` | `attach`, and uploading and downloading files | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
 | `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
@@ -996,7 +1086,8 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`counter`, `files`, `forecourt`, `forge.merge`, `forge.review`,
+`counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
+`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
 `forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
 `search`, `skills`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
@@ -1243,6 +1334,20 @@ each part `{value, at}`; for each part the change with the latest `at`
 wins (an `at` more than 5 minutes ahead is taken as 5 minutes ahead).
 `GET /v1/readstate?since=rev` answers `{marks: [{post, seen_seq?, followed?, snoozed_until?}], rev, more}`.
 
+*Feature `files.attachments`*: `POST /v1/files/uploads` (raw bytes, the
+first piece) answers `{upload, size}`; `POST /v1/files/uploads/{id}?offset=N`
+appends the next piece (`N` is the bytes received so far; a piece sent
+again is taken once); `POST /v1/files/uploads/{id}/finish` `{sha256, name,
+mime?}` answers `{file}`, a file reference ([§5.14](#514-attachments)), or
+refuses a hash that doesn't match; `DELETE /v1/files/uploads/{id}`
+abandons one. Each request MUST stay under the server's request limit, and
+the whole file under its upload limit. `GET /v1/files/{id}` sends the
+content to someone who may read it ([§12](#12-security-considerations)),
+with at most one `Range` (`206`, or `416` outside the file),
+`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a
+sandboxing `Content-Security-Policy`; a type a browser would run or lay out
+as a page (HTML, SVG, XML, script) is sent as `application/octet-stream`.
+
 ## 9. Webhooks
 
 ### 9.1 Forge webhooks
@@ -1285,6 +1390,22 @@ and MUST NOT repeat that when the forge's webhook reports the merge.
 Review text MUST pass the server's outbound secret filter, as comments
 do. `GET /v1/forge/pulls` lists the pull requests in the caller's spaces
 and MUST NOT include any from a space the caller isn't in.
+
+*Features `forge.stacks`, `forge.queue`, `forge.swarms`,
+`forge.releases`* (informative; see PROTOCOL.md). They add no events or
+operations: the server derives stacks (a change whose base branch is
+another open change's head branch, whose jj change's parent is another's
+change, or whose Radicle base is another's head) and swarms (changes
+naming the same post or task id) from its forge posts and shows them as
+`stack` and `swarm` cards; keeps a merge queue per connection; and turns
+releases into Release posts with a `release` card. `forge_action` gains
+`merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`,
+`swarm_close` and `swarm_queue`. A server MUST refuse `merge_stack`, the
+`swarm_` actions and `POST /v1/forge/releases` unless the request carries
+`confirmed: true`, and a client MUST send that only after the person said
+yes. A merge queue MUST NOT merge a pull request without reading it from
+the forge first, and MUST drop (not merge) one the forge says can't be
+merged. Lists MUST NOT include anything from a space the caller isn't in.
 
 ### 9.2 Workflow webhooks
 
@@ -1530,6 +1651,15 @@ output).
   agents ([§15.6](#156-policy)); the invite code is a bearer secret until
   used, so admins SHOULD pass it privately and compare the verification
   code ([§15](#15-weld)).
+- **Attached files.** A file is readable by the members of a space it is
+  attached in, by whoever may read a Library document holding it, and by
+  its uploader until it is first attached; every other request is
+  answered as if it didn't exist. Content is untrusted: hosts serve it
+  only as a download, never inline from their own origin, and refuse a
+  file whose bytes are markup (HTML, SVG, XML) under a type browsers show
+  inline (an image, plain text, PDF). The hash in the signed `attach`
+  event lets every reader check the bytes they got. Text an agent reads
+  from a file passes the host's secret firewall first.
 - **Sign-in.** Servers SHOULD rate-limit sign-in ([§8.3](#83-rate-limits)),
   SHOULD take the same time whether or not a handle exists, and MUST store
   passwords only with a slow, salted hash (the reference server uses
@@ -2483,3 +2613,9 @@ they can be fixed in the code or in this document before 1.0.
     id with a different (even invalid) signature is answered as a
     duplicate with the stored seq. Harmless, since the id fixes the
     content, but worth knowing.
+14. **Attachments and federation.** An `attach` in a space another server
+    hosts is refused for now: the bytes are on the author's server, and
+    the host checks files it holds. The intended design is that the host
+    records the file's origin server and fetches it on demand with a
+    signed server-to-server request ([§14](#14-federation)), checking the
+    hash from the event.

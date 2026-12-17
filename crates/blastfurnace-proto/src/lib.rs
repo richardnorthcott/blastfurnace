@@ -19,6 +19,7 @@ pub mod canonical;
 pub mod capabilities;
 pub mod dht;
 pub mod federation;
+pub mod files;
 pub mod firewall;
 pub mod httpsig;
 pub mod hub;
@@ -33,6 +34,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use files::FileRef;
 pub use keys::{DeviceKey, PublicDeviceKey};
 
 /// Protocol version carried by every event and advertised at `/.well-known/blastfurnace`.
@@ -258,6 +260,67 @@ pub enum RunState {
     Done,
     Failed,
     Stopped,
+    /// Held by who asked (feature `floor`): its node doesn't start or go on
+    /// with it until it's queued again.
+    Paused,
+}
+
+/// What who asked for a run thought of its result (feature `floor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewVerdict {
+    Accepted,
+    SentBack,
+}
+
+/// Something a run made (feature `floor`): a plan, a screenshot, a
+/// walkthrough, a diff, a Change post or a file, by link, post or comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunArtifact {
+    /// plan, screenshot, walkthrough, diff, change_post or file.
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// The kinds of artifact a run may report.
+pub const ARTIFACT_KINDS: &[&str] = &[
+    "plan",
+    "screenshot",
+    "walkthrough",
+    "diff",
+    "change_post",
+    "file",
+];
+
+impl RunArtifact {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            ARTIFACT_KINDS.contains(&self.kind.as_str()),
+            "an artifact is one of: {}",
+            ARTIFACT_KINDS.join(", ")
+        );
+        ensure!(self.title.len() <= MAX_TITLE, "title is too long");
+        if let Some(u) = &self.url {
+            ensure!(
+                u.len() <= 2048 && (u.starts_with("https://") || u.starts_with("http://")),
+                "an artifact's url is an http(s) link"
+            );
+        }
+        self.post.as_deref().map(check_id).transpose()?;
+        self.comment.as_deref().map(check_id).transpose()?;
+        ensure!(
+            self.url.is_some() || self.post.is_some() || self.comment.is_some(),
+            "an artifact needs a url, post or comment"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -489,6 +552,22 @@ pub enum Op {
         runners: Vec<String>,
         accepting: bool,
     },
+    /// Who asked for a finished run accepts its result, or sends it back
+    /// with a new request comment, which queues it again (feature `floor`).
+    RunReview {
+        run: String,
+        verdict: ReviewVerdict,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        /// With `sent_back`: the new ask, a comment on the run's post.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_comment: Option<String>,
+    },
+    /// What a run made, added to what it reported before (feature `floor`).
+    RunArtifacts {
+        run: String,
+        artifacts: Vec<RunArtifact>,
+    },
     /// Create or change a list (a tracker of items with columns), like a
     /// spreadsheet the team and agents keep. Pinned to posts, calendar
     /// events or the space itself ("space").
@@ -523,6 +602,13 @@ pub enum Op {
     /// Tombstone a post or comment: its content is erased on every replica.
     Delete {
         target: String,
+    },
+    /// Attach a file to a post or comment, or take it off (`on: false`).
+    /// The file was uploaded to the host first (feature `files.attachments`).
+    Attach {
+        target: String,
+        file: FileRef,
+        on: bool,
     },
 }
 
@@ -697,10 +783,15 @@ impl Op {
                 .map(|x| &mut x.text)
                 .chain(summary.iter_mut())
                 .collect(),
+            Op::RunReview { note, .. } => note.iter_mut().collect(),
+            Op::RunArtifacts { artifacts, .. } => {
+                artifacts.iter_mut().map(|a| &mut a.title).collect()
+            }
             Op::ListSet { name, columns, .. } => std::iter::once(name)
                 .chain(columns.iter_mut().map(|c| &mut c.name))
                 .collect(),
             Op::ListItemSet { values, .. } => values.values_mut().collect(),
+            Op::Attach { file, .. } => vec![&mut file.name],
             _ => vec![],
         }
     }
@@ -745,9 +836,12 @@ impl Op {
             Op::React { .. } => "react",
             Op::RunSet { .. } => "run_set",
             Op::NodeSet { .. } => "node_set",
+            Op::RunReview { .. } => "run_review",
+            Op::RunArtifacts { .. } => "run_artifacts",
             Op::ListSet { .. } => "list_set",
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
+            Op::Attach { .. } => "attach",
         }
     }
 
@@ -997,7 +1091,33 @@ impl Op {
                 ensure!(steps.len() <= 500, "too many steps");
                 body(summary.as_deref().unwrap_or(""))
             }
+            Op::RunReview {
+                run,
+                verdict,
+                note,
+                request_comment,
+            } => {
+                check_id(run)?;
+                request_comment.as_deref().map(check_id).transpose()?;
+                ensure!(
+                    (*verdict == ReviewVerdict::SentBack) == request_comment.is_some(),
+                    "sending a run back needs its new request comment, and only then"
+                );
+                body(note.as_deref().unwrap_or(""))
+            }
+            Op::RunArtifacts { run, artifacts } => {
+                check_id(run)?;
+                ensure!(
+                    !artifacts.is_empty() && artifacts.len() <= 20,
+                    "1 to 20 artifacts at a time"
+                );
+                artifacts.iter().try_for_each(RunArtifact::validate)
+            }
             Op::Delete { target } => check_id(target),
+            Op::Attach { target, file, .. } => {
+                check_id(target)?;
+                file.validate()
+            }
         }
     }
 }

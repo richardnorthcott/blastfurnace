@@ -512,6 +512,8 @@ async fn merge(
                 cx.state(&p2, PostState::Resolved)?;
                 cx.card_state(&p2, "Merged", false)?;
             }
+            // Stacks, the queue and swarms move on.
+            crate::forge_flow::refresh(&mut cx)?;
             db::audit(
                 s,
                 &a2,
@@ -593,7 +595,9 @@ async fn review(
         t.personal,
         name.clone(),
     );
+    let hook2 = t.hook.clone();
     blocking(move || {
+        let srv3 = srv2.clone();
         srv2.with_store(|s| {
             // Notes the server wrote aren't echoed back by the webhook.
             for id in &notes {
@@ -616,7 +620,9 @@ async fn review(
                     if personal { "own" } else { "connection" }
                 ),
             )
-        })
+        })?;
+        // Stack and swarm cards show the review.
+        crate::forge_flow::refresh_hook(&srv3, &hook2)
     })
     .await?;
     Ok(json!({
