@@ -231,7 +231,8 @@ fn tailscale_cli() -> Option<std::path::PathBuf> {
                 .collect()
         })
         .unwrap_or_default();
-    places.push("/Applications/Tailscale.app/Contents/MacOS/Tailscale".into());
+    // Lower case: as `Tailscale`, without a terminal, the binary starts the app.
+    places.push("/Applications/Tailscale.app/Contents/MacOS/tailscale".into());
     places.into_iter().find(|p| p.is_file())
 }
 
@@ -242,10 +243,7 @@ pub fn tailnet_servers() -> Vec<Found> {
     let Some(cli) = tailscale_cli() else {
         return vec![];
     };
-    let Ok(out) = std::process::Command::new(cli)
-        .args(["status", "--json"])
-        .output()
-    else {
+    let Some(out) = run_briefly(std::process::Command::new(cli).args(["status", "--json"])) else {
         return vec![];
     };
     let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
@@ -295,6 +293,41 @@ pub fn tailnet_servers() -> Vec<Found> {
         .into_iter()
         .filter_map(|h| h.join().ok().flatten())
         .collect()
+}
+
+/// Runs a command for up to 5 seconds.
+fn run_briefly(cmd: &mut std::process::Command) -> Option<std::process::Output> {
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Read while it runs, so a large answer can't fill the pipe and stall it.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut v = vec![];
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut v);
+        v
+    });
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(s) = child.try_wait().ok()? {
+            break s;
+        }
+        if std::time::Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    Some(std::process::Output {
+        status,
+        stdout: reader.join().ok()?,
+        stderr: vec![],
+    })
 }
 
 /// Local and tailnet servers, at once.

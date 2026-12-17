@@ -246,7 +246,7 @@ type Tailnet = (
     std::net::SocketAddr,
     String,
     std::sync::Arc<rustls::ServerConfig>,
-    PathBuf,
+    blastfurnace_server::tailscale::Api,
     std::sync::Arc<blastfurnace_server::tls::Reloading>,
 );
 
@@ -327,7 +327,7 @@ fn main() -> Result<()> {
                 );
                 let r = (|| -> Result<_> {
                     use blastfurnace_server::tailscale as t;
-                    let cli = t::cli().context("Tailscale isn't installed")?;
+                    let cli = t::find().context("Tailscale isn't installed")?;
                     let node = t::status(&cli)?;
                     ensure!(node.certs, "HTTPS certificates are off for this tailnet (turn them on in Tailscale's admin console, DNS page)");
                     ensure!(!addr.ip().is_unspecified() || addr.port() != ts_port, "--listen {addr} already covers the Tailscale address; give --tailscale-port");
