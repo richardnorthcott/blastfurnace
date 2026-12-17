@@ -88,6 +88,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   keeps a card per file in the Library (link, who changed it, and the text
   of documents), readable by the space's members and searchable. Blastfurnace
   only reads. `files`, `files_connect`, `files_sync`.
+- **Attachments**: any file on a post, a comment or a Library document,
+  sent in pieces and checked by its SHA-256, kept encrypted on the server,
+  readable only by the space's members, and gone when the post is.
+  `file_upload`, `attach` (or `files` on `post` and `comment`),
+  `file_download`, `attachments`, `library_file`; `blastfurnace upload <path>
+  --post p_…` from a terminal.
 - **Search everything**: posts, comments, code, the Library, memory and
   the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
 - **Lists**: your own columns, as table, list or board, pinned to a post,
