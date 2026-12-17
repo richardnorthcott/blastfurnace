@@ -1893,3 +1893,215 @@ fn agents_use_remote_mcp_servers_they_are_granted() {
     ok(&aiko, json!({"action": "mcp_remove", "mcp": id}));
     assert_eq!(ok(&aiko, json!({"action": "mcp_servers"})), json!([]));
 }
+
+#[test]
+fn basecamp_todos_and_messages_become_posts() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Launchpad and the Basecamp API, stood in for.
+    type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+    let state: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "Todo": [], "Message": [], "Comment": [], "sent": []})));
+    let base = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let (st, b2) = (state.clone(), base.clone());
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        let base = b2.lock().unwrap().clone();
+        let authed = h.get("authorization").map(String::as_str) == Some("Bearer bt-1");
+        let (p, q) = path.split_once('?').unwrap_or((path, ""));
+        match (method, p) {
+            ("POST", "/authorization/token")
+                if q.contains("code=code-b") && q.contains("client_secret=shh") =>
+            {
+                (
+                    200,
+                    vec![],
+                    json!({"access_token": "bt-1", "refresh_token": "br-1", "expires_in": 1209600})
+                        .to_string(),
+                )
+            }
+            ("GET", "/authorization.json") if authed => (
+                200,
+                vec![],
+                json!({"accounts": [
+                {"product": "campfire", "id": 1, "name": "Chat", "href": format!("{base}/1")},
+                {"product": "bc3", "id": 99, "name": "Acme", "href": format!("{base}/99")}]})
+                .to_string(),
+            ),
+            ("GET", "/99/projects/recordings.json") if authed => {
+                let t = q.split("type=").nth(1).unwrap().split('&').next().unwrap();
+                (200, vec![], st.lock().unwrap()[t].to_string())
+            }
+            ("POST", "/99/buckets/7/todos/11/completion.json") if authed => {
+                st.lock().unwrap()["sent"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("complete"));
+                (204, vec![], String::new())
+            }
+            ("POST", "/99/buckets/7/recordings/11/comments.json") if authed => {
+                let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+                st.lock().unwrap()["sent"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(v["content"].clone());
+                (201, vec![], json!({"id": 500}).to_string())
+            }
+            _ => (404, vec![], "{}".into()),
+        }
+    });
+    let lp = tiny_server(handler);
+    *base.lock().unwrap() = lp.clone();
+    let todo = |done: bool, at: &str| {
+        json!({"id": 11, "title": "Pick the paper stock", "app_url": "https://3.basecamp.com/99/buckets/7/todos/11",
+        "bucket": {"id": 7, "name": "Spring catalogue"}, "parent": {"title": "Printing"}, "assignees": [{"name": "Ken"}],
+        "due_on": "2027-01-10", "completed": done, "completion": {"creator": {"name": "Ken"}}, "updated_at": at,
+        "description": "<div>Matte, <strong>not</strong> gloss &amp; recycled</div>"})
+    };
+    {
+        let mut s = state.lock().unwrap();
+        s["Todo"] = json!([todo(false, "2026-12-17T01:00:00Z")]);
+        s["Message"] = json!([{"id": 21, "subject": "Kickoff", "title": "Kickoff", "content": "<div>Welcome!</div>",
+            "bucket": {"id": 7, "name": "Spring catalogue"}, "creator": {"name": "Mia"}, "updated_at": "2026-12-17T01:00:00Z",
+            "app_url": "https://3.basecamp.com/99/buckets/7/messages/21"}]);
+        s["Comment"] = json!([{"id": 31, "content": "<div>Ordered samples</div>", "creator": {"name": "Ken"},
+            "parent": {"id": 11, "type": "Todo"}, "updated_at": "2026-12-17T01:05:00Z"}]);
+    }
+
+    let added = ok(
+        &aiko,
+        json!({"action": "connect_basecamp", "space": space, "client_id": "bcid", "client_secret": "shh", "launchpad": lp}),
+    );
+    assert_eq!(added["status"], "needs sign-in");
+    let link = added["sign_in"].as_str().unwrap();
+    assert!(
+        link.starts_with(&format!(
+            "{lp}/authorization/new?type=web_server&client_id=bcid"
+        )),
+        "{link}"
+    );
+    let st8 = link.split("state=").nth(1).unwrap().replace("%2E", ".");
+    let page = reqwest::blocking::get(format!("{url}/v1/basecamp/oauth?code=code-b&state={st8}"))
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(page.contains("connected to Acme"), "{page}");
+    let list = ok(&aiko, json!({"action": "basecamps", "space": space}));
+    assert_eq!(list[0]["status"], "connected", "{list}");
+    assert!(!list.to_string().contains("bt-1"));
+
+    // The first sync ran on sign-in: a to-do, a message and a comment.
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let by_title = |t: &str| {
+        feed.as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["title"] == t)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {t} in {feed}"))
+    };
+    let todo_post = by_title("Pick the paper stock");
+    assert_eq!(todo_post["card"]["kind"], "basecamp_todo");
+    assert_eq!(
+        todo_post["card"]["fields"][0],
+        json!({"label": "State", "value": "Open"})
+    );
+    let post = todo_post["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        todo_post["card"]["actions"][1]["params"],
+        json!({"do": "complete", "post": post})
+    );
+    assert_eq!(by_title("Kickoff")["card"]["kind"], "basecamp_message");
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert!(
+        tree["body"]
+            .as_str()
+            .unwrap()
+            .contains("Matte, not gloss & recycled"),
+        "{tree}"
+    );
+    assert!(tree["comments"][0]["body"]
+        .as_str()
+        .unwrap()
+        .contains("Ordered samples"));
+
+    // Commenting and completing from the post write back to Basecamp.
+    ok(
+        &aiko,
+        json!({"action": "basecamp_action", "post": post, "do": "comment", "body": "Thanks <3"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "basecamp_action", "post": post, "do": "complete"}),
+    );
+    let sent = state.lock().unwrap()["sent"].clone();
+    assert!(sent[0].as_str().unwrap().contains("Thanks &lt;3"), "{sent}");
+    assert_eq!(sent[1], "complete");
+    let message = by_title("Kickoff")["id"].as_str().unwrap().to_string();
+    err(
+        &aiko,
+        json!({"action": "basecamp_action", "post": message, "do": "complete"}),
+    );
+
+    // Basecamp then reports the completion and our comment: no duplicates.
+    {
+        let mut s = state.lock().unwrap();
+        s["Todo"] = json!([todo(true, "2026-12-17T02:00:00Z")]);
+        let mine = json!({"id": 500, "content": "<div>Thanks</div>", "creator": {"name": "Aiko"},
+            "parent": {"id": 11, "type": "Todo"}, "updated_at": "2026-12-17T02:00:00Z"});
+        s["Comment"].as_array_mut().unwrap().insert(0, mine);
+    }
+    let bc = list[0]["id"].as_str().unwrap();
+    ok(&aiko, json!({"action": "basecamp_sync", "basecamp": bc}));
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+    let bodies: Vec<&str> = tree["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        bodies
+            .iter()
+            .filter(|b| b.contains("Ordered samples"))
+            .count(),
+        1
+    );
+    assert!(
+        !bodies.iter().any(|b| b.contains("**Aiko** on Basecamp")),
+        "{bodies:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("completed it in Basecamp")),
+        "{bodies:?}"
+    );
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let card = &feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == post.as_str())
+        .unwrap()["card"];
+    assert_eq!(card["fields"][0]["value"], "Done", "{card}");
+    assert_eq!(card["actions"][1]["id"], "reopen");
+
+    ok(
+        &aiko,
+        json!({"action": "disconnect_basecamp", "basecamp": bc}),
+    );
+    assert_eq!(ok(&aiko, json!({"action": "basecamps"})), json!([]));
+}

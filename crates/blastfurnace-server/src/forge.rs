@@ -70,7 +70,7 @@ fn n(v: &Value, path: &[&str]) -> i64 {
     cur.as_i64().unwrap_or(0)
 }
 
-fn clip(t: &str, max: usize) -> String {
+pub(crate) fn clip(t: &str, max: usize) -> String {
     if t.len() <= max {
         return t.to_string();
     }
@@ -139,24 +139,24 @@ fn set_open(c: &mut Card, state: &str, open: bool) {
 /// Puts the post id into each forge_action button's params.
 fn stamp(c: &mut Card, post: &str) {
     for a in &mut c.actions {
-        if a.action == "forge_action" {
+        if a.action == "forge_action" || a.action == "basecamp_action" {
             a.params["post"] = serde_json::json!(post);
         }
     }
 }
 
-struct Ctx<'a> {
-    store: &'a mut Store,
-    bot: &'a Bot,
-    hook: &'a str,
-    space: &'a str,
-    applied: Vec<i64>,
+pub(crate) struct Ctx<'a> {
+    pub(crate) store: &'a mut Store,
+    pub(crate) bot: &'a Bot,
+    pub(crate) hook: &'a str,
+    pub(crate) space: &'a str,
+    pub(crate) applied: Vec<i64>,
     /// Reminders a build result made due.
-    woke: usize,
+    pub(crate) woke: usize,
 }
 
 impl Ctx<'_> {
-    fn apply(&mut self, op: Op) -> Result<()> {
+    pub(crate) fn apply(&mut self, op: Op) -> Result<()> {
         let ev = Event::new(
             self.space,
             &self.bot.account,
@@ -169,7 +169,7 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn link(&self, kind: &str, key: &str) -> Result<Option<String>> {
+    pub(crate) fn link(&self, kind: &str, key: &str) -> Result<Option<String>> {
         Ok(self
             .store
             .conn()
@@ -192,7 +192,13 @@ impl Ctx<'_> {
         Ok(format!(" (change `{}`)", &c[..c.len().min(12)]))
     }
 
-    fn set_link(&self, kind: &str, key: &str, post: &str, sha: Option<&str>) -> Result<()> {
+    pub(crate) fn set_link(
+        &self,
+        kind: &str,
+        key: &str,
+        post: &str,
+        sha: Option<&str>,
+    ) -> Result<()> {
         self.store.conn().execute(
             "INSERT INTO srv_forge_links(hook, kind, key, post, sha) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(hook, kind, key) DO UPDATE SET post = excluded.post, sha = coalesce(excluded.sha, srv_forge_links.sha)",
@@ -247,7 +253,7 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn note(&mut self, post: &str, body: String) -> Result<()> {
+    pub(crate) fn note(&mut self, post: &str, body: String) -> Result<()> {
         self.apply(Op::CommentCreate {
             comment: new_id("c"),
             post: post.to_string(),
@@ -260,7 +266,7 @@ impl Ctx<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn create(
+    pub(crate) fn create(
         &mut self,
         kind: &str,
         key: &str,
@@ -308,7 +314,7 @@ impl Ctx<'_> {
         })
     }
 
-    fn state(&mut self, post: &str, state: PostState) -> Result<()> {
+    pub(crate) fn state(&mut self, post: &str, state: PostState) -> Result<()> {
         self.apply(Op::PostSetState {
             post: post.to_string(),
             state,

@@ -51,6 +51,7 @@ pub struct Session {
 pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("anchoring", 1),
     ("audit", 1),
+    ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
     ("bellows.when_build", 1),

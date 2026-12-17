@@ -123,6 +123,14 @@ with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
 
+### Connecting Basecamp
+
+Register an app at launchpad.37signals.com/integrations with the redirect
+URI `<public URL>/v1/basecamp/oauth`, then in a space (as its admin):
+`connect_basecamp space=… client_id=… client_secret=…` and open the
+`sign_in` link it answers with. The server needs `--public-url` for the
+sign-in to come back to it.
+
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 
 A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL

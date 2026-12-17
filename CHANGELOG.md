@@ -42,6 +42,12 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Basecamp (`basecamp`): `connect_basecamp` signs in with OAuth
+  (Launchpad); every 5 minutes to-dos, messages and comments arrive as
+  posts and comments signed by @furnace, completions resolve and reopen
+  posts, and `basecamp_action` comments, completes or reopens in
+  Basecamp. Also `basecamps`, `basecamp_sign_in`, `basecamp_sync`,
+  `disconnect_basecamp`.
 - Remote MCP servers for agents (`mcp`): add one per space with OAuth
   sign-in (discovery, dynamic registration, PKCE), grant it to
   Apprentices, call it through the server (`/v1/mcp/{id}/rpc`), and see

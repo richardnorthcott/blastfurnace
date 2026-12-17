@@ -11,6 +11,7 @@
 
 pub mod ai;
 pub mod anchor;
+pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
 pub mod calendar;
@@ -263,6 +264,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(readstate::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
+        .merge(basecamp::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
@@ -274,6 +276,7 @@ pub fn router(srv: Shared) -> Router {
 pub const FEATURES: &[(&str, u32)] = &[
     ("anchoring", 1),
     ("audit", 1),
+    ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
     ("bellows.when_build", 1),
@@ -1430,6 +1433,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
+    basecamp::spawn(srv.clone());
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());

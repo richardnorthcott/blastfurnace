@@ -163,6 +163,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("mcp_call", "{mcp, tool, arguments?, run?}: call one tool of an MCP server through the server, for the run's Apprentice when run is given; {content, structured?, is_error}. Recorded in the run's log"),
     ("mcp_calls", "{run} | {mcp}: the MCP tool calls made for a run, or through a server: [{tool, server, agent, ok, ms, error, at}]"),
     ("mcp_config", "{run?, space?}: an MCP configuration for Claude Code or Codex ({mcpServers: {name: {type: http, url, headers}}}) that reaches this space's servers through Blastfurnace, as this device; give run so calls count for the run's Apprentice"),
+    ("connect_basecamp", "{space, client_id, client_secret, account?, name?}: connect Basecamp to a space (space admins). Register an app at launchpad.37signals.com/integrations with redirect_uri as answered; open sign_in in a browser. To-dos become Request posts, messages Discussion posts, comments arrive as comments"),
+    ("basecamps", "{space?}: Basecamp connections: [{id, space, name, status, last_sync, error}]"),
+    ("basecamp_sign_in", "{basecamp}: a fresh sign-in link (space admins)"),
+    ("basecamp_sync", "{basecamp}: read what changed in Basecamp now"),
+    ("disconnect_basecamp", "{basecamp}: stop following a Basecamp account (space admins)"),
+    ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1811,6 +1817,43 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 servers.insert(name, json!({"type": "http", "url": url, "headers": {"Authorization": format!("Bearer {}", sess.token)}}));
             }
             Ok(json!({"mcpServers": servers}))
+        }
+        "connect_basecamp" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            // @furnace signs the posts Basecamp's items become.
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": s(r, "space")?, "client_id": s(r, "client_id")?, "client_secret": s(r, "client_secret")?});
+            for k in ["account", "name", "launchpad"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/basecamp", &b)
+        }
+        "basecamps" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/basecamp{q}"), std::time::Duration::from_secs(20))
+        }
+        "basecamp_sign_in" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/basecamp/{}/sign_in", urlencoding(s(r, "basecamp")?)), &json!({}))
+        }
+        "basecamp_sync" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/basecamp/{}/sync", urlencoding(s(r, "basecamp")?)), &json!({}))
+        }
+        "disconnect_basecamp" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/basecamp/{}", urlencoding(s(r, "basecamp")?)))
+        }
+        "basecamp_action" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/basecamp/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body")}))
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

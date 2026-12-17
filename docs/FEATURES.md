@@ -105,6 +105,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **Basecamp.** Connect a Basecamp account to a space: to-dos become
+  Request posts with a card (project, list, assignees, due date), messages
+  become Discussion posts, comments follow, and completing a to-do in
+  Basecamp resolves the post. Comment, Complete and Reopen buttons write
+  back (`basecamp_action`). Feature `basecamp`.
 - **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
   server, once per space and sign in with OAuth; grant each to the
   Apprentices that may use it. Calls go through the server, which holds
