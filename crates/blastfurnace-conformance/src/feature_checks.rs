@@ -2,13 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! Checks of features added after the first draft: file attachments,
-//! Forge Floor, encrypted spaces, team skills, and the status routes of
-//! the hub client, Weld and T3 Code. Each runs only when the server
+//! Forge Floor, encrypted spaces, team skills, card links, integration
+//! tokens and REST writes, space hooks, project mail, and the status
+//! routes of the hub client, Weld and T3 Code. Each runs only when the server
 //! advertises its feature, and needs nothing outside the server.
 
 use super::*;
 use blastfurnace_proto::{canonical, FileRef, RunState};
 use sha2::{Digest, Sha256};
+
+fn hmac_hex(key: &[u8], msg: &[u8]) -> String {
+    let mut m = Hmac::<Sha256>::new_from_slice(key).expect("any key length");
+    m.update(msg);
+    hex::encode(m.finalize().into_bytes())
+}
 
 fn sha256_hex(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
@@ -66,6 +73,10 @@ pub(super) fn checks(c: &mut Ctx) {
     e2ee(c);
     skills(c);
     status_routes(c);
+    card_links(c);
+    integrations(c);
+    space_hooks(c);
+    mail(c);
 }
 
 fn attachments(c: &mut Ctx) {
@@ -124,6 +135,61 @@ fn attachments(c: &mut Ctx) {
                     &format!("/v1/files/uploads/{id}/finish"),
                     Some(&a.token),
                     &json!({"sha256": "0".repeat(64), "name": "wrong.txt"}),
+                )?
+                .error(&[400, 409, 422])?;
+            pass()
+        },
+    );
+    c.check(
+        "files.upload-single",
+        "8.8",
+        "Version 2: a file uploads in one request, checked against the hash given",
+        F,
+        |c| {
+            if !c
+                .caps
+                .as_ref()
+                .is_some_and(|k| k.has("files.attachments", 2))
+            {
+                return Err(skip("needs files.attachments version 2"));
+            }
+            let a = c.a()?;
+            let one = b"One request is enough for a small file.\n";
+            let raw = [("content-type", "application/octet-stream")];
+            let v = c
+                .http
+                .send(
+                    "POST",
+                    &format!(
+                        "/v1/files/uploads?name=one.txt&mime=text/plain&sha256={}",
+                        sha256_hex(one)
+                    ),
+                    Some(&a.token),
+                    Some(one.to_vec()),
+                    &raw,
+                )?
+                .ok()?;
+            let f: FileRef = serde_json::from_value(v["file"].clone())
+                .context("the answer has {file}, a file reference")?;
+            f.validate()?;
+            ensure!(f.sha256 == sha256_hex(one), "sha256 is the content's");
+            ensure!(f.size == one.len() as u64, "size is the content's");
+            ensure!(
+                v["url"]
+                    .as_str()
+                    .is_some_and(|u| u.ends_with(&format!("/v1/files/{}", f.id))),
+                "url names the file: {v}"
+            );
+            c.http
+                .send(
+                    "POST",
+                    &format!(
+                        "/v1/files/uploads?name=two.txt&mime=text/plain&sha256={}",
+                        "0".repeat(64)
+                    ),
+                    Some(&a.token),
+                    Some(one.to_vec()),
+                    &raw,
                 )?
                 .error(&[400, 409, 422])?;
             pass()
@@ -684,6 +750,310 @@ fn status_routes(c: &mut Ctx) {
                 &json!({"type": "verification", "challenge": "x"}),
             )?;
             r.error(&[410])?;
+            pass()
+        },
+    );
+}
+
+fn card_links(c: &mut Ctx) {
+    c.check(
+        "cards.links",
+        "5.13",
+        "A card may link https, but not javascript:",
+        Some("cards.links"),
+        |c| {
+            let a = c.a()?;
+            let (space, _) = c.closed()?;
+            let with = |value: &str| Card {
+                fields: vec![CardField {
+                    label: "Open".into(),
+                    value: value.into(),
+                }],
+                ..card()
+            };
+            c.accept(
+                &a,
+                &a.ev(
+                    &space,
+                    post_op(
+                        &new_id("p"),
+                        "A web link",
+                        Some(with("https://example.com/x")),
+                    ),
+                ),
+                "a card with an https link",
+            )?;
+            c.refuse_signed(
+                &a,
+                &a.ev(
+                    &space,
+                    post_op(
+                        &new_id("p"),
+                        "A script link",
+                        Some(with(" JavaScript:alert(1)")),
+                    ),
+                ),
+                "a card with a javascript: link",
+            )?;
+            pass()
+        },
+    );
+}
+
+fn integrations(c: &mut Ctx) {
+    c.check(
+        "integrations.rest-writes",
+        "8.9",
+        "An integration token writes only in its spaces and scopes, and not after it is revoked",
+        Some("rest.writes"),
+        |c| {
+            if !c.caps.as_ref().is_some_and(|k| k.has("integrations", 1)) {
+                return Err(skip("needs integrations, for a token"));
+            }
+            let a = c.a()?;
+            let (space, post) = c.closed()?;
+            let other = new_id("s");
+            c.accept(&a, &a.ev(&other, space_op(SpaceKind::Closed)), "a second space")?;
+            let v = c
+                .http
+                .post(
+                    "/v1/integrations",
+                    Some(&a.token),
+                    &json!({"name": "Conformance", "spaces": [space], "scopes": ["post"]}),
+                )?
+                .ok()?;
+            let tok = v["token"].as_str().context("token")?.to_string();
+            ensure!(tok.starts_with("bfit_"), "integration tokens start bfit_");
+            let id = v["integration"]["id"]
+                .as_str()
+                .context("integration.id")?
+                .to_string();
+            let w = c
+                .http
+                .post(
+                    &format!("/v1/spaces/{space}/posts"),
+                    Some(&tok),
+                    &json!({"title": "From an integration", "body": "Checked by the conformance suite"}),
+                )?
+                .ok()?;
+            ensure!(
+                w["post"].as_str().is_some_and(|p| p.starts_with("p_")),
+                "the answer names the post: {w}"
+            );
+            ensure!(w["event"].is_string(), "the answer names the event: {w}");
+            let pid = w["post"].as_str().unwrap_or_default();
+            let entries = c.events_since(&a, 0)?;
+            ensure!(
+                entries
+                    .iter()
+                    .any(|e| e["event"]["event"]["op"]["post"] == pid),
+                "the post is an ordinary signed event in the log"
+            );
+            c.http
+                .post(
+                    &format!("/v1/spaces/{other}/posts"),
+                    Some(&tok),
+                    &json!({"title": "Wrong space"}),
+                )?
+                .error(&[403])?;
+            c.http
+                .post(
+                    &format!("/v1/posts/{post}/comments"),
+                    Some(&tok),
+                    &json!({"body": "No comment scope"}),
+                )?
+                .error(&[403])?;
+            c.http
+                .post(
+                    &format!("/v1/spaces/{space}/posts"),
+                    Some(&a.token),
+                    &json!({"title": "A person's session"}),
+                )?
+                .error(&[401])?;
+            c.http
+                .send("DELETE", &format!("/v1/integrations/{id}"), Some(&a.token), None, &[])?
+                .ok()?;
+            c.http
+                .post(
+                    &format!("/v1/spaces/{space}/posts"),
+                    Some(&tok),
+                    &json!({"title": "After revoking"}),
+                )?
+                .error(&[401])?;
+            pass()
+        },
+    );
+}
+
+fn space_hooks(c: &mut Ctx) {
+    c.check(
+        "space_hooks.signature",
+        "9.3",
+        "A signed delivery posts; a bad signature, a stale timestamp and a replay are refused",
+        Some("space_hooks"),
+        |c| {
+            let a = c.a()?;
+            let (space, _) = c.closed()?;
+            let v = c
+                .http
+                .post(
+                    "/v1/space-hooks",
+                    Some(&a.token),
+                    &json!({"space": space, "name": "Conformance", "kind": "post"}),
+                )?
+                .ok()?;
+            let id = v["hook"]["id"].as_str().context("hook.id")?.to_string();
+            let secret = v["secret"].as_str().context("secret")?.to_string();
+            let path = format!("/v1/space-hooks/{id}");
+            let deliver = |c: &Ctx, ts: i64, body: &str, sig: Option<String>| -> Result<Resp> {
+                let sig = sig.unwrap_or_else(|| {
+                    format!(
+                        "sha256={}",
+                        hmac_hex(secret.as_bytes(), format!("{ts}.{body}").as_bytes())
+                    )
+                });
+                let ts = ts.to_string();
+                c.http.send(
+                    "POST",
+                    &path,
+                    None,
+                    Some(body.as_bytes().to_vec()),
+                    &[
+                        ("x-blastfurnace-timestamp", ts.as_str()),
+                        ("x-blastfurnace-signature", sig.as_str()),
+                    ],
+                )
+            };
+            let now = now_ms() / 1000;
+            let body = json!({"title": "From a hook", "body": "Checked by the conformance suite"})
+                .to_string();
+            let r = deliver(c, now, &body, None)?.ok()?;
+            ensure!(
+                r["post"].as_str().is_some_and(|p| p.starts_with("p_")),
+                "a delivery answers its post: {r}"
+            );
+            deliver(c, now, &body, None)?.error(&[409])?;
+            let other = json!({"title": "Wrong key"}).to_string();
+            let wrong = format!(
+                "sha256={}",
+                hmac_hex(b"not the secret", format!("{now}.{other}").as_bytes())
+            );
+            deliver(c, now, &other, Some(wrong))?.error(&[401])?;
+            deliver(c, now, &other, Some(String::new()))?.error(&[401])?;
+            let stale = json!({"title": "Too old"}).to_string();
+            deliver(c, now - 3600, &stale, None)?.error(&[401])?;
+            let buttons = json!({"title": "Buttons", "actions": []}).to_string();
+            deliver(c, now, &buttons, None)?.error(&[400])?;
+            pass()
+        },
+    );
+}
+
+fn mail(c: &mut Ctx) {
+    c.check(
+        "mail.inbound",
+        "9.4",
+        "The mail webhook refuses a bad signature (401) and answers accepted: false for an unknown address",
+        Some("mail"),
+        |c| {
+            let a = c.a()?;
+            let message = |to: &str| {
+                format!(
+                    "From: Someone <someone@example.com>\r\nTo: {to}\r\nSubject: Conformance\r\nMessage-ID: <{}@conformance.test>\r\nDate: Fri, 18 Dec 2026 10:00:00 +0000\r\n\r\nChecked by the conformance suite.\r\n",
+                    &new_id("m")[2..]
+                )
+            };
+            let raw = [("content-type", "message/rfc822")];
+            let st = if c.a_admin {
+                Some(c.http.get("/v1/admin/mail", Some(&a.token))?.ok()?)
+            } else {
+                None
+            };
+            let set_up = st.as_ref().is_some_and(|s| {
+                s["enabled"] == true
+                    && s["domain"].as_str().is_some_and(|d| !d.is_empty())
+                    && s["inbound_secret_set"] == true
+            });
+            // On a server whose mail isn't set up, the suite (as its admin)
+            // sets up a test domain and an email channel it knows the secret of.
+            // Never touch an email channel someone already set up.
+            let fresh = !set_up
+                && c.a_admin
+                && st.as_ref().is_some_and(|s| s["domain"].as_str().unwrap_or("").is_empty())
+                && c
+                    .http
+                    .get("/v1/admin/channels", Some(&a.token))?
+                    .ok()?
+                    .as_array()
+                    .is_some_and(|l| !l.iter().any(|k| k["kind"] == "email" && k["configured"] == true));
+            let mut secret: Option<(String, String)> = None;
+            if fresh {
+                let s = format!("cf-{}", &new_id("x")[2..]);
+                let domain = "mail.conformance.test";
+                c.http
+                    .put(
+                        "/v1/admin/channels/email",
+                        Some(&a.token),
+                        &json!({"send_url": "https://relay.conformance.test/send",
+                                "from": format!("blastfurnace@{domain}"),
+                                "inbound_secret": s, "skip_check": true}),
+                    )?
+                    .ok()?;
+                c.http
+                    .put(
+                        "/v1/admin/mail",
+                        Some(&a.token),
+                        &json!({"domain": domain, "enabled": true}),
+                    )?
+                    .ok()?;
+                secret = Some((s, domain.to_string()));
+            } else if !set_up {
+                let m = message("nobody@example.com");
+                c.http
+                    .send("POST", "/v1/mail/inbound", None, Some(m.into_bytes()), &raw)?
+                    .error(&[401, 404])?;
+                return Ok(Verdict::Pass(
+                    "mail isn't set up and the suite left it alone: only checked it refuses".into(),
+                ));
+            }
+            let domain = secret
+                .as_ref()
+                .map(|s| s.1.clone())
+                .or_else(|| st.as_ref().and_then(|s| s["domain"].as_str().map(str::to_string)))
+                .unwrap_or_default();
+            let to = format!("nobody-{}@{domain}", &new_id("x")[2..10]);
+            let m = message(&to);
+            let bad = format!("sha256={}", hmac_hex(b"not the secret", m.as_bytes()));
+            c.http
+                .send(
+                    "POST",
+                    "/v1/mail/inbound",
+                    None,
+                    Some(m.clone().into_bytes()),
+                    &[("content-type", "message/rfc822"), ("x-blastfurnace-signature", &bad)],
+                )?
+                .error(&[401])?;
+            c.http
+                .send("POST", "/v1/mail/inbound", None, Some(m.clone().into_bytes()), &raw)?
+                .error(&[401])?;
+            let Some((s, _)) = secret else {
+                return Ok(Verdict::Pass(
+                    "mail was already set up; the inbound secret is unknown, so only refusals were checked".into(),
+                ));
+            };
+            let good = format!("sha256={}", hmac_hex(s.as_bytes(), m.as_bytes()));
+            let v = c
+                .http
+                .send(
+                    "POST",
+                    &format!("/v1/mail/inbound?rcpt={to}"),
+                    None,
+                    Some(m.into_bytes()),
+                    &[("content-type", "message/rfc822"), ("x-blastfurnace-signature", &good)],
+                )?
+                .ok()?;
+            ensure!(v["accepted"] == false, "an unknown address isn't accepted: {v}");
+            ensure!(v["reason"].is_string(), "the answer has a reason: {v}");
             pass()
         },
     );

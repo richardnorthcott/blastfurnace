@@ -79,6 +79,11 @@ fn reference_server_passes_the_suite() {
         "hub.status",
         "weld.status",
         "t3code.status",
+        "files.upload-single",
+        "cards.links",
+        "integrations.rest-writes",
+        "space_hooks.signature",
+        "mail.inbound",
     ] {
         assert!(report.checks.iter().any(|c| c.id == id), "{id} ran");
     }

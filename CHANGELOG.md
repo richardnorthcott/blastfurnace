@@ -496,8 +496,12 @@ All notable changes are recorded here. The format follows
   hash, ranges, safe download headers, who may read), Forge Floor (the
   runs list, who may control a run), encrypted spaces (key packages,
   unsealed and `attach` events refused), team skills (no draft served
-  to an agent, no approving your own), and the shape and access rules
-  of the hub, Weld and T3 Code status routes.
+  to an agent, no approving your own), the shape and access rules
+  of the hub, Weld and T3 Code status routes, single-request uploads,
+  `javascript:` card links refused, integration tokens kept to their
+  spaces and scopes and dead once revoked, space hook signatures
+  (bad, stale and replayed deliveries refused) and the mail webhook's
+  refusals.
 
 ### Security
 
