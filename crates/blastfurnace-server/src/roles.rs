@@ -4,12 +4,8 @@
 //! Roles, permissions, moderation, custom emoji and polls on the server
 //! (features `roles`, `moderation`, `emoji`, `polls`).
 //!
-//! [`can`] is the one place the server asks whether someone may do
-//! something in a space: the engine's [`Store::can`] (built-in role,
-//! overrides, custom roles, timeouts, all from the signed log, so every
-//! replica agrees), plus what only this host decides (auto-mod timeouts).
-//! Voice, apps and everything else on the server call it with the
-//! permission names in [`blastfurnace_proto::perms::PERMS`].
+//! Permission checks go through [`crate::perms::can`], the one place the
+//! server asks whether someone may do something in a space.
 
 use crate::{auth, blocking, db, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -40,20 +36,6 @@ CREATE TABLE IF NOT EXISTS srv_poll_votes(
     PRIMARY KEY(poll, account)
 );
 "#;
-
-/// May `account` do `perm` in `space` now? The single permission check on
-/// the server; see the module comment.
-pub fn can(s: &Store, account: &str, space: &str, perm: &str) -> Result<bool> {
-    if !s.can(account, space, perm)? {
-        return Ok(false);
-    }
-    if perms::TIMEOUT_BLOCKS.contains(&perm)
-        && crate::automod::timed_out(s, space, account)?.is_some()
-    {
-        return Ok(false);
-    }
-    Ok(true)
-}
 
 /// The permission an op needs that a timeout takes away, if any.
 fn timeout_perm(op: &Op) -> Option<&'static str> {
@@ -202,7 +184,7 @@ fn results_visible(
 ) -> Result<bool> {
     let over = p.closed || p.closes_at.is_some_and(|t| now_ms() >= t);
     Ok(p.author == viewer
-        || can(s, viewer, &p.space, "manage.posts")?
+        || crate::perms::can(s, viewer, &p.space, "manage.posts")?
         || match p.results {
             PollResults::Always => true,
             PollResults::AfterVote => voted || over,
@@ -259,7 +241,7 @@ pub fn anonymous_vote(s: &Store, account: &str, poll: &str, choices: &[u8]) -> R
         "invalid: this poll isn't anonymous; sign a poll_vote"
     );
     ensure!(
-        can(s, account, &p.space, "polls.vote")?,
+        crate::perms::can(s, account, &p.space, "polls.vote")?,
         "forbidden: you can't vote in this space"
     );
     ensure!(

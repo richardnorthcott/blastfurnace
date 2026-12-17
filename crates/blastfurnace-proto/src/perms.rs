@@ -25,13 +25,15 @@ pub const PERMS: &[(&str, &str)] = &[
     ("apps.use", "Use bot apps and slash commands"),
     ("attach", "Attach files to your posts and comments"),
     ("comment.create", "Comment and reply"),
+    ("community.manage", "Change a community's settings, export it, set its links' policy"),
     ("emoji.manage", "Add and remove the space's custom emoji and stickers"),
     ("events.create", "Schedule community events"),
-    ("invite.create", "Invite people"),
+    ("invite.create", "Make join links and invite people"),
     ("manage.members", "Add and remove members and change their built-in role"),
     ("manage.posts", "Edit, delete and take files off other people's posts and comments; not slowed by slow mode"),
     ("manage.roles", "Make, change and hand out roles below your own highest"),
     ("manage.space", "Rename the space, change its topic, archive it, set slow mode"),
+    ("members.moderate", "Use the community moderation tools: mute, time out and ban people who aren't moderators, reports, admitting"),
     ("mention.everyone", "Mention @everyone and @here"),
     ("moderate.automod", "Set the space's auto-mod rules and answer what it holds"),
     ("moderate.ban", "Ban people below your highest role, and delete their recent words"),
@@ -42,7 +44,9 @@ pub const PERMS: &[(&str, &str)] = &[
     ("post.create", "Start posts and branch threads"),
     ("react", "Add reactions"),
     ("stage.moderate", "Run a stage: invite speakers, mute them, end it"),
-    ("voice.connect", "Join voice rooms"),
+    ("voice.connect", "Join voice rooms and huddles, start huddles"),
+    ("voice.manage", "Create, change and delete voice rooms"),
+    ("voice.moderate", "Mute, remove, ban and lock in voice rooms"),
     ("voice.screen", "Share a screen in a voice room"),
     ("voice.speak", "Speak in voice rooms"),
     ("voice.video", "Turn on a camera in a voice room"),
@@ -72,28 +76,21 @@ pub fn is_perm(p: &str) -> bool {
 /// protocol's rules from before roles: writers (`agent` and up) post and
 /// attach, every member comments and reacts, managers do everything.
 pub fn defaults(role: Role) -> Vec<&'static str> {
-    const GUEST: &[&str] = &[
-        "apps.use",
-        "comment.create",
-        "polls.vote",
-        "react",
+    const GUEST: &[&str] = &["apps.use", "comment.create", "polls.vote", "react"];
+    const WRITER: &[&str] = &["attach", "mention.everyone", "polls.create", "post.create"];
+    const MEMBER: &[&str] = &[
+        "events.create",
         "voice.connect",
-        "voice.speak",
-    ];
-    const WRITER: &[&str] = &[
-        "attach",
-        "mention.everyone",
-        "polls.create",
-        "post.create",
         "voice.screen",
+        "voice.speak",
         "voice.video",
     ];
-    const MEMBER: &[&str] = &["events.create", "invite.create"];
     let mut v: Vec<&str> = match role {
         Role::Admin | Role::Owner => return PERMS.iter().map(|(n, _)| *n).collect(),
         Role::Guest => GUEST.to_vec(),
         Role::Agent => [GUEST, WRITER].concat(),
-        Role::Member | Role::Reviewer => [GUEST, WRITER, MEMBER].concat(),
+        Role::Member => [GUEST, WRITER, MEMBER].concat(),
+        Role::Reviewer => [GUEST, WRITER, MEMBER, &["members.moderate"]].concat(),
     };
     v.sort_unstable();
     v
@@ -204,8 +201,9 @@ pub enum ModAction {
     SlowMode,
 }
 
-/// The longest timeout: 28 days, like Discord's.
-pub const MAX_TIMEOUT_MS: i64 = 28 * 86_400_000;
+/// The longest timeout: 366 days (Discord's is 28; a community's "mute"
+/// is a timeout this long).
+pub const MAX_TIMEOUT_MS: i64 = 366 * 86_400_000;
 /// The longest slow mode: 6 hours.
 pub const MAX_SLOW_MODE: u32 = 6 * 3600;
 /// How far back a ban may delete someone's words: 7 days.

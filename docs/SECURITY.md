@@ -234,6 +234,61 @@ author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
 server admins create spaces in an import.
 
+A Discord export is read the same way. Attachments are never fetched: a
+link to Discord's CDN loses its query (the `ex`, `is` and `hm` signature
+that makes it work), and a file in the export is only named, by its path.
+Imported text can't mention anyone here: every `@` left after mentions
+become bold names (`@everyone`, `@here`, a name) gets an invisible word
+joiner. Roles are kept as a mapping, never applied.
+
+## Link previews
+
+`POST /v1/unfurl` makes the server fetch a link someone gives it, so it
+is written against server-side request forgery (SSRF):
+
+- Only `http` and `https`, only ports 80 and 443, no user name or
+  password in the link.
+- Host names without a dot, and `.local`, `.localhost` and `.internal`
+  names, are refused. A name is resolved first and **every** address it
+  has must be public: not loopback, private (RFC 1918, unique local
+  IPv6), link-local (so not the cloud metadata address
+  169.254.169.254), carrier-grade NAT, unspecified, broadcast, multicast,
+  documentation, benchmarking or reserved, and not one of those inside an
+  IPv6 address (IPv4-mapped, NAT64, 6to4, IPv4-compatible).
+- The connection goes to the address that was checked (the HTTP client
+  is pinned to it), so a second DNS answer can't point it somewhere
+  else (DNS rebinding).
+- Redirects aren't followed by the client; the server follows at most
+  three itself, checking each new address the same way.
+- Five seconds in all, three to connect; at most 512 KiB read, and
+  reading stops at `</head>`; only HTML or (for oEmbed) JSON is read. No
+  cookies or credentials are sent, scripts never run, and nothing but the
+  title, description, site name, image link and type is kept. oEmbed is
+  asked only of a fixed list of sites, and only those fields of its answer
+  are kept, never its HTML.
+- Answers are cached a day and failures an hour, so a link posted many
+  times is fetched once, and the cache isn't a way to probe a host
+  quickly. Only signed-in people can ask.
+- Image links are returned as https URLs only; the server doesn't fetch
+  or proxy them, so an app that shows the image connects to that site
+  itself.
+- In an end-to-end encrypted space the server isn't asked at all: the
+  client action doesn't send the link, and the route refuses a request
+  naming such a space, so the server never learns links from it.
+
+Tests let one loopback port through, in debug builds only, for a local
+stand-in site.
+
+## Scheduled messages
+
+A scheduled message is signed by the author's device when it is written,
+dated when it should go out; the server only holds it. It can't change the
+text, time or space (the signature covers them) and can't make one for
+anyone. When it is due, it is checked like any new event (the firewall,
+the engine's rules, the author's role then), so someone removed from a
+space in between can't post there. Encrypted spaces can't schedule, since
+the server would hold the words.
+
 ## Attached files
 
 Uploaded files are untrusted. Each piece of an upload is encrypted
@@ -519,6 +574,44 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   database and never reach devices. OAuth sign-in uses a signed state that
   expires in 15 minutes.
 
+## Communities and bot apps
+
+- Guests (the `guest` role, and accounts made by a join link) can't see
+  member-only content: they are in the community's space and no other.
+  Hosts refuse guest comments where the community doesn't allow them,
+  guest attachments without `guest_uploads`, and more than 20 guest
+  writes a minute. Link-made accounts can't make spaces (other than
+  direct messages) or register apps. Mutes, timeouts, bans and slow mode
+  are host checks on every event, so a modified client can't skip them.
+- Joining can need proof-of-work stamps (the Counter's scheme), an
+  emailed code, or a moderator's yes. A ban removes the person and stops
+  links letting them back.
+- App tokens (`bfapp_…`) reach only the app routes, interactions and
+  uploads. Interaction tokens (`bfin_…`) reach only their one
+  invocation, and expire after 15 minutes. The server stores only
+  hashes of both. Webhooks are HMAC-signed with a timestamp (apps
+  should refuse ones more than 5 minutes old, and repeated ids). They go
+  only to `https` addresses, without following redirects.
+- An app reads only spaces that installed it with `read`, and posts on
+  its own only with `post`. Installs, uninstalls, scope and quota
+  changes, key rotations and credit grants are in the audit log.
+- Options are checked against the manifest on the server: types,
+  choices, `user` options that are members of the space, and `file`
+  options the invoker uploaded. An app's files must be its own uploads,
+  not yet attached.
+- App cards (`app_reply`, `app_card`) are untrusted content for agents.
+  Their first field is always the server's `Source: <app>`. Their
+  buttons are only `app_action`, and a press reaches an app only from a
+  card that app's own bot signed.
+- "Ephemeral" answers go to a direct message, because a shared space's
+  log is readable by all its members.
+- Directory entries from other servers are cut down to plain fields, and
+  a join link is kept only when it is on the server that listed it.
+  Fetches have a short timeout and a size cap.
+- Community bundles and templates carry no tokens, secrets, passwords or
+  notify URLs. Importers check the bundle's signature and every event's
+  signature.
+
 ## Messaging channels
 
 - Bot tokens, access tokens, app and channel secrets stay in the server's
@@ -733,6 +826,54 @@ sends: choose whom to share with as you would choose whom to email.
 Retention and AI promises are recorded on the link, not enforced on the
 other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
+
+## Voice and video calls
+
+The server does signalling and room control, never media, so it can't
+listen to a call. What it does see, in every space including end-to-end
+encrypted ones: room names, who is in which room and when, their mute,
+video, screen, speaking and hand flags, stage queues, and the signalling
+messages it relays (SDP offers and answers and ICE candidates, which hold
+codecs, media fingerprints and network addresses). Signalling lives only
+in memory (the last 1,000 messages a room, gone when the room empties or
+the server restarts); room definitions, bans and recording links are kept
+in the encrypted database. Members of a space see who is in its rooms;
+people outside it get 404 for its rooms.
+
+**IP addresses.** In a mesh call the participants connect to each other
+directly, so **each sees the others' IP addresses** (host and
+server-reflexive candidates) and the server relays them. Someone who
+mustn't reveal theirs should use a room on the SFU, or have their app use
+TURN relay only (`iceTransportPolicy: "relay"`), which shows only the
+TURN server's address. On an SFU, participants see only the SFU's
+address, and the SFU (the admin's) sees everyone's.
+
+**Encryption.** Mesh media is DTLS-SRTP between the participants, end to
+end. An SFU terminates SRTP and could record or inspect media; in an
+encrypted space apps should add insertable-streams (SFrame) encryption
+with a key from the space's MLS group so the SFU forwards ciphertext
+only. Without it, an SFU call in an encrypted space is not end-to-end
+encrypted, and apps should say so.
+
+**Tokens and TURN.** SFU tokens are HS256 JWTs signed with the API
+secret, which, like the TURN shared secret, is kept in the encrypted
+database and never returned by the API. A token grants only what the
+participant may do in that room and lasts an hour by default; when a
+moderator changes someone's rights the server tells the SFU at once and
+issues a new token. TURN credentials (draft-uberti-behave-turn-rest)
+are per account and expire (a day by default); anyone signed in can get
+them, so a TURN server should allow only relaying to the SFU's and
+clients' public addresses (coturn: `denied-peer-ip` for private ranges,
+`no-multicast-peers`) and have quotas. The SFU's webhooks are refused
+unless signed with the API secret over the exact body.
+
+**Abuse limits.** Signalling messages are at most 32 KiB, requests 64 KiB,
+and each participant may send 200 messages or changes per 10 seconds by
+default. Rooms have a size limit, can be locked, and moderators can
+server-mute, kick and ban. Agents can't join unless the room allows them
+to, and then only to listen; guests only when the room allows them.
+Joining a room that may be recorded needs the person's explicit consent.
+A card's Join button joins only the huddle that card is about.
 
 ## Hub
 

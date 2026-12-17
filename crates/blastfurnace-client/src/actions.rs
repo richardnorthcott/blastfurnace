@@ -55,7 +55,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
@@ -197,6 +197,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("ticket", "{ticket}: one ticket, its SLA, and what the customer has seen"),
     ("ticket_update", "{ticket, status?, priority?, assignee?, kind?, public?, tags?}: status new/open/waiting/solved/closed (waiting, solved and closed stop the SLA clock); public puts it on The Forecourt"),
     ("desk_report", "{space, from?, to?}: The Counter's report for a period (ms or YYYY-MM-DD; the last 30 days by default): opened, closed, median first-response and resolution times, SLA met %, by priority, owner and tag, and the Forecourt's top suggestions by votes"),
+    ("desk_report_csv", "{space, from?, to?, to_file?}: the Counter's report for a period as a CSV, one row per ticket, no customer names or addresses; space admins. With to_file (a path on this device) it is saved there -> {path, bytes, rows}; else -> {csv, rows}"),
     ("ticket_reply", "{ticket, body}: answer the customer (also posted in the ticket's thread); other comments stay internal"),
     ("ticket_escalate", "{ticket, space, title?, note?, type?}: turn a report into a work post in a team space, linked both ways"),
     ("ticket_to_list", "{ticket, list, values?}: add a suggestion to a list, linked back to the ticket"),
@@ -211,6 +212,26 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("follow", "{post, on?}"),
     ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
     ("versions", "{target}: earlier versions of a post or comment"),
+    ("pin", "{target, on?}: pin a post or comment in its space (members), or unpin it with on: false (feature pins)"),
+    ("pins", "{space}: the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}]"),
+    ("save", "{target, on?, note?, done?}: save a post or comment for later (only you see it), or take it off with on: false (feature saved)"),
+    ("saved", "{done?}: your saved items, newest first; done ones too with done: true"),
+    ("set_status", "{emoji?, text?, until? (ms) | in_minutes?, clear?, dnd_minutes? | dnd_until?}: your custom status, and do not disturb (quiet like quiet hours until it ends; dnd_minutes: 0 ends it) (feature status)"),
+    ("presence", "{handles?}: status and presence of people (all, or these handles): [{handle, emoji, text, until, dnd_until, presence: active|away|dnd, last_active}]"),
+    ("usergroups", "User groups (@team handles): [{handle, name, description, members, mine}]; also updates which groups count as mentioning you (feature usergroups)"),
+    ("usergroup", "{handle, name?, description?, members?: [handles], add?, remove?}: make a user group, or change one you made (server admins: any); mentioning @handle reaches its members in the space"),
+    ("usergroup_delete", "{handle}: delete a user group you made (server admins: any)"),
+    ("keywords", "Your notification keywords (feature keywords)"),
+    ("set_keywords", "{keywords: [words or phrases]}: new posts and comments with any of them show in Needs you"),
+    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes}: sign a post or comment now to go out later; the server sends it then (not in encrypted spaces) (feature scheduled)"),
+    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week: [{id, kind, space, post?, title?, body, at, state: pending|sent|failed, error}]"),
+    ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out"),
+    ("unfurl", "{url, space?}: a link's preview: {url, title, description, site_name, image, kind: page|oembed, card}; the server fetches it safely; in an encrypted space it isn't asked ({skipped: \"e2ee\"}) (feature unfurl)"),
+    ("dm", "{handles: [..], name?}: the direct message with exactly these people (a group one with several), made if there isn't one -> {space, created}"),
+    ("forward", "{target, space | post, note?, title?}: share a post or comment in another space (a new post) or thread (a comment), quoted, with a forwarded card; never out of an encrypted space into one that isn't"),
+    ("templates", "Built-in space templates: community, incident, project, support, team"),
+    ("space_template", "{space}: a template from a space: topic, kind, pinned posts and lists' columns (no conversation)"),
+    ("create_from_template", "{template: id or template, name, topic?, kind?}: make a space from a template, with its posts (pinned as marked) and lists"),
     ("find_server", "{query?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
@@ -282,6 +303,53 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("space_hooks", "{space}: the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}]"),
     ("space_hook_create", "{space, name, kind: post|comment|card}: an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). The secret is shown once: {hook, secret}"),
     ("space_hook_delete", "{id}: delete a space hook"),
+    ("communities", "{server?}: the server's listed communities, for anyone (no sign-in needed with server): [{space, name, topic, description, members, verification, join_url?, counter?, forked_from?, moved_to?}]"),
+    ("community", "{space}: a community's settings and state; moderators also get settings, owner and open_posts"),
+    ("community_enable", "{space, listed?, description?, verification?: none|email|approved, slow_mode_secs?, guest_write?: all|open_posts|none, guest_uploads?, guest_commands?, rules?, notify_url?, pow_bits?}: make a space a public community (space admins): adds @furnace as an admin, then -> the community, with notify_secret once. Waits for a server admin when the server's policy is approval"),
+    ("community_update", "{space, ...settings}: change a community's settings (space admins); settings left out stay"),
+    ("community_approve", "{space}: let a waiting community go live (server admins)"),
+    ("community_link_create", "{space, role?: guest|member, expires?, max_uses?}: a join link /join/{code} (space admins) -> {code, url, role, expires_at, max_uses, uses}"),
+    ("community_links", "{space}: the community's join links (space admins)"),
+    ("community_link_revoke", "{code}: stop a join link"),
+    ("community_join", "{url | server + code, handle?, name?, password?, email?, stamp?, nonce?}: join a community from its link; without an account, makes one with handle and password first -> {space, state: member|waiting_approval|verify_email, role}"),
+    ("community_verify", "{space, code}: the code a community mailed you (verification email)"),
+    ("community_waiting", "{space}: people waiting to be let in (moderators)"),
+    ("community_admit", "{id, accept?}: let someone in, or not (moderators)"),
+    ("community_moderate", "{space, handle, do: mute|timeout|ban|unmute|unban, minutes?, reason?}: moderators (reviewers, admins, owners); a timeout is a mute that ends (10 minutes unless minutes); a ban removes them and keeps join links from letting them back"),
+    ("community_moderation", "{space}: who is muted, timed out or banned (moderators)"),
+    ("community_report", "{target, reason?}: report a post or comment to the community's moderators -> {report}"),
+    ("community_reports", "{space, state?: open|resolved|all}: the moderator queue"),
+    ("community_report_resolve", "{id, do: dismiss|delete|mute|timeout|ban, minutes?}: settle a report (moderators)"),
+    ("community_post_open", "{post, open?}: let guests comment on a post when guest_write is open_posts (moderators)"),
+    ("community_export", "{space}: the community as a signed bundle (its signed events, members' public profiles and keys, installed apps' manifests; no secrets) to fork it onto another server (space admins) -> {bundle, digest, sig}"),
+    ("community_import", "{bundle}: a bundle from community_export becomes a new community here, marked forked_from -> {space, posts, comments, forked_from, apps}"),
+    ("community_moved", "{space, to: {server, space?, url?, note?} | null}: mark a community as moved (owners); clients show where it went"),
+    ("self_serve_policy", "{communities?, apps?: open|approval|off, communities_per_account?, apps_per_account?, max_concurrency?}: who may make communities and apps without an admin; with values, change it (server admins)"),
+    ("apps", "{all?}: bot apps: yours in full, others' active ones in brief; all lists every app (server admins)"),
+    ("app", "{app}: one app (id or @handle)"),
+    ("app_create", "{manifest, team?}: register a bot app from its manifest {name, handle?, description, delivery: {mode: webhook|poll, url?}, concurrency?, quota?, scopes, commands: [{name, description, options: [{name, type: string|int|number|bool|user|file|choice, required, choices?, description}], scope: space|dm, cooldown_secs?, cost?}]} -> {app, token (bfapp_…), secret}, shown once"),
+    ("app_update", "{app, manifest}: a new manifest (the handle stays)"),
+    ("app_rotate", "{app}: a new app token and webhook secret (the old ones stop) -> {token, secret}"),
+    ("app_approve", "{app}: let a waiting app go live (server admins)"),
+    ("app_delete", "{app}: delete an app; its bot leaves every space"),
+    ("app_manifest_check", "{manifest}: what a conforming server makes of a manifest -> {ok, digest, handle, commands}"),
+    ("app_install", "{app, space, scopes?: [commands, post, read], quota?: {per_hour?, per_day?}}: install an app in a space (space admins): adds its bot as an agent, then records the install"),
+    ("app_uninstall", "{app, space}: uninstall an app; its bot leaves"),
+    ("space_apps", "{space}: the apps installed in a space, with their scopes and quotas"),
+    ("commands", "{space}: the slash commands you can run in a space, for autocomplete: {builtins, commands: [{name, invoke, qualified, ambiguous, description, options, scope, cooldown_secs, cost, app}]}; invoke is /app:name when two apps define the name"),
+    ("command_run", "{space | post, parent?, text: \"/imagine a red kiln\" | command + options, app?}: run an app's slash command -> {invocation, state: queued|running, position?, placeholder: {post, comment}}; refusals (quota, cooldown, credits, bad options) are answered only to you"),
+    ("command_cancel", "{invocation}: cancel your queued or running command (or, as a moderator, anyone's)"),
+    ("command_invocations", "{space?}: your recent commands and their state and queue position"),
+    ("app_action", "{target, button}: press an app's button (what card_action runs for app_action buttons): the app gets the button's custom_id as a new interaction"),
+    ("credits", "{app}: your credits with an app, and the ledger"),
+    ("community_directory", "{server?, q?, category?, tag?, language?, sort?: members|new|name, across?}: find communities: this server's listed ones and, unless across is false, those of the servers it federates with or its admin added (each marked with its server); works signed out with server -> {communities, servers, categories}"),
+    ("app_directory", "{server?, q?, category?, sort?: installs|new|name, across?}: find bot apps to install, with their commands, scopes and portable manifest -> {apps, servers, categories}"),
+    ("app_list", "{app, listed?}: show (or hide, listed: false) your app in the app directory"),
+    ("community_templates", "{server?}: templates to start a community from: [{id, name, description, settings, posts, apps}]"),
+    ("community_template", "{space}: a template made from a community: its settings (no notify_url), starter posts and apps by handle and manifest digest (space admins)"),
+    ("community_from_template", "{name, template: id | template}: a new community from a template: the space, its settings, starter posts (opened to guests where the template says) and its apps where this server has the same manifest -> {space, community, posts, apps_installed, apps_missing}"),
+    ("directory_settings", "{federated?, peers?: [url]}: which other servers the directory asks: those this one federates with (federated) and peers; with values, change it (server admins)"),
+    ("credits_grant", "{app, handle, amount, note?}: give (or take, negative) credits (the app's owner or server admins)"),
     ("admin_health", "Server admins: the server's health, {status: ok|warning|error, checks: [{id, label, value, status: ok|warning|error|off, detail?}]}"),
     ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, options?: [{value, label}], help?, restart}]}"),
     ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start"),
@@ -299,14 +367,31 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("voice_rooms", "{space?}: voice and stage rooms and live huddles in your spaces, each with who is in it (live: participants, speakers, audience, queue) and what you may do there (you)"),
+    ("voice_room", "{room}: one room: settings, media (mesh or sfu), live state, recordings"),
+    ("voice_room_create", "{space, name, kind?: voice|stage, max?, locked?, allow_agents?, allow_guests?, recording_consent?}: a persistent voice or stage room (space admins)"),
+    ("voice_room_update", "{room, name?, max?, locked?, allow_agents?, allow_guests?, recording_consent?}: change a room; people no longer allowed are let go"),
+    ("voice_room_delete", "{room}: delete a voice or stage room; everyone in it is let go"),
+    ("huddle_start", "{space? | post?, name?}: start a huddle on a space or a post (or get the one already live); @furnace posts a card that is updated with duration and participants when it ends"),
+    ("huddle_end", "{room}: end a huddle (its starter or a space admin)"),
+    ("voice_join", "{room, consent?, muted?, as?: speaker}: join a room -> {session, participant, media, peers, ice, sfu?: {url, token}, room}; in a mesh, the joiner sends offers to peers"),
+    ("voice_leave", "{room}: leave a room; the last one out of a huddle ends it"),
+    ("voice_state", "{room, muted?, deafened?, video?, screen?, speaking?, hand?}: your flags, seen by everyone in the room"),
+    ("voice_signal", "{room, to, type: offer|answer|ice|bye|restart, data}: a WebRTC signalling message to one participant"),
+    ("voice_poll", "{room, after?, wait?}: wait up to 25 s for signalling messages and room changes -> {messages, next, reset, room}; remembers where it got to"),
+    ("voice_token", "{room}: a fresh SFU access token for a room on the SFU"),
+    ("voice_ice", "ICE servers with time-limited TURN credentials"),
+    ("voice_moderate", "{room, do: mute|unmute|kick|ban|unban|invite|audience, account}: moderators: server-mute, remove, ban, invite to speak or move to the audience"),
+    ("voice_stage", "{room, do: request|cancel|accept|decline|audience}: on a stage, ask to speak, take up an invitation or step down"),
+    ("voice_settings", "{mesh_max?, signal_rate?, sfu_url?, sfu_api_key?, sfu_api_secret?, stun?, turn?, turn_secret?, turn_ttl?, token_ttl?}: server admins: the SFU, STUN and TURN; no fields reads them"),
     ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day"),
     ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}"),
     ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}"),
     ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}"),
     ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
     ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
-    ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
-    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
+    ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Discord export, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
+    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, a Discord export (DiscordChatExporter JSON, one file or a ZIP), or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], roles (Discord's, with members, kept for mapping later), warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
     ("smelter_jobs", "Your imports, newest first: [{id, source, state: queued|running|done|failed|cancelled, counts, errors, error, request, created_at, finished_at}]"),
     ("smelter_job", "{id}: one import's progress, counts and errors"),
@@ -398,7 +483,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("server_emoji_add", "{name, file, sticker?, removed?}: a server-wide custom emoji (server admins)"),
     ("set_automod", "{space, config: {enabled, rules: [{id, kind: keyword|links|invites|mentions|repeat|new_account|caps, action: block|hold|warn|timeout|alert, words?, regex?, domains?, all_links?, allow_domains?, max?, count?, window_secs?, min_age_hours?, min_len?, ratio?, timeout_secs?, exempt_roles?, alert?}], exempt_roles?}}"),
     ("slow_mode", "{space, seconds}: each person may post or comment once every so many seconds (0: off)"),
-    ("timeout", "{space, handle, minutes, reason?}: mute someone below your highest role (at most 28 days)"),
+    ("timeout", "{space, handle, minutes, reason?}: mute someone below your highest role (at most 366 days)"),
     ("unban", "{space, handle, reason?}"),
     ("untimeout", "{space, handle, reason?}"),
     ("warn", "{space, handle, reason}: a warning on the moderation log"),
@@ -824,6 +909,7 @@ impl Client {
 /// connector's `/mcp`) refuses them, so no one reaches the server's disk.
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("acp_agents", Some("local")),
+    ("desk_report_csv", Some("to_file")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -2226,9 +2312,10 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(s(r, "ticket")?)), std::time::Duration::from_secs(20))
         }
-        "desk_report" => {
+        "desk_report" | "desk_report_csv" => {
             let sess = c.require_session()?;
-            let mut q = format!("/v1/desk/report?space={}", pct(s(r, "space")?));
+            let path = if action == "desk_report" { "/v1/desk/report" } else { "/v1/desk/report.csv" };
+            let mut q = format!("{path}?space={}", pct(s(r, "space")?));
             for k in ["from", "to"] {
                 match r.get(k) {
                     Some(Value::Number(n)) => q += &format!("&{k}={n}"),
@@ -2236,7 +2323,18 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     _ => {}
                 }
             }
-            c.get(&sess, &q, std::time::Duration::from_secs(30))
+            if action == "desk_report" {
+                return c.get(&sess, &q, std::time::Duration::from_secs(30));
+            }
+            let csv = c.get_text(&sess, &q, std::time::Duration::from_secs(60))?;
+            let rows = csv.lines().count().saturating_sub(1);
+            match r.get("to_file").and_then(Value::as_str) {
+                Some(p) => {
+                    std::fs::write(p, csv.as_bytes()).with_context(|| format!("can't write {p}"))?;
+                    Ok(json!({"path": p, "bytes": csv.len(), "rows": rows}))
+                }
+                None => Ok(json!({"csv": csv, "rows": rows})),
+            }
         }
         "ticket_update" => {
             let sess = c.require_session()?;
@@ -3453,6 +3551,17 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             c.with_store(|st| st.meta_delete("session"))?;
             Ok(out)
         }
+        a @ ("pin" | "pins" | "save" | "saved" | "set_status" | "presence" | "usergroups" | "usergroup"
+        | "usergroup_delete" | "keywords" | "set_keywords" | "schedule" | "scheduled" | "schedule_cancel"
+        | "unfurl" | "dm" | "forward" | "templates" | "space_template" | "create_from_template") => {
+            crate::chat::action(c, a, r)
+        }
+        "voice_rooms" | "voice_room" | "voice_room_create" | "voice_room_update" | "voice_room_delete"
+        | "huddle_start" | "huddle_end" | "voice_join" | "voice_leave" | "voice_state" | "voice_signal"
+        | "voice_poll" | "voice_token" | "voice_ice" | "voice_moderate" | "voice_stage" | "voice_settings" => {
+            crate::voice::action(c, action, r)
+        }
+        "communities" | "community" | "community_enable" | "community_update" | "community_approve" | "community_link_create" | "community_links" | "community_link_revoke" | "community_join" | "community_verify" | "community_waiting" | "community_admit" | "community_moderate" | "community_moderation" | "community_report" | "community_reports" | "community_report_resolve" | "community_post_open" | "community_export" | "community_import" | "community_moved" | "self_serve_policy" | "apps" | "app" | "app_create" | "app_update" | "app_rotate" | "app_approve" | "app_delete" | "app_manifest_check" | "app_install" | "app_uninstall" | "space_apps" | "commands" | "command_run" | "command_cancel" | "command_invocations" | "app_action" | "credits" | "credits_grant" | "community_directory" | "app_directory" | "app_list" | "community_templates" | "community_template" | "community_from_template" | "directory_settings" => crate::communities::action(c, action, r),
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),

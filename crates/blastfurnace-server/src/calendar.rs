@@ -617,7 +617,7 @@ pub fn occurrences_of(start: i64, recur: &str, count: i64) -> Vec<i64> {
 }
 
 fn may_create_events(s: &Store, account: &str, space: &str) -> Result<bool> {
-    crate::roles::can(s, account, space, "events.create")
+    crate::perms::can(s, account, space, "events.create")
 }
 
 pub fn community_add(s: &Store, account: &str, e: NewCommunityEvent) -> Result<Value> {
@@ -706,7 +706,7 @@ pub fn community_set_post(s: &Store, account: &str, id: &str, post: &str) -> Res
         .context("not found")?;
     ensure!(s.role(&space, account)?.is_some(), "not found");
     ensure!(
-        by == account || crate::roles::can(s, account, &space, "manage.posts")?,
+        by == account || crate::perms::can(s, account, &space, "manage.posts")?,
         "forbidden: only whoever scheduled it can"
     );
     let sp: Option<String> = s

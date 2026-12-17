@@ -10,7 +10,7 @@
 
 /// The card kinds of posts and comments whose text came from another
 /// company or platform.
-pub const UNTRUSTED_CARDS: &[&str] = &["weld_message", "slack_message"];
+pub const UNTRUSTED_CARDS: &[&str] = &["app_card", "app_reply", "weld_message", "slack_message"];
 
 /// Where a post's or comment's card says its text came from, when it came
 /// from outside ([`UNTRUSTED_CARDS`]).

@@ -252,6 +252,9 @@ fn timeouts_bans_and_slow_mode() {
         },
     ))
     .unwrap();
+    // What came before slow mode doesn't count; the next one does.
+    s.host_apply(&ken.ev("s_m", comment("c_3a", "p_1", None, "first")))
+        .unwrap();
     let e = s
         .host_apply(&ken.ev("s_m", comment("c_3", "p_1", None, "again")))
         .unwrap_err()

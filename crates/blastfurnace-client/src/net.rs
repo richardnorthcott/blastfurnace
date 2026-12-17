@@ -55,6 +55,38 @@ impl Client {
         self.on_signed_out(r)
     }
 
+    /// A GET whose answer is text rather than JSON (a CSV export).
+    pub(crate) fn get_text(&self, sess: &Session, path: &str, timeout: Duration) -> Result<String> {
+        let resp = self
+            .http
+            .get(self.url(&sess.server, path))
+            .bearer_auth(&sess.token)
+            .timeout(timeout)
+            .send()
+            .map_err(|e| {
+                if e.is_timeout() || e.is_connect() {
+                    anyhow!("offline: can't reach the server")
+                } else {
+                    anyhow!("offline: {e}")
+                }
+            })?;
+        let status = resp.status();
+        let text = resp.text().unwrap_or_default();
+        if status.is_success() {
+            return Ok(text);
+        }
+        let msg = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("the server answered {status}"));
+        match status.as_u16() {
+            401 => bail!("signed_out: {}", msg.trim_start_matches("unauthorized: ")),
+            403 => bail!("forbidden: {}", msg.trim_start_matches("forbidden: ")),
+            404 => bail!("not found: {msg}"),
+            _ => bail!("{msg}"),
+        }
+    }
+
     /// A POST that may take a while (an AI answer).
     pub(crate) fn post_long(
         &self,
@@ -695,6 +727,17 @@ impl Client {
                 )?;
                 if r["directory_version"].as_i64().unwrap_or(0) != dirv {
                     self.refresh_directory(&sess)?;
+                }
+                // User groups and keywords, for the lanes: every few minutes.
+                let mine_at: i64 = self
+                    .with_store(|s| s.meta_get("chat_mine_at"))?
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                if blastfurnace_proto::now_ms() - mine_at > 5 * 60_000 {
+                    let _ = self.with_store(|s| {
+                        s.meta_set("chat_mine_at", &blastfurnace_proto::now_ms().to_string())
+                    });
+                    let _ = crate::chat::refresh_mine(self);
                 }
                 if let Some(d) = r["capabilities"].as_str() {
                     let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;

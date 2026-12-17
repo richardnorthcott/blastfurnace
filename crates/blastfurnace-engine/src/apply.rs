@@ -635,16 +635,23 @@ fn apply(
         Ok(())
     };
     let slowed = || -> Result<()> {
-        if !host || may("manage.posts") || may("moderate.timeout") {
+        if !host
+            || may("manage.posts")
+            || may("moderate.timeout")
+            || may("members.moderate")
+            || my_role == Some(Role::Agent)
+        {
             return Ok(());
         }
         let secs = roles::slow_mode(c, space)?;
         if secs <= 0 {
             return Ok(());
         }
+        // Only writes since slow mode was turned on count, as on Discord.
         let last: Option<i64> = c.query_row(
             "SELECT max(received) FROM events WHERE space = ?1 AND author = ?2
-             AND kind IN ('post_create', 'comment_create', 'branch')",
+             AND kind IN ('post_create', 'comment_create', 'branch')
+             AND seq > coalesce((SELECT max(seq) FROM mod_log WHERE space = ?1 AND action = 'slow_mode'), 0)",
             params![space, me],
             |r| r.get(0),
         )?;
@@ -1937,7 +1944,7 @@ fn apply(
                     let u = until.unwrap_or_default();
                     ensure!(
                         u > ts && u <= ts + perms::MAX_TIMEOUT_MS,
-                        "a timeout ends in the future, within 28 days"
+                        "a timeout ends in the future, within 366 days"
                     );
                     c.execute(
                         "INSERT INTO mod_timeouts(space, account, until, by, seq) VALUES (?1, ?2, ?3, ?4, ?5)

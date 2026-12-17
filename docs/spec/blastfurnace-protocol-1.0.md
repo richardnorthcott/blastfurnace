@@ -742,6 +742,7 @@ first (below):
 
 | Action | What a press does | Asks first |
 | --- | --- | --- |
+| `app_action` | send the press back to the app that wrote the card, as a new interaction carrying the button's `custom_id` (*feature `apps`*, [§9.5](#95-app-webhooks-and-interaction-tokens)) | every press whose params carry `"confirm": true` |
 | `automod_review` | approve or reject a post or comment auto-mod holds (moderators; *feature `automod`*) | no |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
 | `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
@@ -755,6 +756,7 @@ first (below):
 | `skill_review` | approve or send back the skill version whose review post the card is on (*feature `skills`*) | every press whose `decision` isn't `reject` |
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
+| `voice_join` | join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*) | no; the app starts sending audio only once the person is in the call |
 
 Clients MUST check this when they make an event and hosts when they take a
 new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
@@ -769,6 +771,14 @@ the person's yes for that press first (in the reference client,
 `card_action` refuses with a `confirm` error until it is pressed again
 with `confirmed: true`). A button's params win over input the person
 gives with the press, so a card can't be pressed into a different action.
+
+An `app_action` button's params are `{app, custom_id, confirm?}`. The
+client sends only the card's target and the button's id; the server
+MUST read the card itself, and MUST refuse the press unless the card's
+author is the bot account of the app the params name, so a card someone
+else wrote can't send presses to an app. App cards (`app_reply`,
+`app_card`) are untrusted content for agents, like other cards from
+outside.
 
 A `run_permission` press that allows lets an agent edit files or run
 commands on someone's machine. Clients MUST send the card's post with it
@@ -839,11 +849,13 @@ otherwise it refuses the event (`not found:` or `invalid:`).
 
 A **permission** is one of these names (a host MUST refuse any other in an
 op): `apps.manage`, `apps.use`, `attach`, `comment.create`,
-`emoji.manage`, `events.create`, `invite.create`, `manage.members`,
-`manage.posts`, `manage.roles`, `manage.space`, `mention.everyone`,
-`moderate.automod`, `moderate.ban`, `moderate.kick`, `moderate.timeout`,
-`polls.create`, `polls.vote`, `post.create`, `react`, `stage.moderate`,
-`voice.connect`, `voice.screen`, `voice.speak`, `voice.video`. `*` in an
+`community.manage`, `emoji.manage`, `events.create`, `invite.create`,
+`manage.members`, `manage.posts`, `manage.roles`, `manage.space`,
+`members.moderate`, `mention.everyone`, `moderate.automod`,
+`moderate.ban`, `moderate.kick`, `moderate.timeout`, `polls.create`,
+`polls.vote`, `post.create`, `react`, `stage.moderate`, `voice.connect`,
+`voice.manage`, `voice.moderate`, `voice.screen`, `voice.speak`,
+`voice.video`. `*` in an
 `allow` list means all of them. How they combine is
 [§6.12](#612-permissions-from-roles).
 
@@ -1174,9 +1186,10 @@ else, start from the defaults of their built-in role:
 
 | Built-in role | Default permissions | Position |
 | --- | --- | --- |
-| `guest` | `apps.use`, `comment.create`, `polls.vote`, `react`, `voice.connect`, `voice.speak` | 0 |
-| `agent` | the guest's, and `attach`, `mention.everyone`, `polls.create`, `post.create`, `voice.screen`, `voice.video` | 0 |
-| `member`, `reviewer` | the agent's, and `events.create`, `invite.create` | 0 |
+| `guest` | `apps.use`, `comment.create`, `polls.vote`, `react` | 0 |
+| `agent` | the guest's, and `attach`, `mention.everyone`, `polls.create`, `post.create` | 0 |
+| `member` | the agent's, and `events.create`, `voice.connect`, `voice.screen`, `voice.speak`, `voice.video` | 0 |
+| `reviewer` | the member's, and `members.moderate` | 0 |
 | `admin` | all | 1000 |
 | `owner` | all, always | 1001 |
 
@@ -1232,7 +1245,7 @@ account's custom roles in the space.
 `moderate.ban`; `slow_mode` needs `manage.space`. `timeout`, `warn` and
 `kick` need the account to be a member whom the author outranks; `ban` of
 a member too. A `timeout`'s `until` MUST be after the event's `ts` and at
-most 28 days after it.
+most 366 days after it.
 
 **Timeouts.** *Host.* Until a timeout's `until` (by the host's clock), the
 account lacks `attach`, `comment.create`, `events.create`,
@@ -1242,9 +1255,11 @@ account lacks `attach`, `comment.create`, `events.create`,
 error starting `forbidden:`. `untimeout` ends it early.
 
 **Slow mode.** *Host.* With `slow_mode` above 0, the host refuses a
-`post_create`, `comment_create` or `branch` from an account without
-`manage.posts` or `moderate.timeout` that comes sooner than that many
-seconds after the host took the account's last one in the space.
+`post_create`, `comment_create` or `branch` from an account that isn't an
+`agent` and lacks `manage.posts`, `moderate.timeout` and
+`members.moderate` that comes sooner than that many
+seconds after the host took the account's last one in the space since
+the latest `slow_mode` (earlier ones don't count).
 
 **Anonymous polls.** A signed vote names its voter to every replica, so an
 anonymous poll's votes aren't events: they go to the host
@@ -1372,23 +1387,33 @@ the core ops whether or not it does.
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
+| `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials | [§8.8](#88-other-feature-apis) |
+| `voice.sfu` | SFU room access tokens and SFU webhooks | [§8.8](#88-other-feature-apis) |
+| `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
+| `apps` | Bot apps, `app_action` buttons, app webhooks and interaction tokens | [§5.13](#513-cards), [§9.5](#95-app-webhooks-and-interaction-tokens) |
+| `apps.commands` | Apps' slash commands: `GET /v1/spaces/{space}/commands` and invoking | [§9.5](#95-app-webhooks-and-interaction-tokens) |
+
 | `roles` | Custom roles, overrides of built-in roles, and permissions: `role_set`, `role_assign` | [§5.15](#515-roles-and-permissions), [§6.12](#612-permissions-from-roles) |
 | `moderation` | `moderate`: timeouts, kicks, bans, warnings, slow mode, the moderation log | [§5.16](#516-moderation), [§6.12](#612-permissions-from-roles) |
 | `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
 | `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
 
+
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
-`admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `automod`, `basecamp`,
+`admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`,
+`apps.queue`, `automod`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`channels`, `channels.inbound`, `counter`, `counter.mail`,
+`channels`, `channels.inbound`, `community`, `community.directory`,
+`community.templates`, `counter`, `counter.mail`,
 `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
 `events.rsvp`, `files`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
-`integrations`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
-`memory`, `portfolios`, `reminders`, `search`, `slack`, `smelter`,
-`spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
+`integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
+`meetings`, `memory`, `pins`, `portfolios`, `reminders`, `saved`,
+`scheduled`, `search`, `slack`, `smelter`, `spend`, `status`, `t3code`,
+`tongs`, `tools`, `unfurl`, `usergroups`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
@@ -1651,6 +1676,45 @@ url}` (`sha256` is checked when given; without it the server hashes what
 it received). The upload routes also take an integration token with the
 `upload` scope and a connector's access token ([§8.9](#89-rest-writes)).
 
+*Feature `voice`* (PROTOCOL.md, Voice, video and stages): the server
+carries no media. `POST /v1/voice/rooms/{id}/join` answers a `session`;
+every later call of that participant MUST name it, and a server MUST
+answer 410 to a session that was replaced or let go. Signalling messages
+are `{session, to, type, data}` with `type` one of `offer`, `answer`,
+`ice`, `restart`, `bye`, `to` a participant's account and `data` opaque
+JSON of at most 32 KiB; a server MUST deliver each only to `to`, MUST
+refuse other types, and MUST limit how many each participant sends (429).
+`GET /v1/voice/rooms/{id}/signal?session&after&wait` answers `{messages:
+[{seq, from, to?, type, data, at}], next, reset, room}` with the messages
+after `after` that are broadcasts or addressed to the caller, waiting at
+most 25 seconds; `reset` is true when messages after `after` were
+dropped. The joiner of a mesh room sends the offers. A participant who
+neither polls nor holds the event stream for 60 seconds MAY be dropped.
+`GET /v1/voice/ice` answers `{ice_servers: [{urls, username?,
+credential?}], …}` in the shape of WebRTC's `RTCIceServer`; TURN
+credentials MUST be those of draft-uberti-behave-turn-rest-00 §2.2:
+`username` is the expiry as Unix seconds, `:` and the account id, and
+`password` is the base64 HMAC-SHA1 of `username` under the TURN secret.
+A server MUST check permissions `voice.connect`, `voice.speak`,
+`voice.video` and `voice.screen` before a join or a state change that
+needs them, and refuse agents unless the room allows them to listen.
+
+*Feature `voice.sfu`*: a join answer's `sfu` is `{kind, url, room, token,
+expires_at}`. For `kind` `livekit` the token is a JWT (RFC 7519) signed
+with HS256 under the SFU's API secret, with `iss` the API key, `sub` the
+account, `nbf`, `exp`, `name`, `metadata` and a `video` grant
+(`room`, `roomJoin`, `roomAdmin`, `canSubscribe`, `canPublish`,
+`canPublishData`, `canPublishSources` from `microphone`, `camera`,
+`screen_share`, `screen_share_audio`) that grants no more than the
+participant's permissions in the room. `POST /v1/voice/sfu/webhook` MUST
+refuse a delivery whose `Authorization` JWT doesn't verify under the
+same secret or whose `sha256` claim isn't the base64 SHA-256 of the body.
+
+*Feature `voice.stage`*: on a room of kind `stage` participants join as
+`audience` and MUST NOT be let unmute, share video or share the screen
+until a moderator (`stage.moderate`) makes them a `speaker`, directly
+when they asked to speak or when they accept an invitation.
+
 ### 8.9 REST writes
 
 *Feature: `rest.writes`.* An OPTIONAL convenience layer for integrations
@@ -1869,6 +1933,59 @@ notification as mail or answer it. It SHOULD match a report to the
 message by the original Message-ID, and after a permanent failure (status
 5.x.x) SHOULD stop automatic mail to that address until it is delivered
 to again or an admin adds it again.
+
+### 9.5 App webhooks and interaction tokens
+
+*Features: `apps`, `apps.commands`.* A bot app is a set of slash commands
+declared in a manifest (PROTOCOL.md) and answered by a program the app's
+owner runs. The server signs the app's posts with a device of the app's
+bot account; the program never holds a device key.
+
+**Invocations.** When a member runs a command, the server MUST check
+every option against the manifest (type, required, choices; a `user`
+option is a member of the space, a `file` option a file the invoker
+uploaded) before the app sees it, and MUST refuse a command in a space
+the app isn't installed in. An invocation that passes gets an id
+(`in_…`) and, when the app is to work on it, an **interaction token**
+(`bfin_…`, at least 128 random bits) that:
+
+- answers only that invocation (`/v1/interactions/{id}`, `…/reply`,
+  `…/followup`) and nothing else;
+- expires 15 minutes after the invocation is handed to the app, and when
+  the invocation finishes, is cancelled or fails; a reply after that is
+  `410`;
+- is stored by the server only as a hash.
+
+The app's own token (`bfapp_…`) may answer any of its invocations, and
+reaches only the app's routes and the upload routes; a server MUST
+refuse it elsewhere (403).
+
+**Webhook delivery.** For an app whose delivery is `webhook`, the
+server POSTs the invocation as JSON to the manifest's `https` URL with:
+
+- `X-Blastfurnace-Timestamp`: the time in Unix seconds;
+- `X-Blastfurnace-Signature`: `sha256=` and the lowercase hex
+  HMAC-SHA256 under the app's secret of the timestamp, `.` and the exact
+  body bytes.
+
+The app MUST check the signature with a constant-time comparison and
+SHOULD refuse a timestamp more than 300 seconds from its clock, and an
+`id` it has already seen (replay). The server MUST NOT follow redirects,
+MUST refuse a URL that isn't `https` (development builds MAY allow
+loopback `http`), and treats any 2xx as received. A cancel is delivered
+the same way as `{type: "cancel", id}`.
+
+**Polling delivery.** For `poll`, the app asks
+`GET /v1/app/interactions?wait=` with its app token, and the server
+hands out invocations, with their tokens, under the same rules.
+
+**Fairness.** A server MUST NOT hand an app more than its concurrency
+at once, and SHOULD order waiting invocations round robin between
+invokers and first come, first served for each.
+
+**Secrets.** The app token and secret are shown once, when the app is
+registered or its keys are rotated. They MUST NOT appear in community
+bundles, templates or directories.
 
 ## 10. Discovery
 

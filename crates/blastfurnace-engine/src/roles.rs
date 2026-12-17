@@ -338,6 +338,21 @@ impl Store {
         Ok(v)
     }
 
+    /// When `account`'s timeout in `space` ends, if it is timed out now.
+    pub fn timed_out_until(&self, space: &str, account: &str) -> Result<Option<i64>> {
+        timed_out(&self.conn, space, account, blastfurnace_proto::now_ms())
+    }
+
+    /// Whether `account` is banned from `space`.
+    pub fn is_banned(&self, space: &str, account: &str) -> Result<bool> {
+        banned(&self.conn, space, account)
+    }
+
+    /// The space's slow mode in seconds (0: off).
+    pub fn slow_mode(&self, space: &str) -> Result<i64> {
+        slow_mode(&self.conn, space)
+    }
+
     /// Who is banned from the space, and who is timed out now (with when it ends).
     pub fn mod_state(&self, space: &str) -> Result<serde_json::Value> {
         let bans: Vec<serde_json::Value> = self

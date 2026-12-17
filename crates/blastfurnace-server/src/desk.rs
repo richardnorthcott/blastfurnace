@@ -581,7 +581,12 @@ pub fn configure(
     };
     if let (Some(m), Some(p)) = (merged.as_object_mut(), patch.as_object()) {
         for (k, v) in p {
-            if !v.is_null() {
+            // `business_hours: false` (or `{}`) turns business hours off.
+            let clear = k == "business_hours"
+                && (v == &Value::Bool(false) || v.as_object().is_some_and(|o| o.is_empty()));
+            if clear {
+                m.remove(k);
+            } else if !v.is_null() {
                 m.insert(k.clone(), v.clone());
             }
         }

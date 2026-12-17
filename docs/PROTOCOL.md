@@ -607,6 +607,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET/POST /v1/space-hooks`, `POST/DELETE /v1/space-hooks/{id}` | Incoming space hooks (`space_hooks`); see below |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
 | `GET /v1/runs`, `GET /v1/reviews/inbox`, `POST /v1/runs/{id}/control`, `POST /v1/runs/{id}/review`, `POST /v1/agents/start` | Forge Floor (`floor`); see below |
+| `GET/POST /v1/voice/rooms`, `/v1/voice/rooms/{id}[/join\|leave\|state\|signal\|events\|token\|stage\|moderate\|end]`, `POST /v1/voice/huddles`, `GET /v1/voice/ice`, `POST /v1/voice/sfu/webhook`, `GET/PUT /v1/admin/voice` | Voice rooms, huddles and stages (`voice`, `voice.sfu`, `voice.stage`); see below |
 
 ## Discovery
 
@@ -676,6 +677,239 @@ Link and Action items, and (when there are items) a button with action
 action `meeting_tasks {post, items?: [{text, who?, owner?, due?}]}` makes
 them tasks on the post: `owner` is a handle (a person or an Apprentice);
 otherwise `who` is matched to a member's handle, name or first name.
+
+## Voice, video and stages (`voice`, `voice.sfu`, `voice.stage`)
+
+Persistent voice rooms and stages in a space (Discord's voice and Stage
+channels) and huddles on a space or a post (Slack's huddles). The server
+does **signalling and room control only**; it carries no audio or video.
+Media is pluggable:
+
+- **Mesh** (`media: "mesh"`): WebRTC between the participants, which
+  exchange offers, answers and ICE candidates through the room's
+  signalling channel. Up to `mesh_max` people (6 unless the admin
+  changes it).
+- **SFU** (`media: "sfu"`, feature `voice.sfu`): when the server admin set
+  up an SFU, stages and rooms larger than `mesh_max` use it. Joining
+  returns the SFU's address and a room access token the server minted;
+  the SFU itself (LiveKit, or one that takes LiveKit's tokens) is run by
+  the admin.
+
+Room definitions are kept in the server's database (`srv_voice_rooms`);
+who is in a room, their flags and the signalling log live in the server's
+memory and are gone when it restarts (clients rejoin on `gone`).
+
+### Rooms and huddles
+
+| Route | |
+|---|---|
+| `GET /v1/voice/rooms?space` | Rooms and live huddles in your spaces: each room object below |
+| `POST /v1/voice/rooms {space, name, kind?: voice\|stage, max?, locked?, allow_agents?, allow_guests?, recording_consent?}` | `voice.manage` (space admins); `max` 2–1000, default 25 (voice) or 500 (stage); at most 200 rooms a space |
+| `GET /v1/voice/rooms/{id}` | One room |
+| `POST /v1/voice/rooms/{id} {name?, max?, locked?, allow_agents?, allow_guests?, recording_consent?}` | `voice.manage`, or a huddle's moderators; people no longer allowed in are let go (`kicked`, reason `not_allowed`) |
+| `DELETE /v1/voice/rooms/{id}`, `POST /v1/voice/rooms/{id}/end` | Delete a room / end a huddle; everyone gets `ended` |
+| `POST /v1/voice/huddles {space? \| post?, name?}` | `voice.connect`; one live huddle per space or post: starting again answers the live one with `existing: true` |
+
+A room object: `{id, space, name, kind: voice|stage|huddle, max, locked,
+allow_agents, allow_guests, recording_consent, post, card_post,
+started_by, created_at, ended_at, media: mesh|sfu, e2ee, live, you,
+recordings}`. `live` is null when nobody is in it, else
+`{participants, speakers, audience, queue, started_at, seq}`; `you` is
+what the caller may do there: `{connect, speak, video, screen, moderate,
+agent}`; `recordings` is `[{url, egress, at}]`.
+
+A participant: `{account, handle, name, role: speaker|audience|listener,
+muted, deafened, video, screen, speaking, hand, invited, server_muted,
+agent, joined_at}`.
+
+**Huddle cards.** When @furnace is in the space (the client's
+`huddle_start` adds it as an agent when the person is a space admin) and
+the space isn't end-to-end encrypted, a huddle gets a card of kind
+`huddle`: on a space, a Discussion post of its own; on a post, a comment
+on it. Live, the card has fields State `Live` and Started by, and a
+`Join` button (`voice_join {room}`). When the huddle ends (the last one
+leaves, a moderator ends it, or nobody joined within 2 minutes), the
+space's post is edited, or a second comment is added on a post, with
+State `Ended`, Duration (`under a minute`, `12 min`, `1 h 5 min`) and
+Participants, and a body such as "Huddle with Aiko and Ken, 12 min." so
+it is found by search. A recording reported by the SFU adds a comment
+with its link.
+
+**Transcripts.** Recording and transcription are the SFU's or an agent's
+job. A Scribe (an Apprentice) may join a room that has `allow_agents` as a
+listener, then post the notes with `meeting_import {space, title,
+minutes, source: "Huddle", id: <room id>}` (Meeting notes), which finds
+the action items.
+
+### Joining and the signalling channel
+
+| Route | |
+|---|---|
+| `POST /v1/voice/rooms/{id}/join {consent?, muted?, as?: speaker}` | `{session, participant, media, peers, after, ice, sfu?, room}` |
+| `POST /v1/voice/rooms/{id}/leave {session}` | |
+| `POST /v1/voice/rooms/{id}/state {session, muted?, deafened?, video?, screen?, speaking?, hand?}` | Your flags; answers your participant |
+| `POST /v1/voice/rooms/{id}/signal {session, to, type, data}` | One message to one participant; `{seq}` |
+| `GET /v1/voice/rooms/{id}/signal?session&after&wait` | Long-poll (wait ≤ 25 s): `{messages, next, reset, room}` |
+| `GET /v1/voice/rooms/{id}/events?session&after` | The same as Server-Sent Events (`Last-Event-ID` resumes) |
+| `POST /v1/voice/rooms/{id}/token {session}` | A fresh SFU token |
+| `GET /v1/voice/ice` | ICE servers and TURN credentials |
+
+Joining needs `voice.connect` (below), the room not locked (moderators
+excepted), not full, no ban, and `consent: true` when the room has
+`recording_consent` (else 428, `consent: …`); a locked room answers 403. Joining again from another
+device takes over the place: the old session's calls answer 410. Each
+join returns a new `session`; every later call names it. A participant
+who hasn't polled (or held the event stream) for 60 seconds is dropped
+(`left`, reason `timeout`).
+
+In a mesh, **the joiner offers**: it sends an `offer` to each of `peers`;
+each peer answers with `answer`; both trickle `ice`. Message types a
+client may send: `offer`, `answer`, `ice`, `restart` (ICE restart),
+`bye`. `data` is opaque to the server (for example `{sdp}` or
+`{candidate, sdpMid, sdpMLineIndex}`) and at most 32 KiB as JSON; a
+request is at most 64 KiB.
+
+```json
+POST /v1/voice/rooms/vr_…/signal
+{"session": "vs_…", "to": "a_aiko", "type": "offer", "data": {"sdp": "v=0…"}}
+```
+
+A poll answers the messages after `after` that the caller may see:
+broadcasts, and those sent to it (never its own private ones back):
+
+```json
+{"messages": [
+   {"seq": 7, "from": "a_ken", "type": "joined", "data": {"account": "a_ken", "role": "speaker", "muted": false, …}, "at": 1765…},
+   {"seq": 8, "from": "a_ken", "to": "a_aiko", "type": "offer", "data": {"sdp": "v=0…"}, "at": 1765…}],
+ "next": 8, "reset": false, "room": {"id": "vr_…", …, "live": {…}}}
+```
+
+Messages the server sends: `joined` (a participant), `left` `{account,
+reason: left|timeout|kick|ban|not_allowed}`, `state` (a participant),
+`queue` `{queue}`, `invited` (to the invitee) `{by}`, `kicked` (to the
+one let go) `{reason, by}`, `room` (the room's settings changed),
+`token` (to one participant: a fresh SFU token after their rights
+changed), `recording` `{url}` and `ended`. The log keeps the last 1,000
+messages; `reset: true` means some were missed, and the client should
+take `room.live` as the truth and renegotiate.
+
+**Limits.** Each participant may send `signal_rate` signalling messages,
+state changes and stage moves per 10 seconds (200 unless the admin
+changes it); more answer 429 `slow down: …`.
+
+### Stages (`voice.stage`)
+
+A stage has speakers and an audience. People join as `audience` (muted,
+no video or screen); moderators (`stage.moderate`) may join with `as:
+"speaker"`. An audience member asks to speak with `POST
+/v1/voice/rooms/{id}/stage {session, do: request}` (`hand` set, added to
+`queue`; `cancel` withdraws). `live.speakers`, `live.audience` and
+`live.queue` give the counts and the queue.
+
+| Route | |
+|---|---|
+| `POST /v1/voice/rooms/{id}/stage {session, do: request\|cancel\|accept\|decline\|audience}` | Your own moves: ask, accept an invitation, step down |
+| `POST /v1/voice/rooms/{id}/moderate {do, account}` | Moderators: `mute`, `unmute` (a server mute the person can't lift), `kick`, `ban`, `unban`, and on stages `invite` and `audience` |
+
+`invite` brings someone who asked straight up as a speaker (and the
+moderator themself); anyone else is `invited` and becomes a speaker when
+they `accept`. Moving to the audience mutes and turns off video and
+screen. In voice rooms and huddles `moderate` needs `voice.moderate`
+(space admins, and a huddle's starter); on stages `stage.moderate`.
+
+### Permissions
+
+Rights are asked of one function, `perms::can(account, space, perm)` in
+the server, the single place a roles system plugs in. With the built-in
+roles:
+
+| Permission | Owner, admin | Member, reviewer | Guest | Agent |
+|---|---|---|---|---|
+| `voice.connect` | yes | yes | if the room has `allow_guests` | listen only, if the room has `allow_agents` |
+| `voice.speak` | yes | yes | if `allow_guests` | no |
+| `voice.video`, `voice.screen` | yes | yes | no | no |
+| `voice.manage`, `voice.moderate`, `stage.moderate` | yes | no | no | no |
+
+People outside the space get 404. Audience members can't unmute, share
+video or screen. On an SFU the token carries the same rights (below), so
+the SFU enforces them; when they change, the server tells the SFU
+(LiveKit's `RoomService/UpdateParticipant`, `RemoveParticipant` on kick)
+and sends the participant a `token` message.
+
+### SFU tokens (`voice.sfu`)
+
+`sfu` in a join answer is `{kind: "livekit", url, room: "bf_<room id>",
+token, expires_at}`. The token is a JWT signed with HMAC-SHA256 with the
+admin's API secret, with LiveKit's claims
+([Tokens & grants](https://docs.livekit.io/frontends/reference/tokens-grants/)):
+
+```json
+{"iss": "<API key>", "sub": "a_ken", "jti": "a_ken", "nbf": 1765000000, "exp": 1765003600,
+ "name": "Ken", "metadata": "{\"space\":\"s_…\",\"room\":\"vr_…\",\"role\":\"audience\"}",
+ "video": {"room": "bf_vr_…", "roomJoin": true, "roomAdmin": false, "canSubscribe": true,
+           "canPublish": false, "canPublishData": true, "canPublishSources": [],
+           "canUpdateOwnMetadata": false, "hidden": false}}
+```
+
+`canPublishSources` lists `microphone` (may speak), `camera` (may share
+video) and `screen_share`, `screen_share_audio` (may share the screen);
+`canPublish` is whether there is any. Moderators get `roomAdmin`. Tokens
+last `token_ttl` seconds (an hour unless the admin changes it).
+
+`POST /v1/voice/sfu/webhook` takes the SFU's webhooks: LiveKit signs each
+with a JWT in `Authorization` (same key and secret) whose `sha256` claim
+is the base64 SHA-256 of the body; anything else answers 401. An
+`egress_ended` event's `egressInfo.fileResults[].location` (and `file`,
+`segmentResults[].playlistLocation`) for room `bf_<id>` is kept as a
+recording (https, s3 or gs URLs only).
+
+### ICE servers and TURN
+
+`GET /v1/voice/ice` answers `{ice_servers: [{urls: [stun…]}, {urls:
+[turn…], username, credential}], username, password, ttl, uris,
+expires_at}`. TURN credentials follow draft-uberti-behave-turn-rest-00
+(coturn's `use-auth-secret`): `username` is `<expiry unix
+seconds>:<account>`, `password` is base64(HMAC-SHA1(TURN secret,
+username)), valid for `turn_ttl` seconds (a day unless the admin changes
+it). Without a TURN secret only STUN servers are given.
+
+### Settings
+
+`GET/PUT /v1/admin/voice` (server admins): `{mesh_max, signal_rate,
+sfu_kind: livekit, sfu_url, sfu_api_key, sfu_api_secret (write only),
+stun: [], turn: [], turn_secret (write only), turn_ttl, token_ttl}`; the
+answer adds `sfu_secret_set`, `turn_secret_set`, `sfu_ready` and
+`webhook_url`. Secrets are kept in the server's encrypted database.
+
+### Presence in views
+
+`GET /v1/view/spaces` adds `voice: [{room, space, name, kind,
+participants: [{account, name, muted, video, screen, speaking, hand}],
+count, audience, started_at}]` for rooms with someone in them (a stage
+lists its speakers only); `GET /v1/view/feed?space=` adds the same for
+that space.
+
+### End-to-end encrypted spaces
+
+Room names and who is in a room are known to the server in every space.
+A mesh call is encrypted end to end by WebRTC itself (DTLS-SRTP between
+the participants). An SFU decrypts SRTP; in an `e2ee` space (the room's
+`e2ee` is true) clients SHOULD add insertable-streams (SFrame) encryption
+with a key exported from the space's MLS group (`MLS-Exporter("blastfurnace
+voice", room id, 32)`), so the SFU forwards only ciphertext. No huddle
+cards are posted in encrypted spaces, since the server can't write in
+them.
+
+### Federation (not yet)
+
+Members of another company in a federated space can't join voice rooms
+yet. The planned design: the remote server asks the host server for a
+join over the federation link on its member's behalf (the member's
+account is the host's federated shadow account), and relays the
+signalling messages for that member over the link, so the person's
+client talks only to their own server; SFU rooms need only the token,
+which the home server passes back. Mesh calls with remote members expose
+addresses as below.
 
 ## Project tools (`tongs`)
 
@@ -917,7 +1151,7 @@ the Tuyeres) carry a link to the post, not the bytes.
 ## Importing history: the Smelter (`smelter`)
 
 The Smelter moves a team's history into Blastfurnace: a Slack workspace
-export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp
+export, a Discord server's export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp
 and Basecamp, through their API (the same clients the live connectors
 use, reading the whole history) or an export file.
 
@@ -932,11 +1166,13 @@ use, reading the whole history) or an export file.
 | `GET /v1/smelter/jobs/{id}` | `{id, account, source, request, state, counts, errors, error, created_at, updated_at, finished_at}`; `state` is `queued`, `running`, `done`, `failed` or `cancelled` |
 | `POST /v1/smelter/jobs/{id}/cancel` | stops it after the current batch; what it wrote stays |
 
-`source` is `slack`, `jira`, `asana`, `trello`, `monday`, `linear`,
-`clickup` or `basecamp`. The data comes from one of:
+`source` is `slack`, `discord`, `jira`, `asana`, `trello`, `monday`,
+`linear`, `clickup` or `basecamp`. The data comes from one of:
 
 - `file`: an upload id (`up_…`), or for server admins an absolute path to
-  a regular file on the server. Slack: the workspace export ZIP. Trello:
+  a regular file on the server. Slack: the workspace export ZIP. Discord:
+  DiscordChatExporter's JSON, one channel's file or a ZIP of them (with
+  the media folder or without). Trello:
   the board's JSON. Jira, Asana, Linear, ClickUp, monday.com: their CSV
   (a ZIP holding one is read too). Basecamp's export is web pages, so
   Basecamp imports through the API only.
@@ -1057,6 +1293,167 @@ takes up to 200,000 items. Text passes the secret firewall on the way in
 import are used for that import only and never stored (jobs keep the
 request without them). One import writes at a time; each person may have
 three waiting or running.
+
+### Discord
+
+A Discord import reads the JSON that DiscordChatExporter writes, one file
+per channel or thread: `{guild, channel: {id, type, categoryId, category,
+name, topic}, messages: [{id, type, timestamp, isPinned, content, author:
+{id, name, nickname, roles}, attachments, embeds, reactions, mentions,
+reference}]}`. Ids are `channel:message`, the scope is the guild's id.
+
+- **Channels** (text, announcement, a voice channel's chat, a forum, a
+  direct message) are containers (`channel`, `announcement channel`,
+  `voice channel chat`, `forum`, `direct message`), each a space of its
+  own, named after the channel; when two share a name, `category /
+  channel`. A thread's parent with no file of its own (a forum: forums
+  themselves can't be exported) is a `forum`.
+- **Messages** (`Default`, `Reply`, and other kinds with text) are posts;
+  joins, boosts, pin notices, thread notices, calls and stage events are
+  left out (counted in `warnings`). A **reply** (`reference.messageId` in
+  the same channel) is a comment on the post its message is in, so a
+  conversation is one thread.
+- **Threads**: a thread whose id is a message's (started from it) adds
+  its messages as comments on that message's post; any other thread (every
+  forum post) is a post titled with the thread's name, its first message
+  the body, the rest comments, labelled `thread:name`; its id is
+  `parent:thread:id`.
+- **Text**: mentions become bold names (`<@id>`, `<@&role>`, `<#channel>`
+  and DiscordChatExporter's `@nickname`), a server's own emoji `:name:`,
+  and every other `@` (`@everyone`, `@here`) gets a word joiner (U+2060)
+  after it, so imported text mentions no one here.
+- **Attachments**: a link on Discord's CDN keeps its path without the
+  query (its `ex`, `is`, `hm` signature); a file in the export is named
+  with its path in the export ("photo.png (in the export at
+  export_Files/photo-1A2B.png)"); nothing is downloaded.
+- **Embeds** are `Embed` facts on the imported card (title, description,
+  up to five fields, link); on a comment, quoted lines.
+- **Reactions** with a standard emoji are added; a server's own emoji
+  (with an id) are left out. A **pinned** message's post is pinned in its
+  space (feature `pins`).
+- **People**: the author's server nickname is their name and their
+  username the handle to match.
+- **Roles** become custom roles (feature `roles`) in each space the
+  import writes to where @furnace manages roles (the spaces it makes):
+  the same name and colour, ranked in Discord's order (positions 1, 2, …),
+  id from the name and the end of Discord's id (`moderator-000001`), held
+  by the matched people who are members. An export has no permission
+  bits, so they start with none; a space admin grants them. The preview
+  lists them, `roles: [{id, name, color, position, members: [{id, name,
+  account, handle}]}]`, highest first, and an import also keeps them in
+  `srv_smelter_roles (source, scope, role, name, color, position, members,
+  job)`. `counts` adds `roles` and `pinned`.
+
+## Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)
+
+These are server-kept, outside the event log: none of them changes what a
+space says, so none is an op, and a federated partner or another server's
+replica doesn't see them. Each is its own feature. Errors follow the API's
+usual prefixes (`forbidden:`, `not found:`, `invalid:`).
+
+**Pins** (`pins`). A space's pinned posts and comments, at most 100.
+
+| Route | |
+|---|---|
+| `POST /v1/pins {target, on?}` | pin (default) or unpin a post or comment; members and above (not guests or agents) → `{space, target, pinned}` |
+| `GET /v1/spaces/{id}/pins` | members → `[{target, post, kind: post\|comment, title, snippet, author, pinned_by, pinned_at}]`, newest first; deleted ones drop out |
+
+**Saved items** (`saved`). Your own bookmarks of posts and comments you
+can see, at most 2,000, with a note and a done mark.
+
+| Route | |
+|---|---|
+| `POST /v1/saved {target, on?, note?, done?}` | save (default) or unsave; saving again keeps the note and done mark unless given |
+| `GET /v1/saved?done=true` | `[{target, post, space, kind, title, snippet, author, note, done, saved_at}]`, newest first; done ones only with `done=true`; things deleted or no longer yours to see drop out |
+
+**Status, presence and do not disturb** (`status`).
+
+| Route | |
+|---|---|
+| `PUT /v1/status {emoji?, text?, until?, clear?, dnd_minutes?, dnd_until?}` | your status (text up to 100 characters; `until` clears it then), and do not disturb for minutes (0 ends it) or until a time; answers your status |
+| `GET /v1/status?handles=ken,mia` | everyone's (or these people's) `{account, handle, emoji, text, until, dnd_until, presence, last_active}`; `presence` is `dnd`, `active` (used the server in the last ten minutes) or `away` |
+
+While do not disturb is on, the Bellows treat it as quiet hours: no
+nudges or off-app deliveries until it ends. The person's own quiet hours
+aren't changed.
+
+**User groups** (`usergroups`). A group has a handle (`@design`) taken
+from the same space as people's: no account may register a group's
+handle, and no group may take a person's, or `here`, `channel` or
+`everyone`, which mean every member of the space.
+
+| Route | |
+|---|---|
+| `GET /v1/usergroups` | `[{id, handle, name, description, created_by, members: [handles], mine}]` |
+| `POST /v1/usergroups {handle, name?, description?, members?, add?, remove?}` | make a group (not agents), or change one: its maker and server admins. `members` replaces the list; `add` and `remove` change it |
+| `DELETE /v1/usergroups/{handle}` | its maker and server admins |
+| `GET /v1/chat/mine` | `{mention_groups: [handles], keywords: [..]}`: what a replica needs for its lanes |
+
+Mentions are unchanged in the log (`@design` is recorded like any
+handle). A replica's lanes count a mention as yours when it is your
+handle, one of `here`, `channel` or `everyone` in a space you're in
+("mentioned @everyone"), or a group's handle listed in the replica's meta
+`mention_groups` (a JSON array the client keeps from `/v1/chat/mine`,
+refreshed on sync every five minutes and when you change groups).
+
+**Keywords** (`keywords`). Up to 50 words or phrases (2 to 60
+characters, lower-cased) per person.
+
+| Route | |
+|---|---|
+| `GET /v1/keywords`, `PUT /v1/keywords {keywords}` | `{keywords}` |
+
+The client keeps them in meta `keywords`; a post whose title or body, or a
+comment whose body, contains one (ignoring case), written by someone else
+since you last read the post, is in Needs you with the reason `mentions
+"word"`.
+
+**Scheduled messages** (`scheduled`). The author's device signs a
+`post_create` or `comment_create` event with `ts` set to when it should go
+out, and gives it to the server:
+
+| Route | |
+|---|---|
+| `POST /v1/scheduled {event: signed event}` | the event must be the caller's own device's, at least ten seconds and at most a year ahead, in a space the caller is in that isn't end-to-end encrypted or hosted by another server; a comment's post must be in that space. Checked now: the signature and the secret firewall → `{id, kind, space, post?, comment?, title?, body, at, state: "pending"}` (at most 200 waiting per person) |
+| `GET /v1/scheduled` | yours: waiting, and sent or failed in the last week, `{…, state: pending\|sent\|failed, error, seq}` |
+| `DELETE /v1/scheduled/{id}` | cancel one still waiting |
+
+At its time (checked every two seconds) the server applies the event
+exactly as if the device had sent it then: the firewall, the e2ee guard
+and every rule of the engine, with the author's role at that moment. A
+refused event is `failed` with the reason. The server never writes for the
+author; it only holds what they signed. To change one, cancel it and
+schedule again.
+
+**Link previews** (`unfurl`).
+
+| Route | |
+|---|---|
+| `POST /v1/unfurl {url, space?}` | → `{url, title, description, site_name, image, type, kind: page\|oembed, cached}`. With `space`, the caller must be in it and it must not be end-to-end encrypted |
+
+The server reads Open Graph (`og:title`, `og:description`, `og:image`,
+`og:site_name`), Twitter card tags, `<meta name=description>` and
+`<title>` from the page's head; for YouTube, Vimeo, SoundCloud, Spotify,
+Flickr and X it asks their oEmbed endpoint instead and keeps only title,
+author, provider and thumbnail (never the HTML). `image` is an https URL
+or null. Answers are cached a day and failures an hour, by URL without
+its fragment. How it fetches is in [SECURITY.md](SECURITY.md#link-previews).
+The client action `unfurl` never asks the server about a link in an
+encrypted space (`{skipped: "e2ee"}`) and adds a ready `card` (`kind:
+"link"`: title, Site, Description, Link) to put on a post.
+
+**Client conventions.** These use existing ops only: `dm {handles}` finds
+the `dm` space whose members are exactly you and them, or makes one
+(`space_create kind: dm`, then `member_set` each). `forward {target,
+space | post, note?}` writes a new post (or a comment) with the original
+quoted and a `forwarded` card (`From`, `Space`, `Original date`,
+`Original`: the id), and refuses to forward out of an encrypted space into
+one that isn't. `create_from_template {template, name}` makes a space,
+its posts (pinning those marked `pin`) and lists from a template:
+`{topic, kind, project, posts: [{title, body, type, pin}], lists: [{name,
+view, columns}]}`; `templates` lists the built-in ones (`community`,
+`incident`, `project`, `support`, `team`) and `space_template {space}`
+makes one from a space.
 
 ## Flux: Buzz and Nostr (`flux`)
 
@@ -1692,7 +2089,7 @@ admins):
 | `POST /v1/desk/reply {ticket, comment}` | lets the member's comment out to the customer → `{ok, mailed}` (`mailed`: the outbox id when it went by project mail) |
 | `POST /v1/desk/link {ticket, kind: post\|list_item, target, title}` | notes an escalation or a list item |
 | `GET /v1/desk/report?space&from&to` | `counter.reports`: the report (below) |
-| `GET /v1/desk/report.csv?space&from&to` | `counter.reports`, space admins: the tickets opened in the period as CSV |
+| `GET /v1/desk/report.csv?space&from&to` | `counter.reports`, space admins: the tickets opened in the period as CSV; the client action `desk_report_csv {space, from?, to?, to_file?}` fetches it with the session (`to_file` only on your own device) |
 
 `config` is `{name, open, forum, pow_bits (8–24), welcome, notify_url,
 sla_hours, resolution_hours, sla_warn_percent, business_hours,
@@ -1703,7 +2100,8 @@ priority (`urgent`, `high`, `normal`, `low`; defaults 4/24/72/168 and
 warning goes out. `business_hours` is `null` (every hour counts) or
 `{days: [1..7] (1 Monday; default Monday to Friday), start: "HH:MM", end:
 "HH:MM", tz_offset_minutes}` (a fixed offset from UTC, as the Bellows'
-`tz_offset`). `sla_alerts` (default true) turns the cards and nudges
+`tz_offset`). Settings sent as `null` keep their value; send
+`business_hours: false` (or `{}`) to turn business hours off. `sla_alerts` (default true) turns the cards and nudges
 on. `widget_origins` lists up to 20 origins (`https://host[:port]`, or
 `http://localhost[:port]` / `http://127.0.0.1[:port]` for development)
 that may embed the widget and call the public API from a browser. `mail`
@@ -2005,6 +2403,261 @@ A connector is a device of the person's account named after the client
 ("Claude (Studio)"). Client actions: `connector_url {space?}`,
 `connectors`, `disconnect_connector {connector}`. `blastfurnace mcp
 space=<id>` keeps a stdio session to one workspace the same way.
+
+## Communities and bot apps (`community`, `community.directory`, `community.templates`, `apps`, `apps.commands`, `apps.queue`)
+
+Public community spaces that people join by link, and bot apps whose
+owners define their own slash commands. [docs/COMMUNITIES.md](COMMUNITIES.md)
+is the guide for product makers. The app webhook and interaction token
+rules are normative in the spec ([§9.5](spec/blastfurnace-protocol-1.0.md#95-app-webhooks-and-interaction-tokens)),
+and the `app_action` card action is in [§5.13](spec/blastfurnace-protocol-1.0.md#513-cards).
+There are no new ops and no engine migration. Joining, moderation and
+installs become ordinary `member_set`, `member_remove` and `delete`
+events. The guest rules are host checks, so older replicas still verify
+everything.
+
+### Self-serve
+
+`GET/PUT /v1/admin/self-serve` (server admins; client action
+`self_serve_policy`) holds:
+
+- `communities` and `apps`: each `open`, `approval` or `off`. The default
+  is `open` when registration is open, else `approval`.
+- `communities_per_account` (default 3) and `apps_per_account` (default 5).
+- `max_concurrency` (default 8), the most work any app may take on at
+  once.
+
+Under `approval`, a new community or app waits for
+`POST /v1/community/{space}/approve` or `POST /v1/apps/{id}/approve`.
+Accounts made by a join link can't make spaces (other than direct
+messages) or register apps.
+
+### Communities
+
+| Route | Body | Who | Answer |
+| --- | --- | --- | --- |
+| `POST /v1/community/{space}/enable` | settings | space admins (the client first adds @furnace as an admin) | the community, with `notify_secret` once |
+| `GET`/`PUT /v1/community/{space}` | settings | members / space admins | `{space, name, topic, state, listed, description, rules, verification, category, tags, language, members, key, server, role, counter?, pow_bits?, forked_from?, moved_to?}`; moderators also get `settings`, `owner`, `open_posts` |
+| `POST`/`GET /v1/community/{space}/links` | `{role: guest\|member, expires?, max_uses?}` | space admins (`invite.create`) | `{code, url, space, role, expires_at, max_uses, uses}` |
+| `DELETE /v1/community/links/{code}` | | space admins | |
+| `POST /v1/community/join` | `{code, email?, stamp?, nonce?}` | any account | `{space, state: member\|waiting_approval\|verify_email, role}` |
+| `POST /v1/community/{space}/verify` | `{code}` | the joiner | as join |
+| `GET /v1/community/{space}/waiting`, `POST /v1/community/waiting/{id}` `{accept}` | | moderators | |
+| `POST /v1/community/{space}/moderate` | `{handle, do: mute\|timeout\|ban\|unmute\|unban, minutes?, reason?}` | moderators (`members.moderate`) | signs a `moderate` event through @furnace (a mute is a 366-day timeout; a ban lasts until lifted, so takes no `minutes`) |
+| `GET /v1/community/{space}/moderation` | | moderators | `{moderation: [{account, kind: mute\|ban, until, reason, by, at}], slow_mode}`, from the space's `moderate` events |
+| `POST /v1/community/reports` | `{target, reason?}` | members | `{report}` |
+| `GET /v1/community/{space}/reports?state=`, `POST /v1/community/reports/{id}` `{do: dismiss\|delete\|mute\|timeout\|ban}` | | moderators | |
+| `POST /v1/community/posts/{post}/open` | `{open}` | moderators | posts guests may comment on under `open_posts` |
+| `POST /v1/community/{space}/export` | | space admins | `{bundle, digest, sig}` |
+| `POST /v1/community/import` | the export | any account (self-serve policy) | `{space, posts, comments, forked_from, apps}` |
+| `POST /v1/community/{space}/moved` | `{to: {server, space?, url?, note?} \| null}` | owners | |
+| `GET /v1/public/join/{code}`, `GET /v1/public/join/{code}/stamp`, `GET /join/{code}` | | anyone | the link's community, a proof-of-work challenge, the HTML join page |
+
+These are the settings:
+
+- `listed`, `description`, `category` (one of `art`, `business`,
+  `education`, `entertainment`, `gaming`, `music`, `open-source`,
+  `other`, `science`, `software`, `sports`, `support`), `tags` (up to 5),
+  `language`
+- `verification`: `none`, `email` or `approved`
+- `slow_mode_secs` (at most 21600)
+- `guest_write`: `all`, `open_posts` or `none`
+- `guest_uploads`, `guest_commands`
+- `rules`
+- `notify_url`
+- `pow_bits` (0 to 24)
+
+A join link's code also works as a registration invite
+(`/v1/register {invite: code}`). That account is a lightweight one.
+
+Email verification POSTs
+`{type: "verify_email", community, space, email, code, request}` to
+`notify_url`. It is signed like a space hook with the community's
+`notify_secret`.
+
+**What hosts refuse.** These checks run on every event a host takes:
+
+- While a person is muted, timed out or banned in a community, their
+  writes in its space are refused.
+- Writes faster than `slow_mode_secs` are refused for everyone below
+  reviewer, except agents.
+- Guests are refused:
+  - comments where `guest_write` doesn't allow them;
+  - attachments without `guest_uploads`;
+  - more than 20 writes a minute.
+- Link-made accounts may create only direct-message spaces.
+
+A ban also removes the person (@furnace signs the `member_remove`), and
+links won't let them back.
+
+**Permissions** are checked by name, so custom roles can map onto them
+later:
+
+- `community.manage` and `invite.create`: space admins
+- `members.moderate`: reviewers and up, and server admins
+- `apps.manage`: space admins
+- `apps.use`: members, and guests when `guest_commands` allows
+
+**Bundles.** A bundle is
+`{format: "blastfurnace.community-bundle", version: 1, exported_at, server, key, community, entries, members, devices, apps}`:
+
+- `entries`: the space's signed events, as sent
+- `members`: public profiles and roles
+- `devices`: public device keys
+- `apps`: installed apps' `{manifest, digest, scopes, quota}`
+
+`digest` is the SHA-256 of the bundle's canonical JSON. `sig` is
+@furnace's signature over `blastfurnace-community-bundle-v1` and the
+digest. An importer MUST check `sig` and every entry's signature against
+the bundled device keys. Bundles carry no tokens, secrets or passwords.
+
+### Directories and templates
+
+Anyone may read these, with no sign-in:
+
+- `GET /v1/public/communities?q=&category=&tag=&language=&sort=members|new|name&limit=`
+  answers `{communities, categories}`: the server's listed, live
+  communities. Each has a `join_url` when an unlimited, unexpiring link
+  exists.
+- `GET /v1/public/apps?q=&category=&sort=installs|new|name` answers
+  `{apps}`: listed apps, each with its `manifest`, `digest`, `commands`,
+  `scopes` and `installs`. An app owner lists an app with
+  `PUT /v1/apps/{id}/listed {listed}`.
+- `GET /v1/public/directory?kind=communities|apps&…` adds other servers'
+  entries to this server's:
+  - Which servers: federation peers (unless
+    `/v1/admin/directory {federated: false}`), plus `peers` the admin
+    lists.
+  - Each server is asked with the same filters, with a 4 s timeout and a
+    1 MB cap, and answers are cached for 5 minutes.
+  - Each remote entry is cut down to plain fields, marked
+    `remote: true`, and names its `server`.
+  - A `join_url` is kept only when it is on that server.
+  - Answers `{communities|apps, servers: [{server, count}], categories}`.
+- `GET /v1/public/community-templates` answers `{templates}`.
+  `POST /v1/community/templates/check {template}` checks one, and
+  `GET /v1/community/{space}/template` (space admins) makes one from a
+  community.
+  - A template is
+    `{id, name, description, settings, posts: [{title, body, open}], apps: [{handle, digest, scopes, manifest}]}`.
+  - A template never carries `notify_url`.
+  - The client action `community_from_template` builds a community from
+    one. It installs apps whose handle and digest match on this server.
+
+### Apps
+
+| Route | Body | Who | Answer |
+| --- | --- | --- | --- |
+| `POST /v1/apps` | `{manifest, team?}` | a person (self-serve policy) | `{app, token: "bfapp_…", secret}`, the token and secret once |
+| `GET /v1/apps?all=`, `GET`/`PUT`/`DELETE /v1/apps/{id}` | `{manifest}` | owner (or team space admins) | |
+| `POST /v1/apps/{id}/rotate` | | owner | `{token, secret}` |
+| `POST /v1/apps/manifest/check` | `{manifest}` | anyone | `{ok, digest, handle, commands, manifest}` |
+| `POST /v1/apps/{id}/installs` | `{space, scopes?, quota?}` | space admins (`apps.manage`), after the bot is a member | `{app, space, scopes, quota}` |
+| `DELETE /v1/apps/{id}/installs/{space}` | | space admins or owner | the bot leaves |
+| `GET /v1/spaces/{space}/apps` | | members | |
+| `GET /v1/spaces/{space}/commands` | | members | `{builtins, commands: [{name, invoke, qualified, ambiguous, description, options, scope, cooldown_secs, cost, app}]}` |
+| `POST /v1/apps/invoke` | `{space \| post, parent?, text}` or `{…, command, options, app?}` | `apps.use` | `{invocation, state, position?, placeholder: {post, comment}, …}` |
+| `POST /v1/apps/press` | `{target, button}` | members | as invoke (`kind: component`) |
+| `GET /v1/apps/invocations?space=`, `POST /v1/apps/invocations/{id}/cancel` | | the invoker (or moderators) | |
+| `GET /v1/credits?app=`, `POST /v1/credits/grant` `{app, handle, amount, note?}` | | you / owner or server admins | |
+
+The manifest is in [docs/COMMUNITIES.md](COMMUNITIES.md#the-manifest).
+Unknown members are ignored, so newer manifests still load.
+
+`digest` is the SHA-256 hex of the manifest's canonical JSON
+([§3](spec/blastfurnace-protocol-1.0.md)), the same on every server.
+
+`text` is parsed like the composer:
+
+- `/name` or `/app:name`;
+- then words up to the first `option:` are the first required string
+  option;
+- then `option:value` pairs, with `"quoted values"`.
+
+The answers to a refused invocation:
+
+| Status | Why |
+| --- | --- |
+| 400 | an option is wrong, or the command is ambiguous |
+| 402 | not enough credits |
+| 403 | the app isn't installed, or guests can't run commands |
+| 429 | a cooldown, a quota, or 20 invocations a minute |
+
+**The app's side** takes the app token (`bfapp_…`, or an interaction
+token `bfin_…` where noted). App tokens reach only `/v1/app/…`,
+`/v1/interactions/…` and the upload routes. Interaction tokens reach
+only `/v1/interactions/{id}…`.
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/app` | the app |
+| `PUT /v1/app/manifest` | a new manifest |
+| `GET /v1/app/interactions?wait=0..55` | `{interactions: [payload \| {type: "cancel", id}]}` |
+| `GET /v1/interactions/{id}` (either token) | the payload, without the token |
+| `POST /v1/interactions/{id}/reply` (either token) | `{text?, final?, files?, card?: {title, fields}, buttons?: [{id?, label, custom_id, confirm?}], ephemeral?}` → `{interaction, message, final}` |
+| `POST /v1/interactions/{id}/followup` (either token) | the same, always a new reply |
+| `GET /v1/app/posts/{post}` | scope `read` |
+| `POST /v1/app/spaces/{space}/posts` `{title, body?, card?, buttons?, files?}` | scope `post` |
+
+How replies behave:
+
+- Non-final replies replace the placeholder's text. They are coalesced
+  250 ms apart, with at most 300 edits.
+- A final reply with a card, buttons or files edits a placeholder post's
+  card. On a comment placeholder it adds a reply under it, because a
+  comment's card is fixed once signed.
+- Cards are `app_reply` (answers) or `app_card` (posts). The first field
+  is `Source: <app name>`, set by the server. At most 5 buttons, each
+  `{action: "app_action", params: {app, custom_id, confirm?}}`.
+- Ephemeral replies go to a DM space between the bot and the person.
+  There is no hidden event in a shared space, because every member
+  replicates and verifies the whole log.
+
+**Payload.** An invocation reaches the app as:
+
+```json
+{"type": "command|component", "id", "token", "app": {"id", "handle"},
+ "user": {"id", "handle", "name", "role"},
+ "space": {"id", "name"}, "post", "parent",
+ "placeholder": {"post", "comment"},
+ "command": {"name", "options"}  | "component": {"custom_id", "message", "button"},
+ "expires_at", "created_at", "server", "reply_url", "followup_url"}
+```
+
+**The queue.** The server keeps at most `concurrency` invocations
+running for each app (and no more than the server's `max_concurrency`).
+The rest wait:
+
+- each person's requests are first come, first served;
+- across people, round robin: whoever was served longest ago goes next.
+
+Queued placeholders show "Queued: Nth in line." for the first 10, and
+running ones show "Working on it…". An invocation that isn't answered
+in 15 minutes expires. A webhook delivery that fails twice fails the
+invocation. A cancelled, failed or expired invocation refunds its cost.
+
+**Billing.** A command's `cost` is held from the person's credits with
+the app (the `srv_app_credits` ledger), behind a `Billing` interface
+that a payment provider can replace. The manifest's `billing` member is
+reserved for that.
+
+**Audit.** These go to the audit log:
+
+- apps: `app_created`, `app_updated`, `app_approved`, `app_installed`,
+  `app_uninstalled`, `app_scopes_changed`, `app_quota_changed`,
+  `app_keys_rotated`, `app_deleted`, `app_listed`,
+  `app_credits_granted`
+- communities: `community_*`
+- `self_serve_policy`, `directory_settings`
+
+### Not yet
+
+- Federation between a fork and its original (today: `forked_from` and
+  `moved_to` records).
+- Files in bundles.
+- A directory published through the hub.
+- SSE delivery.
+- A join form on the web page (it opens the app instead).
 
 ## Integrations (`integrations`, `rest.writes`, `space_hooks`)
 
@@ -3552,12 +4205,14 @@ layer writes the `role_set`s).
 ### Permissions and `can`
 
 A permission is a dotted name: `apps.manage`, `apps.use`, `attach`,
-`comment.create`, `emoji.manage`, `events.create`, `invite.create`,
-`manage.members`, `manage.posts`, `manage.roles`, `manage.space`,
-`mention.everyone`, `moderate.automod`, `moderate.ban`, `moderate.kick`,
-`moderate.timeout`, `polls.create`, `polls.vote`, `post.create`, `react`,
-`stage.moderate`, `voice.connect`, `voice.screen`, `voice.speak`,
-`voice.video` (`GET /v1/permissions` lists them with what each allows).
+`comment.create`, `community.manage`, `emoji.manage`, `events.create`,
+`invite.create`, `manage.members`, `manage.posts`, `manage.roles`,
+`manage.space`, `members.moderate`, `mention.everyone`,
+`moderate.automod`, `moderate.ban`, `moderate.kick`, `moderate.timeout`,
+`polls.create`, `polls.vote`, `post.create`, `react`, `stage.moderate`,
+`voice.connect`, `voice.manage`, `voice.moderate`, `voice.screen`,
+`voice.speak`, `voice.video` (`GET /v1/permissions` lists them with what
+each allows).
 An account's set is its built-in role's defaults (below), then the
 space's override of that role, then each custom role it holds, lowest
 position first, each adding `allow` and taking away `deny`: the higher
@@ -3568,14 +4223,17 @@ role wins. Owners have everything; a timeout takes away
 
 | Built-in | Defaults | Position |
 | --- | --- | --- |
-| guest | apps.use, comment.create, polls.vote, react, voice.connect, voice.speak | 0 |
-| agent | guest's + attach, mention.everyone, polls.create, post.create, voice.screen, voice.video | 0 |
-| member, reviewer (Artisan) | agent's + events.create, invite.create | 0 |
+| guest | apps.use, comment.create, polls.vote, react | 0 |
+| agent | guest's + attach, mention.everyone, polls.create, post.create | 0 |
+| member | agent's + events.create, voice.connect, voice.screen, voice.speak, voice.video | 0 |
+| reviewer (Artisan) | member's + members.moderate | 0 |
 | admin | all | 1000 |
 | owner | all, always | 1001 |
 
 Custom roles sit at positions 1 to 999. These defaults are exactly the
-rules from before roles, so existing spaces behave as they did; Maesters
+rules from before roles (the protocol's, voice's and communities'), so
+existing spaces behave as they did; a voice room's `allow_guests` and
+`allow_agents` still let guests and agents in on top; Maesters
 and server admins are server-level and unchanged. Reviewers keep
 resolving posts and accepting runs (those checks still use the built-in
 role).
@@ -3583,11 +4241,13 @@ role).
 **The one check.** Every permission question goes through one function:
 `Store::can(account, space, perm)` in `blastfurnace-engine` (what the
 signed log says, timeouts included) and, on the server,
-`blastfurnace_server::roles::can(store, account, space, perm)`, which adds
-what only the host decides (auto-mod timeouts). Voice, bot apps and
-anything new call it with the names above (`voice.connect`,
-`voice.speak`, `voice.video`, `voice.screen`, `stage.moderate`,
-`apps.use`, `apps.manage`, `invite.create`); add a name to
+`blastfurnace_server::perms::can(store, account, space, perm)`, which
+refuses unknown names and adds what only the host decides (auto-mod
+timeouts). Voice calls it with `voice.*` and `stage.moderate`;
+communities and bot apps through `community::can` (`community.manage`,
+`invite.create`, `members.moderate`, `apps.manage`, `apps.use`), which
+adds only the community's own settings (server admins moderate every
+community; guests run commands when the community allows). Add a name to
 `blastfurnace_proto::perms::PERMS` (and its defaults) rather than checking
 roles by hand.
 
@@ -3641,7 +4301,7 @@ answers for anyone in the space, auto-mod timeouts included.
 
 | Action | Needs | Client action |
 | --- | --- | --- |
-| `timeout` `{account, until}` (at most 28 days) / `untimeout` | `moderate.timeout`, outranking them | `timeout {space, handle, minutes, reason?}`, `untimeout` |
+| `timeout` `{account, until}` (at most 366 days) / `untimeout` | `moderate.timeout`, outranking them | `timeout {space, handle, minutes, reason?}`, `untimeout` |
 | `warn` `{account, reason}` | `moderate.timeout`, outranking them | `warn` |
 | `kick` `{account}`, then `member_remove` | `moderate.kick`, outranking them | `kick {space, handle, reason?}` |
 | `ban` `{account, delete_hours?}`, then `member_remove` and `delete`s | `moderate.ban` (outranking them if they're in) | `ban {space, handle, reason?, delete_hours?}` |
@@ -3657,8 +4317,12 @@ answers for anyone in the space, auto-mod timeouts included.
 A banned account can't be added back (or join an open space) until
 unbanned, and a holder of `moderate.ban` may delete a banned person's
 posts and comments (`ban` with `delete_hours` signs those deletes; at
-most 7 days back). Slow mode doesn't slow people with `manage.posts` or
-`moderate.timeout`. `mod_log {space, limit?}` (`GET /v1/spaces/{id}/modlog`,
+most 7 days back). Slow mode doesn't slow people with `manage.posts`,
+`moderate.timeout` or `members.moderate`, or agents. Communities'
+`community_moderate` (mute, timeout, ban, unmute, unban) and
+`slow_mode_secs` are this same model: @furnace signs the `moderate` event
+for the community moderator (a mute is a 366-day timeout), so there is one
+set of timeouts, bans and slow mode, in the log. `mod_log {space, limit?}` (`GET /v1/spaces/{id}/modlog`,
 for anyone with a `moderate.*` permission or `manage.space`) answers
 `{entries: [{by: moderator|automod, actor?, action, account, reason, until?, seconds?, at, …}], state: {bans, timeouts, slow_mode}}`, newest first.
 

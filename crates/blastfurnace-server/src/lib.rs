@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod anchor;
+pub mod apps;
 pub mod attachments;
 pub mod automod;
 pub mod basecamp;
@@ -19,10 +20,13 @@ pub mod bellows;
 pub mod bonjour;
 pub mod calendar;
 pub mod changes;
+pub mod chat;
+pub mod community;
 pub mod connect;
 pub mod db;
 pub mod desk;
 pub mod dht;
+pub mod directory;
 pub mod e2ee;
 pub mod errors;
 pub mod federation;
@@ -45,10 +49,12 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod perms;
 pub mod portfolios;
 pub mod radicle;
 pub mod readstate;
 pub mod roles;
+pub mod scheduled;
 pub mod search;
 pub mod signpost;
 pub mod skills;
@@ -61,6 +67,8 @@ pub mod tls;
 pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
+pub mod unfurl;
+pub mod voice;
 pub mod web;
 pub mod weld;
 pub mod workflow;
@@ -117,6 +125,8 @@ pub struct Server {
     /// A plain-HTTP address of this server on this machine, for clients the
     /// server runs itself (connectors).
     pub(crate) self_url: Mutex<Option<String>>,
+    /// Who is in which voice room, and their signalling.
+    pub(crate) voice: voice::Live,
 }
 
 pub type Shared = Arc<Server>;
@@ -140,6 +150,7 @@ impl Server {
             dht: Mutex::new(None),
             capabilities,
             self_url: Mutex::new(None),
+            voice: voice::Live::default(),
         }))
     }
 
@@ -338,6 +349,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
         .merge(readstate::routes())
+        .merge(chat::routes())
+        .merge(scheduled::routes())
+        .merge(unfurl::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
         .merge(basecamp::routes())
@@ -347,6 +361,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(flux::routes())
         .merge(connect::routes())
         .merge(integrations::routes())
+        .merge(apps::routes())
+        .merge(community::routes())
+        .merge(directory::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
@@ -359,6 +376,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(mail::routes())
+        .merge(voice::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -366,6 +384,7 @@ pub fn router(srv: Shared) -> Router {
         .layer(axum::middleware::from_fn(
             integrations::tokens_only_where_allowed,
         ))
+        .layer(axum::middleware::from_fn(apps::tokens_only_where_allowed))
         .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
 }
@@ -382,6 +401,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("ai.complete", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
+    ("apps", 1),
+    ("apps.commands", 1),
+    ("apps.queue", 1),
     ("audit", 1),
     ("automod", 1),
     ("basecamp", 1),
@@ -396,6 +418,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels", 1),
     ("channels.inbound", 1),
     ("comments", 1),
+    ("community", 1),
+    ("community.directory", 1),
+    ("community.templates", 1),
     ("counter", 1),
     ("counter.mail", 1),
     ("counter.reports", 1),
@@ -427,6 +452,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("hub", 1),
     ("integrations", 1),
     ("invites", 1),
+    ("keywords", 1),
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
@@ -437,6 +463,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("memory", 1),
     ("moderation", 1),
     ("nodes", 1),
+    ("pins", 1),
     ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
@@ -445,18 +472,26 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("rest.writes", 1),
     ("roles", 1),
     ("runs", 1),
+    ("saved", 1),
+    ("scheduled", 1),
     ("search", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("status", 1),
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
+    ("unfurl", 1),
+    ("usergroups", 1),
     ("view", 1),
+    ("voice", 1),
+    ("voice.sfu", 1),
+    ("voice.stage", 1),
     ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
@@ -538,7 +573,7 @@ async fn register(
         s2.with_store(|s| {
             let first = db::account_count(s)? == 0;
             let invited = match &req.invite {
-                Some(code) => db::invite_valid(s, code)?,
+                Some(code) => db::invite_valid(s, code)? || community::link_valid(s, code)?,
                 None => false,
             };
             if !(first || s2.config.open_registration || invited) {
@@ -554,8 +589,11 @@ async fn register(
                 req.agent,
             )?;
             if let Some(code) = &req.invite {
-                if invited {
+                if invited && db::invite_valid(s, code)? {
                     db::use_invite(s, code, &a.id)?;
+                } else if invited {
+                    // A community's join link: a lightweight account.
+                    community::note_registered(s, &a.id, code)?;
                 }
             }
             let device = db::register_device(s, &a.id, &req.device.public, &req.device.name)?;
@@ -796,6 +834,7 @@ async fn post_events(
                 } else if let Err(e) =
                     guard::check_event(s, ev)
                         .and_then(|_| federation::host_guard(s, ev))
+                        .and_then(|_| community::check_event(s, ev))
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                         .and_then(|_| roles::check_event(s, ev))
                 {
@@ -1679,6 +1718,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
     smelter::spawn(srv.clone());
+    scheduled::spawn(srv.clone());
     flux::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());

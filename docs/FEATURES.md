@@ -213,6 +213,36 @@ A tour of the parts beyond posts, replies and tasks, with the action names
     customers' replies land on their ticket; staff replies go back by mail
     with a reply address.
 
+- **Communities** (`community`): make a space a public community with
+  join links (`/join/{code}`, a web page that opens the app and makes a
+  lightweight account for people without one), guests who comment and
+  react where allowed, verification (none, email code, or a moderator's
+  yes), slow mode, proof-of-work stamps, mute, timeout and ban, and a
+  report queue. Anyone may start one on a server that allows it (open,
+  approval or off; capped per person). A community with a Counter desk
+  links to it. `community_enable`, `community_link_create`,
+  `community_join`, `community_moderate`, `community_report`.
+  - **Directory** (`community.directory`): listed communities and apps,
+    searchable by words, category, tag and language, from this server
+    and the servers it federates with or its admin adds; no sign-in.
+    `community_directory`, `app_directory`, `app_list`.
+  - **Templates** (`community.templates`): start a community from a
+    template (product launch, support, open source, creator, gaming) or
+    from another community's. `community_from_template`.
+  - **Forks**: export a community as a signed bundle and import it on
+    another server; `forked_from` and `moved_to` show where it went.
+    `community_export`, `community_import`, `community_moved`.
+- **Bot apps** (`apps`, `apps.commands`, `apps.queue`): register an app
+  from a manifest with its own slash commands and typed options; install
+  it in a space with scopes; people run `/imagine …` (or `/kiln:imagine`
+  when two apps clash) with autocomplete. The app gets each command by a
+  signed webhook or by polling, answers with streamed edits, files, cards
+  and buttons whose presses come back to it, follow-ups and DM-only
+  answers. A fair queue (round robin between people) with concurrency,
+  quotas per hour and day, cancel, and credits for paid commands. See
+  [COMMUNITIES.md](COMMUNITIES.md). `app_create`, `app_install`,
+  `commands`, `command_run`, `command_cancel`, `credits_grant`.
+
 - **Project mail**: each space can have its own address
   (`kiln-rebuild+k7d2x9qa@mail.example.com`, or an alias such as
   `kiln@mail.example.com`). Mail to it becomes a post, or a task when
@@ -293,6 +323,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   Blastfurnace's own DHT. `company`, `find_company`.
 
 ## Getting around
+
+- **Everyday chat.** Pin posts and comments to a space (`pin`, `pins`);
+  save things for later with a note (`save`, `saved`); a custom status
+  and do not disturb (`set_status`, `presence`; while it's on, the
+  Bellows stay quiet); user groups you can mention like a person
+  (`usergroup`, `usergroups`: `@design` reaches its members, and `@here`,
+  `@channel` and `@everyone` the whole space); keywords that put new posts
+  in Needs you (`set_keywords`); messages scheduled for later, signed now
+  and sent by the server at their time (`schedule`, `scheduled`,
+  `schedule_cancel`); link previews the server fetches safely, never in
+  encrypted spaces (`unfurl`); group direct messages (`dm`); forwarding a
+  post or comment with where it came from (`forward`); and spaces from
+  templates (`templates`, `create_from_template`, `space_template`).
+  Features `pins`, `saved`, `status`, `usergroups`, `keywords`,
+  `scheduled`, `unfurl`. How these line up with Slack and Discord is in
+  [PARITY.md](PARITY.md).
 
 - **Find your team's server.** Type a domain, an address or a company
   name when creating an account (`find_server`). A domain is checked
@@ -405,7 +451,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   find each other and federate directly without one. Feature `hub`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
-  reactions, files as links, people matched to accounts), or Jira, Asana,
+  reactions, files as links, people matched to accounts), a Discord
+  server's DiscordChatExporter JSON (channels and forums to spaces,
+  replies and threads to comments, pins, embeds and reactions; roles kept
+  as a mapping), or Jira, Asana,
   Trello, monday.com, Linear, ClickUp and Basecamp projects through their
   API or an export file (Trello JSON; Jira, Asana, Linear, ClickUp and
   monday.com CSV): issues become Request posts with a task (status,
@@ -448,6 +497,38 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - Favourite editor (open code at the line) and favourite terminal (shell
   commands from posts open there on the clipboard; never run for you).
 - Tool palette, Open in… buttons and Control-click menus everywhere.
+
+## Calls: voice, video and stages
+
+- **Voice rooms.** Persistent voice channels in a space, like Discord's:
+  join, leave, mute, deafen, camera, screen share, speaking lights and a
+  raised hand, all seen by everyone in the room. Who is in which room
+  shows in the space's sidebar and feed. `voice_room_create`,
+  `voice_rooms`, `voice_join`, `voice_state`, `voice_leave`. Feature
+  `voice`.
+- **Huddles.** A quick call on a space or on a post, like Slack's:
+  `huddle_start`. @furnace posts a card with a Join button, and when it
+  ends updates it with how long it lasted and who was there, so it can be
+  found later. A Scribe agent may listen in (if the room allows agents)
+  and post the notes through meeting notes.
+- **Stages.** Talks and town halls, like Discord's Stage channels:
+  speakers and an audience, a request-to-speak queue, moderators who
+  invite people up, move them back to the audience and mute them, and an
+  optional recording notice everyone agrees to before joining.
+  `voice_stage`, `voice_moderate`. Feature `voice.stage`.
+- **Moderation.** Server mute, kick, ban, lock a room, a size limit, and
+  rooms that let guests talk or agents listen only when asked to. Who may
+  connect, speak, share video or the screen, and moderate comes from the
+  space's roles through one permissions function.
+- **Bring your own media.** Small calls (up to 6 people) are a direct
+  WebRTC mesh the server only introduces. For larger rooms and stages the
+  server admin runs an SFU (LiveKit), and Blastfurnace hands out its room
+  tokens and keeps its recording links; STUN and TURN servers (coturn)
+  with short-lived credentials help people behind strict networks.
+  `voice_settings`, `voice_ice`, `voice_token`. Feature `voice.sfu`.
+- **For app makers.** `voice_join` then a `voice_poll` loop (or the
+  server's event stream) carries the offers, answers and ICE candidates;
+  `voice_signal` sends them. The apps do the audio and video.
 
 ## The Bellows
 

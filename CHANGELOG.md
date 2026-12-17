@@ -14,10 +14,15 @@ All notable changes are recorded here. The format follows
   `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
   `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema 12;
   9 to 11 are placeholders). Permissions are dotted names (`post.create`,
-  `moderate.ban`, `voice.speak`, …) worked out from the built-in role (its
-  defaults keep the old rules), the space's override of it and custom
-  roles by position; `Store::can` (engine) and `roles::can` (server) are
-  the one place permission checks go. Replicas check the new ops always
+  `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
+  built-in role (its defaults keep the old rules, voice's and
+  communities' included), the space's override of it and custom roles by
+  position; `Store::can` (engine) and `perms::can` (server, which voice
+  and `community::can` now call) are the one place permission checks go.
+  Communities' mute, timeout, ban and slow mode now sign `moderate`
+  events through @furnace, so there is one moderation model. The Discord
+  import makes Discord's roles into custom roles (no permissions; an
+  admin grants them). Replicas check the new ops always
   and the older ops' permissions once a space has roles. Hierarchy:
   nobody manages roles or people at or above their own highest role.
   Timeouts, kicks, bans with deletion of recent words, warnings, slow
@@ -31,6 +36,87 @@ All notable changes are recorded here. The format follows
   events with a voice room, link or place, basic repeats, going and
   interested RSVPs, Bellows reminders and an event card. Card buttons may
   now run `automod_review`, `event_rsvp` and `poll_vote`.
+
+- **Communities and bot apps** (features `community`,
+  `community.directory`, `community.templates`, `apps`, `apps.commands`,
+  `apps.queue`). Products can launch inside a Blastfurnace community the
+  way bots launched in Slack and Discord.
+  - **Community spaces.** Join links with a web join page; lightweight
+    guest accounts; verification (none, email or approval); slow mode;
+    mute, timeout and ban; a report queue; proof-of-work stamps from the
+    Counter.
+  - **Self-serve.** Anyone may make a community or an app, under a
+    server policy (open, approval or off), with caps per person.
+  - **Directories.** Communities and apps, searchable by category, tag
+    and language, across federated servers.
+  - **Templates**, and **forks**: a signed export bundle, import on
+    another server, and `forked_from`/`moved_to` records.
+  - **Bot apps.** Apps with manifests and their own slash commands
+    (typed options checked by the server, `/app:command` when names
+    clash, autocomplete). Delivery by signed webhook or by polling, with
+    15-minute interaction tokens; streamed edits, files, cards and
+    `app_action` buttons (a new card action) whose `custom_id` comes back
+    to the app.
+  - **The queue.** Round robin between people, with concurrency limits,
+    quotas, cancel and a credits ledger.
+  - **Docs and checks.** A guide for product makers in
+    [docs/COMMUNITIES.md](docs/COMMUNITIES.md), and conformance checks
+    for the community and app endpoints.
+  - No new ops and no engine migration.
+
+- `desk_report_csv {space, from?, to?, to_file?}`: the Counter's per-ticket
+  CSV through the client core, as text or saved to a file on the device;
+  `counter_setup {business_hours: false}` (or `{}`) turns business hours
+  off.
+- **Everyday chat** (see [docs/PARITY.md](docs/PARITY.md) for how
+  Blastfurnace lines up with Slack and Discord). Pins (`pin`, `pins`,
+  feature `pins`); saved items with notes (`save`, `saved`; feature `saved`);
+  custom status, presence and do not disturb, which the Bellows treat as
+  quiet hours (`set_status`, `presence`; feature `status`); user groups mentioned
+  like people, and `@here`, `@channel`, `@everyone` reaching the whole
+  space (`usergroup`, `usergroups`, `usergroup_delete`; feature `usergroups`);
+  keyword notifications in Needs you (`set_keywords`, `keywords`; feature `keywords`);
+  scheduled messages, signed by your device and sent by the server at
+  their time (`schedule`, `scheduled`, `schedule_cancel`; feature `scheduled`);
+  link previews fetched with SSRF protection and never for encrypted
+  spaces (`unfurl`; feature `unfurl`); group direct messages (`dm`); forwarding
+  with attribution (`forward`); and spaces from templates (`templates`,
+  `create_from_template`, `space_template`). Handles of user groups and
+  `here`, `channel`, `everyone` can no longer be registered. No engine
+  migration: the lanes read group handles and keywords from the
+  replica's meta.
+
+- **Discord import.** The Smelter reads DiscordChatExporter's JSON (one
+  file, or a ZIP with media): channels and forum posts become spaces and
+  posts, replies and threads comments, with reactions, embeds on the
+  card, pins, and attachments as links (never downloaded); roles are
+  listed in the preview and kept for mapping later
+  (`smelter_preview {source: "discord", …}`).
+- **Voice, video, screen sharing and stages** (features `voice`,
+  `voice.sfu`, `voice.stage`). Persistent voice and stage rooms in a space
+  and huddles on a space or a post, with signalling and room control in
+  the server and media in the apps: a WebRTC mesh for up to 6 people
+  (offers, answers and ICE relayed over a long-poll or SSE channel per
+  room), and for larger rooms and stages an SFU the admin runs, with
+  LiveKit-compatible room tokens (HS256 JWT) minted by the server and
+  recording links taken from its signed webhooks. ICE servers with
+  time-limited TURN credentials (draft-uberti-behave-turn-rest, for
+  coturn). Mute, deafen, video, screen, speaking and hand flags;
+  stages with speakers, audience counts, a request-to-speak queue,
+  invitations and a recording-consent notice; moderators server-mute,
+  kick, ban and lock. Who is in which room shows in `/v1/view/spaces`
+  and `/v1/view/feed`. A huddle gets an @furnace card with a Join button,
+  updated with its duration and participants when it ends. Agents may
+  only listen, and only where the room allows them. Permissions come from
+  one function, `perms::can(account, space, perm)` (`voice.connect`,
+  `voice.speak`, `voice.video`, `voice.screen`, `voice.manage`,
+  `voice.moderate`, `stage.moderate`), where custom roles plug in. New
+  card action `voice_join`. Client actions `voice_rooms`, `voice_room`,
+  `voice_room_create`, `voice_room_update`, `voice_room_delete`,
+  `huddle_start`, `huddle_end`, `voice_join`, `voice_leave`,
+  `voice_state`, `voice_signal`, `voice_poll`, `voice_token`,
+  `voice_ice`, `voice_moderate`, `voice_stage`, `voice_settings`. Server
+  tables only; no engine migration.
 
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry

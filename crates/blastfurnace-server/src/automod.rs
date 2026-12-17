@@ -271,7 +271,7 @@ pub fn config(s: &Store, space: &str) -> Result<Config> {
 }
 
 fn may_moderate(s: &Store, space: &str, account: &str) -> Result<bool> {
-    s.can(account, space, "moderate.automod")
+    crate::perms::can(s, account, space, "moderate.automod")
 }
 
 pub fn set_config(s: &Store, account: &str, space: &str, c: &Config) -> Result<()> {
@@ -387,7 +387,9 @@ pub fn check(s: &Store, ev: &Signed) -> Result<Option<Verdict>> {
     let Some(text) = words_of(&e.op) else {
         return Ok(None);
     };
-    if may_moderate(s, &e.space, &e.author)? || s.can(&e.author, &e.space, "manage.posts")? {
+    if may_moderate(s, &e.space, &e.author)?
+        || crate::perms::can(s, &e.author, &e.space, "manage.posts")?
+    {
         return Ok(None);
     }
     let mine = role_ids(s, &e.space, &e.author)?;

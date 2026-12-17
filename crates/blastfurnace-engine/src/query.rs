@@ -1300,22 +1300,54 @@ impl Store {
              JOIN members m ON m.space = p.space AND m.account = ?1
              LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
              WHERE coalesce(r.snoozed_until, 0) < ?3";
-        // Mentions since you last read the post.
+        // Mentions since you last read the post: of you, of a user group
+        // you're in (meta `mention_groups`, kept by the app), and of the
+        // whole space (@here, @channel, @everyone).
         {
             let sql = format!(
-                "SELECT DISTINCT x.post, a.name FROM mentions x LEFT JOIN accounts a ON a.id = x.author {unread_join}
-                 AND x.handle = ?2 AND x.author != ?1 AND x.seq > coalesce(r.seen_seq, 0)"
+                "SELECT DISTINCT x.post, a.name, x.handle FROM mentions x LEFT JOIN accounts a ON a.id = x.author {unread_join}
+                 AND (x.handle = ?2 OR x.handle IN ('here', 'channel', 'everyone')
+                      OR x.handle IN (SELECT value FROM json_each(coalesce(
+                          (SELECT v FROM meta WHERE k = 'mention_groups' AND json_valid(v)), '[]'))))
+                 AND x.author != ?1 AND x.seq > coalesce(r.seen_seq, 0)"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>)> = st
+            let rows: Vec<(String, Option<String>, String)> = st
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (post, who, h) in rows {
+                let who = who.unwrap_or_else(|| "Someone".into());
+                if h == handle {
+                    add(post, format!("{who} mentioned you"), 30);
+                } else {
+                    add(post, format!("{who} mentioned @{h}"), 20);
+                }
+            }
+        }
+        // Your keywords (meta `keywords`, kept by the app) in what's new.
+        {
+            let kw = "json_each(coalesce((SELECT v FROM meta WHERE k = 'keywords' AND json_valid(v)), '[]')) k";
+            let sql = format!(
+                "SELECT DISTINCT x.id, k.value FROM posts x JOIN {kw}
+                 JOIN posts p ON p.id = x.id AND p.deleted = 0
+                 JOIN members m ON m.space = p.space AND m.account = ?1
+                 LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
+                 WHERE coalesce(r.snoozed_until, 0) < ?3 AND x.author != ?1 AND ?2 = ?2
+                   AND x.seq > coalesce(r.seen_seq, 0)
+                   AND instr(lower(x.title || ' ' || x.body), lower(k.value)) > 0
+                 UNION
+                 SELECT DISTINCT x.post, k.value FROM comments x JOIN {kw} {unread_join}
+                   AND x.author != ?1 AND x.deleted = 0 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2
+                   AND instr(lower(x.body), lower(k.value)) > 0"
+            );
+            let mut st = self.conn.prepare(&sql)?;
+            let rows: Vec<(String, String)> = st
                 .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?;
-            for (post, who) in rows {
-                add(
-                    post,
-                    format!("{} mentioned you", who.unwrap_or_else(|| "Someone".into())),
-                    30,
-                );
+            for (post, word) in rows {
+                add(post, format!("mentions \"{word}\""), 10);
             }
         }
         // Replies to your comments, or to your post.
