@@ -128,6 +128,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::basecamp::SCHEMA)?;
     s.conn().execute_batch(crate::connect::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
+    s.conn().execute_batch(crate::meetings::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),

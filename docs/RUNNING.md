@@ -160,6 +160,14 @@ instead of a person's session:
 blastfurnace-server --data /var/lib/blastfurnace admin-key --name "Syrup agent"
 ```
 
+### Meeting notes
+
+A space admin connects Granola (an API key from Settings, API keys;
+Business plans) or Fireflies (Integrations, Fireflies API):
+`connect_meetings space=… provider=granola api_key=…`. Other tools'
+minutes come in with `meeting_import`. With the server's AI set, it also
+finds action items in minutes that don't list them.
+
 ### Claude and ChatGPT projects
 
 In Claude (Settings, Connectors, Add custom connector) or ChatGPT (a

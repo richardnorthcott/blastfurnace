@@ -186,6 +186,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("admin_keys", "Admin keys held by supervisors: [{id, name, account, created_at, last_used}] (server admins)"),
     ("create_admin_key", "{name}: an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only, shown once: {id, name, key}"),
     ("revoke_admin_key", "{key}: revoke an admin key by id"),
+    ("connect_meetings", "{space, provider: granola|fireflies, api_key, name?}: bring a meeting-notes tool's minutes into a space (space admins). Each meeting becomes a post with a meeting card (When, Attendees, Source, Link, Action items) and a Make to-dos button"),
+    ("meeting_sources", "{space?}: meeting-notes connections: [{id, space, provider, name, last_sync, error}]"),
+    ("meetings_sync", "{meetings}: read new meetings now"),
+    ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
+    ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1950,6 +1956,109 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "revoke_admin_key" => {
             let sess = c.require_session()?;
             c.delete(&sess, &format!("/v1/admin/keys/{}", urlencoding(s(r, "key")?)))
+        }
+        "connect_meetings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "provider": s(r, "provider")?, "api_key": s(r, "api_key")?});
+            for k in ["name", "base"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post_long(&sess, "/v1/meetings", &b, std::time::Duration::from_secs(200))
+        }
+        "meeting_sources" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/meetings{q}"), std::time::Duration::from_secs(20))
+        }
+        "meetings_sync" => {
+            let sess = c.require_session()?;
+            c.post_long(&sess, &format!("/v1/meetings/{}/sync", urlencoding(s(r, "meetings")?)), &json!({}), std::time::Duration::from_secs(200))
+        }
+        "disconnect_meetings" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/meetings/{}", urlencoding(s(r, "meetings")?)))
+        }
+        "meeting_import" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "title": s(r, "title")?, "minutes": s(r, "minutes")?});
+            for k in ["source", "url", "when", "id"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            if let Some(a) = r.get("attendees").filter(|v| v.is_array()) {
+                b["attendees"] = a.clone();
+            }
+            c.post_long(&sess, "/v1/meetings/import", &b, std::time::Duration::from_secs(200))
+        }
+        "meeting_tasks" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?.to_string();
+            let space = c.space_of_post(&post)?;
+            let items: Vec<Value> = match r.get("items").and_then(Value::as_array) {
+                Some(a) => a.clone(),
+                None => {
+                    let card: Option<String> = c.with_store(|st| {
+                        Ok(st.conn().query_row("SELECT card FROM posts WHERE id = ?1", [&post], |x| x.get(0))?)
+                    })?;
+                    let card: Value = card.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                    card["actions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|a| a["action"] == "meeting_tasks")
+                        .and_then(|a| a["params"]["items"].as_array().cloned())
+                        .context("no action items on that post")?
+                }
+            };
+            let members: Vec<Value> = c.with_store(|st| Ok(serde_json::to_value(st.members(&sess.account, &space)?)?))?
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            // "Ken", "ken@…", "Ken Sato" or "@ken" -> a member's handle.
+            let find = |who: &str| -> Option<String> {
+                let w = who.trim().trim_start_matches('@').to_lowercase();
+                let local = w.split('@').next().unwrap_or("").to_string();
+                members.iter().find_map(|m| {
+                    let p = &m["person"];
+                    let handle = p["handle"].as_str()?.to_string();
+                    let name = p["name"].as_str().unwrap_or("").to_lowercase();
+                    let first = name.split_whitespace().next().unwrap_or("").to_string();
+                    let hit = handle.to_lowercase() == w
+                        || handle.to_lowercase() == local
+                        || (!name.is_empty() && name == w)
+                        || (!first.is_empty() && (first == w || w.split_whitespace().next() == Some(first.as_str())));
+                    hit.then_some(handle)
+                })
+            };
+            let mut made = vec![];
+            for it in items.iter().take(50) {
+                let Some(text) = it["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) else { continue };
+                let owner = it["owner"].as_str().map(str::to_string).or_else(|| it["who"].as_str().and_then(find));
+                let title: String = text.chars().take(280).collect();
+                let mut req = json!({"action": "task", "post": post, "title": title});
+                if let Some(o) = &owner {
+                    req["owner"] = json!(o);
+                }
+                if let Some(d) = it["due"].as_i64() {
+                    req["due"] = json!(d);
+                }
+                let out = c.call(&req)?;
+                made.push(json!({"task": out["task"], "title": text, "owner": owner}));
+            }
+            Ok(json!({ "tasks": made }))
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

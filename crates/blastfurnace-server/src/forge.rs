@@ -139,7 +139,10 @@ fn set_open(c: &mut Card, state: &str, open: bool) {
 /// Puts the post id into each forge_action button's params.
 fn stamp(c: &mut Card, post: &str) {
     for a in &mut c.actions {
-        if a.action == "forge_action" || a.action == "basecamp_action" {
+        if matches!(
+            a.action.as_str(),
+            "forge_action" | "basecamp_action" | "meeting_tasks"
+        ) {
             a.params["post"] = serde_json::json!(post);
         }
     }

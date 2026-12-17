@@ -80,6 +80,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("logs", 1),
     ("mcp", 1),
     ("mcp.remote", 1),
+    ("meetings", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),

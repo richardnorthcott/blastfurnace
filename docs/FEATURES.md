@@ -105,6 +105,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **Meeting notes.** Connect Granola or Fireflies to a space: each
+  meeting becomes a post with its summary and a card listing its action
+  items, and "Make to-dos" turns them into tasks assigned by name to
+  people or Apprentices. Minutes from Otter, Fathom, Zoom, Google Meet,
+  Teams or a Gathering come in through `meeting_import`. Feature
+  `meetings`.
 - **Running the server from an app.** Health, every setting (marked when
   it needs a restart), logs and admin keys for a supervisor, for Smithy's
   Server tab, Syrup and the admin demo app. Features `admin.health`,

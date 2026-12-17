@@ -42,6 +42,14 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Meeting notes (`meetings`): `connect_meetings` reads Granola or
+  Fireflies with an API key every 10 minutes; each meeting is a post with
+  a `meeting` card (When, Attendees, Source, Link, Action items) and a
+  Make to-dos button. Action items come from the tool, the minutes'
+  "Action items" or "Next steps" section, or the server's AI.
+  `meeting_import` brings in minutes from anywhere else; `meeting_tasks`
+  makes the items tasks, matching names to members. Also
+  `meeting_sources`, `meetings_sync`, `disconnect_meetings`.
 - Running the server from an app: health checks (`admin.health`), typed
   settings saved for the next start and marked when they need a restart
   (`admin.settings`), the server's log lines and its encrypted log

@@ -28,6 +28,7 @@ pub mod guard;
 pub mod library;
 pub mod logs;
 pub mod mcp;
+pub mod meetings;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
@@ -292,6 +293,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(basecamp::routes())
         .merge(connect::routes())
         .merge(admin::routes())
+        .merge(meetings::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
@@ -332,6 +334,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("logs", 1),
     ("mcp", 1),
     ("mcp.remote", 1),
+    ("meetings", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),
@@ -1487,6 +1490,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
     basecamp::spawn(srv.clone());
+    meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());

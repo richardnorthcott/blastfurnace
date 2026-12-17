@@ -2609,3 +2609,177 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
     ok(&aiko, json!({"action": "revoke_admin_key", "key": k["id"]}));
     assert_eq!(get("/v1/admin/health").status(), 401);
 }
+
+#[test]
+fn meeting_minutes_become_posts_and_their_action_items_to_dos() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko Tanaka", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken Sato", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+
+    // Granola and Fireflies, stood in for.
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let s2 = seen.clone();
+    let mock = tiny_server(std::sync::Arc::new(move |m, p, h, body| {
+        let auth = h.get("authorization").cloned().unwrap_or_default();
+        s2.lock().unwrap().push(format!("{m} {p} {auth}"));
+        let (path, _) = p.split_once('?').unwrap_or((p, ""));
+        match (m, path, auth.as_str()) {
+            ("GET", "/v1/notes", "Bearer grn_test") => (200, vec![], json!({"notes": [
+                {"id": "not_AAAAAAAAAAAAAA", "object": "note", "title": "Catalogue kickoff", "created_at": "2026-12-16T01:00:00Z", "updated_at": "2026-12-16T02:00:00Z", "deleted_at": null}
+            ], "hasMore": false, "cursor": null}).to_string()),
+            ("GET", "/v1/notes/not_AAAAAAAAAAAAAA", "Bearer grn_test") => (200, vec![], json!({
+                "id": "not_AAAAAAAAAAAAAA", "title": "Catalogue kickoff", "created_at": "2026-12-16T01:00:00Z",
+                "web_url": "https://notes.granola.ai/d/abc", "attendees": [{"name": "Aiko Tanaka"}, {"name": "Ken Sato"}],
+                "summary_markdown": "## Decisions\n- Matte paper\n\n## Action items\n- Ken: get printer quotes\n- Book the photographer (Aiko)\n- Draft the copy"
+            }).to_string()),
+            ("POST", "/graphql", "Bearer ff_test") => {
+                let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+                assert!(v["query"].as_str().unwrap().contains("transcripts"));
+                (200, vec![], json!({"data": {"transcripts": [{
+                    "id": "ff1", "title": "Weekly sync", "date": 1797400000000.0, "transcript_url": "https://app.fireflies.ai/view/ff1",
+                    "participants": ["aiko@example.com", "ken@example.com"],
+                    "summary": {"overview": "We reviewed the schedule.", "action_items": "**Ken Sato**\nSend the deck (03:10)\n\n**Aiko**\nCall the venue (10:02)"}
+                }]}}).to_string())
+            }
+            _ => (401, vec![], "{}".into()),
+        }
+    }));
+
+    // Ken isn't a space admin.
+    err(
+        &ken,
+        json!({"action": "connect_meetings", "space": space, "provider": "granola", "api_key": "grn_test", "base": mock}),
+    );
+    err(
+        &aiko,
+        json!({"action": "connect_meetings", "space": space, "provider": "otter", "api_key": "x"}),
+    );
+    let g = ok(
+        &aiko,
+        json!({"action": "connect_meetings", "space": space, "provider": "granola", "api_key": "grn_test", "base": mock}),
+    );
+    assert_eq!(g["meetings"], 1, "{g}");
+    let f = ok(
+        &aiko,
+        json!({"action": "connect_meetings", "space": space, "provider": "fireflies", "api_key": "ff_test", "base": mock}),
+    );
+    assert_eq!(f["meetings"], 1, "{f}");
+    // Read again: nothing twice.
+    assert_eq!(
+        ok(
+            &aiko,
+            json!({"action": "meetings_sync", "meetings": g["id"]})
+        )["meetings"],
+        0
+    );
+    let list = ok(&aiko, json!({"action": "meeting_sources", "space": space}));
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert!(!list.to_string().contains("grn_test"));
+
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let find = |t: &str| {
+        feed.as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["title"] == t)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {t} in {feed}"))
+    };
+    let kickoff = find("Catalogue kickoff");
+    assert_eq!(kickoff["card"]["kind"], "meeting");
+    let fields = kickoff["card"]["fields"].to_string();
+    assert!(
+        fields.contains("Granola") && fields.contains("• get printer quotes (Ken)"),
+        "{fields}"
+    );
+    let action = &kickoff["card"]["actions"][0];
+    assert_eq!(action["action"], "meeting_tasks");
+    assert_eq!(action["params"]["post"], kickoff["id"]);
+    assert_eq!(action["params"]["items"].as_array().unwrap().len(), 3);
+    let weekly = find("Weekly sync");
+    assert!(
+        weekly["card"]["fields"]
+            .to_string()
+            .contains("• Send the deck (Ken Sato)"),
+        "{weekly}"
+    );
+
+    // One step: to-dos, assigned by name.
+    let post = kickoff["id"].as_str().unwrap();
+    let made = ok(&aiko, json!({"action": "meeting_tasks", "post": post}));
+    let owners: Vec<serde_json::Value> = made["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["owner"].clone())
+        .collect();
+    assert_eq!(
+        owners,
+        vec![json!("ken"), json!("aiko"), serde_json::Value::Null]
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tasks = ok(
+        &ken,
+        json!({"action": "tasks", "space": space, "mine": true}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let tasks = if tasks.as_array().is_some_and(|a| a.is_empty()) {
+        ok(
+            &ken,
+            json!({"action": "tasks", "space": space, "mine": true}),
+        )
+    } else {
+        tasks
+    };
+    assert!(tasks.to_string().contains("get printer quotes"), "{tasks}");
+
+    // Chosen items, one to a person by handle.
+    let made = ok(
+        &aiko,
+        json!({"action": "meeting_tasks", "post": weekly["id"], "items": [{"text": "Call the venue", "owner": "ken"}]}),
+    );
+    assert_eq!(made["tasks"].as_array().unwrap().len(), 1);
+
+    // Minutes from anywhere else.
+    let imp = ok(
+        &ken,
+        json!({"action": "meeting_import", "space": space, "title": "Zoom: budget", "source": "Zoom", "id": "z1",
+               "minutes": "Summary of the call.\n\nNext steps:\n- Aiko: approve the budget\n- File the invoice"}),
+    );
+    assert_eq!(imp["action_items"], 2, "{imp}");
+    let again = ok(
+        &ken,
+        json!({"action": "meeting_import", "space": space, "title": "Zoom: budget", "source": "Zoom", "id": "z1", "minutes": "Same"}),
+    );
+    assert_eq!(again["post"], imp["post"]);
+
+    ok(
+        &aiko,
+        json!({"action": "disconnect_meetings", "meetings": f["id"]}),
+    );
+    assert_eq!(
+        ok(&aiko, json!({"action": "meeting_sources"}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

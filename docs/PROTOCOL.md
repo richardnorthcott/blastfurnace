@@ -211,6 +211,23 @@ company record decides. Servers started with `--no-bonjour` stay quiet.
 the machines on the device's Tailscale network that answer at
 `https://NAME:8640`; a name query includes those whose name matches.
 
+## Meeting notes (`meetings`)
+
+| Route | |
+|---|---|
+| `POST /v1/meetings {space, provider: granola\|fireflies, api_key, name?}` | space admins; reads at once, then every 10 minutes |
+| `GET /v1/meetings?space` | `[{id, space, provider, name, last_sync, error}]` |
+| `POST /v1/meetings/{id}/sync`, `DELETE /v1/meetings/{id}` | |
+| `POST /v1/meetings/import {space, title, minutes, source?, url?, when?, attendees?, id?}` | members; `{post, action_items}` |
+
+Each meeting is a Discussion post signed by @furnace, its body the
+summary, with a card of kind `meeting`: fields When, Attendees, Source,
+Link and Action items, and (when there are items) a button with action
+`meeting_tasks` and params `{post, items: [{text, who?}]}`. The client
+action `meeting_tasks {post, items?: [{text, who?, owner?, due?}]}` makes
+them tasks on the post: `owner` is a handle (a person or an Apprentice);
+otherwise `who` is matched to a member's handle, name or first name.
+
 ## Running the server from an app (`admin.*`)
 
 For server admins, shaped so an app can draw them without knowing each
