@@ -102,4 +102,22 @@ mod tests {
             "internal server error"
         );
     }
+
+    #[test]
+    fn every_limit_is_429_with_retry_after() {
+        use axum::response::IntoResponse;
+        for msg in [
+            "slow down",
+            "slow down: too many requests; try again later",
+            "slow down: 60 answers an hour each",
+        ] {
+            let e = crate::ApiError::from(anyhow::anyhow!("{msg}"));
+            assert_eq!(e.0, StatusCode::TOO_MANY_REQUESTS, "{msg}");
+            let r = e.into_response();
+            assert_eq!(r.headers()[header::RETRY_AFTER], "60");
+            assert_eq!(r.headers()[header::CONTENT_TYPE], "application/json");
+        }
+        let e = crate::ApiError::from(anyhow::anyhow!("invalid: no"));
+        assert_eq!(e.0, StatusCode::BAD_REQUEST);
+    }
 }
