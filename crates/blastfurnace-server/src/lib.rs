@@ -9,6 +9,7 @@
 //! check every event's signature, so the server can't put words in anyone's
 //! mouth.
 
+pub mod admin;
 pub mod ai;
 pub mod anchor;
 pub mod basecamp;
@@ -97,6 +98,7 @@ impl Server {
     pub fn new(mut store: Store, config: Config) -> Result<Shared> {
         db::migrate(&store)?;
         let bot = db::bot(&store)?;
+        admin::mark_start();
         let last = store.last_seq()?;
         let _ = &mut store;
         let (seq, _) = watch::channel(last);
@@ -196,6 +198,22 @@ pub(crate) async fn auth(srv: &Shared, h: &HeaderMap) -> Result<Authed, ApiError
     let token = bearer(h)
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unauthorized: sign in".into()))?;
     let srv = srv.clone();
+    if token.starts_with(admin::KEY_PREFIX) {
+        // A supervisor's admin key: it acts as the admin who made it, and the
+        // router lets it reach /v1/admin/ only.
+        let r = blocking(move || srv.with_store(|s| admin::key_account(s, &token))).await?;
+        return r
+            .map(|account| Authed {
+                account,
+                device: "admin-key".into(),
+            })
+            .ok_or_else(|| {
+                ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "unauthorized: that admin key was revoked".into(),
+                )
+            });
+    }
     let r = blocking(move || srv.with_store(|s| db::authenticate(s, &token))).await?;
     r.map(|(account, device)| Authed { account, device })
         .ok_or_else(|| {
@@ -273,8 +291,10 @@ pub fn router(srv: Shared) -> Router {
         .merge(mcp::routes())
         .merge(basecamp::routes())
         .merge(connect::routes())
+        .merge(admin::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
         .with_state(srv)
 }
 
@@ -282,6 +302,10 @@ pub fn router(srv: Shared) -> Router {
 /// number when it gains requests or fields (old requests must keep working);
 /// add a name for something new. See `blastfurnace_proto::capabilities`.
 pub const FEATURES: &[(&str, u32)] = &[
+    ("admin.health", 1),
+    ("admin.keys", 1),
+    ("admin.logs", 1),
+    ("admin.settings", 1),
     ("ai.complete", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
@@ -1040,6 +1064,10 @@ async fn put_anchor_config(
                 db::is_admin(s, &a.account)?,
                 "forbidden: only a server admin can set the chain"
             );
+            // The program that writes to the chain runs on the server's
+            // machine, so it's only set there (blastfurnace-server anchor).
+            let mut c = c;
+            c.command = anchor::config(s)?.command;
             anchor::set_config(s, &c)?;
             db::audit(
                 s,

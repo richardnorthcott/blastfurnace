@@ -39,6 +39,7 @@ hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 clap = { version = "4", features = ["derive", "env"] }
 subtle = "2"
+libc = "0.2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2"] }
 mdns-sd = "0.23.0"
 base64.workspace = true

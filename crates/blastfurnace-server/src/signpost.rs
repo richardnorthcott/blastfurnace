@@ -94,7 +94,7 @@ pub fn spawn(srv: Shared) {
         let dht = match Dht::client() {
             Ok(d) => d.as_async(),
             Err(e) => {
-                eprintln!("signpost: couldn't start the DHT client: {e}");
+                crate::report!("signpost: couldn't start the DHT client: {e}");
                 return;
             }
         };
@@ -103,7 +103,7 @@ pub fn spawn(srv: Shared) {
             for k in &keys {
                 match read(&dht, k).await {
                     Ok(n) => found.extend(n),
-                    Err(e) => eprintln!("signpost {k}: {e:#}"),
+                    Err(e) => crate::report!("signpost {k}: {e:#}"),
                 }
             }
             if !found.is_empty() {
@@ -132,7 +132,7 @@ pub fn spawn(srv: Shared) {
                     .await;
                 if let Ok(Ok((k, nodes))) = r {
                     if let Err(e) = publish(&dht, &k, nodes).await {
-                        eprintln!("signpost: couldn't publish: {e:#}");
+                        crate::report!("signpost: couldn't publish: {e:#}");
                     }
                 }
             }

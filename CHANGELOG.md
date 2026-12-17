@@ -42,6 +42,17 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Running the server from an app: health checks (`admin.health`), typed
+  settings saved for the next start and marked when they need a restart
+  (`admin.settings`), the server's log lines and its encrypted log
+  segments (`admin.logs`), and admin keys a supervisor such as Syrup's
+  agent can hold (`admin.keys`, `blastfurnace-server admin-key`). Client
+  actions `admin_health`, `admin_settings`, `set_admin_settings`,
+  `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
+  `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
+  `revoke_admin_key`.
+- Security: `PUT /v1/admin/anchor` no longer changes the program that
+  writes anchors to a chain; that is set only on the server's machine.
 - Claude and ChatGPT connectors (`mcp.remote`): the server is a remote
   MCP server at `/mcp` (Streamable HTTP) with OAuth 2.1 sign-in
   (discovery, dynamic registration, PKCE). `/mcp?space=<id>` keeps the

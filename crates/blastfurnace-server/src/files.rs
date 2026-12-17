@@ -892,7 +892,7 @@ pub fn spawn(srv: Shared) {
                 .unwrap_or_default();
             for id in ids {
                 if let Err(e) = sync_one(&srv, &id).await {
-                    eprintln!("files {id}: {e:#}");
+                    crate::report!("files {id}: {e:#}");
                 }
             }
             tokio::time::sleep(Duration::from_secs(30 * 60)).await;

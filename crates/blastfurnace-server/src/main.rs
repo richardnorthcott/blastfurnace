@@ -126,6 +126,17 @@ enum Cmd {
     Invite,
     /// Check the audit log's hash chain.
     AuditVerify,
+    /// Make an admin key for a supervisor on this machine (Syrup's agent,
+    /// say). It reaches /v1/admin/ only, acting as the admin you name, and
+    /// is printed once.
+    AdminKey {
+        /// Who holds it.
+        #[arg(long)]
+        name: String,
+        /// The admin it acts as (handle); default: the first admin.
+        #[arg(long)]
+        admin: Option<String>,
+    },
     /// The server's own AI (separate from each app's). When set, the server
     /// answers Apprentice runs placed on it, in spaces @furnace belongs to.
     Ai {
@@ -276,6 +287,58 @@ fn main() -> Result<()> {
             tailscale_port,
             no_bonjour,
         } => {
+            // Settings an admin saved from an app; a flag given here wins.
+            let saved = {
+                let store = open(&cli.data)?;
+                blastfurnace_server::admin::saved(&store)
+            };
+            let text = |k: &str| {
+                saved
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .filter(|v| !v.is_empty())
+            };
+            let flag = |k: &str| saved.get(k).and_then(|v| v.as_bool());
+            let name = if name == "Blastfurnace" {
+                text("name").unwrap_or(name)
+            } else {
+                name
+            };
+            let public_url = public_url.or_else(|| text("public_url"));
+            let open_registration =
+                open_registration || text("registration").as_deref() == Some("open");
+            let tailscale = if tailscale == "auto" {
+                text("tailscale").unwrap_or(tailscale)
+            } else {
+                tailscale
+            };
+            let tailscale_port = tailscale_port.or_else(|| {
+                saved
+                    .get("tailscale_port")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|p| u16::try_from(p).ok())
+            });
+            let no_bonjour = no_bonjour || flag("bonjour") == Some(false);
+            let https_listen = https_listen.or_else(|| text("https_listen"));
+            let pq_only = pq_only || flag("pq_only") == Some(true);
+            let signpost = signpost || flag("signpost") == Some(true);
+            let dht_peer = if dht_peer.is_empty() {
+                text("dht_peers")
+                    .map(|v| {
+                        v.split(',')
+                            .map(|p| p.trim().to_string())
+                            .filter(|p| !p.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                dht_peer
+            };
+            blastfurnace_server::admin::set_status(
+                "startup",
+                serde_json::json!({"tailscale": tailscale, "tailscale_port": tailscale_port, "bonjour": !no_bonjour, "https_listen": https_listen.clone().unwrap_or_default(), "pq_only": pq_only}),
+            );
             let addr: std::net::SocketAddr =
                 listen.parse().context("--listen must be address:port")?;
             let tls_dir = cli.data.join("tls");
@@ -349,8 +412,19 @@ fn main() -> Result<()> {
                 match r {
                     Ok(v) => ts = Some(v),
                     Err(e) if want => return Err(e.context("--tailscale on")),
-                    Err(e) => eprintln!("Not serving on Tailscale: {e:#}"),
+                    Err(e) => {
+                        blastfurnace_server::admin::set_status(
+                            "tailscale",
+                            serde_json::json!({"on": false, "wanted": false, "detail": format!("not serving: {e:#}")}),
+                        );
+                        blastfurnace_server::report!("Not serving on Tailscale: {e:#}")
+                    }
                 }
+            } else {
+                blastfurnace_server::admin::set_status(
+                    "tailscale",
+                    serde_json::json!({"on": false, "detail": "off"}),
+                );
             }
             let public_url = public_url.unwrap_or_else(|| match (&https_addr, &ts) {
                 (Some(a), _) => format!("https://{a}"),
@@ -381,6 +455,15 @@ fn main() -> Result<()> {
             } else {
                 ", post-quantum TLS preferred"
             };
+            let mut certs: Vec<String> = tls_cert.iter().map(|p| p.display().to_string()).collect();
+            if ts.is_some() {
+                certs.push(tls_dir.join("tailscale.crt").display().to_string());
+            }
+            blastfurnace_server::admin::set_status("certs", serde_json::json!(certs));
+            let mut shown = vec![format!("{scheme}://{addr}")];
+            if let Some(a) = &https_addr {
+                shown.push(format!("https://{a}"));
+            }
             rt.block_on(async move {
                 let mut listeners = vec![(tokio::net::TcpListener::bind(addr).await?, tls.clone())];
                 eprintln!(
@@ -396,15 +479,22 @@ fn main() -> Result<()> {
                         Ok(l) => {
                             listeners.push((l, Some(cfg)));
                             eprintln!("Also on your tailnet at https://{dns}:{}{pq}", a.port());
+                            shown.push(format!("https://{dns}:{}", a.port()));
+                            blastfurnace_server::admin::set_status("tailscale", serde_json::json!({"on": true, "detail": format!("https://{dns}:{}", a.port())}));
                             blastfurnace_server::tailscale::spawn_renewal(
                                 ts_cli, dns, tls_dir, live,
                             );
                         }
-                        Err(e) => eprintln!("Not serving on Tailscale ({a}): {e}"),
+                        Err(e) => {
+                            blastfurnace_server::admin::set_status("tailscale", serde_json::json!({"on": false, "wanted": true, "detail": format!("{a}: {e}")}));
+                            blastfurnace_server::report!("Not serving on Tailscale ({a}): {e}")
+                        }
                     }
                 }
+                blastfurnace_server::admin::set_status("listeners", serde_json::json!(shown));
                 // Announce on the local network, on the port of the public URL.
                 let _mdns = if no_bonjour {
+                    blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": false, "detail": "off"}));
                     None
                 } else {
                     let port = public_url
@@ -425,6 +515,7 @@ fn main() -> Result<()> {
                         port,
                     ) {
                         Ok(d) => {
+                            blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": true, "detail": blastfurnace_server::bonjour::SERVICE}));
                             eprintln!(
                                 "Announced on the local network as {}",
                                 blastfurnace_server::bonjour::SERVICE
@@ -432,7 +523,8 @@ fn main() -> Result<()> {
                             Some(d)
                         }
                         Err(e) => {
-                            eprintln!("Not announced on the local network: {e}");
+                            blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": false, "detail": format!("{e}")}));
+                            blastfurnace_server::report!("Not announced on the local network: {e}");
                             None
                         }
                     }
@@ -640,6 +732,27 @@ fn main() -> Result<()> {
         Cmd::AuditVerify => {
             let store = open(&cli.data)?;
             println!("Audit log intact: {} entries.", db::verify_audit(&store)?);
+            Ok(())
+        }
+        Cmd::AdminKey { name, admin } => {
+            let store = open(&cli.data)?;
+            blastfurnace_server::db::migrate(&store)?;
+            let account: String = match admin {
+                Some(h) => store
+                    .account_by_handle(h.trim_start_matches('@'))?
+                    .map(|a| a.id)
+                    .context("no such account")?,
+                None => store
+                    .conn()
+                    .query_row(
+                        "SELECT id FROM srv_accounts WHERE admin = 1 ORDER BY created_at LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .context("no server admin yet")?,
+            };
+            let k = blastfurnace_server::admin::create_key(&store, &account, &name)?;
+            println!("{}", k["key"].as_str().unwrap_or(""));
             Ok(())
         }
     }

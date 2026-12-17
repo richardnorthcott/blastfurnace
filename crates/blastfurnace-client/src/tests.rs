@@ -2471,3 +2471,141 @@ fn claude_connects_to_one_workspace_with_oauth() {
         .unwrap();
     assert_eq!(r.status(), 400);
 }
+
+#[test]
+fn admins_see_health_change_settings_and_hand_out_admin_keys() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "correct horse battery"}),
+    );
+    // Only server admins (Aiko, the first account).
+    err(&ken, json!({"action": "admin_health"}));
+    err(&ken, json!({"action": "admin_settings"}));
+
+    let h = ok(&aiko, json!({"action": "admin_health"}));
+    assert!(
+        matches!(h["status"].as_str(), Some("ok" | "warning")),
+        "{h}"
+    );
+    let ids: Vec<&str> = h["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    for want in [
+        "version", "uptime", "accounts", "spaces", "runs", "mcp", "basecamp", "ai", "audit",
+        "errors",
+    ] {
+        assert!(ids.contains(&want), "{want} missing from {ids:?}");
+    }
+    let accounts = h["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "accounts")
+        .unwrap();
+    assert_eq!(accounts["value"], 2);
+
+    let st = ok(&aiko, json!({"action": "admin_settings"}));
+    let field = |st: &serde_json::Value, k: &str| {
+        st["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["key"] == k)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {k}"))
+    };
+    assert_eq!(field(&st, "registration")["value"], "open");
+    assert_eq!(field(&st, "registration")["restart"], true);
+    assert_eq!(field(&st, "log_retention_days")["value"], 90);
+    assert_eq!(field(&st, "signpost")["value"], false);
+    // Logs apply now; the name at the next start.
+    let r = ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"log_retention_days": 30}}),
+    );
+    assert_eq!(r["restart_needed"], false);
+    let r = ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"name": "Studio server", "registration": "invite"}}),
+    );
+    assert_eq!(r["restart_needed"], true);
+    let st = ok(&aiko, json!({"action": "admin_settings"}));
+    assert_eq!(field(&st, "log_retention_days")["value"], 30);
+    assert_eq!(field(&st, "name")["value"], "Studio server");
+    err(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"registration": "everyone"}}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"bogus": 1}}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"https_listen": "not an address"}}),
+    );
+
+    // Anchoring: the command stays what the server's machine set.
+    ok(
+        &aiko,
+        json!({"action": "set_admin_anchor", "chain": "btc", "every_minutes": 30}),
+    );
+    let a = ok(&aiko, json!({"action": "admin_anchor"}));
+    assert_eq!(a["chain"], "btc");
+    assert_eq!(a["every_minutes"], 30);
+    let http = reqwest::blocking::Client::new();
+    let sess = aiko.session().unwrap().unwrap();
+    http.put(format!("{url}/v1/admin/anchor"))
+        .bearer_auth(&sess.token)
+        .json(&json!({"chain": "btc", "command": "/bin/sh -c evil", "every_minutes": 30, "explorer": ""}))
+        .send()
+        .unwrap();
+    assert_eq!(ok(&aiko, json!({"action": "admin_anchor"}))["command"], "");
+
+    let audit = ok(&aiko, json!({"action": "admin_audit"}));
+    assert!(audit.to_string().contains("setting_changed"), "{audit}");
+    let logs = ok(&aiko, json!({"action": "admin_logs", "limit": 5}));
+    assert!(logs.is_array());
+
+    // An admin key reaches the admin API and nothing else.
+    let k = ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "Syrup agent"}),
+    );
+    let key = k["key"].as_str().unwrap().to_string();
+    assert!(key.starts_with("bfadm_"));
+    let get = |path: &str| {
+        http.get(format!("{url}{path}"))
+            .bearer_auth(&key)
+            .send()
+            .unwrap()
+    };
+    assert_eq!(get("/v1/admin/health").status(), 200);
+    assert_eq!(get("/v1/admin/settings").status(), 200);
+    assert_eq!(get("/v1/me").status(), 403);
+    assert_eq!(get("/v1/connectors").status(), 403);
+    // It can't make more keys.
+    let r = http
+        .post(format!("{url}/v1/admin/keys"))
+        .bearer_auth(&key)
+        .json(&json!({"name": "x"}))
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    let keys = ok(&aiko, json!({"action": "admin_keys"}));
+    assert_eq!(keys[0]["name"], "Syrup agent");
+    assert!(!keys.to_string().contains(&key));
+    ok(&aiko, json!({"action": "revoke_admin_key", "key": k["id"]}));
+    assert_eq!(get("/v1/admin/health").status(), 401);
+}

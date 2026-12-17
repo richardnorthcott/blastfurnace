@@ -174,6 +174,18 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
     ("disconnect_connector", "{connector}: sign a connector out for good (its device too)"),
     ("connector_url", "{space?}: the address to add as a connector in Claude or ChatGPT (one workspace with space)"),
+    ("admin_health", "Server admins: the server's health, {status: ok|warning|error, checks: [{id, label, value, status: ok|warning|error|off, detail?}]}"),
+    ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, options?: [{value, label}], help?, restart}]}"),
+    ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start"),
+    ("admin_logs", "{level?: info|warning|error, since?, limit?}: the server's recent log lines, [{at, level, target, message}] (server admins)"),
+    ("admin_log_segments", "The server's encrypted (PLE1) log segments: [path] (server admins)"),
+    ("admin_log_read", "{path}: open one encrypted log segment, {source, opened, ending, records} (server admins; audited)"),
+    ("admin_audit", "The audit log, {verified_entries, entries} (server admins)"),
+    ("admin_anchor", "Where important threads are anchored: {chain, command, every_minutes, explorer} (server admins)"),
+    ("set_admin_anchor", "{chain?, every_minutes?, explorer?}: change anchoring (server admins; the command is set on the server's machine)"),
+    ("admin_keys", "Admin keys held by supervisors: [{id, name, account, created_at, last_used}] (server admins)"),
+    ("create_admin_key", "{name}: an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only, shown once: {id, name, key}"),
+    ("revoke_admin_key", "{key}: revoke an admin key by id"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1883,6 +1895,61 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 Some(sp) => json!({"url": format!("{base}/mcp?space={}", urlencoding(&sp))}),
                 None => json!({"url": format!("{base}/mcp")}),
             })
+        }
+        "admin_health" | "admin_settings" | "admin_log_segments" | "admin_audit" | "admin_anchor" | "admin_keys" => {
+            let sess = c.require_session()?;
+            let path = match action {
+                "admin_health" => "/v1/admin/health",
+                "admin_settings" => "/v1/admin/settings",
+                "admin_log_segments" => "/v1/admin/logs/segments",
+                "admin_audit" => "/v1/admin/audit",
+                "admin_anchor" => "/v1/admin/anchor",
+                _ => "/v1/admin/keys",
+            };
+            c.get(&sess, path, std::time::Duration::from_secs(30))
+        }
+        "set_admin_settings" => {
+            let sess = c.require_session()?;
+            let values = r.get("values").filter(|v| v.is_object()).cloned().context("invalid: values is {key: value}")?;
+            c.put(&sess, "/v1/admin/settings", &json!({ "values": values }))
+        }
+        "admin_logs" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            if let Some(l) = os(r, "level") {
+                q.push(format!("level={}", urlencoding(&l)));
+            }
+            for k in ["since", "limit"] {
+                if let Some(n) = r.get(k).and_then(Value::as_i64) {
+                    q.push(format!("{k}={n}"));
+                }
+            }
+            c.get(&sess, &format!("/v1/admin/logs?{}", q.join("&")), std::time::Duration::from_secs(30))
+        }
+        "admin_log_read" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/admin/logs/segments?path={}", urlencoding(s(r, "path")?)), std::time::Duration::from_secs(60))
+        }
+        "set_admin_anchor" => {
+            let sess = c.require_session()?;
+            let mut cur = c.get(&sess, "/v1/admin/anchor", std::time::Duration::from_secs(30))?;
+            for k in ["chain", "explorer"] {
+                if let Some(v) = os(r, k) {
+                    cur[k] = json!(v);
+                }
+            }
+            if let Some(n) = r.get("every_minutes").and_then(Value::as_u64) {
+                cur["every_minutes"] = json!(n);
+            }
+            c.put(&sess, "/v1/admin/anchor", &cur)
+        }
+        "create_admin_key" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/admin/keys", &json!({"name": s(r, "name")?}))
+        }
+        "revoke_admin_key" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/admin/keys/{}", urlencoding(s(r, "key")?)))
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

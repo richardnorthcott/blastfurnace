@@ -842,7 +842,7 @@ impl Server {
             let flows = self.with_store(|s| enabled(s, Some(&space), on))?;
             for row in flows.iter().filter(|r| matches(&r.w, &ev)) {
                 if let Err(e) = self.fire(row, on, &ev) {
-                    eprintln!("workflow {}: {e:#}", row.id);
+                    crate::report!("workflow {}: {e:#}", row.id);
                 }
             }
         }
@@ -880,7 +880,7 @@ impl Server {
                     Ok(json!({ "space": { "id": row.space, "name": name }, "at": now }))
                 })?;
                 if let Err(e) = self.fire(&row, "schedule", &ev) {
-                    eprintln!("workflow {}: {e:#}", row.id);
+                    crate::report!("workflow {}: {e:#}", row.id);
                 }
             }
         }

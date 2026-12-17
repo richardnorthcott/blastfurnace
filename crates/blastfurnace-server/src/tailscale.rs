@@ -259,10 +259,10 @@ pub fn spawn_renewal(cli: Api, dns: String, dir: PathBuf, live: Arc<crate::tls::
             match tokio::task::spawn_blocking(move || fetch_cert(&c, &d, &dir2)).await {
                 Ok(Ok((cert, key))) => {
                     if let Err(e) = live.reload(&cert, &key) {
-                        eprintln!("Tailscale certificate: {e:#}");
+                        crate::report!("Tailscale certificate: {e:#}");
                     }
                 }
-                Ok(Err(e)) => eprintln!("Tailscale certificate: {e:#}"),
+                Ok(Err(e)) => crate::report!("Tailscale certificate: {e:#}"),
                 Err(_) => {}
             }
         }

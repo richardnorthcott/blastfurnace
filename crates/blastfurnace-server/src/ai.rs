@@ -599,7 +599,7 @@ impl crate::Server {
                     accepting: want,
                 };
                 if let Err(e) = self.apply_as_bot(&space, op) {
-                    eprintln!("ai: couldn't offer the server in {space}: {e:#}");
+                    crate::report!("ai: couldn't offer the server in {space}: {e:#}");
                 }
             }
         }
@@ -698,7 +698,7 @@ impl crate::Server {
                 if let Err(e) =
                     self.with_store(|s| crate::logs::write(dir, s, &self.bot.key, "ai", &rec))
                 {
-                    eprintln!("ai: couldn't log the call: {e:#}");
+                    crate::report!("ai: couldn't log the call: {e:#}");
                 }
             }
             let answer = answer.map(|(a, _)| {
@@ -751,7 +751,7 @@ pub fn spawn(srv: Shared) {
             let c2 = cfg.clone();
             let _ = tokio::task::spawn_blocking(move || s2.offer(&c2, &name)).await;
             if let Err(e) = srv.take_runs(&cfg).await {
-                eprintln!("ai: {e:#}");
+                crate::report!("ai: {e:#}");
             }
             if let Some(dir) = &srv.config.data_dir {
                 let keep = srv
@@ -766,7 +766,7 @@ pub fn spawn(srv: Shared) {
             })
             .await
             {
-                eprintln!("scribe: {e:#}");
+                crate::report!("scribe: {e:#}");
             }
             tokio::select! {
                 _ = seq.changed() => {}

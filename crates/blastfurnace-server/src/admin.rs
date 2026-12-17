@@ -1,0 +1,1028 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Running a server from an app: its health, its settings and its logs, for
+//! server admins (Smithy's Server tab, Syrup's pane, the admin demo app).
+//!
+//! Everything here is shaped so an app can draw it without knowing each
+//! item: health is a list of checks, settings a list of typed fields.
+//! Settings that the server reads at start are saved in the encrypted
+//! database and used the next time it starts (a command-line flag given
+//! explicitly still wins); those are marked `restart`.
+//!
+//! A supervisor on the server's machine (Syrup's agent, say) can hold an
+//! admin key instead of a person's session: it reaches `/v1/admin/…` only,
+//! acting as the admin who made it, and can be revoked on its own.
+
+use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
+use anyhow::{bail, ensure, Context, Result};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get};
+use axum::{Json, Router};
+use blastfurnace_engine::Store;
+use blastfurnace_proto::{new_id, now_ms};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_admin_keys(
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    account TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used INTEGER
+);
+"#;
+
+/// Admin keys start with this, so they're told apart from sessions.
+pub const KEY_PREFIX: &str = "bfadm_";
+
+// MARK: the server's own log
+
+#[derive(Clone)]
+struct Line {
+    at: i64,
+    level: &'static str,
+    target: String,
+    message: String,
+}
+
+fn ring() -> &'static Mutex<VecDeque<Line>> {
+    static R: OnceLock<Mutex<VecDeque<Line>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(VecDeque::with_capacity(1000)))
+}
+
+fn started() -> &'static Instant {
+    static S: OnceLock<Instant> = OnceLock::new();
+    S.get_or_init(Instant::now)
+}
+
+/// Marks the server's start (for uptime).
+pub fn mark_start() {
+    let _ = started();
+}
+
+/// Writes a line to stderr and keeps it for `admin_logs`. "error" lines
+/// show on the health page for an hour.
+pub fn log(level: &'static str, message: String) {
+    eprintln!("{message}");
+    let target = message
+        .split_once(':')
+        .map(|(t, _)| t)
+        .filter(|t| t.len() <= 24 && !t.contains(' '))
+        .unwrap_or("server")
+        .to_string();
+    let lower = message.to_lowercase();
+    let level = if level == "info"
+        && [
+            "couldn't",
+            "error",
+            "failed",
+            "can't",
+            "not serving",
+            "not announced",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+    {
+        "warning"
+    } else {
+        level
+    };
+    if let Ok(mut r) = ring().lock() {
+        if r.len() >= 1000 {
+            r.pop_front();
+        }
+        r.push_back(Line {
+            at: now_ms(),
+            level,
+            target,
+            message,
+        });
+    }
+}
+
+/// `eprintln!` that also keeps the line for the admin log.
+#[macro_export]
+macro_rules! report {
+    ($($t:tt)*) => { $crate::admin::log("info", format!($($t)*)) };
+}
+
+fn rank(level: &str) -> u8 {
+    match level {
+        "error" => 3,
+        "warning" => 2,
+        _ => 1,
+    }
+}
+
+pub fn logs(level: Option<&str>, since: Option<i64>, limit: Option<usize>) -> Value {
+    let min = rank(level.unwrap_or("info"));
+    let since = since.unwrap_or(0);
+    let r = ring().lock().map(|r| r.clone()).unwrap_or_default();
+    let mut out: Vec<Value> = r
+        .iter()
+        .rev()
+        .filter(|l| rank(l.level) >= min && l.at >= since)
+        .take(limit.unwrap_or(200).min(1000))
+        .map(|l| json!({"at": l.at, "level": l.level, "target": l.target, "message": l.message}))
+        .collect();
+    out.reverse();
+    json!(out)
+}
+
+// MARK: what the server is doing (set at start)
+
+fn status_map() -> &'static Mutex<Map<String, Value>> {
+    static S: OnceLock<Mutex<Map<String, Value>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Records how the server started a part (listeners, tailnet, Bonjour…).
+pub fn set_status(key: &str, v: Value) {
+    if let Ok(mut m) = status_map().lock() {
+        m.insert(key.to_string(), v);
+    }
+}
+
+fn status_of(key: &str) -> Value {
+    status_map()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(key).cloned())
+        .unwrap_or(Value::Null)
+}
+
+// MARK: health
+
+fn check(id: &str, label: &str, value: impl Into<Value>, status: &str) -> Value {
+    json!({"id": id, "label": label, "value": value.into(), "status": status})
+}
+
+fn with_detail(mut c: Value, detail: impl Into<String>) -> Value {
+    c["detail"] = json!(detail.into());
+    c
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+fn human(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < units.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", units[u])
+    }
+}
+
+#[cfg(unix)]
+fn free_disk(p: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: c is a valid C string and st a writable statvfs.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(not(unix))]
+fn free_disk(_: &std::path::Path) -> Option<u64> {
+    None
+}
+
+/// (peak memory in bytes, CPU seconds used).
+#[cfg(unix)]
+fn usage() -> Option<(u64, f64)> {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: ru is a writable rusage.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) } != 0 {
+        return None;
+    }
+    let rss = ru.ru_maxrss as u64;
+    let rss = if cfg!(target_os = "macos") {
+        rss
+    } else {
+        rss * 1024
+    };
+    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    Some((rss, secs(ru.ru_utime) + secs(ru.ru_stime)))
+}
+
+#[cfg(not(unix))]
+fn usage() -> Option<(u64, f64)> {
+    None
+}
+
+/// The notAfter of the first certificate in a PEM file, as Unix ms.
+fn cert_expiry(path: &std::path::Path) -> Option<i64> {
+    let pem = std::fs::read_to_string(path).ok()?;
+    let b64: String = pem
+        .split("-----BEGIN CERTIFICATE-----")
+        .nth(1)?
+        .split("-----END CERTIFICATE-----")
+        .next()?
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let der = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).ok()?;
+    // Certificate ::= SEQ { tbs SEQ { [0] version?, serial, sigAlg, issuer, validity SEQ { notBefore, notAfter } … } … }
+    fn tlv(d: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let tag = *d.first()?;
+        let l0 = *d.get(1)? as usize;
+        let (len, head) = if l0 < 0x80 {
+            (l0, 2)
+        } else {
+            let n = l0 & 0x7f;
+            let mut len = 0usize;
+            for i in 0..n {
+                len = (len << 8) | *d.get(2 + i)? as usize;
+            }
+            (len, 2 + n)
+        };
+        let body = d.get(head..head + len)?;
+        Some((tag, body, &d[head + len..]))
+    }
+    let (_, cert, _) = tlv(&der)?;
+    let (_, tbs, _) = tlv(cert)?;
+    let mut rest = tbs;
+    let (tag, _, r) = tlv(rest)?;
+    if tag == 0xa0 {
+        rest = r;
+    }
+    for _ in 0..3 {
+        rest = tlv(rest)?.2; // serial, signature algorithm, issuer
+    }
+    let (_, validity, _) = tlv(rest)?;
+    let (_, _, after) = tlv(validity)?;
+    let (tag, t, _) = tlv(after)?;
+    let t = std::str::from_utf8(t).ok()?;
+    let full = match tag {
+        0x17 => {
+            let yy: i32 = t.get(0..2)?.parse().ok()?;
+            format!("{}{}", if yy < 50 { 2000 + yy } else { 1900 + yy }, &t[2..])
+        }
+        0x18 => t.to_string(),
+        _ => return None,
+    };
+    chrono::NaiveDateTime::parse_from_str(full.trim_end_matches('Z'), "%Y%m%d%H%M%S")
+        .ok()
+        .map(|d| d.and_utc().timestamp_millis())
+}
+
+fn count(s: &Store, sql: &str, p: impl rusqlite::Params) -> i64 {
+    s.conn().query_row(sql, p, |r| r.get(0)).unwrap_or(0)
+}
+
+pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
+    let now = now_ms();
+    let day = now - 86_400_000;
+    let mut checks = vec![];
+    checks.push(check(
+        "version",
+        "Version",
+        format!(
+            "{} (protocol {} v{})",
+            env!("CARGO_PKG_VERSION"),
+            srv.capabilities.protocol,
+            srv.capabilities.version
+        ),
+        "ok",
+    ));
+    let up = started().elapsed().as_secs();
+    checks.push(check(
+        "uptime",
+        "Up for",
+        format!("{}d {}h {}m", up / 86_400, up / 3600 % 24, up / 60 % 60),
+        "ok",
+    ));
+    if let Some(d) = &srv.config.data_dir {
+        let size = dir_size(d);
+        let logs = dir_size(&d.join("logs"));
+        checks.push(with_detail(
+            check("data", "Data", human(size), "ok"),
+            format!("{} of it encrypted logs", human(logs)),
+        ));
+        if let Some(free) = free_disk(d) {
+            let st = if free < 1 << 30 {
+                "error"
+            } else if free < 5 << 30 {
+                "warning"
+            } else {
+                "ok"
+            };
+            checks.push(check("disk", "Free disk", human(free), st));
+        }
+    }
+    if let Some((rss, cpu)) = usage() {
+        checks.push(check("memory", "Memory (peak)", human(rss), "ok"));
+        checks.push(with_detail(
+            check("cpu", "CPU time", format!("{cpu:.0} s"), "ok"),
+            format!(
+                "{:.1}% of one core since start",
+                100.0 * cpu / up.max(1) as f64
+            ),
+        ));
+    }
+    checks.push(check(
+        "accounts",
+        "Accounts",
+        count(
+            s,
+            "SELECT count(*) FROM srv_accounts WHERE id != 'a_furnace'",
+            [],
+        ),
+        "ok",
+    ));
+    checks.push(check(
+        "devices",
+        "Devices seen today",
+        count(
+            s,
+            "SELECT count(DISTINCT device) FROM srv_tokens WHERE last_used > ?1",
+            [day],
+        ),
+        "ok",
+    ));
+    checks.push(check(
+        "spaces",
+        "Workspaces",
+        count(s, "SELECT count(*) FROM spaces", []),
+        "ok",
+    ));
+    checks.push(check(
+        "events",
+        "Events today",
+        count(s, "SELECT count(*) FROM events WHERE received > ?1", [day]),
+        "ok",
+    ));
+    let queued = count(s, "SELECT count(*) FROM runs WHERE state = 'queued'", []);
+    let running = count(s, "SELECT count(*) FROM runs WHERE state = 'running'", []);
+    let failed = count(
+        s,
+        "SELECT count(*) FROM runs WHERE state = 'failed' AND updated_at > ?1",
+        [day],
+    );
+    checks.push(with_detail(
+        check(
+            "runs",
+            "Apprentice runs",
+            format!("{running} running, {queued} queued"),
+            if failed > 0 { "warning" } else { "ok" },
+        ),
+        format!("{failed} failed today"),
+    ));
+    // Listeners and certificates.
+    if let Some(l) = status_of("listeners").as_array() {
+        let list: Vec<String> = l
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect();
+        checks.push(check("listeners", "Listening on", list.join(", "), "ok"));
+    }
+    checks.push(check(
+        "public_url",
+        "Public address",
+        srv.config.public_url.clone(),
+        "ok",
+    ));
+    for c in status_of("certs").as_array().into_iter().flatten() {
+        let Some(p) = c.as_str() else { continue };
+        if let Some(exp) = cert_expiry(std::path::Path::new(p)) {
+            let days = (exp - now) / 86_400_000;
+            let st = if days < 3 {
+                "error"
+            } else if days < 14 {
+                "warning"
+            } else {
+                "ok"
+            };
+            let name = std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            checks.push(with_detail(
+                check(
+                    &format!("cert:{name}"),
+                    "Certificate",
+                    format!("expires in {days} days"),
+                    st,
+                ),
+                name,
+            ));
+        }
+    }
+    let ts = status_of("tailscale");
+    if !ts.is_null() {
+        let st = if ts["on"] == true {
+            "ok"
+        } else if ts["wanted"] == true {
+            "error"
+        } else {
+            "off"
+        };
+        checks.push(check("tailscale", "Tailscale", ts["detail"].clone(), st));
+    }
+    let bj = status_of("bonjour");
+    if !bj.is_null() {
+        let st = if bj["on"] == true { "ok" } else { "off" };
+        checks.push(check(
+            "bonjour",
+            "Bonjour (local network)",
+            bj["detail"].clone(),
+            st,
+        ));
+    }
+    let peers = srv.config.dht_peers.len();
+    checks.push(check(
+        "dht",
+        "Discovery peers",
+        format!("{peers} configured"),
+        "ok",
+    ));
+    checks.push(check(
+        "signpost",
+        "DHT signpost",
+        if srv.config.signpost {
+            "published"
+        } else {
+            "off"
+        },
+        if srv.config.signpost { "ok" } else { "off" },
+    ));
+    // Connectors.
+    let mcp_bad = count(
+        s,
+        "SELECT count(*) FROM srv_mcp WHERE status != 'connected'",
+        [],
+    );
+    checks.push(check(
+        "mcp",
+        "MCP servers",
+        format!(
+            "{} ({mcp_bad} need sign-in)",
+            count(s, "SELECT count(*) FROM srv_mcp", [])
+        ),
+        if mcp_bad > 0 { "warning" } else { "ok" },
+    ));
+    let bc_bad = count(
+        s,
+        "SELECT count(*) FROM srv_basecamp WHERE error IS NOT NULL OR status != 'connected'",
+        [],
+    );
+    checks.push(check(
+        "basecamp",
+        "Basecamp",
+        format!(
+            "{} ({bc_bad} with problems)",
+            count(s, "SELECT count(*) FROM srv_basecamp", [])
+        ),
+        if bc_bad > 0 { "warning" } else { "ok" },
+    ));
+    checks.push(check(
+        "forges",
+        "Forge webhooks",
+        count(s, "SELECT count(*) FROM srv_hooks", []),
+        "ok",
+    ));
+    checks.push(check(
+        "connectors",
+        "Claude/ChatGPT connectors",
+        count(s, "SELECT count(*) FROM srv_connectors", []),
+        "ok",
+    ));
+    let ai = crate::ai::get(s)?;
+    checks.push(check(
+        "ai",
+        "Server AI",
+        if ai.enabled() {
+            format!("{} {}", ai.provider, ai.model).trim().to_string()
+        } else {
+            "off".into()
+        },
+        if ai.enabled() { "ok" } else { "off" },
+    ));
+    checks.push(check(
+        "audit",
+        "Audit log",
+        match db::verify_audit(s) {
+            Ok(n) => format!("{n} entries, chain intact"),
+            Err(e) => format!("{e:#}"),
+        },
+        if db::verify_audit(s).is_ok() {
+            "ok"
+        } else {
+            "error"
+        },
+    ));
+    let hour = now - 3_600_000;
+    let recent: Vec<Line> = ring()
+        .lock()
+        .map(|r| {
+            r.iter()
+                .filter(|l| l.at > hour && rank(l.level) >= 2)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let errors = recent.iter().filter(|l| l.level == "error").count();
+    let mut c = check(
+        "errors",
+        "Problems in the last hour",
+        recent.len(),
+        if errors > 0 {
+            "error"
+        } else if !recent.is_empty() {
+            "warning"
+        } else {
+            "ok"
+        },
+    );
+    if let Some(l) = recent.last() {
+        c = with_detail(c, l.message.clone());
+    }
+    checks.push(c);
+    let worst = checks
+        .iter()
+        .map(|c| match c["status"].as_str() {
+            Some("error") => 2,
+            Some("warning") => 1,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    let status = ["ok", "warning", "error"][worst];
+    Ok(json!({
+        "status": status,
+        "checks": checks,
+    }))
+}
+
+// MARK: settings
+
+/// Settings saved for the next start, as the server read them at start.
+pub fn saved(s: &Store) -> Map<String, Value> {
+    s.meta_get("admin_settings")
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
+struct Field {
+    key: &'static str,
+    label: &'static str,
+    group: &'static str,
+    kind: &'static str,
+    restart: bool,
+    help: &'static str,
+    options: &'static [(&'static str, &'static str)],
+}
+
+const FIELDS: &[Field] = &[
+    Field { key: "name", label: "Server name", group: "Server", kind: "text", restart: true, help: "Shown to people signing in and on the local network.", options: &[] },
+    Field { key: "public_url", label: "Public address", group: "Server", kind: "text", restart: true, help: "The address people, forges and connectors reach the server at. Empty: worked out at start.", options: &[] },
+    Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: true, help: "Who can create an account.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
+    Field { key: "tailscale", label: "Tailscale", group: "Network", kind: "choice", restart: true, help: "Serve HTTPS on this machine's tailnet with Tailscale's certificate.", options: &[("auto", "When connected"), ("on", "Always (fail if it can't)"), ("off", "Off")] },
+    Field { key: "tailscale_port", label: "Tailscale port", group: "Network", kind: "number", restart: true, help: "Empty: the same port as the main address.", options: &[] },
+    Field { key: "bonjour", label: "Announce on the local network", group: "Network", kind: "bool", restart: true, help: "Bonjour (mDNS), so apps nearby find the server.", options: &[] },
+    Field { key: "https_listen", label: "Also serve HTTPS at", group: "Network", kind: "text", restart: true, help: "address:port, such as 0.0.0.0:443, to open the server to the web. Needs a certificate given at start.", options: &[] },
+    Field { key: "pq_only", label: "Post-quantum TLS only", group: "Network", kind: "bool", restart: true, help: "Refuse TLS clients that don't use post-quantum key exchange.", options: &[] },
+    Field { key: "dht_peers", label: "Discovery peers", group: "Discovery", kind: "text", restart: true, help: "Blastfurnace nodes to join the discovery table through, separated by commas.", options: &[] },
+    Field { key: "signpost", label: "Publish a DHT signpost", group: "Discovery", kind: "bool", restart: true, help: "Makes this server's address public on BitTorrent's DHT. Off unless you mean it.", options: &[] },
+    Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
+    Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
+    Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
+    Field { key: "anchor_explorer", label: "Transaction link", group: "Anchoring", kind: "text", restart: false, help: "For chains without a built-in one, with {txid}.", options: &[] },
+];
+
+fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
+    let saved = saved(s);
+    let net = status_of("startup");
+    let pick = |k: &str, live: Value| saved.get(k).cloned().unwrap_or(live);
+    Ok(match key {
+        "name" => pick(key, json!(srv.config.name)),
+        "public_url" => pick(key, json!(srv.config.public_url)),
+        "registration" => pick(
+            key,
+            json!(if srv.config.open_registration {
+                "open"
+            } else {
+                "invite"
+            }),
+        ),
+        "tailscale" => pick(key, net.get("tailscale").cloned().unwrap_or(json!("auto"))),
+        "tailscale_port" => pick(
+            key,
+            net.get("tailscale_port").cloned().unwrap_or(Value::Null),
+        ),
+        "bonjour" => pick(key, net.get("bonjour").cloned().unwrap_or(json!(true))),
+        "https_listen" => pick(key, net.get("https_listen").cloned().unwrap_or(json!(""))),
+        "pq_only" => pick(key, net.get("pq_only").cloned().unwrap_or(json!(false))),
+        "dht_peers" => pick(key, json!(srv.config.dht_peers.join(", "))),
+        "signpost" => pick(key, json!(srv.config.signpost)),
+        "log_retention_days" => json!(crate::logs::retention_days(s)),
+        "anchor_chain" => json!(crate::anchor::config(s)?.chain),
+        "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
+        "anchor_explorer" => json!(crate::anchor::config(s)?.explorer),
+        _ => Value::Null,
+    })
+}
+
+pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
+    let mut out = vec![];
+    for f in FIELDS {
+        let mut v = json!({
+            "key": f.key, "label": f.label, "group": f.group, "kind": f.kind,
+            "value": current(srv, s, f.key)?, "restart": f.restart,
+        });
+        if !f.help.is_empty() {
+            v["help"] = json!(f.help);
+        }
+        if !f.options.is_empty() {
+            v["options"] = json!(f
+                .options
+                .iter()
+                .map(|(v, l)| json!({"value": v, "label": l}))
+                .collect::<Vec<_>>());
+        }
+        out.push(v);
+    }
+    Ok(json!({"settings": out}))
+}
+
+fn as_text(v: &Value) -> Result<String> {
+    Ok(match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Null => String::new(),
+        Value::Number(n) => n.to_string(),
+        _ => bail!("invalid: expected text"),
+    })
+}
+
+pub fn set_settings(
+    srv: &crate::Server,
+    s: &Store,
+    actor: &str,
+    values: &Map<String, Value>,
+) -> Result<Value> {
+    let mut saved = saved(s);
+    let mut restart = false;
+    let mut anchor = crate::anchor::config(s)?;
+    let mut anchor_changed = false;
+    for (k, v) in values {
+        let f = FIELDS
+            .iter()
+            .find(|f| f.key == k)
+            .with_context(|| format!("invalid: no setting {k}"))?;
+        if current(srv, s, k)? == *v {
+            continue;
+        }
+        let clean = match f.kind {
+            "bool" => json!(v
+                .as_bool()
+                .with_context(|| format!("invalid: {k} is true or false"))?),
+            "number" => match v {
+                Value::Null => Value::Null,
+                Value::String(t) if t.trim().is_empty() => Value::Null,
+                _ => {
+                    let n = v
+                        .as_i64()
+                        .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
+                        .with_context(|| format!("invalid: {k} is a number"))?;
+                    ensure!((0..=1_000_000).contains(&n), "invalid: {k} is out of range");
+                    json!(n)
+                }
+            },
+            "choice" => {
+                let t = as_text(v)?;
+                ensure!(
+                    f.options.iter().any(|(o, _)| *o == t),
+                    "invalid: {k} is one of {}",
+                    f.options.iter().map(|o| o.0).collect::<Vec<_>>().join(", ")
+                );
+                json!(t)
+            }
+            _ => {
+                let t = as_text(v)?;
+                ensure!(t.len() <= 500, "invalid: {k} is too long");
+                json!(t)
+            }
+        };
+        match k.as_str() {
+            "public_url" => {
+                let t = clean.as_str().unwrap_or("");
+                ensure!(
+                    t.is_empty() || t.starts_with("https://") || t.starts_with("http://"),
+                    "invalid: public_url starts with https://"
+                );
+            }
+            "https_listen" => {
+                let t = clean.as_str().unwrap_or("");
+                ensure!(
+                    t.is_empty() || t.parse::<std::net::SocketAddr>().is_ok(),
+                    "invalid: https_listen is address:port"
+                );
+            }
+            "name" => ensure!(
+                !clean.as_str().unwrap_or("").is_empty(),
+                "invalid: the server needs a name"
+            ),
+            "log_retention_days" => {
+                let n = clean.as_i64().unwrap_or(90);
+                ensure!((1..=3650).contains(&n), "invalid: keep logs 1 to 3650 days");
+                s.meta_set("log_retention_days", &n.to_string())?;
+            }
+            "anchor_chain" => {
+                anchor.chain = clean.as_str().unwrap_or("bch").to_string();
+                anchor_changed = true;
+            }
+            "anchor_every_minutes" => {
+                anchor.every_minutes = clean.as_i64().unwrap_or(60).max(1) as u64;
+                anchor_changed = true;
+            }
+            "anchor_explorer" => {
+                anchor.explorer = clean.as_str().unwrap_or("").to_string();
+                anchor_changed = true;
+            }
+            _ => {}
+        }
+        if f.restart {
+            saved.insert(k.clone(), clean.clone());
+            restart = true;
+        }
+        db::audit(
+            s,
+            actor,
+            "setting_changed",
+            &format!("{k} = {}", crate::forge::clip(&clean.to_string(), 120)),
+        )?;
+    }
+    if anchor_changed {
+        crate::anchor::set_config(s, &anchor)?;
+    }
+    s.meta_set("admin_settings", &Value::Object(saved).to_string())?;
+    Ok(json!({"restart_needed": restart}))
+}
+
+// MARK: admin keys
+
+fn sha(t: &str) -> String {
+    hex::encode(Sha256::digest(t.as_bytes()))
+}
+
+/// Makes an admin key for `account` (a server admin). Shown once.
+pub fn create_key(s: &Store, account: &str, name: &str) -> Result<Value> {
+    ensure!(
+        db::is_admin(s, account)?,
+        "forbidden: server admins make admin keys"
+    );
+    let name: String = name.trim().chars().take(60).collect();
+    ensure!(!name.is_empty(), "invalid: name the key (who holds it)");
+    let key = format!("{KEY_PREFIX}{}", db::random_token());
+    let id = new_id("ak");
+    s.conn().execute(
+        "INSERT INTO srv_admin_keys(id, hash, name, account, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, sha(&key), name, account, now_ms()],
+    )?;
+    db::audit(s, account, "admin_key_created", &format!("{id} {name}"))?;
+    Ok(json!({"id": id, "name": name, "key": key}))
+}
+
+pub fn list_keys(s: &Store) -> Result<Value> {
+    let mut q = s.conn().prepare(
+        "SELECT id, name, account, created_at, last_used FROM srv_admin_keys ORDER BY created_at",
+    )?;
+    let v: Vec<Value> = q
+        .query_map([], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "account": r.get::<_, String>(2)?,
+                      "created_at": r.get::<_, i64>(3)?, "last_used": r.get::<_, Option<i64>>(4)?}))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(json!(v))
+}
+
+pub fn revoke_key(s: &Store, actor: &str, id: &str) -> Result<()> {
+    let n = s
+        .conn()
+        .execute("DELETE FROM srv_admin_keys WHERE id = ?1", [id])?;
+    ensure!(n == 1, "no such admin key");
+    db::audit(s, actor, "admin_key_revoked", id)
+}
+
+/// The admin an admin key acts as, if it's live and they're still an admin.
+pub fn key_account(s: &Store, key: &str) -> Result<Option<String>> {
+    let row: Option<(String, String)> = s
+        .conn()
+        .query_row(
+            "SELECT id, account FROM srv_admin_keys WHERE hash = ?1",
+            [sha(key)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, account)) = row else {
+        return Ok(None);
+    };
+    if !db::is_admin(s, &account)? {
+        return Ok(None);
+    }
+    s.conn().execute(
+        "UPDATE srv_admin_keys SET last_used = ?2 WHERE id = ?1",
+        params![id, now_ms()],
+    )?;
+    Ok(Some(account))
+}
+
+/// Admin keys reach `/v1/admin/…` and nothing else.
+pub async fn keys_only_for_admin(req: Request, next: Next) -> Response {
+    let is_key = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start_matches("Bearer ").starts_with(KEY_PREFIX));
+    if is_key && !req.uri().path().starts_with("/v1/admin/") {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "forbidden: admin keys reach /v1/admin/ only"})),
+        )
+            .into_response();
+    }
+    next.run(req).await
+}
+
+// MARK: HTTP
+
+async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
+    let a = auth(srv, h).await?;
+    let s2 = srv.clone();
+    let acct = a.account.clone();
+    let ok = blocking(move || s2.with_store(|s| db::is_admin(s, &acct))).await?;
+    if !ok {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "forbidden: server admins only".into(),
+        ));
+    }
+    Ok(a.account)
+}
+
+async fn health_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    admin(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || s2.with_store(|s| health(&s2, s))).await?,
+    ))
+}
+
+async fn settings_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    admin(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || s2.with_store(|s| settings(&s2, s))).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct SetB {
+    values: Map<String, Value>,
+}
+
+async fn set_settings_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<SetB>,
+) -> ApiResult {
+    let a = admin(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || s2.with_store(|s| set_settings(&s2, s, &a, &b.values))).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct LogQ {
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    since: Option<i64>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn logs_route(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<LogQ>) -> ApiResult {
+    admin(&srv, &h).await?;
+    Ok(Json(logs(q.level.as_deref(), q.since, q.limit)))
+}
+
+async fn segments_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<LogQ>,
+) -> ApiResult {
+    let a = admin(&srv, &h).await?;
+    let dir = srv
+        .config
+        .data_dir
+        .clone()
+        .context("the server has no data folder")?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| match &q.path {
+                None => Ok(json!(crate::logs::list(&dir)?)),
+                Some(p) => {
+                    db::audit(s, &a, "log_read", p)?;
+                    crate::logs::read(&dir, s, &s2.bot.key, p)
+                }
+            })
+        })
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct KeyB {
+    name: String,
+}
+
+async fn keys_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    admin(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| list_keys(s))).await?,
+    ))
+}
+
+async fn create_key_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<KeyB>,
+) -> ApiResult {
+    let a = admin(&srv, &h).await?;
+    if bearer_is_key(&h) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "forbidden: an admin key can't make another".into(),
+        ));
+    }
+    Ok(Json(
+        blocking(move || srv.with_store(|s| create_key(s, &a, &b.name))).await?,
+    ))
+}
+
+async fn revoke_key_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = admin(&srv, &h).await?;
+    blocking(move || srv.with_store(|s| revoke_key(s, &a, &id))).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+fn bearer_is_key(h: &HeaderMap) -> bool {
+    h.get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start_matches("Bearer ").starts_with(KEY_PREFIX))
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/v1/admin/health", get(health_route))
+        .route(
+            "/v1/admin/settings",
+            get(settings_route).put(set_settings_route),
+        )
+        .route("/v1/admin/logs", get(logs_route))
+        .route("/v1/admin/logs/segments", get(segments_route))
+        .route("/v1/admin/keys", get(keys_route).post(create_key_route))
+        .route("/v1/admin/keys/{id}", delete(revoke_key_route))
+}

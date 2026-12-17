@@ -149,6 +149,17 @@ with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
 
+### Running it from an app
+
+Server admins see the server's health, change its settings and read its
+logs from Smithy's Server tab or Syrup (`admin_health`, `admin_settings`,
+`admin_logs`). A supervisor on the server's machine holds an admin key
+instead of a person's session:
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace admin-key --name "Syrup agent"
+```
+
 ### Claude and ChatGPT projects
 
 In Claude (Settings, Connectors, Add custom connector) or ChatGPT (a

@@ -105,6 +105,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **Running the server from an app.** Health, every setting (marked when
+  it needs a restart), logs and admin keys for a supervisor, for Smithy's
+  Server tab, Syrup and the admin demo app. Features `admin.health`,
+  `admin.settings`, `admin.logs`, `admin.keys`.
 - **Claude and ChatGPT projects.** Add `<server>/mcp?space=<id>` as a
   connector in a Claude or ChatGPT project and sign in once: the project
   reads, searches, posts and takes runs in that workspace as you, through

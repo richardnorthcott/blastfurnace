@@ -57,6 +57,15 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - Every account and security change goes into an **audit log** whose
   entries are hash-chained; `blastfurnace-server audit-verify` checks the chain.
 
+## Admin keys
+
+An admin key (`bfadm_…`) is for a supervisor on the server's machine. It
+is stored hashed, reaches `/v1/admin/` only (anything else answers 403),
+acts as the admin who made it, can't make another key, and stops working
+when revoked or when that person is no longer an admin. The program that
+writes anchors to a chain runs on the server's machine, so it is only set
+there: `PUT /v1/admin/anchor` keeps the existing command.
+
 ## Connectors (`/mcp`)
 
 Claude, ChatGPT and other MCP clients sign in with OAuth 2.1: dynamic

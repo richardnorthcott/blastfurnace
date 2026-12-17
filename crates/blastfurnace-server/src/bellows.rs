@@ -1086,7 +1086,7 @@ pub fn spawn(srv: Shared) {
             let s2 = srv.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if let Err(e) = s2.with_store(|s| s2.bellows_tick(s)) {
-                    eprintln!("bellows: {e:#}");
+                    crate::report!("bellows: {e:#}");
                 }
                 s2.notify_pub();
             })
