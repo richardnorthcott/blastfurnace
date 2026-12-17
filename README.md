@@ -108,9 +108,37 @@ http://127.0.0.1:8640/web.
 - [docs/FEATURES.md](docs/FEATURES.md): a tour of what it does
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit, the data model, sync
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): events, operations and the HTTP API
+- [docs/spec/](docs/spec/blastfurnace-protocol-1.0.md): the normative protocol specification (1.0 draft) and its test vectors
 - [docs/SECURITY.md](docs/SECURITY.md): keys, encryption, transport, threat model, known gaps
 - [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core
 - [docs/RELEASING.md](docs/RELEASING.md): versions and how releases are made
+
+## Writing your own server or client
+
+The protocol is open, and other implementations are welcome.
+
+- **The specification**: [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md)
+  says exactly how events are encoded, signed (Ed25519 + ML-DSA-65) and
+  ordered, which rules every replica applies, and what a server's HTTP API
+  must do. Optional parts are marked with the feature name a server
+  advertises at `/.well-known/blastfurnace`.
+- **Test vectors**: [docs/spec/vectors.json](docs/spec/vectors.json) has
+  canonical JSON, keys, signed events, anchor proofs and a company record,
+  made by the reference code from fixed keys. Signatures are deterministic,
+  so a deterministic signer reproduces them byte for byte. Check a copy
+  with `cargo run -p blastfurnace-conformance -- --check-vectors docs/spec/vectors.json`.
+- **The conformance suite**: point it at a test server (it makes accounts,
+  spaces and posts) and it checks the server over HTTP, citing the spec
+  section of each check:
+
+  ```bash
+  cargo run -p blastfurnace-conformance -- --server http://127.0.0.1:8640
+  ```
+
+  Add `--json` for a machine-readable report, and `--invite <code>` (twice)
+  for a server without open registration. It exits non-zero if a check
+  fails. Checks of optional features run only when the server advertises
+  them. The reference server runs it in its own tests.
 
 ## Getting involved
 

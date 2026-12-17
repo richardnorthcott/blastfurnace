@@ -9,6 +9,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **The protocol specification**, as its own versioned document:
+  [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
+  written from the code with RFC 2119 requirements: canonical JSON, hybrid
+  Ed25519 + ML-DSA-65 signatures, events and which members each op must
+  carry, the rules every replica applies (roles, ordering, replays,
+  conflicts, branches, redaction), capabilities and feature names, the
+  HTTP API (sessions, devices, sync, errors, rate limits), webhooks,
+  discovery and anchoring. Test vectors in `docs/spec/vectors.json` are
+  made by the reference code, and a test keeps them true.
+- **`blastfurnace-conformance`**: a black-box suite that checks any server
+  over HTTP (`--server <url>`, `--json`, `--invite`): the capability
+  document, sign-in and devices, signed submit and sync, refusing bad
+  signatures, replays, out-of-order and future events, permissions, cards,
+  error shapes, and each optional feature the server advertises. Every
+  check cites its spec section. The reference server passes it in CI.
+
 - Gantt data: tasks can have a start date, be a milestone and depend on
   other tasks in their space (finish-to-start, optional lag in days;
   loops are refused). `gantt {space}` answers with everything a chart

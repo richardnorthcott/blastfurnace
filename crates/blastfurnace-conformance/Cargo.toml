@@ -1,0 +1,28 @@
+[package]
+name = "blastfurnace-conformance"
+description = "Black-box conformance suite for Blastfurnace servers, and the protocol spec's test vectors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "blastfurnace-conformance"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hex.workspace = true
+blastfurnace-proto.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "http2"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+blastfurnace-engine.workspace = true
+blastfurnace-server = { path = "../blastfurnace-server", version = "0.5.0" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }

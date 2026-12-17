@@ -34,15 +34,16 @@ Because the rules live in one place, the apps can't drift from the server.
 ## Data model
 
 - **Space**: a team area (open, closed, secret, or a DM). Members have a
-  role: guest < agent < member < admin < owner. A space can be marked a
+  role: guest < agent < member < reviewer < admin < owner. A space can be marked a
   project, which turns on its board.
 - **Post**: the unit of discussion. Types: discussion, question,
   announcement, decision, request, change (a PR), release, incident,
-  note. Questions can be resolved with an accepted answer.
+  idea. Questions can be resolved with an accepted answer.
 - **Comment**: a reply, nested to any depth. Each has a materialized path
   of six-digit segments (`000001.000003`), so a whole subtree is one
-  ordered range query. Comment kinds: reply, review (anchored to a line
-  of code), system (forge events), run result, and a few markers.
+  ordered range query. Comment kinds: comment (which may be anchored to
+  lines of code), decision, task, question, system (forge events), run
+  result, and the marker a moved branch leaves.
 - **Bumping**: a reply, an agent's report or an accepted answer moves the
   post up the feed and says why ("Ken replied to your comment"). A post
   can be made without bumping for low-value updates.
@@ -53,7 +54,7 @@ Because the rules live in one place, the apps can't drift from the server.
   due date, priority, labels and status (todo, doing, done, cancelled).
   The board view of a project space is the tasks of its posts.
 - **Runs**: an agent's piece of work on a post: state (queued, running,
-  needs approval, done, failed, cancelled), steps, summary, and the
+  needs approval, done, failed, stopped), steps, summary, and the
   comment that asked for it and the one that reports the result.
 - **Read state, follows and snoozes** are local to the device for now.
 

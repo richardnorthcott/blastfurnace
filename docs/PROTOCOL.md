@@ -3,6 +3,11 @@
 The protocol is open: anyone may write a server or client for it. The
 reference types are in `crates/blastfurnace-proto`.
 
+This is the friendly reference. The normative specification, with exact
+encodings, the rules every replica applies, and test vectors, is
+[Blastfurnace Protocol 1.0 (draft)](spec/blastfurnace-protocol-1.0.md);
+`blastfurnace-conformance --server <url>` checks a server against it.
+
 ## Events
 
 ```json
@@ -38,18 +43,21 @@ reference types are in `crates/blastfurnace-proto`.
 | --- | --- |
 | `space_create` | name, topic, space_kind (open, closed, secret, dm), project |
 | `space_update` | name?, topic?, archived? |
-| `member_set` / `member_remove` | account, role? (guest, agent, member, admin, owner) |
-| `post_create` | post, title, body, post_type, no_bump, card? |
+| `member_set` / `member_remove` | account, role? (guest, agent, member, reviewer, admin, owner) |
+| `post_create` | post, title, body, post_type (discussion, question, decision, announcement, incident, request, change, release, idea), no_bump, card? |
 | `post_edit` | post, title?, body?, card? (replaces the card; a card-only edit doesn't mark the text edited) |
-| `post_set_state` | post, state (open, resolved, closed), answer? |
-| `comment_create` | comment, post, parent?, body, comment_kind, anchor?, card? |
+| `post_set_state` | post, state (open, resolved), answer? |
+| `comment_create` | comment, post, parent?, body, comment_kind (comment, decision, task, question, run_result, moved, system), anchor?, card? |
 | `comment_edit` | comment, body |
 | `branch` | new_post, from_post, from_comment, title, mode (copy, move) |
 | `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels, start?, milestone?, depends_on?, clear? (see [Plans](#plans-dependencies-goals-and-portfolios)) |
 | `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
 | `goal_link` | goal, target (a task or post), on |
 | `react` | target, emoji, on |
-| `run_set` | run, post, agent, state, steps, summary?, request_comment?, result_comment? |
+| `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped), steps, summary?, request_comment?, result_comment?, node? |
+| `node_set` | name, runners, accepting: this device offers to run agents in the space |
+| `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
+| `list_item_set` | item, list, values, position?, removed |
 | `delete` | target (post or comment) |
 
 ### Cards (feature `cards`)
