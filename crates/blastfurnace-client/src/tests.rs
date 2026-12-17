@@ -3046,6 +3046,8 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
     // Limits.
     assert_eq!(field(&st, "upload_limit_mb")["value"], 4);
     assert_eq!(field(&st, "digest_hour")["group"], "Bellows");
+    assert_eq!(field(&st, "digest_hour")["max"], 23);
+    assert_eq!(field(&st, "upload_limit_mb")["min"], 1);
     let r = ok(
         &aiko,
         json!({"action": "set_admin_settings", "values": {"sign_in_attempts": 25, "ai_asks_per_hour": 100, "upload_limit_mb": 8}}),

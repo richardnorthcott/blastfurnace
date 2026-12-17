@@ -679,6 +679,20 @@ const FIELDS: &[Field] = &[
     Field { key: "anchor_explorer", label: "Transaction link", group: "Anchoring", kind: "text", restart: false, help: "For chains without a built-in one, with {txid}.", options: &[] },
 ];
 
+/// The allowed range of a number setting (inclusive).
+fn range(key: &str) -> (i64, i64) {
+    match key {
+        "tailscale_port" => (1, 65_535),
+        "upload_limit_mb" => (1, 1024),
+        "sign_in_attempts" => (1, 10_000),
+        "ai_asks_per_hour" => (1, 100_000),
+        "digest_hour" => (0, 23),
+        "log_retention_days" => (1, 3650),
+        "anchor_every_minutes" => (1, 10_080),
+        _ => (0, 1_000_000),
+    }
+}
+
 fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
     let saved = saved(s);
     let net = status_of("startup");
@@ -726,6 +740,12 @@ pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
         });
         if flags.iter().any(|k| k == f.key) {
             v["flag"] = json!(true);
+        }
+        if f.kind == "number" {
+            let (min, max) = range(f.key);
+            v["min"] = json!(min);
+            v["max"] = json!(max);
+            v["step"] = json!(1);
         }
         if !f.help.is_empty() {
             v["help"] = json!(f.help);
@@ -781,7 +801,8 @@ pub fn set_settings(
                         .as_i64()
                         .or_else(|| v.as_str().and_then(|t| t.trim().parse().ok()))
                         .with_context(|| format!("invalid: {k} is a number"))?;
-                    ensure!((0..=1_000_000).contains(&n), "invalid: {k} is out of range");
+                    let (lo, hi) = range(k);
+                    ensure!((lo..=hi).contains(&n), "invalid: {k} is {lo} to {hi}");
                     json!(n)
                 }
             },

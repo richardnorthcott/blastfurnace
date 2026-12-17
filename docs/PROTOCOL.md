@@ -436,7 +436,7 @@ item.
 | Route | Feature | |
 |---|---|---|
 | `GET /v1/admin/health` | `admin.health` | `{status, checks: [{id, label, value, status: ok\|warning\|error\|off, detail?}]}` |
-| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?, help?, restart, flag?}]}` |
+| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?, help?, restart, flag?, min?, max?, step?}]}` (min/max/step on numbers) |
 | `PUT /v1/admin/settings {values}` | `admin.settings` | `{restart_needed}` |
 | `GET /v1/admin/logs?level&since&limit` | `admin.logs` | `[{at, level, target, message}]`, newest last |
 | `GET /v1/admin/logs/segments[?path=]` | `admin.logs` | encrypted (PLE1) segments, or one opened (audited) |
