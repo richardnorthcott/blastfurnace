@@ -213,6 +213,88 @@ bot or service account keeps that tidy. Tokens are kept encrypted in the
 server's database and never shown again; disconnect and connect again to
 change one.
 
+### Connecting Slack
+
+A Slack workspace admin makes the app at api.slack.com/apps: Create New
+App, From a manifest, pick the workspace, and paste this (change the name
+and the request URL to your server's `--public-url`):
+
+```json
+{
+  "_metadata": {"major_version": 2, "minor_version": 1},
+  "display_information": {"name": "Blastfurnace"},
+  "features": {
+    "bot_user": {"display_name": "Blastfurnace", "always_online": true},
+    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false}
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "channels:history", "channels:read", "channels:join",
+        "groups:history", "groups:read", "im:history",
+        "chat:write", "chat:write.customize",
+        "users:read", "users:read.email", "reactions:read"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://blastfurnace.example.com/v1/slack/events",
+      "bot_events": [
+        "message.channels", "message.groups", "message.im",
+        "reaction_added", "reaction_removed"
+      ]
+    },
+    "socket_mode_enabled": false,
+    "org_deploy_enabled": false,
+    "token_rotation_enabled": false
+  }
+}
+```
+
+What each scope is for: reading messages in public and private channels
+(`channels:history`, `groups:history`), finding channels by name and
+joining public ones (`channels:read`, `groups:read`, `channels:join`),
+the one-time code sent in a direct message (`im:history`), posting as
+the writer (`chat:write`, `chat:write.customize`), names, avatars and
+emails (`users:read`, `users:read.email`) and reactions
+(`reactions:read`).
+
+Install the app to the workspace, then copy the **Bot User OAuth Token**
+(`xoxb-…`, under OAuth & Permissions) and the **Signing Secret** (Basic
+Information). A server admin connects it:
+
+```bash
+blastfurnace slack_connect bot_token=xoxb-… signing_secret=…
+```
+
+Slack checks the request URL when you save it, so connect first (the
+server answers Slack's challenge only once it knows the signing secret).
+
+**No public address?** Use Socket Mode instead: set
+`"socket_mode_enabled": true` and leave out `request_url`, make an
+app-level token with the `connections:write` scope (Basic Information,
+App-Level Tokens; `xapp-…`), and give it as `app_token=xapp-…` as well.
+The server then opens the connection to Slack itself.
+
+Then, in each space, a space admin links channels and, if they like,
+imports recent history:
+
+```bash
+blastfurnace slack_link space=s_… channel=#general
+```
+
+```bash
+blastfurnace slack_backfill link=sll_… limit=200
+```
+
+The app joins a public channel by itself; invite it to a private one in
+Slack (`/invite @Blastfurnace`). Each person who wants their Slack
+messages to show as them (and Slack mentions to reach them) runs
+`slack_link_me` and sends the code to the app in Slack. A server admin
+can match people instead: `slack_people` lists who has been seen with
+their email, and `slack_confirm user=U… account=@aiko` links one.
+
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 
 A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL

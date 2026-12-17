@@ -164,6 +164,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   From the post, members comment, change the status (to one of the tool's
   own), assign and set the due date, written back with the connection's
   token (`tool_action`, `tool_statuses`, `tool_people`). Feature `tongs`.
+- **Slack bridge.** Run Blastfurnace alongside Slack and move over: a
+  server admin connects a Slack app (Events API, or Socket Mode for a
+  server without a public address), space admins link channels to spaces.
+  Messages become posts and thread replies comments, with a
+  `slack_message` card (Source, Channel, From, Link); edits, deletes,
+  reactions and files follow. Posts and comments written in the space go
+  back to the channel and thread under the writer's name, without echoes.
+  People link their Slack identity with a one-time code; recent history
+  can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
+  `slack_link_me`). Feature `slack`.
 - **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
   server, once per space and sign in with OAuth; grant each to the
   Apprentices that may use it. Calls go through the server, which holds

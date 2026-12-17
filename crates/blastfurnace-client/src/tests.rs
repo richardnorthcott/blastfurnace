@@ -3952,3 +3952,410 @@ fn intake_forms_turn_answers_into_work() {
         2
     );
 }
+
+/// A form body as pairs (the Slack stand-in reads what we send).
+fn form_of(body: &[u8]) -> std::collections::HashMap<String, String> {
+    let dec = |s: &str| {
+        let b = s.as_bytes();
+        let mut out = vec![];
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(if b[i] == b'+' { b' ' } else { b[i] });
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    };
+    String::from_utf8_lossy(body)
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (dec(k), dec(v)))
+        .collect()
+}
+
+#[test]
+fn slack_channels_bridge_both_ways() {
+    use hmac::Mac;
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+
+    // Slack's Web API, stood in for: it remembers what we sent.
+    type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+    let state: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "sent": [], "updated": [], "limited": false, "next": 500, "history": []})));
+    let st = state.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        let f = form_of(body);
+        let mut s = st.lock().unwrap();
+        let j = |v: serde_json::Value| (200, vec![], v.to_string());
+        let authed = h.get("authorization").map(String::as_str) == Some("Bearer xoxb-test-1");
+        if method != "POST" || !authed {
+            return j(json!({"ok": false, "error": "not_authed"}));
+        }
+        match path {
+            "/api/auth.test" => j(json!({"ok": true, "team_id": "T1", "team": "Acme",
+                "url": "https://acme.slack.com/", "user_id": "UBOT", "bot_id": "BBOT"})),
+            "/api/conversations.info" if f["channel"] == "C0123ABCDE" => j(json!({"ok": true,
+                "channel": {"id": "C0123ABCDE", "name": "general", "is_member": true, "is_private": false}})),
+            "/api/users.info" => {
+                let u = f["user"].clone();
+                let name = if u == "U1" { "Mia" } else { "Ken K" };
+                j(
+                    json!({"ok": true, "user": {"id": u, "name": name.to_lowercase(), "profile": {
+                    "display_name": name, "image_72": "https://avatars.test/m.png",
+                    "email": format!("{}@acme.test", name.to_lowercase().replace(' ', ""))}}}),
+                )
+            }
+            "/api/chat.postMessage" => {
+                // The first send is limited for a second: we must wait.
+                if !s["limited"].as_bool().unwrap() && f["channel"] == "C0123ABCDE" {
+                    s["limited"] = json!(true);
+                    return (
+                        429,
+                        vec![("retry-after".into(), "1".into())],
+                        json!({"ok": false, "error": "ratelimited"}).to_string(),
+                    );
+                }
+                let n = s["next"].as_i64().unwrap() + 1;
+                s["next"] = json!(n);
+                let ts = format!("1700000{n}.000100");
+                s["sent"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"form": f, "ts": ts}));
+                j(json!({"ok": true, "channel": f["channel"], "ts": ts}))
+            }
+            "/api/chat.update" => {
+                s["updated"].as_array_mut().unwrap().push(json!(f));
+                j(json!({"ok": true}))
+            }
+            "/api/conversations.history" => {
+                j(json!({"ok": true, "messages": s["history"], "has_more": false}))
+            }
+            "/api/conversations.replies" => j(json!({"ok": true, "messages": [
+                {"type": "message", "user": "U1", "text": "Old question", "ts": "1690000000.000100", "thread_ts": "1690000000.000100", "reply_count": 1},
+                {"type": "message", "user": "U1", "text": "Old answer", "ts": "1690000000.000200", "thread_ts": "1690000000.000100"}]})),
+            _ => j(json!({"ok": false, "error": "unknown_method"})),
+        }
+    });
+    let api = format!("{}/api", tiny_server(handler));
+
+    // Only server admins connect Slack; tokens are never answered.
+    let secret = "s3cr3tSigningSecret0123456789ab";
+    err(
+        &ken,
+        json!({"action": "slack_connect", "bot_token": "xoxb-test-1", "signing_secret": secret, "api": api}),
+    );
+    err(
+        &aiko,
+        json!({"action": "slack_connect", "bot_token": "nope", "signing_secret": secret, "api": api}),
+    );
+    let conn = ok(
+        &aiko,
+        json!({"action": "slack_connect", "bot_token": "xoxb-test-1", "signing_secret": secret, "api": api}),
+    );
+    assert_eq!(conn["team"], "T1");
+    assert_eq!(conn["bot_user"], "UBOT");
+    assert!(conn["events_url"]
+        .as_str()
+        .unwrap()
+        .ends_with("/v1/slack/events"));
+    let status = ok(&ken, json!({"action": "slack_status"}));
+    assert_eq!(status["connected"], true);
+    assert!(!status.to_string().contains("xoxb") && !status.to_string().contains(secret));
+    err(
+        &ken,
+        json!({"action": "slack_link", "space": space, "channel": "C0123ABCDE"}),
+    );
+    let link = ok(
+        &aiko,
+        json!({"action": "slack_link", "space": space, "channel": "C0123ABCDE"}),
+    );
+    assert_eq!(link["channel_name"], "general");
+    let link_id = link["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        ok(&ken, json!({"action": "slack_links", "space": space}))[0]["channel"],
+        "C0123ABCDE"
+    );
+
+    // Signed deliveries to the events endpoint.
+    let http = reqwest::blocking::Client::new();
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let deliver = |body: &serde_json::Value, ts: i64, key: &str| {
+        let body = body.to_string();
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).unwrap();
+        mac.update(format!("v0:{ts}:{body}").as_bytes());
+        let sig = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        let r = http
+            .post(format!("{url}/v1/slack/events"))
+            .header("content-type", "application/json")
+            .header("x-slack-request-timestamp", ts.to_string())
+            .header("x-slack-signature", sig)
+            .body(body)
+            .send()
+            .unwrap();
+        let code = r.status().as_u16();
+        (code, r.json::<serde_json::Value>().unwrap_or_default())
+    };
+    let event = |id: &str, ev: serde_json::Value| {
+        json!({"type": "event_callback", "team_id": "T1", "api_app_id": "A1", "event_id": id,
+            "event_time": now(), "event": ev})
+    };
+
+    let (code, v) = deliver(
+        &json!({"type": "url_verification", "token": "x", "challenge": "c-123"}),
+        now(),
+        secret,
+    );
+    assert_eq!((code, v["challenge"].as_str()), (200, Some("c-123")));
+    // A wrong secret, and a replayed old request, are refused.
+    let hello = event(
+        "Ev0",
+        json!({"type": "message", "channel": "C0123ABCDE", "user": "U1",
+        "text": "Forged", "ts": "1700000000.000050", "channel_type": "channel"}),
+    );
+    assert_eq!(deliver(&hello, now(), "wrong-secret").0, 403);
+    assert_eq!(deliver(&hello, now() - 600, secret).0, 403);
+
+    // A message becomes a post; a thread reply a comment on it.
+    let root_ts = "1700000000.000100";
+    let first = event(
+        "Ev1",
+        json!({"type": "message", "channel": "C0123ABCDE", "user": "U1",
+        "text": "Launch *plan* for <@U1>\nDetails <https://docs.test/p|here>", "ts": root_ts,
+        "channel_type": "channel", "files": [{"name": "plan.pdf", "permalink": "https://acme.slack.com/files/U1/F1/plan.pdf"}]}),
+    );
+    assert_eq!(deliver(&first, now(), secret).0, 200);
+    assert_eq!(deliver(&first, now(), secret).0, 200); // Slack's retry: once only.
+    deliver(
+        &event(
+            "Ev2",
+            json!({"type": "message", "channel": "C0123ABCDE", "user": "U2",
+            "text": "Looks good", "ts": "1700000000.000200", "thread_ts": root_ts, "channel_type": "channel"}),
+        ),
+        now(),
+        secret,
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let feed = ok(&ken, json!({"action": "feed", "space": space}));
+    let posts: Vec<&serde_json::Value> = feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["card"]["kind"] == "slack_message")
+        .collect();
+    assert_eq!(posts.len(), 1, "{feed}");
+    let p = posts[0];
+    assert_eq!(p["title"], "Launch plan for Mia");
+    assert_eq!(
+        p["card"]["fields"],
+        json!([{"label": "Source", "value": "Slack"}, {"label": "Channel", "value": "#general"},
+            {"label": "From", "value": "Mia"},
+            {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1700000000000100"}])
+    );
+    let post = p["id"].as_str().unwrap().to_string();
+    let tree = ok(&ken, json!({"action": "tree", "post": post}));
+    let body = tree["body"].as_str().unwrap();
+    assert!(
+        body.contains("[here](https://docs.test/p)")
+            && body.contains("📎 [plan.pdf](https://acme.slack.com/files/U1/F1/plan.pdf)"),
+        "{body}"
+    );
+    assert_eq!(tree["comments"].as_array().unwrap().len(), 1, "{tree}");
+    assert_eq!(tree["comments"][0]["body"], "Looks good");
+    assert_eq!(tree["comments"][0]["card"]["fields"][2]["value"], "Ken K");
+
+    // An edit in Slack edits the post.
+    deliver(
+        &event(
+            "Ev3",
+            json!({"type": "message", "subtype": "message_changed", "channel": "C0123ABCDE",
+            "hidden": true, "ts": "1700000000.000900", "channel_type": "channel",
+            "message": {"type": "message", "user": "U1", "text": "Launch plan v2", "ts": root_ts,
+                "edited": {"user": "U1", "ts": "1700000000.000900"}},
+            "previous_message": {"type": "message", "user": "U1", "text": "Launch *plan*", "ts": root_ts}}),
+        ),
+        now(),
+        secret,
+    );
+    // A reaction is mirrored.
+    deliver(
+        &event(
+            "Ev4",
+            json!({"type": "reaction_added", "user": "U2", "reaction": "thumbsup",
+            "item": {"type": "message", "channel": "C0123ABCDE", "ts": root_ts}, "item_user": "U1"}),
+        ),
+        now(),
+        secret,
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let tree = ok(&ken, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["body"], "Launch plan v2");
+    let feed = ok(&ken, json!({"action": "feed", "space": space}));
+    let p = feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == post.as_str())
+        .unwrap();
+    assert_eq!(p["reactions"][0]["emoji"], "👍", "{p}");
+    assert_eq!(p["title"], "Launch plan v2");
+
+    // A comment written here goes to the thread, under the writer's name,
+    // after waiting out Slack's Retry-After.
+    ok(&aiko, json!({"action": "sync"}));
+    let started = std::time::Instant::now();
+    let c = ok(
+        &aiko,
+        json!({"action": "comment", "post": post, "body": "Ship it **today** & tell @ken"}),
+    );
+    let comment = c["comment"].as_str().unwrap().to_string();
+    let mut sent = json!(null);
+    for _ in 0..100 {
+        sent = state.lock().unwrap()["sent"][0].clone();
+        if !sent.is_null() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    assert_eq!(sent["form"]["thread_ts"], root_ts, "{sent}");
+    assert_eq!(sent["form"]["username"], "Aiko");
+    assert_eq!(sent["form"]["text"], "Ship it *today* &amp; tell @ken");
+    // Slack tells us about our own message: it isn't filed again.
+    let ours = sent["ts"].as_str().unwrap().to_string();
+    deliver(
+        &event(
+            "Ev5",
+            json!({"type": "message", "subtype": "bot_message", "channel": "C0123ABCDE",
+            "bot_id": "BBOT", "username": "Aiko", "text": "Ship it *today*", "ts": ours,
+            "thread_ts": root_ts, "channel_type": "channel"}),
+        ),
+        now(),
+        secret,
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    let comments = tree["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{tree}");
+    assert_eq!(comments[1]["id"], comment.as_str());
+    // Editing it here updates it in Slack.
+    ok(
+        &aiko,
+        json!({"action": "edit_comment", "comment": comment, "body": "Ship it tomorrow"}),
+    );
+    let mut upd = json!(null);
+    for _ in 0..100 {
+        upd = state.lock().unwrap()["updated"][0].clone();
+        if !upd.is_null() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(upd["ts"], ours.as_str(), "{upd}");
+    assert_eq!(upd["text"], "Ship it tomorrow");
+
+    // A delete in Slack marks the comment deleted in Slack.
+    deliver(
+        &event(
+            "Ev6",
+            json!({"type": "message", "subtype": "message_deleted", "channel": "C0123ABCDE",
+            "hidden": true, "deleted_ts": "1700000000.000200", "ts": "1700000001.000000",
+            "channel_type": "channel", "previous_message": {"ts": "1700000000.000200", "user": "U2"}}),
+        ),
+        now(),
+        secret,
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let tree = ok(&ken, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["comments"][0]["body"], "_Deleted in Slack._");
+
+    // Ken links his Slack identity with a one-time code sent to the app.
+    let code = ok(&ken, json!({"action": "slack_link_me"}));
+    let code = code["code"].as_str().unwrap().to_string();
+    deliver(
+        &event(
+            "Ev7",
+            json!({"type": "message", "channel": "D1", "user": "U2", "text": code,
+            "ts": "1700000002.000100", "channel_type": "im"}),
+        ),
+        now(),
+        secret,
+    );
+    let people = ok(&aiko, json!({"action": "slack_people"}));
+    let k = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["user"] == "U2")
+        .unwrap();
+    assert_eq!(k["handle"], "ken", "{people}");
+    assert_eq!(k["email"], "kenk@acme.test");
+    err(&ken, json!({"action": "slack_people"}));
+    let dm = state.lock().unwrap()["sent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["form"]["channel"] == "D1")
+        .cloned()
+        .unwrap();
+    assert!(dm["form"]["text"].as_str().unwrap().contains("@ken"));
+    // An admin confirms Mia as Aiko (their emails match, say).
+    ok(
+        &aiko,
+        json!({"action": "slack_confirm", "user": "U1", "account": "@aiko"}),
+    );
+
+    // Backfill imports older history once.
+    state.lock().unwrap()["history"] = json!([
+        {"type": "message", "user": "U1", "text": "Old question", "ts": "1690000000.000100", "thread_ts": "1690000000.000100", "reply_count": 1},
+        {"type": "message", "subtype": "channel_join", "user": "U2", "text": "joined", "ts": "1680000000.000100"}]);
+    err(&ken, json!({"action": "slack_backfill", "link": link_id}));
+    let b = ok(&aiko, json!({"action": "slack_backfill", "link": link_id}));
+    assert_eq!(
+        (b["posts"].as_i64(), b["comments"].as_i64()),
+        (Some(1), Some(1)),
+        "{b}"
+    );
+    let b = ok(&aiko, json!({"action": "slack_backfill", "link": link_id}));
+    assert_eq!(
+        (b["posts"].as_i64(), b["comments"].as_i64()),
+        (Some(0), Some(0)),
+        "{b}"
+    );
+
+    ok(&aiko, json!({"action": "slack_unlink", "link": link_id}));
+    assert_eq!(ok(&aiko, json!({"action": "slack_links"})), json!([]));
+    ok(&aiko, json!({"action": "slack_disconnect"}));
+    assert_eq!(
+        ok(&aiko, json!({"action": "slack_status"}))["connected"],
+        false
+    );
+}

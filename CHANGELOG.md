@@ -22,6 +22,18 @@ All notable changes are recorded here. The format follows
   shared, with a roll-up per project (open, done and overdue tasks,
   milestones coming, goals, heat, risk with reasons). `portfolios`,
   `portfolio`, `set_portfolio` (`portfolios`).
+- **Slack bridge.** A server admin connects a Slack app with its bot
+  token and signing secret, or an app-level token for Socket Mode
+  (`slack_connect`, `slack_status`, `slack_disconnect`); space admins link
+  channels to spaces (`slack_link`, `slack_links`, `slack_unlink`).
+  Messages become Discussion posts and thread replies comments, with a
+  `slack_message` card; edits, deletes, reactions and files follow, and
+  posts and comments written in the space go back to Slack under the
+  writer's name without echoing. Every delivery to `/v1/slack/events` is
+  checked against the signing secret within a five-minute window, and
+  Slack's Retry-After is respected. `slack_backfill` imports recent
+  history; `slack_link_me`, `slack_people` and `slack_confirm` link Slack
+  people to accounts. Feature `slack`.
 - **Tongs: Linear, Jira Cloud, Asana, Trello, monday.com and ClickUp.**
   A space admin connects a tool with an API token and picks a team,
   project, board or list (`tool_projects`, `connect_tool`). Issues, tasks
