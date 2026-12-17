@@ -77,6 +77,11 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("comments", 1),
     ("counter", 1),
+    ("counter.mail", 1),
+    ("counter.reports", 1),
+    ("counter.sdk", 1),
+    ("counter.sla", 1),
+    ("counter.widget", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -554,6 +559,8 @@ mod smelter_tests;
 mod tests;
 #[cfg(test)]
 mod tests_acp;
+#[cfg(test)]
+mod tests_counter;
 #[cfg(test)]
 mod tests_e2ee;
 #[cfg(test)]

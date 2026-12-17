@@ -498,6 +498,8 @@ struct Target {
     token: Option<String>,
     /// `+u_<token>`: the mailto form of an unsubscribe link.
     unsub: Option<String>,
+    /// To a Counter's own address, `<desk slug>+desk@`.
+    desk: bool,
 }
 
 fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
@@ -510,10 +512,12 @@ fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
     }
     let mut parts = local.split('+');
     let base = parts.next().unwrap_or("");
-    let (mut task, mut token, mut tagged, mut unsub) = (false, None, None, None);
+    let (mut task, mut token, mut tagged, mut unsub, mut desk) = (false, None, None, None, false);
     for t in parts {
         if t == "task" {
             task = true;
+        } else if t == "desk" && !desk {
+            desk = true;
         } else if let Some(k) = t.strip_prefix("r_") {
             token = Some(k.to_string());
         } else if let Some(k) = t.strip_prefix("u_") {
@@ -523,6 +527,25 @@ fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
         } else {
             return Ok(None);
         }
+    }
+    if desk {
+        if task || tagged.is_some() || unsub.is_some() {
+            return Ok(None);
+        }
+        let space: Option<String> = s
+            .conn()
+            .query_row("SELECT space FROM srv_desks WHERE slug = ?1", [base], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        return Ok(space.map(|space| Target {
+            space,
+            address: addr.clone(),
+            task,
+            token,
+            unsub,
+            desk,
+        }));
     }
     let space: Option<String> = match tagged {
         Some(tag) => s
@@ -548,6 +571,7 @@ fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
         task,
         token,
         unsub,
+        desk,
     }))
 }
 
@@ -887,6 +911,24 @@ fn issue(
     Ok(format!("{id}{}", token_mac(&mail_key(s)?, &id, email)))
 }
 
+/// A reply token for a Counter ticket: works only for the customer's
+/// address, for 90 days.
+pub(crate) fn issue_ticket_token(
+    s: &Store,
+    space: &str,
+    post: &str,
+    email: &str,
+) -> Result<String> {
+    issue(s, space, Some(post), None, email, "ticket", None, REPLY_TTL)
+}
+
+/// (space, post, email) of a good ticket reply token.
+pub(crate) fn ticket_token(s: &Store, token: &str) -> Result<Option<(String, String, String)>> {
+    Ok(check_token(s, token)?
+        .filter(|t| t.purpose == "ticket")
+        .and_then(|t| Some((t.space, t.post?, t.email))))
+}
+
 #[derive(Debug, Clone)]
 struct TokenRow {
     id: String,
@@ -1108,7 +1150,7 @@ fn tidy(text: &str) -> String {
 
 /// Mail text as a post body: tidied, cut, with Markdown images escaped
 /// so no app fetches a sender's tracking pixel.
-fn body_text(text: &str) -> String {
+pub(crate) fn body_text(text: &str) -> String {
     let t: String = tidy(text).chars().take(MAX_TEXT).collect();
     t.replace("![", "!\\[")
 }
@@ -1353,6 +1395,8 @@ enum Decision {
     Done(Value),
     Hold(Box<HoldPlan>),
     Go(Box<Plan>),
+    /// For a Counter: (space, reply token).
+    Desk(String, Option<String>),
 }
 
 /// The post (and comment) a message answers by `In-Reply-To` or
@@ -1472,6 +1516,9 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
     if let Some(k) = &t.unsub {
         return Ok(Decision::Done(unsubscribe::by_mail(s, &t.space, k)?));
     }
+    if t.desk {
+        return Ok(Decision::Desk(t.space, t.token));
+    }
     let Some(row) = space_row(s, &t.space)?.filter(|r| r.enabled) else {
         return Ok(refuse("disabled", "That project doesn't take mail."));
     };
@@ -1480,7 +1527,11 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
     // A reply address works only for the address it was made for.
     let token = match &t.token {
         Some(k) => match check_token(s, k)? {
-            Some(tr) if tr.space == t.space && tr.email == m.from => Some(tr),
+            // A Counter ticket's token works only on the desk's address,
+            // so a customer never joins the ticket's thread.
+            Some(tr) if tr.space == t.space && tr.email == m.from && tr.purpose != "ticket" => {
+                Some(tr)
+            }
             _ => {
                 return Ok(refuse(
                     "bad_reply_address",
@@ -1516,6 +1567,10 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
             email: m.from.clone(),
             name: m.from_name.clone(),
         });
+    }
+    // People outside a space with a Counter open tickets.
+    if who.is_none() && crate::desk::inbox::takes_space_mail(s, &t.space)? {
+        return Ok(Decision::Desk(t.space, None));
     }
     let who = match who {
         Some(w) => w,
@@ -1563,6 +1618,13 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
     }
     if target_post.is_none() {
         target_post = by_refs(s, &t.space, &m.refs)?;
+    }
+    // Only members comment on a Counter ticket's thread; others' answers
+    // go to the ticket as a customer's, so they never join the thread.
+    if let Some((p, _)) = &target_post {
+        if !matches!(who, Who::Member { .. }) && crate::desk::inbox::is_ticket_post(s, p)? {
+            return Ok(Decision::Desk(t.space, None));
+        }
     }
     let task =
         t.task || (target_post.is_none() && m.subject.to_ascii_lowercase().starts_with("task:"));
@@ -1839,7 +1901,7 @@ fn land(
     )
 }
 
-fn remember(
+pub(crate) fn remember(
     s: &Store,
     message_id: &str,
     space: &str,
@@ -2036,6 +2098,27 @@ fn receive(srv: &Shared, q: &InQ, h: &HeaderMap, body: &[u8]) -> Result<(StatusC
             ));
         }
         Decision::Go(p) => p,
+        Decision::Desk(space, token) => {
+            let (files, skipped) = upload_files(srv, &m.files);
+            let dm = crate::desk::inbox::DeskMail {
+                space,
+                token,
+                from: m.from.clone(),
+                from_name: m.from_name.clone(),
+                subject: m.subject.clone(),
+                text: m.text.clone(),
+                message_id: m.message_id.clone(),
+                refs: m.refs.clone(),
+                verified: m.auth.verified(&m.from),
+                dmarc_fail: m.auth.dmarc == "fail",
+                files,
+                skipped,
+            };
+            let out = srv.with_store(|s| crate::desk::inbox::land(srv, s, &dm))?;
+            srv.notify_pub();
+            wake();
+            return Ok((StatusCode::OK, out));
+        }
     };
     let (files, skipped) = if plan.approval.is_some() {
         (vec![], vec![])
@@ -2666,7 +2749,7 @@ async fn act_post(
 // MARK: sending
 
 /// The Message-ID of the mail a post came in on, to thread answers under.
-fn in_reply_to(s: &Store, post: &str) -> Result<Option<String>> {
+pub(crate) fn in_reply_to(s: &Store, post: &str) -> Result<Option<String>> {
     Ok(s.conn()
         .query_row(
             "SELECT message_id FROM srv_mail_messages WHERE post = ?1 AND direction = 'in' ORDER BY at LIMIT 1",
@@ -2680,7 +2763,7 @@ fn in_reply_to(s: &Store, post: &str) -> Result<Option<String>> {
 /// Queues one message. Its Message-ID is remembered, so an answer's
 /// In-Reply-To finds the post.
 #[allow(clippy::too_many_arguments)]
-fn queue(
+pub(crate) fn queue(
     s: &Store,
     st: &Settings,
     space: &str,

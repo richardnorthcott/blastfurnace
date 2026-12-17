@@ -18,12 +18,22 @@
 //! party CAPTCHA), a honeypot field, per-address and per-email limits, size
 //! limits, the prompt firewall on everything that comes in, and a switch to
 //! close the desk.
+//!
+//! Around it: SLAs with timers and alerts ([`sla`]), reports ([`report`]),
+//! the public JSON API for customers' apps and a voting forum ([`sdk`]),
+//! an embeddable widget ([`widget`]), and mail in and out through project
+//! mail ([`inbox`]).
+
+pub mod inbox;
+pub mod report;
+pub mod sdk;
+pub mod sla;
+pub mod widget;
 
 use crate::{auth, blocking, db, guard, ApiError, ApiResult, Shared};
 use anyhow::{ensure, Context, Result};
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Html;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
@@ -75,6 +85,28 @@ CREATE TABLE IF NOT EXISTS srv_ticket_messages(
     comment TEXT
 );
 CREATE INDEX IF NOT EXISTS srv_ticket_messages_t ON srv_ticket_messages(ticket, at);
+CREATE TABLE IF NOT EXISTS srv_ticket_meta(
+    ticket TEXT PRIMARY KEY,
+    pauses TEXT NOT NULL DEFAULT '[]',
+    resolved_at INTEGER,
+    alerts TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    wants_public INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'web'
+);
+CREATE TABLE IF NOT EXISTS srv_forum_votes(
+    ticket TEXT NOT NULL,
+    voter TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(ticket, voter)
+);
+CREATE TABLE IF NOT EXISTS srv_desk_customers(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    email TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
 "#;
 
 pub const KINDS: &[&str] = &["question", "bug", "suggestion", "other"];
@@ -102,6 +134,29 @@ pub struct DeskConfig {
     /// A line shown above the form.
     #[serde(default)]
     pub welcome: String,
+    /// Hours to resolution, by priority (`counter.sla`).
+    #[serde(default = "resolution")]
+    pub resolution_hours: HashMap<String, i64>,
+    /// Warn when this share of a target has passed, in percent.
+    #[serde(default = "warn_percent")]
+    pub sla_warn_percent: u32,
+    /// Only these hours count toward the targets; none: all hours count.
+    #[serde(default)]
+    pub business_hours: Option<sla::BusinessHours>,
+    /// Post warnings and breaches in the space and nudge the owner.
+    #[serde(default = "yes")]
+    pub sla_alerts: bool,
+    /// Sites (`https://host[:port]`) that may embed the widget (`counter.widget`).
+    #[serde(default)]
+    pub widget_origins: Vec<String>,
+    /// Mail to `<slug>+desk@` the mail domain, and non-members' mail to the
+    /// space's own address, opens tickets (`counter.mail`).
+    #[serde(default = "yes")]
+    pub mail: bool,
+    /// Whether customers may start Forecourt topics: `off`, `review` (a
+    /// person makes each one public) or `open`.
+    #[serde(default = "review")]
+    pub forum_posting: String,
 }
 
 fn yes() -> bool {
@@ -109,6 +164,20 @@ fn yes() -> bool {
 }
 fn bits() -> u32 {
     16
+}
+fn warn_percent() -> u32 {
+    80
+}
+fn review() -> String {
+    "review".into()
+}
+fn resolution() -> HashMap<String, i64> {
+    HashMap::from([
+        ("urgent".into(), 24),
+        ("high".into(), 72),
+        ("normal".into(), 168),
+        ("low".into(), 336),
+    ])
 }
 fn sla() -> HashMap<String, i64> {
     HashMap::from([
@@ -281,6 +350,40 @@ pub fn open_ticket(
     t: &NewTicket,
     via: &str,
 ) -> Result<Value> {
+    let source = match via {
+        "email" => "email",
+        "the web" => "web",
+        v if v.starts_with("the form") => "form",
+        _ => "api",
+    };
+    open_ticket_as(srv, s, space, t, via, source, false)
+}
+
+/// The row of extra ticket state, made for tickets older than it. Those
+/// get no SLA cards, so an upgrade doesn't post a card on every old ticket.
+pub(crate) fn ensure_meta(s: &Store, ticket: &str) -> Result<()> {
+    s.conn().execute(
+        "INSERT OR IGNORE INTO srv_ticket_meta(ticket, alerts, resolved_at, pauses)
+         SELECT id, 'first_response_breach,first_response_warning,resolution_breach,resolution_warning',
+                CASE WHEN status IN ('solved', 'closed') THEN updated_at END,
+                CASE WHEN status IN ('new', 'open') THEN '[]' ELSE '[[' || updated_at || ',null]]' END
+         FROM srv_tickets WHERE id = ?1",
+        [ticket],
+    )?;
+    Ok(())
+}
+
+/// Opens a ticket, saying where it came from (web, email, form, api) and
+/// whether the customer asked for it on The Forecourt.
+pub fn open_ticket_as(
+    srv: &crate::Server,
+    s: &mut Store,
+    space: &str,
+    t: &NewTicket,
+    via: &str,
+    source: &str,
+    wants_public: bool,
+) -> Result<Value> {
     let (_slug, cfg) = desk_of(s, space)?.context("not found")?;
     ensure!(cfg.open, "The Counter is closed right now");
     ensure!(valid_email(&t.email), "give an email address we can answer");
@@ -312,8 +415,12 @@ pub fn open_ticket(
     let post = new_id("p");
     let id = new_id("tk");
     let token = db::random_token();
-    let now = now_ms();
-    let due = now + cfg.sla_hours.get("normal").copied().unwrap_or(72) * 3_600_000;
+    let now = sla::now(s);
+    let due = sla::add_business(
+        cfg.business_hours.as_ref(),
+        now,
+        cfg.sla_hours.get("normal").copied().unwrap_or(72) * 3_600_000,
+    );
     let post_type = match kind {
         "bug" => PostType::Incident,
         "suggestion" => PostType::Request,
@@ -351,6 +458,10 @@ pub fn open_ticket(
         "INSERT INTO srv_ticket_messages(ticket, at, from_customer, author, body) VALUES (?1, ?2, 1, ?3, ?4)",
         params![id, now, name, body],
     )?;
+    s.conn().execute(
+        "INSERT INTO srv_ticket_meta(ticket, source, wants_public) VALUES (?1, ?2, ?3)",
+        params![id, source, wants_public],
+    )?;
     Ok(json!({ "ticket": id, "number": number, "token": token, "post": post }))
 }
 
@@ -374,18 +485,33 @@ fn ticket_row(s: &Store, id: &str) -> Result<(String, i64, String, String, Strin
         .context("not found")
 }
 
-/// A customer writes again on their ticket.
+/// A customer writes again on their ticket, found by its token.
 pub fn customer_reply(srv: &crate::Server, s: &mut Store, token: &str, body: &str) -> Result<()> {
+    let id: String = s
+        .conn()
+        .query_row(
+            "SELECT id FROM srv_tickets WHERE token = ?1",
+            [token],
+            |r| r.get(0),
+        )
+        .optional()?
+        .context("not found")?;
+    customer_reply_to(srv, s, &id, body)
+}
+
+/// A customer writes again on their ticket: a comment by @furnace in the
+/// thread, and a message the customer sees. Reopens a solved ticket.
+pub fn customer_reply_to(srv: &crate::Server, s: &mut Store, id: &str, body: &str) -> Result<()> {
     ensure!(
         !body.trim().is_empty() && body.len() <= 20_000,
         "say something, in under 20,000 characters"
     );
-    let (id, space, post, name, status): (String, String, String, String, String) = s
+    let (space, post, name, status): (String, String, String, String) = s
         .conn()
         .query_row(
-            "SELECT id, space, post, name, status FROM srv_tickets WHERE token = ?1",
-            [token],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            "SELECT space, post, name, status FROM srv_tickets WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?
         .context("not found")?;
@@ -405,9 +531,12 @@ pub fn customer_reply(srv: &crate::Server, s: &mut Store, token: &str, body: &st
             card: None,
         },
     )?;
-    let now = now_ms();
+    let now = sla::now(s);
     s.conn().execute("INSERT INTO srv_ticket_messages(ticket, at, from_customer, author, body) VALUES (?1, ?2, 1, ?3, ?4)", params![id, now, name, body])?;
     s.conn().execute("UPDATE srv_tickets SET status = CASE WHEN status IN ('waiting', 'solved') THEN 'open' ELSE status END, updated_at = ?2 WHERE id = ?1", params![id, now])?;
+    if matches!(status.as_str(), "waiting" | "solved") {
+        sla::on_status(s, id, &status, "open", now)?;
+    }
     if status == "solved" {
         bot_apply(
             srv,
@@ -439,12 +568,66 @@ pub fn configure(
     account: &str,
     space: &str,
     slug: &str,
-    cfg: &DeskConfig,
+    patch: &Value,
 ) -> Result<Value> {
     ensure!(
         can_admin(s, space, account)?,
         "forbidden: space admins open a Counter"
     );
+    // Settings left out keep their values.
+    let mut merged = match desk_of(s, space)? {
+        Some((_, c)) => serde_json::to_value(c)?,
+        None => json!({}),
+    };
+    if let (Some(m), Some(p)) = (merged.as_object_mut(), patch.as_object()) {
+        for (k, v) in p {
+            if !v.is_null() {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    if merged.get("name").is_none() {
+        merged["name"] = json!("The Counter");
+    }
+    let mut cfg: DeskConfig = serde_json::from_value(merged)
+        .map_err(|e| anyhow::anyhow!("invalid: the Counter's settings: {e}"))?;
+    for (what, table) in [
+        ("sla_hours", &cfg.sla_hours),
+        ("resolution_hours", &cfg.resolution_hours),
+    ] {
+        ensure!(
+            table
+                .iter()
+                .all(|(k, v)| PRIORITIES.contains(&k.as_str()) && (1..=8760).contains(v)),
+            "invalid: {what} gives 1 to 8760 hours for urgent, high, normal or low"
+        );
+    }
+    ensure!(
+        (1..=100).contains(&cfg.sla_warn_percent),
+        "invalid: sla_warn_percent is 1 to 100"
+    );
+    if let Some(b) = &cfg.business_hours {
+        b.check().map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
+    }
+    ensure!(
+        matches!(cfg.forum_posting.as_str(), "off" | "review" | "open"),
+        "invalid: forum_posting is off, review or open"
+    );
+    ensure!(
+        cfg.widget_origins.len() <= 20,
+        "invalid: at most 20 widget origins"
+    );
+    cfg.widget_origins = cfg
+        .widget_origins
+        .iter()
+        .map(|o| {
+            widget::origin(o).with_context(|| {
+                format!("invalid: {o} isn't an origin such as https://www.example.com")
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    cfg.widget_origins.dedup();
+    let cfg = &cfg;
     ensure!(
         s.role(space, &srv.bot.account)?.is_some(),
         "add @furnace to the space as an agent first; it writes the tickets"
@@ -492,7 +675,11 @@ pub fn configure(
         params![space, slug, serde_json::to_string(cfg)?, secret],
     )?;
     db::audit(s, account, "desk_configured", &format!("{space} as {slug}"))?;
-    Ok(json!({ "slug": slug, "email_secret": secret }))
+    let mail_address = inbox::public_address(s, slug, cfg);
+    Ok(
+        json!({ "slug": slug, "email_secret": secret, "config": cfg, "mail_address": mail_address,
+                "widget": widget::snippet(&srv.config.public_url, slug, cfg) }),
+    )
 }
 
 /// The Counters this person works, with how many tickets need someone.
@@ -516,7 +703,7 @@ pub fn desks(s: &Store, account: &str) -> Result<Value> {
 pub fn tickets(s: &Store, account: &str, space: &str, status: Option<&str>) -> Result<Value> {
     member(s, space, account)?;
     let (slug, cfg) = desk_of(s, space)?.context("not found: this space isn't a Counter")?;
-    let now = now_ms();
+    let now = sla::now(s);
     let mut q = s.conn().prepare(
         "SELECT t.id, t.number, t.post, t.name, t.email, t.kind, t.subject, t.status, t.priority, a.handle, t.public, t.created_at, t.updated_at, t.sla_due, t.first_reply_at, t.links
          FROM srv_tickets t LEFT JOIN accounts a ON a.id = t.assignee WHERE t.space = ?1 AND (?2 IS NULL OR t.status = ?2)
@@ -538,7 +725,32 @@ pub fn tickets(s: &Store, account: &str, space: &str, status: Option<&str>) -> R
             }))
         })?
         .collect::<Result<_, _>>()?;
+    let mut rows = rows;
+    for r in &mut rows {
+        let id = r["id"].as_str().unwrap_or("").to_string();
+        let sla = sla::of(s, &cfg, &id, now)?;
+        r["overdue"] = json!(sla["state"] == "breached");
+        r["sla"] = sla;
+        extras(s, &id, r)?;
+    }
     Ok(json!({ "slug": slug, "config": cfg, "tickets": rows }))
+}
+
+/// Tags, votes, where it came from and whether the customer asked for it
+/// on The Forecourt.
+fn extras(s: &Store, id: &str, into: &mut Value) -> Result<()> {
+    ensure_meta(s, id)?;
+    let (tags, wants, source, votes): (String, bool, String, i64) = s.conn().query_row(
+        "SELECT m.tags, m.wants_public, m.source, (SELECT count(*) FROM srv_forum_votes v WHERE v.ticket = m.ticket)
+         FROM srv_ticket_meta m WHERE m.ticket = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    into["tags"] = serde_json::from_str(&tags).unwrap_or(json!([]));
+    into["wants_public"] = json!(wants);
+    into["source"] = json!(source);
+    into["votes"] = json!(votes);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -549,6 +761,7 @@ pub struct TicketUpdate {
     pub assignee: Option<String>,
     pub kind: Option<String>,
     pub public: Option<bool>,
+    pub tags: Option<Vec<String>>,
 }
 
 pub fn update(
@@ -560,13 +773,19 @@ pub fn update(
     let (space, number, post, email, subject, _token) = ticket_row(s, &u.ticket)?;
     member(s, &space, account)?;
     let (_slug, cfg) = desk_of(s, &space)?.context("not found")?;
-    let now = now_ms();
+    let now = sla::now(s);
     if let Some(st) = &u.status {
         ensure!(
             STATUSES.contains(&st.as_str()),
             "status is one of {}",
             STATUSES.join(", ")
         );
+        let old: String = s.conn().query_row(
+            "SELECT status FROM srv_tickets WHERE id = ?1",
+            [&u.ticket],
+            |r| r.get(0),
+        )?;
+        sla::on_status(s, &u.ticket, &old, st, now)?;
         s.conn().execute(
             "UPDATE srv_tickets SET status = ?2, updated_at = ?3 WHERE id = ?1",
             params![u.ticket, st, now],
@@ -604,7 +823,11 @@ pub fn update(
             [&u.ticket],
             |r| r.get(0),
         )?;
-        let due = created + cfg.sla_hours.get(p.as_str()).copied().unwrap_or(72) * 3_600_000;
+        let due = sla::add_business(
+            cfg.business_hours.as_ref(),
+            created,
+            cfg.sla_hours.get(p.as_str()).copied().unwrap_or(72) * 3_600_000,
+        );
         s.conn().execute(
             "UPDATE srv_tickets SET priority = ?2, sla_due = ?3, updated_at = ?4 WHERE id = ?1",
             params![u.ticket, p, due, now],
@@ -647,13 +870,40 @@ pub fn update(
             params![u.ticket, p],
         )?;
     }
+    if let Some(tags) = &u.tags {
+        let mut clean: Vec<String> = tags
+            .iter()
+            .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        clean.sort();
+        clean.dedup();
+        ensure!(
+            clean.len() <= 10
+                && clean
+                    .iter()
+                    .all(|t| t.chars().count() <= 40 && !t.contains(',')),
+            "invalid: at most 10 tags of up to 40 characters"
+        );
+        ensure_meta(s, &u.ticket)?;
+        s.conn().execute(
+            "UPDATE srv_ticket_meta SET tags = ?2 WHERE ticket = ?1",
+            params![u.ticket, serde_json::to_string(&clean)?],
+        )?;
+    }
     db::audit(s, account, "ticket_updated", &format!("#{number}"))?;
     Ok(json!({ "ok": true }))
 }
 
 /// Records a reply the team member already posted in the thread as one the
 /// customer sees, and tells them.
-pub fn staff_reply(s: &Store, account: &str, ticket: &str, comment: &str) -> Result<Value> {
+pub fn staff_reply(
+    srv: &crate::Server,
+    s: &Store,
+    account: &str,
+    ticket: &str,
+    comment: &str,
+) -> Result<Value> {
     let (space, number, post, email, subject, token) = ticket_row(s, ticket)?;
     member(s, &space, account)?;
     let (cpost, author, body): (String, String, String) = s
@@ -669,9 +919,9 @@ pub fn staff_reply(s: &Store, account: &str, ticket: &str, comment: &str) -> Res
         cpost == post && author == account,
         "reply in the ticket's thread first"
     );
-    let (_slug, cfg) = desk_of(s, &space)?.context("not found")?;
+    let (slug, cfg) = desk_of(s, &space)?.context("not found")?;
     let who = s.person(account)?.name;
-    let now = now_ms();
+    let now = sla::now(s);
     let body = guard::outbound(s, &body);
     s.conn().execute(
         "INSERT INTO srv_ticket_messages(ticket, at, from_customer, author, body, comment) VALUES (?1, ?2, 0, ?3, ?4, ?5)",
@@ -685,7 +935,13 @@ pub fn staff_reply(s: &Store, account: &str, ticket: &str, comment: &str) -> Res
         &cfg,
         json!({ "event": "reply", "to": email, "number": number, "subject": subject, "from": who, "body": body, "token": token }),
     );
-    Ok(json!({ "ok": true }))
+    // Without a notify address, the reply goes out through project mail.
+    let mailed = if cfg.notify_url.is_empty() {
+        inbox::mail_reply(srv, s, ticket, &slug, &cfg, &who, &body)?
+    } else {
+        None
+    };
+    Ok(json!({ "ok": true, "mailed": mailed }))
 }
 
 type TicketRow = (
@@ -712,12 +968,13 @@ pub fn ticket_detail(s: &Store, account: &str, id: &str) -> Result<Value> {
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)),
         )?;
-    Ok(
-        json!({ "id": id, "space": space, "number": number, "post": post, "email": email, "name": name, "subject": subject,
+    let (_, cfg) = desk_of(s, &space)?.context("not found")?;
+    let mut v = json!({ "id": id, "space": space, "number": number, "post": post, "email": email, "name": name, "subject": subject,
         "kind": kind, "status": status, "priority": priority, "assignee": assignee, "public": public, "sla_due": sla_due,
         "first_reply_at": first, "created_at": created, "links": serde_json::from_str::<Value>(&links).unwrap_or(json!([])),
-        "messages": messages(s, id)? }),
-    )
+        "messages": messages(s, id)?, "sla": sla::of(s, &cfg, id, sla::now(s))? });
+    extras(s, id, &mut v)?;
+    Ok(v)
 }
 
 /// Notes that a ticket was escalated to a work post, or added to a list.
@@ -811,30 +1068,71 @@ fn messages(s: &Store, ticket: &str) -> Result<Vec<Value>> {
     Ok(v)
 }
 
-/// The Forecourt: questions the team made public, with their public replies.
-/// Customers' email addresses never appear; names are first names only.
-pub fn forum(s: &Store, slug: &str, number: Option<i64>) -> Result<Value> {
+/// How to list The Forecourt.
+#[derive(Debug, Default, Deserialize)]
+pub struct ForumQ {
+    /// One topic, with its messages.
+    pub number: Option<i64>,
+    /// Words to look for in subjects and messages.
+    pub q: Option<String>,
+    pub kind: Option<String>,
+    /// `recent` (the default) or `votes`.
+    pub sort: Option<String>,
+}
+
+/// The Forecourt: questions the team made public, with their public replies
+/// and votes. Customers' email addresses never appear; names are first
+/// names only.
+pub fn forum(s: &Store, slug: &str, f: &ForumQ) -> Result<Value> {
     let (space, cfg) = desk_by_slug(s, slug)?;
     ensure!(cfg.forum, "not found");
+    let like =
+        f.q.as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| {
+                let q: String = q.chars().take(100).collect();
+                format!(
+                    "%{}%",
+                    q.replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                )
+            });
     let mut q = s.conn().prepare(
-        "SELECT id, number, subject, status, kind, updated_at FROM srv_tickets WHERE space = ?1 AND public = 1 AND (?2 IS NULL OR number = ?2) ORDER BY updated_at DESC LIMIT 200",
+        "SELECT t.id, t.number, t.subject, t.status, t.kind, t.updated_at,
+                (SELECT count(*) FROM srv_forum_votes v WHERE v.ticket = t.id) AS votes
+         FROM srv_tickets t WHERE t.space = ?1 AND t.public = 1 AND (?2 IS NULL OR t.number = ?2) AND (?3 IS NULL OR t.kind = ?3)
+           AND (?4 IS NULL OR t.subject LIKE ?4 ESCAPE '\\' OR EXISTS(SELECT 1 FROM srv_ticket_messages m WHERE m.ticket = t.id AND m.body LIKE ?4 ESCAPE '\\'))
+         ORDER BY CASE WHEN ?5 = 'votes' THEN votes ELSE 0 END DESC, t.updated_at DESC LIMIT 200",
     )?;
-    let rows: Vec<(String, i64, String, String, String, i64)> = q
-        .query_map(params![space, number], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-            ))
-        })?
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, i64, String, String, String, i64, i64)> = q
+        .query_map(
+            params![
+                space,
+                f.number,
+                f.kind,
+                like,
+                f.sort.as_deref().unwrap_or("recent")
+            ],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )?
         .collect::<Result<_, _>>()?;
     let mut out = Vec::new();
-    for (id, n, subject, status, kind, at) in rows {
-        let mut t = json!({ "number": n, "subject": subject, "status": status, "kind": kind, "updated_at": at });
-        if number.is_some() {
+    for (id, n, subject, status, kind, at, votes) in rows {
+        let mut t = json!({ "number": n, "subject": subject, "status": status, "kind": kind, "updated_at": at, "votes": votes });
+        if f.number.is_some() {
             let mut m = messages(s, &id)?;
             for x in &mut m {
                 if x["customer"] == true {
@@ -852,28 +1150,42 @@ pub fn forum(s: &Store, slug: &str, number: Option<i64>) -> Result<Value> {
         }
         out.push(t);
     }
-    Ok(json!({ "name": cfg.name, "topics": out }))
+    Ok(json!({ "name": cfg.name, "posting": cfg.forum_posting, "topics": out }))
 }
 
 // MARK: HTTP
 
-pub fn routes() -> Router<Shared> {
+pub fn routes(srv: Shared) -> Router<Shared> {
+    // What customers' apps and sites call; CORS for the desk's widget origins.
+    let public = Router::new()
+        .route("/v1/public/desk/{slug}", get(pub_desk))
+        .route("/v1/public/desk/{slug}/stamp", get(pub_stamp))
+        .route("/v1/public/desk/{slug}/tickets", post(sdk::pub_new_ticket))
+        .route(
+            "/v1/public/desk/{slug}/ticket",
+            get(pub_ticket).post(pub_ticket_reply),
+        )
+        .route(
+            "/v1/public/desk/{slug}/forum",
+            get(pub_forum).post(sdk::pub_forum_post),
+        )
+        .route("/v1/public/desk/{slug}/forum/vote", post(sdk::pub_vote))
+        .route("/v1/public/desk/{slug}/link", post(sdk::pub_link))
+        .route("/v1/public/desk/{slug}/mine", get(sdk::pub_mine))
+        .layer(axum::middleware::from_fn_with_state(srv, widget::cors));
     Router::new()
         .route("/v1/desk", get(get_desk).put(put_desk))
         .route("/v1/desks", get(get_desks))
         .route("/v1/desk/ticket", get(get_ticket).put(put_ticket))
         .route("/v1/desk/reply", post(post_reply))
         .route("/v1/desk/link", post(post_link))
-        .route("/v1/public/desk/{slug}", get(pub_desk))
-        .route("/v1/public/desk/{slug}/stamp", get(pub_stamp))
-        .route("/v1/public/desk/{slug}/tickets", post(pub_new_ticket))
-        .route(
-            "/v1/public/desk/{slug}/ticket",
-            get(pub_ticket).post(pub_ticket_reply),
-        )
-        .route("/v1/public/desk/{slug}/forum", get(pub_forum))
+        .route("/v1/desk/report", get(report::get_report))
+        .route("/v1/desk/report.csv", get(report::get_csv))
         .route("/v1/public/desk/{slug}/email", post(pub_email))
-        .route("/desk/{slug}", get(page))
+        .route("/desk/{slug}", get(widget::page))
+        .route("/desk/{slug}/widget.js", get(widget::script))
+        .route("/desk/{slug}/sdk.js", get(widget::sdk_script))
+        .merge(public)
 }
 
 #[derive(Deserialize)]
@@ -901,7 +1213,7 @@ async fn get_desks(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 struct PutDesk {
     space: String,
     slug: String,
-    config: DeskConfig,
+    config: Value,
 }
 
 async fn put_desk(State(srv): State<Shared>, h: HeaderMap, Json(p): Json<PutDesk>) -> ApiResult {
@@ -948,8 +1260,10 @@ struct ReplyReq {
 async fn post_reply(State(srv): State<Shared>, h: HeaderMap, Json(r): Json<ReplyReq>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| staff_reply(s, &a.account, &r.ticket, &r.comment)))
-            .await?,
+        blocking(move || {
+            srv.with_store(|s| staff_reply(&srv, s, &a.account, &r.ticket, &r.comment))
+        })
+        .await?,
     ))
 }
 
@@ -998,7 +1312,9 @@ async fn pub_desk(
     let r = blocking(move || {
         srv.with_store(|s| {
             let (_, c) = desk_by_slug(s, &slug)?;
-            Ok(json!({ "name": c.name, "open": c.open, "forum": c.forum, "welcome": c.welcome, "kinds": KINDS, "pow_bits": c.pow_bits }))
+            let email = inbox::public_address(s, &slug, &c);
+            Ok(json!({ "name": c.name, "open": c.open, "forum": c.forum, "welcome": c.welcome, "kinds": KINDS, "pow_bits": c.pow_bits,
+                       "forum_posting": if c.forum { c.forum_posting.as_str() } else { "off" }, "email": email }))
         })
     })
     .await?;
@@ -1022,47 +1338,19 @@ async fn pub_stamp(
     Ok(Json(r))
 }
 
-async fn pub_new_ticket(
-    State(srv): State<Shared>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    h: HeaderMap,
-    Path(slug): Path<String>,
-    Json(t): Json<NewTicket>,
-) -> ApiResult {
-    let ip = ip_key(&addr, &h);
-    limit(&format!("w:{ip}"), 10, 3_600_000)?;
-    limit(
-        &format!("e:{}", t.email.trim().to_lowercase()),
-        20,
-        86_400_000,
-    )?;
-    if !t.website.is_empty() {
-        // Look accepted, keep nothing.
-        return Ok(Json(json!({ "number": 0, "token": "" })));
-    }
-    let s2 = srv.clone();
-    let r = blocking(move || {
-        s2.with_store(|s| {
-            let (space, c) = desk_by_slug(s, &slug)?;
-            check_pow(s, &slug, &t.stamp, &t.nonce, c.pow_bits)?;
-            let r = open_ticket(&s2, s, &space, &t, "the web")?;
-            db::audit(
-                s,
-                "public",
-                "ticket_opened",
-                &format!("#{} from {ip}", r["number"]),
-            )?;
-            Ok(json!({ "number": r["number"], "token": r["token"] }))
-        })
-    })
-    .await?;
-    srv.notify_pub();
-    Ok(Json(r))
-}
-
 #[derive(Deserialize)]
 struct TokenQ {
+    #[serde(default)]
     token: String,
+}
+
+/// A ticket's token: from `X-Counter-Token`, or the request.
+pub(crate) fn ticket_token(h: &HeaderMap, given: &str) -> String {
+    h.get("x-counter-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| given.trim().to_string())
 }
 
 async fn pub_ticket(
@@ -1073,13 +1361,15 @@ async fn pub_ticket(
     Query(q): Query<TokenQ>,
 ) -> ApiResult {
     limit(&format!("r:{}", ip_key(&addr, &h)), 120, 60_000)?;
+    let token = ticket_token(&h, &q.token);
     Ok(Json(
-        blocking(move || srv.with_store(|s| public_ticket(s, &slug, &q.token))).await?,
+        blocking(move || srv.with_store(|s| public_ticket(s, &slug, &token))).await?,
     ))
 }
 
 #[derive(Deserialize)]
 struct CustomerReply {
+    #[serde(default)]
     token: String,
     body: String,
     stamp: String,
@@ -1094,22 +1384,27 @@ async fn pub_ticket_reply(
     Json(r): Json<CustomerReply>,
 ) -> ApiResult {
     limit(&format!("w:{}", ip_key(&addr, &h)), 30, 3_600_000)?;
+    let token = ticket_token(&h, &r.token);
     let s2 = srv.clone();
     blocking(move || {
         s2.with_store(|s| {
-            let (_, c) = desk_by_slug(s, &slug)?;
+            let (space, c) = desk_by_slug(s, &slug)?;
             check_pow(s, &slug, &r.stamp, &r.nonce, c.pow_bits)?;
-            customer_reply(&s2, s, &r.token, &r.body)
+            let id: String = s
+                .conn()
+                .query_row(
+                    "SELECT id FROM srv_tickets WHERE token = ?1 AND space = ?2",
+                    params![token, space],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .context("not found")?;
+            customer_reply_to(&s2, s, &id, &r.body)
         })
     })
     .await?;
     srv.notify_pub();
     Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Deserialize)]
-struct ForumQ {
-    number: Option<i64>,
 }
 
 async fn pub_forum(
@@ -1121,7 +1416,7 @@ async fn pub_forum(
 ) -> ApiResult {
     limit(&format!("r:{}", ip_key(&addr, &h)), 120, 60_000)?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| forum(s, &slug, q.number))).await?,
+        blocking(move || srv.with_store(|s| forum(s, &slug, &q))).await?,
     ))
 }
 
@@ -1196,21 +1491,6 @@ async fn pub_email(
     })?;
     srv.notify_pub();
     Ok(Json(r))
-}
-
-async fn page(Path(slug): Path<String>) -> impl axum::response::IntoResponse {
-    let safe: String = slug
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    (
-        [
-            ("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"),
-            ("x-content-type-options", "nosniff"),
-            ("referrer-policy", "no-referrer"),
-        ],
-        Html(include_str!("desk.html").replace("{{SLUG}}", &safe)),
-    )
 }
 
 #[cfg(test)]

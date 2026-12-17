@@ -450,9 +450,45 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
 
 - The Counter's public page: proof-of-work stamps (HMAC challenge, single
   use, 10 minutes), a honeypot, per-address and per-email rate limits, a
-  strict Content-Security-Policy, and the firewall on everything posted.
-  Ticket links carry their token in the URL fragment, which isn't sent to
-  servers.
+  strict Content-Security-Policy (scripts only with a per-response nonce),
+  and the firewall on everything posted. Ticket links carry their token in
+  the URL fragment, which isn't sent to servers.
+- The Counter's widget: `widget.js` is served only for a desk that lists
+  widget origins (space admins set them: `https://` origins, or
+  `http://localhost` for development; no wildcards, no paths), and is
+  refused when the request's `Origin` isn't listed. It adds only a button
+  and a sandboxed frame (`allow-scripts allow-same-origin allow-forms`,
+  `referrerpolicy=no-referrer`) of the desk's own page. That page may be
+  framed only by the listed origins (CSP `frame-ancestors`; `'none'`
+  otherwise, so the plain page can't be framed for clickjacking). The
+  site and the frame talk only by `postMessage`: each side sends to one
+  exact origin and checks every message's source window and origin; the
+  frame accepts only `open` with plain prefill strings, and tells the
+  site only `ready`, `resize`, `close` and a new ticket's number. Ticket
+  tokens never leave the frame. No cookies are set anywhere in the desk.
+  The public API answers CORS only for the listed origins, never with
+  credentials.
+- Customer tokens. A ticket token (32 random bytes) reads and answers one
+  ticket. A customer token, mailed to an address on request, lists that
+  address's tickets at one desk: a stored random id plus an HMAC-SHA256
+  over the id, the desk and the address with a key kept in the encrypted
+  database, good for 30 days; it is checked in constant time. Asking for
+  one needs a stamp, is limited to 5 an hour per address, and answers the
+  same whether the address has tickets or not. Tokens travel in headers
+  (`X-Counter-Token`, `X-Counter-Customer`) or URL fragments, never
+  cookies. Votes count once per customer token or network address, kept
+  only as a keyed hash.
+- Counter mail: mail comes in only through project mail's signed webhook.
+  New tickets from mail failing DMARC are refused. A customer's mail is
+  added to an existing ticket only on the reply address made for that
+  address and ticket (an HMAC-signed token, 90 days), or when it answers
+  the ticket's mail or names its number from the ticket's own address
+  (the number needs SPF or DKIM to pass). Customers are never added to
+  the ticket's thread, so internal comments never go out by mail; only
+  replies a member lets out (`desk_reply`) do, through the firewall.
+- The Counter's report is for members of its space; the CSV export, for
+  space admins, has no customer names or addresses, and cells that would
+  start a spreadsheet formula are quoted with a leading `'`.
 - Public intake forms (`/form/{slug}`, behind an unguessable slug) use
   the Counter's controls: a proof-of-work stamp bound to the form, single
   use, at the form's difficulty; a honeypot; at most 10 responses per
