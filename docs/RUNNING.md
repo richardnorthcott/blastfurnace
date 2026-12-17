@@ -213,6 +213,77 @@ bot or service account keeps that tidy. Tokens are kept encrypted in the
 server's database and never shown again; disconnect and connect again to
 change one.
 
+### Importing history (the Smelter)
+
+A space admin (or a server admin, who may also let the import make
+spaces) previews first, then imports:
+
+```
+blastfurnace smelter_preview source=slack local_file=~/Downloads/acme-export.zip team_url=https://acme.slack.com
+blastfurnace smelter_import source=slack local_file=~/Downloads/acme-export.zip team_url=https://acme.slack.com
+blastfurnace smelter_jobs
+```
+
+Give `space=…` to put everything in one space, or `mapping` to choose a
+space per channel or project, match people by hand, or map statuses
+(see docs/PROTOCOL.md). Running an import again skips what it brought in.
+Where to get each export, and how sure we are of its format:
+
+- **Slack**: Workspace settings, Import/Export data, Export (workspace
+  owners and admins). The ZIP has `users.json`, `channels.json` and a
+  folder per channel of daily files; exports of all conversations also
+  have `groups.json` (private channels, imported) and `dms.json` and
+  `mpims.json` (direct messages, not imported). *Verified against Slack's
+  help page* for the files and message fields (`ts`, `user`, `text`,
+  `subtype`, `reactions`); `thread_ts` on replies and the `files` fields
+  (`permalink`, `title`) are as real exports have them but *not in
+  Slack's documentation*. Files themselves aren't in exports; they stay
+  links.
+- **Trello**: on the board, Menu, Print, export and share, Export as
+  JSON. Card, list, checklist and `commentCard` fields are *checked
+  against a published importer*, not Trello's documentation. Trello puts
+  only the latest 1,000 actions in the file, so older comments may be
+  missing; importing through the API (`token` and `key`, as for
+  `connect_tool`) reads every card that is open.
+- **Jira Cloud**: Filters, the issue list, Export, Export CSV (all
+  fields). Repeated `Comment` columns of `date;accountId;text` are
+  *documented by Atlassian*; the other headers (`Issue key`, `Issue id`,
+  `Summary`, `Status`, `Status Category`, `Assignee`, `Reporter`,
+  `Created`, `Due date`, `Labels`, `Sprint`, `Attachment`, `Priority`) are
+  *from published samples*; dates are read in Jira's default
+  `13/Feb/24 10:15 AM` form (and ISO), as UTC. One export holds at most
+  1,000 issues (10,000 with the background export). With a token
+  (`email`, `site`, `project`) the import reads up to 2,000 issues.
+- **Asana**: the project, the arrow by its name, Export/Print, CSV.
+  Columns (`Task ID`, `Name`, `Section/Column`, `Assignee`, `Assignee
+  Email`, `Due Date`, `Tags`, `Notes`, `Projects`, `Parent Task`,
+  `Completed At`) are *from Asana's forum and a published importer*. The
+  CSV has no comments; import through the API (`token`, `project`) for
+  them.
+- **Linear**: Settings, Import/Export, Export CSV. Headers are *verified
+  against Linear's documentation*; it has no comments, so use the API
+  (`token`, `project` = team) for those. `ID` is the identifier
+  (`ENG-12`), which a Linear connection made later recognises.
+- **ClickUp**: Settings, Workspace, Import/Export, Export (or a List
+  view's export, all columns). `Task ID`, `Task Name`, `Task Content`,
+  `Status`, `Date Created`, `Due Date`, `Assignees` (`[a,b]`), `Tags`,
+  `Priority`, `List Name`, `Attachments` (JSON) are *from ClickUp's help,
+  read through a mirror*; the `Comments` column's form is a *guess* (read
+  as JSON when it is, else as one comment).
+- **monday.com**: the board, More actions, Export board to Excel, then
+  save the sheet as CSV. monday.com has *no CSV export of its own*, and
+  column titles are each board's own, so this layout (board name row,
+  group name rows, a header row starting `Name`, columns such as Person,
+  Status, Date, Item ID) is a *guess*; add an `Item ID` column before
+  exporting so re-imports recognise items. The API (`token`, `project`)
+  is the surer way.
+- **Basecamp**: its export is web pages, so import through the API:
+  `connection` (a Basecamp connection already signed in), or `token` and
+  `account`. Every to-do, message and comment is read.
+
+Through the API the import uses the same token kinds as the live
+connectors (see below), or `connection=` an existing connection.
+
 ### Connecting Slack
 
 A Slack workspace admin makes the app at api.slack.com/apps: Create New

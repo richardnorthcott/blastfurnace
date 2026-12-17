@@ -127,6 +127,29 @@ minutes) sent from the Slack account itself, or a server admin's
 confirmation; a link only changes how messages are attributed and
 mentioned, never what anyone may do.
 
+## Imports (the Smelter)
+
+Export files are untrusted. Uploads are kept in the server's data folder
+(`smelter/`, owner-only permissions) for a day, readable only by the
+person who sent them; a path on the server can be named only by server
+admins, and must be a regular file, not a link. Nothing is unpacked to
+disk: a ZIP is read entry by entry into memory, and refused as a whole
+when any entry's name could leave its folder (`..`, absolute paths,
+drive letters, backslashes, control characters), when it is encrypted
+or ZIP64, uses a method other than stored or deflate, an entry would
+unpack to more than 64 MiB or the whole to more than 1 GiB, an entry
+over 1 MiB is packed more than 200 to 1 (a ZIP bomb), or an entry's
+size or CRC isn't what the archive says (inflating stops at the declared
+size). Files are at most 2 GiB, CSV and JSON 256 MiB, and an import
+200,000 items. The server never runs a program to read them. Imported
+text passes the secret firewall before it becomes a post, so agents
+don't read keys pasted into old chats; Slack file links use the
+permalink, never the token-bearing `url_private`. Imported posts are
+signed by @furnace, never as the people who wrote them; the original
+author is a card field. API tokens given for an import are used for that
+job and not stored. Only space admins import into a space, and only
+server admins create spaces in an import.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)

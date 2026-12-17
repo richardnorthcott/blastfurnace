@@ -9,6 +9,23 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **The Smelter: importing history** (feature `smelter`). A Slack
+  workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
+  Basecamp projects (through their API with the live connectors' clients,
+  or a Trello JSON, Jira, Asana, Linear, ClickUp or monday.com CSV), become
+  posts signed by @furnace with an `imported` card (Source, Original
+  author, Original date, Link): channels and projects go to spaces (picked,
+  made, or as labels), messages and issues to posts, replies and comments
+  to comments, issues get tasks with status, matched assignee, due date,
+  priority and labels. `smelter_preview` shows counts and the plan without
+  writing; `smelter_import` runs it in the background (`smelter_jobs`,
+  `smelter_job`, `smelter_cancel`); files go up with `smelter_upload` in
+  pieces. An import map keeps every old id, so imports run again skip what
+  they brought, and a tongs, Basecamp or Slack connection made afterwards
+  carries on with the imported posts. ZIPs are checked for path traversal,
+  bombs and sizes; text passes the secret firewall. New dependencies:
+  `miniz_oxide` (pure-Rust inflate, MIT/Zlib/Apache-2.0, with `adler2`)
+  and `crc32fast` (MIT/Apache-2.0, already in the lock file).
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every
