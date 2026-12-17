@@ -174,6 +174,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   From the post, members comment, change the status (to one of the tool's
   own), assign and set the due date, written back with the connection's
   token (`tool_action`, `tool_statuses`, `tool_people`). Feature `tongs`.
+- **Works with T3 Code.** Connect a T3 Code environment (the app that
+  runs coding agents on your own machine) to a space and sign in once.
+  Each thread becomes a post with a card (state, model, branch, pull
+  requests, link); user and agent messages arrive as comments, tool calls
+  summarised; when the agent waits on an approval or a question the card
+  says so, and reviewers can answer it or deny it and stop the turn (after
+  confirming). Approving stays in T3 Code, which doesn't let other apps
+  approve. A turn that changed files becomes a Change post with the files
+  and lines added and removed. Reply writes into the thread
+  (`t3_action`). Feature `t3code`.
 - **Slack bridge.** Run Blastfurnace alongside Slack and move over: a
   server admin connects a Slack app (Events API, or Socket Mode for a
   server without a public address), space admins link channels to spaces.
