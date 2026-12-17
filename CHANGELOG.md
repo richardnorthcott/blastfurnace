@@ -9,6 +9,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Settling pull requests from Blastfurnace** (features `forge.merge`
+  and `forge.review`): `forge_action do: "merge" {method?: merge |
+  squash | rebase, delete_branch?}` and `do: "review" {event: approve |
+  request_changes | comment, body?}` on Gitea, Forgejo, GitHub and
+  GitLab, and reviews of Radicle patches through `rad patch review`.
+  Open pull request cards get Merge, Approve and Request changes
+  buttons, which ask first (`card_action` needs `confirmed: true`).
+  Merging a pull request that is merged, closed or that the forge says
+  can't be merged is refused; a merge shows on the post at once, and the
+  forge's webhook doesn't repeat it. `pull_requests {space?, state?,
+  limit?}` (`GET /v1/forge/pulls`) lists pull requests across your
+  spaces with their CI checks, mergeability and latest review, kept from
+  the forges' webhooks.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every

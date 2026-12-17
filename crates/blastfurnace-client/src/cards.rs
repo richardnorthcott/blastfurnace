@@ -97,9 +97,14 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 }
 
 /// Whether a press changes something outside Blastfurnace (an issue's
-/// state, labels, owner or dates, a to-do's state). Comments, reactions,
-/// resolving, making to-dos and reading responses don't need asking.
+/// state, labels, owner or dates, merging or reviewing a pull request, a
+/// to-do's state). Comments, reactions, resolving, making to-dos and
+/// reading responses don't need asking.
 fn needs_confirming(req: &Value) -> bool {
+    // A button can ask for it itself (the server's Merge button does).
+    if req["confirm"] == true {
+        return true;
+    }
     match req["action"].as_str().unwrap_or("") {
         "forge_action" | "basecamp_action" | "tool_action" => {
             req["do"].as_str().unwrap_or("") != "comment"

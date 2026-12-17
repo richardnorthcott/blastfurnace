@@ -243,7 +243,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen); comments go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label|merge|review, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. Comments and reviews go through the secret firewall"),
+    ("pull_requests", "{space?, state?: open|merged|closed, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url}]"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
     ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
@@ -2587,7 +2588,25 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "forge_action" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
-            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels")}))
+            c.post(
+                &sess,
+                &format!("/v1/forge/{post}/action"),
+                &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
+                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event")}),
+            )
+        }
+        "pull_requests" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            for k in ["space", "state"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            if let Some(n) = r.get("limit").and_then(|v| v.as_u64()) {
+                q.push(format!("limit={n}"));
+            }
+            c.get(&sess, &format!("/v1/forge/pulls?{}", q.join("&")), std::time::Duration::from_secs(20))
         }
         "forge_token" => {
             let sess = c.require_session()?;

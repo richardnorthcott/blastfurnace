@@ -845,9 +845,19 @@ fn cards_on_posts_and_forge_changes() {
         .iter()
         .map(|a| a["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["comment", "label", "close"]);
     assert_eq!(
-        card["actions"][2]["params"],
+        ids,
+        [
+            "comment",
+            "approve",
+            "request_changes",
+            "merge",
+            "label",
+            "close"
+        ]
+    );
+    assert_eq!(
+        card["actions"][5]["params"],
         json!({"do": "close", "post": post})
     );
 
@@ -5127,8 +5137,12 @@ fn radicle_patches_and_issues_become_posts_and_write_back() {
     );
     let patch_post = patch["id"].as_str().unwrap().to_string();
     assert_eq!(
-        patch["card"]["actions"][1]["params"],
+        patch["card"]["actions"][3]["params"],
         json!({"do": "close", "post": patch_post})
+    );
+    assert_eq!(
+        patch["card"]["actions"][1]["params"],
+        json!({"do": "review", "event": "approve", "confirm": true, "post": patch_post})
     );
     assert_eq!(issue["card"]["kind"], "radicle_issue");
     let issue_post = issue["id"].as_str().unwrap().to_string();
@@ -5226,6 +5240,37 @@ fn radicle_patches_and_issues_become_posts_and_write_back() {
         json!({"action": "forge_action", "post": patch_post, "do": "label", "labels": ["x"]}),
     );
 
+    // Reviews go through `rad patch review`; there's no merge on Radicle.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": patch_post, "id": "approve"}),
+    );
+    assert_eq!(e["code"], "confirm", "{e}");
+    let r = ok(
+        &aiko,
+        json!({"action": "card_action", "target": patch_post, "id": "approve", "confirmed": true, "body": "Ship it"}),
+    );
+    assert_eq!(r["action"], "review", "{r}");
+    let asked = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        asked.ends_with(&format!(
+            "patch\nreview\n{patch_id}\n--revision=9b6c9644b9c22cdceba53f4cc166697e27b505be\n--accept\n--message=**Aiko** (from Blastfurnace):\n\nShip it\n--repo\n{rid}\n----\n"
+        )),
+        "{asked}"
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": patch_post, "do": "merge"}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("no merge command"),
+        "{e}"
+    );
+    let prs = ok(&aiko, json!({"action": "pull_requests", "space": space}));
+    assert_eq!(prs[0]["forge"], "radicle", "{prs}");
+    assert_eq!(prs[0]["number"], "c7befa3", "{prs}");
+    assert_eq!(prs[0]["review"], "approved", "{prs}");
+
     // Merged: the post resolves and the card says so.
     {
         let mut s = state.lock().unwrap();
@@ -5307,4 +5352,605 @@ fn radicle_patches_and_issues_become_posts_and_write_back() {
         json!([])
     );
     err(&aiko, json!({"action": "forge_sync", "hook": hook}));
+}
+
+fn deliver_github(
+    base: &str,
+    hook_url: &str,
+    secret: &str,
+    event: &str,
+    body: &serde_json::Value,
+) -> reqwest::StatusCode {
+    use hmac::{Hmac, Mac};
+    let path = &hook_url[hook_url.find("/hooks/").unwrap()..];
+    let raw = body.to_string();
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(raw.as_bytes());
+    reqwest::blocking::Client::new()
+        .post(format!("{base}{path}"))
+        .header("content-type", "application/json")
+        .header("x-github-event", event)
+        .header(
+            "x-hub-signature-256",
+            format!("sha256={}", hex::encode(mac.finalize().into_bytes())),
+        )
+        .body(raw)
+        .send()
+        .unwrap()
+        .status()
+}
+
+type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
+
+/// A stand-in pull request API: Gitea under /api/v1, GitHub Enterprise
+/// under /api/v3. Pull requests are read from `prs` (by number); a merge
+/// of an open one marks it merged. Every request is logged.
+fn mock_pr_forge() -> (
+    String,
+    Shared<serde_json::Value>,
+    Shared<Vec<serde_json::Value>>,
+) {
+    let prs: Shared<serde_json::Value> = std::sync::Arc::new(std::sync::Mutex::new(json!({})));
+    let seen: Shared<Vec<serde_json::Value>> = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let (p2, s2) = (prs.clone(), seen.clone());
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(
+        move |method, path, headers, body| {
+            let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+            s2.lock()
+                .unwrap()
+                .push(json!({"method": method, "path": path,
+            "auth": headers.get("authorization").cloned().unwrap_or_default(), "body": body}));
+            let github = path.starts_with("/api/v3/");
+            let rest = path[7..].to_string();
+            let parts: Vec<&str> = rest.split('/').collect();
+            // /repos/{o}/{r}/pulls/{n}[/merge|/reviews] or /repos/{o}/{r}/git/refs/heads/…
+            if parts.len() >= 6 && parts[4] == "pulls" {
+                let n = parts[5];
+                let mut prs = p2.lock().unwrap();
+                let Some(pr) = prs.get_mut(n) else {
+                    return (404, vec![], r#"{"message":"not found"}"#.into());
+                };
+                match (method, parts.get(6).copied()) {
+                    ("GET", None) => return (200, vec![], pr.to_string()),
+                    ("PUT" | "POST", Some("merge")) => {
+                        if pr["state"] != "open" || pr["merged"] == true {
+                            return (
+                                405,
+                                vec![],
+                                r#"{"message":"Pull Request is not mergeable"}"#.into(),
+                            );
+                        }
+                        pr["state"] = json!("closed");
+                        pr["merged"] = json!(true);
+                        return if github {
+                            (200, vec![], r#"{"sha":"m3rg3d","merged":true,"message":"Pull Request successfully merged"}"#.into())
+                        } else {
+                            (200, vec![], String::new())
+                        };
+                    }
+                    ("POST", Some("reviews")) => {
+                        return (
+                            200,
+                            vec![],
+                            format!(
+                                r#"{{"id":77,"html_url":"https://git.example/pulls/{n}#review-77"}}"#
+                            ),
+                        )
+                    }
+                    _ => {}
+                }
+            }
+            if method == "DELETE" && rest.contains("/git/refs/heads/") {
+                return (204, vec![], String::new());
+            }
+            (404, vec![], r#"{"message":"no such route"}"#.into())
+        },
+    );
+    (tiny_server(handler), prs, seen)
+}
+
+fn pr_payload(forge: &str, n: i64, sha: &str, extra: serde_json::Value) -> serde_json::Value {
+    let mut pr = json!({"number": n, "title": format!("Change {n}"), "html_url": format!("https://git.example/pulls/{n}"),
+        "user": {"login": "ken"}, "head": {"ref": format!("feature/{n}"), "sha": sha}, "base": {"ref": "main"}, "merged": false});
+    for (k, v) in extra.as_object().unwrap() {
+        pr[k] = v.clone();
+    }
+    json!({"action": "opened", "number": n, "repository": {"full_name": forge}, "sender": {"login": "ken"}, "pull_request": pr})
+}
+
+fn forge_pr(state: &str, sha: &str, head_repo: &str, mergeable: bool) -> serde_json::Value {
+    json!({"state": state, "merged": false, "mergeable": mergeable,
+        "head": {"ref": "feature/x", "sha": sha, "repo": {"full_name": head_repo}},
+        "base": {"ref": "main", "repo": {"full_name": "enfour/butter"}}})
+}
+
+fn post_titled(c: &Client, space: &str, title: &str) -> String {
+    ok(c, json!({"action": "feed", "space": space}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"] == title)
+        .unwrap_or_else(|| panic!("no post {title}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn merge_review_and_list_pull_requests_on_gitea() {
+    let (url, _sd) = start_server();
+    let (forge, prs, seen) = mock_pr_forge();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea", "repo_url": format!("{forge}/enfour/butter")}),
+    );
+    let (hook_id, hook_url, secret) = (
+        hook["id"].as_str().unwrap().to_string(),
+        hook["url"].as_str().unwrap().to_string(),
+        hook["secret"].as_str().unwrap().to_string(),
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_connection_token", "hook": hook_id, "token": "connection-token-1"}),
+    );
+    {
+        let mut p = prs.lock().unwrap();
+        for (n, state, mergeable) in [
+            (7, "open", true),
+            (8, "open", true),
+            (9, "closed", true),
+            (10, "open", true),
+            (11, "open", false),
+            (12, "open", true),
+        ] {
+            p[n.to_string()] = forge_pr(state, &format!("sha{n}"), "enfour/butter", mergeable);
+        }
+    }
+    for n in 7..=12 {
+        let extra = if n == 11 {
+            json!({"mergeable": false})
+        } else {
+            json!({})
+        };
+        assert_eq!(
+            deliver(
+                &url,
+                &hook_url,
+                Some(&secret),
+                "pull_request",
+                &pr_payload("enfour/butter", n, &format!("sha{n}"), extra)
+            ),
+            200
+        );
+    }
+    let mut closed = pr_payload("enfour/butter", 9, "sha9", json!({}));
+    closed["action"] = json!("closed");
+    deliver(&url, &hook_url, Some(&secret), "pull_request", &closed);
+    ok(&aiko, json!({"action": "sync"}));
+    let post = |n: i64| post_titled(&aiko, &space, &format!("enfour/butter#{n}: Change {n}"));
+
+    // An open pull request's card offers to settle it.
+    let tree = ok(&aiko, json!({"action": "tree", "post": post(7)}));
+    let card = &tree["card"]["card"];
+    let ids: Vec<&str> = card["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "comment",
+            "approve",
+            "request_changes",
+            "merge",
+            "label",
+            "close"
+        ]
+    );
+    assert_eq!(
+        card["actions"][3]["params"],
+        json!({"do": "merge", "confirm": true, "post": post(7)})
+    );
+
+    // Merging from the card needs the person's yes.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": post(7), "id": "merge", "method": "squash"}),
+    );
+    assert_eq!(e["code"], "confirm", "{e}");
+    assert!(seen.lock().unwrap().is_empty());
+    let r = ok(
+        &aiko,
+        json!({"action": "card_action", "target": post(7), "id": "merge", "confirmed": true, "method": "squash", "delete_branch": true}),
+    );
+    assert_eq!(r["merged"], true, "{r}");
+    assert_eq!(r["branch_deleted"], true, "{r}");
+    assert_eq!(r["as"], "the connection");
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0]["method"], "GET");
+        assert_eq!(s[0]["path"], "/api/v1/repos/enfour/butter/pulls/7");
+        assert_eq!(s[1]["method"], "POST");
+        assert_eq!(s[1]["path"], "/api/v1/repos/enfour/butter/pulls/7/merge");
+        assert_eq!(s[1]["auth"], "token connection-token-1");
+        assert_eq!(
+            s[1]["body"],
+            json!({"Do": "squash", "delete_branch_after_merge": true, "head_commit_id": "sha7"})
+        );
+    }
+    // The post shows it merged at once...
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post(7)}));
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+    assert_eq!(tree["card"]["card"]["fields"][0]["value"], "Merged");
+    assert_eq!(tree["card"]["card"]["actions"][1]["id"], "reopen");
+    let notes = comment_bodies(&aiko, &post(7));
+    assert!(
+        notes
+            .iter()
+            .any(|b| b == "Aiko merged it into `main` from Blastfurnace (squash)"),
+        "{notes:?}"
+    );
+    // ... and the forge's webhook adds nothing more.
+    let mut merged = pr_payload(
+        "enfour/butter",
+        7,
+        "sha7",
+        json!({"merged": true, "merged_by": {"login": "aiko"}}),
+    );
+    merged["action"] = json!("closed");
+    assert_eq!(
+        deliver(&url, &hook_url, Some(&secret), "pull_request", &merged),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(comment_bodies(&aiko, &post(7)).len(), notes.len());
+
+    // Each method.
+    for (n, method) in [(8, None), (10, Some("rebase"))] {
+        let mut req = json!({"action": "forge_action", "post": post(n), "do": "merge"});
+        if let Some(m) = method {
+            req["method"] = json!(m);
+        }
+        ok(&aiko, req);
+        let s = seen.lock().unwrap();
+        assert_eq!(
+            s.last().unwrap()["body"],
+            json!({"Do": method.unwrap_or("merge"), "delete_branch_after_merge": false, "head_commit_id": format!("sha{n}")})
+        );
+    }
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post(8), "do": "merge", "method": "octopus"}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("already merged"),
+        "{e}"
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post(12), "do": "merge", "method": "octopus"}),
+    );
+    assert!(
+        e["error"]
+            .as_str()
+            .unwrap()
+            .contains("method is merge, squash or rebase"),
+        "{e}"
+    );
+
+    // Closed, or not mergeable: refused before anything changes.
+    let before = seen.lock().unwrap().len();
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post(9), "do": "merge"}),
+    );
+    assert!(
+        e["error"]
+            .as_str()
+            .unwrap()
+            .contains("enfour/butter#9 is closed"),
+        "{e}"
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post(11), "do": "merge"}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("can't be merged"),
+        "{e}"
+    );
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s.len(), before + 2, "only the two reads");
+        assert!(s[before..].iter().all(|c| c["method"] == "GET"));
+    }
+
+    // Reviews: approve and request changes, each asked first.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": post(12), "id": "approve"}),
+    );
+    assert_eq!(e["code"], "confirm", "{e}");
+    let r = ok(
+        &aiko,
+        json!({"action": "card_action", "target": post(12), "id": "approve", "confirmed": true}),
+    );
+    assert_eq!(r["event"], "approve", "{r}");
+    {
+        let s = seen.lock().unwrap();
+        let c = s.last().unwrap();
+        assert_eq!(c["path"], "/api/v1/repos/enfour/butter/pulls/12/reviews");
+        assert_eq!(
+            c["body"],
+            json!({"event": "APPROVED", "body": "**Aiko** (from Blastfurnace)"})
+        );
+    }
+    err(
+        &aiko,
+        json!({"action": "card_action", "target": post(12), "id": "request_changes", "confirmed": true}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "card_action", "target": post(12), "id": "request_changes", "confirmed": true, "body": "Add a test"}),
+    );
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"],
+        json!({"event": "REQUEST_CHANGES", "body": "**Aiko** (from Blastfurnace):\n\nAdd a test"})
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "forge_action", "post": post(9), "do": "review", "event": "approve"}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("closed"), "{e}");
+
+    // CI from the forge.
+    let status = json!({"sha": "sha12", "state": "success", "context": "ci/test", "target_url": "",
+        "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ci"}});
+    assert_eq!(
+        deliver(&url, &hook_url, Some(&secret), "status", &status),
+        200
+    );
+    let status = json!({"sha": "sha11", "state": "pending", "context": "ci/test",
+        "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ci"}});
+    assert_eq!(
+        deliver(&url, &hook_url, Some(&secret), "status", &status),
+        200
+    );
+
+    // The list, by state.
+    let open = ok(&aiko, json!({"action": "pull_requests", "state": "open"}));
+    let nums: Vec<i64> = open
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(nums, [12, 11], "{open}");
+    let p12 = &open[0];
+    assert_eq!(p12["post"], post(12).as_str());
+    assert_eq!(p12["space"], space.as_str());
+    assert_eq!(p12["space_name"], "Butter");
+    assert_eq!(p12["forge"], "gitea");
+    assert_eq!(p12["repo"], "enfour/butter");
+    assert_eq!(p12["title"], "Change 12");
+    assert_eq!(p12["author"], "ken");
+    assert_eq!(p12["state"], "open");
+    assert_eq!(p12["checks"], "passed");
+    assert_eq!(p12["review"], "changes_requested");
+    assert_eq!(p12["url"], "https://git.example/pulls/12");
+    assert!(p12["updated_at"].as_i64().unwrap() > 0);
+    assert_eq!(open[1]["checks"], "pending");
+    assert_eq!(open[1]["mergeable"], false);
+    let merged = ok(
+        &aiko,
+        json!({"action": "pull_requests", "state": "merged", "space": space}),
+    );
+    let mut nums: Vec<i64> = merged
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["number"].as_i64().unwrap())
+        .collect();
+    nums.sort();
+    assert_eq!(nums, [7, 8, 10], "{merged}");
+    let closed = ok(&aiko, json!({"action": "pull_requests", "state": "closed"}));
+    assert_eq!(closed.as_array().unwrap().len(), 1);
+    assert_eq!(closed[0]["number"], 9);
+    assert_eq!(
+        ok(&aiko, json!({"action": "pull_requests", "limit": 2}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    err(&aiko, json!({"action": "pull_requests", "state": "draft"}));
+
+    // Someone outside the space sees none of them.
+    let ken = client(&dir, "ken");
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "correct horse battery"}),
+    );
+    assert_eq!(ok(&ken, json!({"action": "pull_requests"})), json!([]));
+    err(&ken, json!({"action": "pull_requests", "space": space}));
+}
+
+#[test]
+fn merge_and_review_pull_requests_on_github() {
+    let (url, _sd) = start_server();
+    let (forge, prs, seen) = mock_pr_forge();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "github", "repo_url": format!("{forge}/enfour/butter")}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap().to_string(),
+        hook["secret"].as_str().unwrap().to_string(),
+    );
+    // Her own token: she acts as herself, so nothing is signed.
+    ok(
+        &aiko,
+        json!({"action": "forge_token", "host": forge, "token": "aiko-own-token"}),
+    );
+    {
+        let mut p = prs.lock().unwrap();
+        p["1"] = forge_pr("open", "sha1", "enfour/butter", true);
+        p["2"] = forge_pr("open", "sha2", "ken/butter", true);
+        p["3"] = forge_pr("open", "sha3", "enfour/butter", true);
+        p["4"] = forge_pr("open", "sha4", "enfour/butter", true);
+        p["5"] = forge_pr("closed", "sha5", "enfour/butter", true);
+    }
+    for n in 1..=5 {
+        assert_eq!(
+            deliver_github(
+                &url,
+                &hook_url,
+                &secret,
+                "pull_request",
+                &pr_payload("enfour/butter", n, &format!("sha{n}"), json!({}))
+            ),
+            200
+        );
+    }
+    ok(&aiko, json!({"action": "sync"}));
+    let post = |n: i64| post_titled(&aiko, &space, &format!("enfour/butter#{n}: Change {n}"));
+
+    // Rebase, deleting the branch afterwards.
+    let r = ok(
+        &aiko,
+        json!({"action": "card_action", "target": post(1), "id": "merge", "confirmed": true, "method": "rebase", "delete_branch": true}),
+    );
+    assert_eq!(r["sha"], "m3rg3d", "{r}");
+    assert_eq!(r["branch_deleted"], true, "{r}");
+    assert_eq!(r["as"], "you");
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s[0]["path"], "/api/v3/repos/enfour/butter/pulls/1");
+        assert_eq!(s[1]["method"], "PUT");
+        assert_eq!(s[1]["path"], "/api/v3/repos/enfour/butter/pulls/1/merge");
+        assert_eq!(s[1]["auth"], "Bearer aiko-own-token");
+        assert_eq!(
+            s[1]["body"],
+            json!({"merge_method": "rebase", "sha": "sha1"})
+        );
+        assert_eq!(s[2]["method"], "DELETE");
+        assert_eq!(
+            s[2]["path"],
+            "/api/v3/repos/enfour/butter/git/refs/heads/feature/x"
+        );
+    }
+    // A fork's branch isn't ours to delete.
+    let r = ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post(2), "do": "merge", "delete_branch": true}),
+    );
+    assert_eq!(r["branch_deleted"], false, "{r}");
+    assert!(r["branch_error"].as_str().unwrap().contains("fork"), "{r}");
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"],
+        json!({"merge_method": "merge", "sha": "sha2"})
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post(3), "do": "merge", "method": "squash"}),
+    );
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"],
+        json!({"merge_method": "squash", "sha": "sha3"})
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post(3)}));
+    assert_eq!(
+        tree["card"]["card"]["fields"][0]["value"], "Merged",
+        "{tree}"
+    );
+    // GitHub's webhook for it adds nothing.
+    let n = comment_bodies(&aiko, &post(3)).len();
+    let mut merged = pr_payload("enfour/butter", 3, "sha3", json!({"merged": true}));
+    merged["action"] = json!("closed");
+    deliver_github(&url, &hook_url, &secret, "pull_request", &merged);
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(comment_bodies(&aiko, &post(3)).len(), n);
+
+    // Closed: refused.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": post(5), "id": "merge", "confirmed": true}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("closed"), "{e}");
+
+    // Reviews.
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post(4), "do": "review", "event": "approve"}),
+    );
+    {
+        let s = seen.lock().unwrap();
+        let c = s.last().unwrap();
+        assert_eq!(c["path"], "/api/v3/repos/enfour/butter/pulls/4/reviews");
+        assert_eq!(c["body"], json!({"event": "APPROVE"}));
+    }
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post(4), "do": "review", "event": "request_changes", "body": "Needs tests"}),
+    );
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"],
+        json!({"event": "REQUEST_CHANGES", "body": "Needs tests"})
+    );
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": post(4), "do": "review", "event": "comment", "body": "Hmm"}),
+    );
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"]["event"],
+        "COMMENT"
+    );
+    // A check run failing shows in the list; an approval from GitHub too.
+    let run = json!({"action": "completed", "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ci"},
+        "check_run": {"status": "completed", "conclusion": "failure", "head_sha": "sha4", "name": "test",
+            "html_url": "https://git.example/runs/1", "check_suite": {"head_branch": "feature/4"}}});
+    assert_eq!(
+        deliver_github(&url, &hook_url, &secret, "check_run", &run),
+        200
+    );
+    let review = json!({"action": "submitted", "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ken"},
+        "pull_request": {"number": 4}, "review": {"state": "approved", "body": ""}});
+    assert_eq!(
+        deliver_github(&url, &hook_url, &secret, "pull_request_review", &review),
+        200
+    );
+    let open = ok(&aiko, json!({"action": "pull_requests", "state": "open"}));
+    let p4 = open
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["number"] == 4)
+        .unwrap();
+    assert_eq!(p4["forge"], "github");
+    assert_eq!(p4["checks"], "failed", "{p4}");
+    assert_eq!(p4["review"], "approved", "{p4}");
 }
