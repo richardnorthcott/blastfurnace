@@ -54,7 +54,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment) needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
@@ -125,6 +125,20 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("slag", "{space?}: the Slag list: what was cut, and why"),
     ("slag_add", "{space or post, title, reason}"),
     ("slag_remove", "{id}"),
+    ("skills", "{run?, space?, served?}: the team's skill library: skills you can use, review or keep [{id, name, description, version, number, digest, files, executable, granted, archived, pending: [{version, number, post, space, proposed_by, flagged}], grants?}]; with served (or for agents and runs) only approved versions granted to you"),
+    ("skills_list", "{space?, run?}: the approved skills granted to you, or to the Apprentice of run (BLASTFURNACE_RUN by default): [{name, description, version, number}]"),
+    ("skill", "{skill (a name or id), version?, run?, space?}: one skill with its files {id, name, description, version, number, status, current, served, digest, files: {path: text}, entries, executable, statement, flagged, post, space}; a draft only for its reviewers"),
+    ("skill_get", "{name, space?, run?}: an approved skill granted to you (or the run's Apprentice), its company signature and files checked: {name, description, version, number, digest, files: {path: text}, executable, verified}. Counted as a use"),
+    ("skill_propose", "{dir? (a skill folder with SKILL.md) or files?: {path: text}, space?, merge_of?: [skill…], note?}: propose a new skill or a change; makes a draft version and a review post with the diff (in space, or the Skills space). Secrets are refused; prompt-injection text is flagged. -> {skill, name, version, number, status, post, space, digest, flagged, executable}"),
+    ("skill_review", "{version, decision: approve|reject, note?}: an Artisan of the review space or a Maester (a person, not the proposer) approves or sends back a draft; a flagged version needs a note"),
+    ("skill_grant", "{skill, company?: true | space? | account?}: let the whole company (Maesters), a space (its admins) or a named Apprentice (Maesters) use a skill"),
+    ("skill_revoke", "{skill, company?: true | space? | account?}: take a grant away"),
+    ("skill_versions", "{skill}: every version: [{version, number, status: proposed|approved|rejected, current, digest, base, proposed_by, reviewed_by, note, post, flagged}]"),
+    ("skill_rollback", "{skill, version (an id or number)}: serve an earlier approved version again (Maesters, Artisans of its review space)"),
+    ("skill_usage", "{days?}: for the Maester: per skill uses (all, recent, by via), accounts, unused, stale, ungranted; and possible duplicates"),
+    ("skill_curate", "{agent?, days?}: ask for the library to be tidied: a Request post with the usage report in the Skills space, and a run for agent (an Apprentice) on a node there"),
+    ("skills_sync", "{target?: claude|codex|both, dir?, dry_run?}: write the approved skills you can see into ~/.claude/skills and ~/.agents/skills (or under dir), signatures checked; never touches skills it didn't write"),
+    ("skill_pull", "{skill, target?, dir?, dry_run?}: write one approved skill the same way"),
     ("tools", "{id?}: tools asked for, built, approved and on the server's shelf (with an id: its files)"),
     ("tool_request", "{space, name, kind?: cli|skill|mcp|memory, description, agent?}: make me a tool; with agent, an Apprentice is asked to build it"),
     ("tool_submit", "{id, files?: {path: text}, dir?}: send the built files (an agent's working folder by default); secrets are refused"),
@@ -1595,6 +1609,10 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "slag_remove" => {
             let sess = c.require_session()?;
             c.delete(&sess, &format!("/v1/slag/{}", s(r, "id")?))
+        }
+        "skills" | "skills_list" | "skill" | "skill_get" | "skill_propose" | "skill_review" | "skill_grant" | "skill_revoke"
+        | "skill_versions" | "skill_rollback" | "skill_usage" | "skill_curate" | "skills_sync" | "skill_pull" => {
+            crate::skills::action(c, action, r)
         }
         "tools" => {
             let sess = c.require_session()?;

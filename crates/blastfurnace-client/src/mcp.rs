@@ -37,6 +37,9 @@ const PERSON_ONLY: &[&str] = &[
     "memory_folder",
     "help",
     "invite",
+    // They write into the folders of the machine the client runs on.
+    "skills_sync",
+    "skill_pull",
 ];
 
 const READ_ONLY: &[&str] = &[
@@ -71,6 +74,11 @@ const READ_ONLY: &[&str] = &[
     "forges",
     "needs_you_count",
     "outbox",
+    "skills",
+    "skills_list",
+    "skill",
+    "skill_versions",
+    "skill_usage",
 ];
 
 fn reply(id: Value, result: Value) -> Value {

@@ -36,6 +36,7 @@ pub mod radicle;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
+pub mod skills;
 pub mod slack;
 pub mod spend;
 pub mod tailscale;
@@ -309,6 +310,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(forms::routes())
         .merge(files::routes())
         .merge(tools::routes())
+        .merge(skills::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(readstate::routes())
@@ -379,6 +381,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("skills", 1),
     ("slack", 1),
     ("spend", 1),
     ("tasks", 1),

@@ -97,13 +97,17 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 }
 
 /// Whether a press changes something outside Blastfurnace (an issue's
-/// state, labels, owner or dates, a to-do's state). Comments, reactions,
-/// resolving, making to-dos and reading responses don't need asking.
+/// state, labels, owner or dates, a to-do's state) or approves a skill.
+/// Comments, reactions, resolving, making to-dos, reading responses and
+/// sending a skill back don't need asking.
 fn needs_confirming(req: &Value) -> bool {
     match req["action"].as_str().unwrap_or("") {
         "forge_action" | "basecamp_action" | "tool_action" => {
             req["do"].as_str().unwrap_or("") != "comment"
         }
+        // Approving a skill puts its text (and any scripts) in front of
+        // every agent it's granted to, and is signed with the company key.
+        "skill_review" => req["decision"].as_str().unwrap_or("") != "reject",
         _ => false,
     }
 }

@@ -23,6 +23,7 @@ pub mod mcp;
 mod net;
 mod readsync;
 pub mod search;
+pub mod skills;
 pub mod tools;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -95,6 +96,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("skills", 1),
     ("slack", 1),
     ("spend", 1),
     ("tasks", 1),
@@ -446,5 +448,7 @@ pub fn normalize_server(url: &str) -> Result<String> {
     Ok(u)
 }
 
+#[cfg(test)]
+mod skills_tests;
 #[cfg(test)]
 mod tests;

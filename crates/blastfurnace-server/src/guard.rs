@@ -88,3 +88,22 @@ pub fn outbound(s: &Store, text: &str) -> String {
     }
     firewall::redact(text).0
 }
+
+/// A skill's files before they reach agents: a secret is refused outright,
+/// whatever the mode (a skill is copied to every device and agent it's
+/// granted to); text that tries to steer an agent is returned, so it is
+/// shown to the reviewer and kept with the version.
+pub fn check_skill(
+    files: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<blastfurnace_proto::skill::Finding>> {
+    for (path, text) in files {
+        let found = firewall::scan(text);
+        if !found.is_empty() {
+            bail!(
+                "forbidden: {path} has what looks like a secret ({}); take it out and use an environment variable",
+                firewall::describe(&found)
+            );
+        }
+    }
+    Ok(blastfurnace_proto::skill::injection_scan(files))
+}
