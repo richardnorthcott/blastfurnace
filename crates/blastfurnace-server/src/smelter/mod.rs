@@ -30,6 +30,7 @@
 
 pub mod api;
 pub mod csv;
+pub mod discord;
 pub mod model;
 pub mod sheets;
 pub mod slack;
@@ -88,6 +89,20 @@ CREATE TABLE IF NOT EXISTS srv_smelter_jobs(
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     finished_at INTEGER
+);
+-- Roles a source had (Discord's), with who had them, kept so roles can be
+-- made from them later; person is the source's id, account the match.
+CREATE TABLE IF NOT EXISTS srv_smelter_roles(
+    source TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    role TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    members TEXT NOT NULL DEFAULT '[]',
+    job TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(source, scope, role)
 );
 CREATE TABLE IF NOT EXISTS srv_smelter_uploads(
     id TEXT PRIMARY KEY,
@@ -389,6 +404,16 @@ fn read_file(src: Source, path: &std::path::Path, team: Option<&str>) -> Result<
             ensure!(is_zip, "invalid: a Slack export is a ZIP file");
             slack::read(zip::Archive::open(r, zip::Limits::default())?, team)?
         }
+        Source::Discord => {
+            if is_zip {
+                discord::read(zip::Archive::open(r, zip::Limits::default())?)?
+            } else {
+                ensure!(len <= MAX_TEXT, "too big: the file is over {MAX_TEXT} bytes");
+                let mut v = Vec::with_capacity(len as usize);
+                r.take(MAX_TEXT).read_to_end(&mut v)?;
+                discord::read_files(vec![("export.json".into(), v)], &HashSet::new())?
+            }
+        }
         Source::Basecamp => bail!(
             "invalid: Basecamp's export is web pages; import through the API (connection, or token and account)"
         ),
@@ -420,7 +445,7 @@ fn read_file(src: Source, path: &std::path::Path, team: Option<&str>) -> Result<
                 Source::Linear => sheets::linear(&text)?,
                 Source::ClickUp => sheets::clickup(&text)?,
                 Source::Monday => sheets::monday(&text)?,
-                Source::Slack | Source::Basecamp => unreachable!(),
+                Source::Slack | Source::Discord | Source::Basecamp => unreachable!(),
             }
         }
     };
@@ -440,6 +465,9 @@ async fn read(srv: &Shared, actor: &str, req: &Req) -> Result<(Bundle, Option<St
         (b, None)
     } else {
         match src {
+            Source::Discord => bail!(
+                "invalid: a Discord import needs an export (file): DiscordChatExporter's JSON, one file or a ZIP of them"
+            ),
             Source::Slack => bail!(
                 "invalid: a Slack import needs the workspace export (file); the Slack bridge's backfill reads recent history"
             ),
@@ -792,7 +820,7 @@ fn plan(s: &Store, bot: &str, actor: &str, req: &Req, b: &Bundle) -> Result<Plan
                 if let Some(sp) = made {
                     existing(&sp, false)?
                 } else if let Some(sp) = &req.space {
-                    existing(sp, b.containers.len() > 1 && b.source != Source::Slack)?
+                    existing(sp, b.containers.len() > 1 && !b.source.is_chat())?
                 } else {
                     let same: Vec<String> = s
                         .conn()
@@ -911,6 +939,27 @@ fn auto_match(s: &Store, p: &model::Person) -> Result<Option<Matched>> {
     Ok(None)
 }
 
+/// The source's roles, with members as people (and their accounts when
+/// matched), for mapping to roles later.
+fn roles_json(b: &Bundle, p: &Plan) -> Value {
+    json!(b
+        .roles
+        .iter()
+        .map(|r| {
+            let members: Vec<Value> = r
+                .members
+                .iter()
+                .map(|m| {
+                    let a = p.people.get(m);
+                    json!({"id": m, "name": b.name_of(m), "account": a.map(|a| a.account.clone()),
+                           "handle": a.map(|a| a.handle.clone())})
+                })
+                .collect();
+            json!({"id": r.id, "name": r.name, "color": r.color, "position": r.position, "members": members})
+        })
+        .collect::<Vec<_>>())
+}
+
 fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
     let mut per: HashMap<&str, usize> = HashMap::new();
     for it in &b.items {
@@ -977,10 +1026,13 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
             "reactions": b.items.iter().map(|i| i.reactions.len() + i.comments.iter().map(|c| c.reactions.len()).sum::<usize>()).sum::<usize>(),
             "files": b.items.iter().map(|i| i.files.len() + i.comments.iter().map(|c| c.files.len()).sum::<usize>()).sum::<usize>(),
             "already_imported": done,
+            "roles": b.roles.len(),
+            "pinned": b.items.iter().filter(|i| i.pinned).count(),
         },
         "spaces": spaces,
         "people": people,
         "statuses": statuses,
+        "roles": roles_json(b, p),
         "warnings": b.warnings,
         "problems": p.problems,
         "ready": p.problems.is_empty(),
@@ -1071,7 +1123,7 @@ impl W<'_> {
             .iter()
             .find(|c| c.id == it.container)
             .map(|c| {
-                if self.b.source == Source::Slack {
+                if self.b.source.is_chat() {
                     format!("#{}", c.name)
                 } else {
                     c.name.clone()
@@ -1142,17 +1194,20 @@ impl W<'_> {
     fn react(&mut self, space: &str, target: &str, names: &[String]) -> Result<()> {
         let mut seen = HashSet::new();
         for n in names {
-            let Some(e) = crate::slack::text::emoji(n) else {
-                continue;
+            // Slack's names, or an emoji itself (Discord's).
+            let e: String = match crate::slack::text::emoji(n) {
+                Some(e) => e.to_string(),
+                None if !n.is_empty() && n.chars().count() <= 8 && !n.is_ascii() => n.clone(),
+                None => continue,
             };
-            if seen.insert(e) {
+            if seen.insert(e.clone()) {
                 apply(
                     self.s,
                     self.bot,
                     space,
                     Op::React {
                         target: target.to_string(),
-                        emoji: e.to_string(),
+                        emoji: e,
                         on: true,
                     },
                 )?;
@@ -1278,7 +1333,11 @@ impl W<'_> {
         );
         let mut body = self.clean(&it.body);
         body.push_str(&Self::files_text(&it.files));
-        let mut extra = vec![];
+        let mut extra: Vec<(&str, String)> = it
+            .extra
+            .iter()
+            .map(|(l, v)| (l.as_str(), v.clone()))
+            .collect();
         let mut owner = None;
         if let Some(t) = &it.task {
             extra.push(("Status", t.status.clone()));
@@ -1413,6 +1472,9 @@ impl W<'_> {
         )?;
         let r = it.reactions.clone();
         self.react(space, &post, &r)?;
+        if it.pinned {
+            crate::chat::pin_as(self.s, space, &post, &self.bot.account)?;
+        }
         Ok(post)
     }
 }
@@ -1445,7 +1507,7 @@ fn make_spaces(
                         name: title_ok(name, b.source.name()),
                         topic: clip(&crate::guard::inbound(s, &c.topic), 4_000),
                         space_kind: SpaceKind::Closed,
-                        project: b.source != Source::Slack,
+                        project: !b.source.is_chat(),
                         e2ee: false,
                     },
                 )?;
@@ -1632,6 +1694,23 @@ fn write_all(
     let mut n = Counts::default();
     let mut errors: Vec<String> = vec![];
     let spaces = srv.with_store(|s| make_spaces(s, bot, actor, b, &p, job, &mut n))?;
+    if !b.roles.is_empty() {
+        let roles = roles_json(b, &p);
+        srv.with_store(|s| {
+            for r in roles.as_array().into_iter().flatten() {
+                s.conn().execute(
+                    "INSERT INTO srv_smelter_roles(source, scope, role, name, color, position, members, job, at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT(source, scope, role) DO UPDATE SET name = excluded.name, color = excluded.color,
+                       position = excluded.position, members = excluded.members, job = excluded.job, at = excluded.at",
+                    params![b.source.id(), b.scope, r["id"].as_str().unwrap_or(""), r["name"].as_str().unwrap_or(""),
+                            r["color"].as_str().unwrap_or(""), r["position"].as_i64().unwrap_or(0),
+                            r["members"].to_string(), job, now_ms()],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
     srv.notify();
     let items: Vec<&Item> = b
         .items

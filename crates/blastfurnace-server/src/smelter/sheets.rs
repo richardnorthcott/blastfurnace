@@ -188,6 +188,7 @@ pub fn jira(text: &str) -> Result<Bundle> {
             comments,
             reactions: vec![],
             files,
+            ..Item::default()
         });
     }
     Ok(b)

@@ -17,6 +17,7 @@ pub mod acp;
 pub mod actions;
 mod attach;
 mod cards;
+mod chat;
 pub mod discover;
 mod e2ee;
 pub mod jj;
@@ -105,6 +106,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("hub", 1),
     ("integrations", 1),
     ("invites", 1),
+    ("keywords", 1),
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
@@ -114,23 +116,29 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("meetings", 1),
     ("memory", 1),
     ("nodes", 1),
+    ("pins", 1),
     ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
     ("rest.writes", 1),
     ("runs", 1),
+    ("saved", 1),
+    ("scheduled", 1),
     ("search", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("status", 1),
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
+    ("unfurl", 1),
+    ("usergroups", 1),
     ("view", 1),
     ("weld", 1),
     ("workflows", 1),
@@ -302,6 +310,22 @@ impl Client {
             Ok(())
         })?;
         Ok(id)
+    }
+
+    /// Sign an op as this device, dated `ts`, without queueing it: a
+    /// scheduled message the server keeps until then (feature `scheduled`).
+    pub(crate) fn sign_at(&self, space: &str, mut op: Op, ts: i64) -> Result<Signed> {
+        let sess = self.require_session()?;
+        ensure!(
+            !self.seal_needed(space)?,
+            "invalid: an end-to-end encrypted space can't schedule; its server can't hold your words"
+        );
+        self.firewall(space, &mut op)?;
+        op.validate()?;
+        let key = self.device_key()?;
+        let mut ev = Event::new(space, &sess.account, &sess.device, op);
+        ev.ts = ts;
+        Ok(ev.sign(&key))
     }
 
     /// The team's firewall policy, as the server last said (asked at most every
@@ -569,3 +593,5 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_parity;

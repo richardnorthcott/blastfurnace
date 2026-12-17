@@ -1163,9 +1163,10 @@ and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `files`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
-`integrations`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
-`memory`, `portfolios`, `reminders`, `search`, `slack`, `smelter`,
-`spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
+`integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
+`meetings`, `memory`, `pins`, `portfolios`, `reminders`, `saved`,
+`scheduled`, `search`, `slack`, `smelter`, `spend`, `status`, `t3code`,
+`tongs`, `tools`, `unfurl`, `usergroups`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature

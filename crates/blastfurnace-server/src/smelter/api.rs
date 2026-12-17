@@ -63,6 +63,7 @@ pub(crate) fn from_history(h: History) -> Bundle {
             comments,
             reactions: vec![],
             files: vec![],
+            ..Item::default()
         });
     }
     if h.unread_comments > 0 {

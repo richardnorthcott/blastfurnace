@@ -212,6 +212,26 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("follow", "{post, on?}"),
     ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
     ("versions", "{target}: earlier versions of a post or comment"),
+    ("pin", "{target, on?}: pin a post or comment in its space (members), or unpin it with on: false (feature pins)"),
+    ("pins", "{space}: the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}]"),
+    ("save", "{target, on?, note?, done?}: save a post or comment for later (only you see it), or take it off with on: false (feature saved)"),
+    ("saved", "{done?}: your saved items, newest first; done ones too with done: true"),
+    ("set_status", "{emoji?, text?, until? (ms) | in_minutes?, clear?, dnd_minutes? | dnd_until?}: your custom status, and do not disturb (quiet like quiet hours until it ends; dnd_minutes: 0 ends it) (feature status)"),
+    ("presence", "{handles?}: status and presence of people (all, or these handles): [{handle, emoji, text, until, dnd_until, presence: active|away|dnd, last_active}]"),
+    ("usergroups", "User groups (@team handles): [{handle, name, description, members, mine}]; also updates which groups count as mentioning you (feature usergroups)"),
+    ("usergroup", "{handle, name?, description?, members?: [handles], add?, remove?}: make a user group, or change one you made (server admins: any); mentioning @handle reaches its members in the space"),
+    ("usergroup_delete", "{handle}: delete a user group you made (server admins: any)"),
+    ("keywords", "Your notification keywords (feature keywords)"),
+    ("set_keywords", "{keywords: [words or phrases]}: new posts and comments with any of them show in Needs you"),
+    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes}: sign a post or comment now to go out later; the server sends it then (not in encrypted spaces) (feature scheduled)"),
+    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week: [{id, kind, space, post?, title?, body, at, state: pending|sent|failed, error}]"),
+    ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out"),
+    ("unfurl", "{url, space?}: a link's preview: {url, title, description, site_name, image, kind: page|oembed, card}; the server fetches it safely; in an encrypted space it isn't asked ({skipped: \"e2ee\"}) (feature unfurl)"),
+    ("dm", "{handles: [..], name?}: the direct message with exactly these people (a group one with several), made if there isn't one -> {space, created}"),
+    ("forward", "{target, space | post, note?, title?}: share a post or comment in another space (a new post) or thread (a comment), quoted, with a forwarded card; never out of an encrypted space into one that isn't"),
+    ("templates", "Built-in space templates: community, incident, project, support, team"),
+    ("space_template", "{space}: a template from a space: topic, kind, pinned posts and lists' columns (no conversation)"),
+    ("create_from_template", "{template: id or template, name, topic?, kind?}: make a space from a template, with its posts (pinned as marked) and lists"),
     ("find_server", "{query?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
@@ -306,8 +326,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}"),
     ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
     ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
-    ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
-    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
+    ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Discord export, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
+    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, a Discord export (DiscordChatExporter JSON, one file or a ZIP), or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], roles (Discord's, with members, kept for mapping later), warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
     ("smelter_jobs", "Your imports, newest first: [{id, source, state: queued|running|done|failed|cancelled, counts, errors, error, request, created_at, finished_at}]"),
     ("smelter_job", "{id}: one import's progress, counts and errors"),
@@ -3435,6 +3455,11 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             // The server signed every device out, this one included.
             c.with_store(|st| st.meta_delete("session"))?;
             Ok(out)
+        }
+        a @ ("pin" | "pins" | "save" | "saved" | "set_status" | "presence" | "usergroups" | "usergroup"
+        | "usergroup_delete" | "keywords" | "set_keywords" | "schedule" | "scheduled" | "schedule_cancel"
+        | "unfurl" | "dm" | "forward" | "templates" | "space_template" | "create_from_template") => {
+            crate::chat::action(c, a, r)
         }
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),

@@ -234,6 +234,61 @@ author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
 server admins create spaces in an import.
 
+A Discord export is read the same way. Attachments are never fetched: a
+link to Discord's CDN loses its query (the `ex`, `is` and `hm` signature
+that makes it work), and a file in the export is only named, by its path.
+Imported text can't mention anyone here: every `@` left after mentions
+become bold names (`@everyone`, `@here`, a name) gets an invisible word
+joiner. Roles are kept as a mapping, never applied.
+
+## Link previews
+
+`POST /v1/unfurl` makes the server fetch a link someone gives it, so it
+is written against server-side request forgery (SSRF):
+
+- Only `http` and `https`, only ports 80 and 443, no user name or
+  password in the link.
+- Host names without a dot, and `.local`, `.localhost` and `.internal`
+  names, are refused. A name is resolved first and **every** address it
+  has must be public: not loopback, private (RFC 1918, unique local
+  IPv6), link-local (so not the cloud metadata address
+  169.254.169.254), carrier-grade NAT, unspecified, broadcast, multicast,
+  documentation, benchmarking or reserved, and not one of those inside an
+  IPv6 address (IPv4-mapped, NAT64, 6to4, IPv4-compatible).
+- The connection goes to the address that was checked (the HTTP client
+  is pinned to it), so a second DNS answer can't point it somewhere
+  else (DNS rebinding).
+- Redirects aren't followed by the client; the server follows at most
+  three itself, checking each new address the same way.
+- Five seconds in all, three to connect; at most 512 KiB read, and
+  reading stops at `</head>`; only HTML or (for oEmbed) JSON is read. No
+  cookies or credentials are sent, scripts never run, and nothing but the
+  title, description, site name, image link and type is kept. oEmbed is
+  asked only of a fixed list of sites, and only those fields of its answer
+  are kept, never its HTML.
+- Answers are cached a day and failures an hour, so a link posted many
+  times is fetched once, and the cache isn't a way to probe a host
+  quickly. Only signed-in people can ask.
+- Image links are returned as https URLs only; the server doesn't fetch
+  or proxy them, so an app that shows the image connects to that site
+  itself.
+- In an end-to-end encrypted space the server isn't asked at all: the
+  client action doesn't send the link, and the route refuses a request
+  naming such a space, so the server never learns links from it.
+
+Tests let one loopback port through, in debug builds only, for a local
+stand-in site.
+
+## Scheduled messages
+
+A scheduled message is signed by the author's device when it is written,
+dated when it should go out; the server only holds it. It can't change the
+text, time or space (the signature covers them) and can't make one for
+anyone. When it is due, it is checked like any new event (the firewall,
+the engine's rules, the author's role then), so someone removed from a
+space in between can't post there. Encrypted spaces can't schedule, since
+the server would hold the words.
+
 ## Attached files
 
 Uploaded files are untrusted. Each piece of an upload is encrypted

@@ -911,7 +911,7 @@ the Tuyeres) carry a link to the post, not the bytes.
 ## Importing history: the Smelter (`smelter`)
 
 The Smelter moves a team's history into Blastfurnace: a Slack workspace
-export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp
+export, a Discord server's export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp
 and Basecamp, through their API (the same clients the live connectors
 use, reading the whole history) or an export file.
 
@@ -926,11 +926,13 @@ use, reading the whole history) or an export file.
 | `GET /v1/smelter/jobs/{id}` | `{id, account, source, request, state, counts, errors, error, created_at, updated_at, finished_at}`; `state` is `queued`, `running`, `done`, `failed` or `cancelled` |
 | `POST /v1/smelter/jobs/{id}/cancel` | stops it after the current batch; what it wrote stays |
 
-`source` is `slack`, `jira`, `asana`, `trello`, `monday`, `linear`,
-`clickup` or `basecamp`. The data comes from one of:
+`source` is `slack`, `discord`, `jira`, `asana`, `trello`, `monday`,
+`linear`, `clickup` or `basecamp`. The data comes from one of:
 
 - `file`: an upload id (`up_…`), or for server admins an absolute path to
-  a regular file on the server. Slack: the workspace export ZIP. Trello:
+  a regular file on the server. Slack: the workspace export ZIP. Discord:
+  DiscordChatExporter's JSON, one channel's file or a ZIP of them (with
+  the media folder or without). Trello:
   the board's JSON. Jira, Asana, Linear, ClickUp, monday.com: their CSV
   (a ZIP holding one is read too). Basecamp's export is web pages, so
   Basecamp imports through the API only.
@@ -1051,6 +1053,162 @@ takes up to 200,000 items. Text passes the secret firewall on the way in
 import are used for that import only and never stored (jobs keep the
 request without them). One import writes at a time; each person may have
 three waiting or running.
+
+### Discord
+
+A Discord import reads the JSON that DiscordChatExporter writes, one file
+per channel or thread: `{guild, channel: {id, type, categoryId, category,
+name, topic}, messages: [{id, type, timestamp, isPinned, content, author:
+{id, name, nickname, roles}, attachments, embeds, reactions, mentions,
+reference}]}`. Ids are `channel:message`, the scope is the guild's id.
+
+- **Channels** (text, announcement, a voice channel's chat, a forum, a
+  direct message) are containers (`channel`, `announcement channel`,
+  `voice channel chat`, `forum`, `direct message`), each a space of its
+  own, named after the channel; when two share a name, `category /
+  channel`. A thread's parent with no file of its own (a forum: forums
+  themselves can't be exported) is a `forum`.
+- **Messages** (`Default`, `Reply`, and other kinds with text) are posts;
+  joins, boosts, pin notices, thread notices, calls and stage events are
+  left out (counted in `warnings`). A **reply** (`reference.messageId` in
+  the same channel) is a comment on the post its message is in, so a
+  conversation is one thread.
+- **Threads**: a thread whose id is a message's (started from it) adds
+  its messages as comments on that message's post; any other thread (every
+  forum post) is a post titled with the thread's name, its first message
+  the body, the rest comments, labelled `thread:name`; its id is
+  `parent:thread:id`.
+- **Text**: mentions become bold names (`<@id>`, `<@&role>`, `<#channel>`
+  and DiscordChatExporter's `@nickname`), a server's own emoji `:name:`,
+  and every other `@` (`@everyone`, `@here`) gets a word joiner (U+2060)
+  after it, so imported text mentions no one here.
+- **Attachments**: a link on Discord's CDN keeps its path without the
+  query (its `ex`, `is`, `hm` signature); a file in the export is named
+  with its path in the export ("photo.png (in the export at
+  export_Files/photo-1A2B.png)"); nothing is downloaded.
+- **Embeds** are `Embed` facts on the imported card (title, description,
+  up to five fields, link); on a comment, quoted lines.
+- **Reactions** with a standard emoji are added; a server's own emoji
+  (with an id) are left out. A **pinned** message's post is pinned in its
+  space (feature `pins`).
+- **People**: the author's server nickname is their name and their
+  username the handle to match.
+- **Roles** are not made (custom roles are their own feature): the
+  preview lists them, `roles: [{id, name, color, position, members: [{id,
+  name, account, handle}]}]`, highest first, and an import keeps them in
+  `srv_smelter_roles (source, scope, role, name, color, position, members,
+  job)` for mapping later. `counts` adds `roles` and `pinned`.
+
+## Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)
+
+These are server-kept, outside the event log: none of them changes what a
+space says, so none is an op, and a federated partner or another server's
+replica doesn't see them. Each is its own feature. Errors follow the API's
+usual prefixes (`forbidden:`, `not found:`, `invalid:`).
+
+**Pins** (`pins`). A space's pinned posts and comments, at most 100.
+
+| Route | |
+|---|---|
+| `POST /v1/pins {target, on?}` | pin (default) or unpin a post or comment; members and above (not guests or agents) → `{space, target, pinned}` |
+| `GET /v1/spaces/{id}/pins` | members → `[{target, post, kind: post\|comment, title, snippet, author, pinned_by, pinned_at}]`, newest first; deleted ones drop out |
+
+**Saved items** (`saved`). Your own bookmarks of posts and comments you
+can see, at most 2,000, with a note and a done mark.
+
+| Route | |
+|---|---|
+| `POST /v1/saved {target, on?, note?, done?}` | save (default) or unsave; saving again keeps the note and done mark unless given |
+| `GET /v1/saved?done=true` | `[{target, post, space, kind, title, snippet, author, note, done, saved_at}]`, newest first; done ones only with `done=true`; things deleted or no longer yours to see drop out |
+
+**Status, presence and do not disturb** (`status`).
+
+| Route | |
+|---|---|
+| `PUT /v1/status {emoji?, text?, until?, clear?, dnd_minutes?, dnd_until?}` | your status (text up to 100 characters; `until` clears it then), and do not disturb for minutes (0 ends it) or until a time; answers your status |
+| `GET /v1/status?handles=ken,mia` | everyone's (or these people's) `{account, handle, emoji, text, until, dnd_until, presence, last_active}`; `presence` is `dnd`, `active` (used the server in the last ten minutes) or `away` |
+
+While do not disturb is on, the Bellows treat it as quiet hours: no
+nudges or off-app deliveries until it ends. The person's own quiet hours
+aren't changed.
+
+**User groups** (`usergroups`). A group has a handle (`@design`) taken
+from the same space as people's: no account may register a group's
+handle, and no group may take a person's, or `here`, `channel` or
+`everyone`, which mean every member of the space.
+
+| Route | |
+|---|---|
+| `GET /v1/usergroups` | `[{id, handle, name, description, created_by, members: [handles], mine}]` |
+| `POST /v1/usergroups {handle, name?, description?, members?, add?, remove?}` | make a group (not agents), or change one: its maker and server admins. `members` replaces the list; `add` and `remove` change it |
+| `DELETE /v1/usergroups/{handle}` | its maker and server admins |
+| `GET /v1/chat/mine` | `{mention_groups: [handles], keywords: [..]}`: what a replica needs for its lanes |
+
+Mentions are unchanged in the log (`@design` is recorded like any
+handle). A replica's lanes count a mention as yours when it is your
+handle, one of `here`, `channel` or `everyone` in a space you're in
+("mentioned @everyone"), or a group's handle listed in the replica's meta
+`mention_groups` (a JSON array the client keeps from `/v1/chat/mine`,
+refreshed on sync every five minutes and when you change groups).
+
+**Keywords** (`keywords`). Up to 50 words or phrases (2 to 60
+characters, lower-cased) per person.
+
+| Route | |
+|---|---|
+| `GET /v1/keywords`, `PUT /v1/keywords {keywords}` | `{keywords}` |
+
+The client keeps them in meta `keywords`; a post whose title or body, or a
+comment whose body, contains one (ignoring case), written by someone else
+since you last read the post, is in Needs you with the reason `mentions
+"word"`.
+
+**Scheduled messages** (`scheduled`). The author's device signs a
+`post_create` or `comment_create` event with `ts` set to when it should go
+out, and gives it to the server:
+
+| Route | |
+|---|---|
+| `POST /v1/scheduled {event: signed event}` | the event must be the caller's own device's, at least ten seconds and at most a year ahead, in a space the caller is in that isn't end-to-end encrypted or hosted by another server; a comment's post must be in that space. Checked now: the signature and the secret firewall → `{id, kind, space, post?, comment?, title?, body, at, state: "pending"}` (at most 200 waiting per person) |
+| `GET /v1/scheduled` | yours: waiting, and sent or failed in the last week, `{…, state: pending\|sent\|failed, error, seq}` |
+| `DELETE /v1/scheduled/{id}` | cancel one still waiting |
+
+At its time (checked every two seconds) the server applies the event
+exactly as if the device had sent it then: the firewall, the e2ee guard
+and every rule of the engine, with the author's role at that moment. A
+refused event is `failed` with the reason. The server never writes for the
+author; it only holds what they signed. To change one, cancel it and
+schedule again.
+
+**Link previews** (`unfurl`).
+
+| Route | |
+|---|---|
+| `POST /v1/unfurl {url, space?}` | → `{url, title, description, site_name, image, type, kind: page\|oembed, cached}`. With `space`, the caller must be in it and it must not be end-to-end encrypted |
+
+The server reads Open Graph (`og:title`, `og:description`, `og:image`,
+`og:site_name`), Twitter card tags, `<meta name=description>` and
+`<title>` from the page's head; for YouTube, Vimeo, SoundCloud, Spotify,
+Flickr and X it asks their oEmbed endpoint instead and keeps only title,
+author, provider and thumbnail (never the HTML). `image` is an https URL
+or null. Answers are cached a day and failures an hour, by URL without
+its fragment. How it fetches is in [SECURITY.md](SECURITY.md#link-previews).
+The client action `unfurl` never asks the server about a link in an
+encrypted space (`{skipped: "e2ee"}`) and adds a ready `card` (`kind:
+"link"`: title, Site, Description, Link) to put on a post.
+
+**Client conventions.** These use existing ops only: `dm {handles}` finds
+the `dm` space whose members are exactly you and them, or makes one
+(`space_create kind: dm`, then `member_set` each). `forward {target,
+space | post, note?}` writes a new post (or a comment) with the original
+quoted and a `forwarded` card (`From`, `Space`, `Original date`,
+`Original`: the id), and refuses to forward out of an encrypted space into
+one that isn't. `create_from_template {template, name}` makes a space,
+its posts (pinning those marked `pin`) and lists from a template:
+`{topic, kind, project, posts: [{title, body, type, pin}], lists: [{name,
+view, columns}]}`; `templates` lists the built-in ones (`community`,
+`incident`, `project`, `support`, `team`) and `space_template {space}`
+makes one from a space.
 
 ## Flux: Buzz and Nostr (`flux`)
 

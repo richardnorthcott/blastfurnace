@@ -18,6 +18,7 @@ pub mod bellows;
 pub mod bonjour;
 pub mod calendar;
 pub mod changes;
+pub mod chat;
 pub mod connect;
 pub mod db;
 pub mod desk;
@@ -47,6 +48,7 @@ pub mod meetings;
 pub mod portfolios;
 pub mod radicle;
 pub mod readstate;
+pub mod scheduled;
 pub mod search;
 pub mod signpost;
 pub mod skills;
@@ -59,6 +61,7 @@ pub mod tls;
 pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
+pub mod unfurl;
 pub mod web;
 pub mod weld;
 pub mod workflow;
@@ -333,6 +336,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
         .merge(readstate::routes())
+        .merge(chat::routes())
+        .merge(scheduled::routes())
+        .merge(unfurl::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
         .merge(basecamp::routes())
@@ -419,6 +425,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("hub", 1),
     ("integrations", 1),
     ("invites", 1),
+    ("keywords", 1),
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
@@ -428,23 +435,29 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("meetings", 1),
     ("memory", 1),
     ("nodes", 1),
+    ("pins", 1),
     ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
     ("rest.writes", 1),
     ("runs", 1),
+    ("saved", 1),
+    ("scheduled", 1),
     ("search", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("status", 1),
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
+    ("unfurl", 1),
+    ("usergroups", 1),
     ("view", 1),
     ("weld", 1),
     ("workflows", 1),
@@ -1656,6 +1669,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
     smelter::spawn(srv.clone());
+    scheduled::spawn(srv.clone());
     flux::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());

@@ -206,6 +206,17 @@ pub struct Person {
 }
 
 pub fn person(s: &Store, account: &str) -> Result<Person> {
+    let mut p = person_prefs(s, account)?;
+    // Do not disturb (feature `status`) is quiet all day until it ends.
+    if crate::chat::dnd(s, account) {
+        p.quiet_start = 0;
+        p.quiet_end = 24 * 60;
+    }
+    Ok(p)
+}
+
+/// The person's own Bellows settings, without do not disturb.
+pub fn person_prefs(s: &Store, account: &str) -> Result<Person> {
     Ok(s.conn()
         .query_row("SELECT level, quiet_start, quiet_end, tz_offset, digest_hour FROM srv_bellows_person WHERE account = ?1", [account], |r| {
             Ok(Person { level: r.get(0)?, quiet_start: r.get(1)?, quiet_end: r.get(2)?, tz_offset: r.get(3)?, digest_hour: r.get(4)? })
@@ -326,7 +337,7 @@ pub fn set_level(
 }
 
 pub fn set_person(s: &Store, actor: &str, b: &Value) -> Result<Value> {
-    let mut p = person(s, actor)?;
+    let mut p = person_prefs(s, actor)?;
     if let Some(l) = b["level"].as_str() {
         p.level = level_num(l)?;
     }
@@ -1075,7 +1086,7 @@ pub fn overview(s: &Store, viewer: &str, space: Option<&str>) -> Result<Value> {
         })?
         .collect::<Result<_, _>>()?;
     Ok(
-        json!({ "me": person_json(&person(s, viewer)?), "spaces": spaces, "charges": charges, "nudges": nudges, "reminders": reminders }),
+        json!({ "me": person_json(&person_prefs(s, viewer)?), "spaces": spaces, "charges": charges, "nudges": nudges, "reminders": reminders }),
     )
 }
 

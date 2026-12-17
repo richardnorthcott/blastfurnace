@@ -728,6 +728,17 @@ impl Client {
                 if r["directory_version"].as_i64().unwrap_or(0) != dirv {
                     self.refresh_directory(&sess)?;
                 }
+                // User groups and keywords, for the lanes: every few minutes.
+                let mine_at: i64 = self
+                    .with_store(|s| s.meta_get("chat_mine_at"))?
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                if blastfurnace_proto::now_ms() - mine_at > 5 * 60_000 {
+                    let _ = self.with_store(|s| {
+                        s.meta_set("chat_mine_at", &blastfurnace_proto::now_ms().to_string())
+                    });
+                    let _ = crate::chat::refresh_mine(self);
+                }
                 if let Some(d) = r["capabilities"].as_str() {
                     let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;
                     if known.as_deref() != Some(d) {
