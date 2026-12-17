@@ -3952,3 +3952,462 @@ fn intake_forms_turn_answers_into_work() {
         2
     );
 }
+
+// MARK: Tuyeres (messaging channels)
+
+/// Waits for a stand-in to have heard a request matching `f`; answers it.
+fn wait_for_sent(
+    sent: &std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    what: &str,
+    f: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    for _ in 0..80 {
+        if let Some(v) = sent.lock().unwrap().iter().find(|v| f(v)) {
+            return v.clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    panic!("nothing sent: {what}; sent {:?}", sent.lock().unwrap());
+}
+
+/// A server address from a channel's public webhook URL (the test server's
+/// public_url has no port).
+fn hook_path(webhook_url: &serde_json::Value) -> String {
+    let u = webhook_url.as_str().unwrap();
+    u[u.find("/v1/channels/hook/").unwrap()..].to_string()
+}
+
+/// Sets up a person, a space with @furnace in it, and a post; Bellows
+/// quiet hours off, UTC.
+fn tuyere_setup(url: &str, dir: &tempfile::TempDir) -> (Client, String, String) {
+    let aiko = client(dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Kiln", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Glaze test plan"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "bellows_me", "quiet_start": "00:00", "quiet_end": "00:00", "tz_offset": 0}),
+    );
+    (aiko, space, post)
+}
+
+/// A reminder on `post`, fired by a Bellows pass.
+fn fire_reminder(c: &Client, post: &str, text: &str) -> serde_json::Value {
+    let at = blastfurnace_proto::now_ms() + 1_000;
+    ok(
+        c,
+        json!({"action": "remind", "post": post, "text": text, "at": at}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1_300));
+    ok(c, json!({"action": "bellows_tick"}))
+}
+
+#[test]
+fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, _space, post) = tuyere_setup(&url, &dir);
+
+    // The Bot API, stood in for.
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+    let sent: Sent = Default::default();
+    let next_id = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(100));
+    let (s2, n2) = (sent.clone(), next_id.clone());
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, _h, body| {
+        let Some(m) = path.strip_prefix("/bot123:abc/") else {
+            return (
+                404,
+                vec![],
+                json!({"ok": false, "description": "Not Found"}).to_string(),
+            );
+        };
+        assert_eq!(method, "POST");
+        let b: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        s2.lock().unwrap().push(json!({"method": m, "body": b}));
+        let result = match m {
+            "getMe" => {
+                json!({"id": 1, "is_bot": true, "first_name": "Kiln", "username": "kiln_bot"})
+            }
+            "setWebhook" => json!(true),
+            "sendMessage" => {
+                let id = n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                json!({"message_id": id, "chat": {"id": b["chat_id"].as_str().unwrap().parse::<i64>().unwrap()}, "text": b["text"]})
+            }
+            _ => return (404, vec![], json!({"ok": false}).to_string()),
+        };
+        (
+            200,
+            vec![],
+            json!({"ok": true, "result": result}).to_string(),
+        )
+    });
+    let tg = tiny_server(handler);
+
+    // An admin sets it up: the server checks the token and sets the webhook.
+    let a = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "telegram", "token": "123:abc", "base": tg}),
+    );
+    let secret = a["show_once"]["webhook_secret"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(a["config"]["bot_username"], "kiln_bot");
+    assert_eq!(a["secrets_set"], json!(["token", "webhook_secret"]));
+    let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
+    let set = wait_for_sent(&sent, "setWebhook", |v| v["method"] == "setWebhook");
+    assert_eq!(set["body"]["secret_token"], secret.as_str());
+    let listed = ok(&aiko, json!({"action": "channel_adapters"}));
+    assert!(!listed.to_string().contains("123:abc") && !listed.to_string().contains(&secret));
+    let tgl = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "telegram")
+        .unwrap();
+    assert_eq!(tgl["capabilities"]["buttons"], true);
+
+    let http = reqwest::blocking::Client::new();
+    let update = |secret: &str, u: serde_json::Value| {
+        http.post(&hook)
+            .header("x-telegram-bot-api-secret-token", secret)
+            .json(&u)
+            .send()
+            .unwrap()
+    };
+
+    // A wrong secret token is refused, and nothing is read.
+    let code = ok(
+        &aiko,
+        json!({"action": "channel_link_code", "kind": "telegram"}),
+    );
+    let code = code["code"].as_str().unwrap().to_string();
+    let from = json!({"id": 4242, "is_bot": false, "first_name": "Aiko"});
+    let chat = json!({"id": 4242, "type": "private"});
+    let r = update(
+        "not-the-secret",
+        json!({"update_id": 1, "message": {"message_id": 1, "from": from, "chat": chat, "text": format!("/start {code}")}}),
+    );
+    assert_eq!(r.status(), 401);
+    assert_eq!(
+        ok(&aiko, json!({"action": "channel_identities"}))["identities"],
+        json!([])
+    );
+
+    // Linking: the bot's inbound message with the code links Aiko.
+    let r = update(
+        &secret,
+        json!({"update_id": 2, "message": {"message_id": 2, "from": from, "chat": chat, "text": format!("/start {code}")}}),
+    );
+    assert_eq!(r.status(), 200);
+    wait_for_sent(&sent, "the link answer", |v| {
+        v["method"] == "sendMessage"
+            && v["body"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Linked to @aiko")
+    });
+    let ids = ok(&aiko, json!({"action": "channel_identities"}));
+    assert_eq!(ids["identities"][0]["kind"], "telegram");
+    assert_eq!(ids["identities"][0]["external"], "4242");
+    // The same update again (Telegram retries) does nothing twice, and the
+    // code is used up.
+    update(
+        &secret,
+        json!({"update_id": 2, "message": {"message_id": 2, "from": from, "chat": chat, "text": format!("/start {code}")}}),
+    );
+
+    // A reminder goes out on Telegram, with Done and Snooze buttons.
+    let t = fire_reminder(&aiko, &post, "check the glaze results");
+    assert_eq!(t["in_thread"], 1, "{t}");
+    let msg = wait_for_sent(&sent, "the reminder", |v| {
+        v["method"] == "sendMessage"
+            && v["body"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("check the glaze results")
+    });
+    let buttons = &msg["body"]["reply_markup"]["inline_keyboard"][0];
+    assert_eq!(buttons[0]["text"], "Done");
+    let done_data = buttons[0]["callback_data"].as_str().unwrap().to_string();
+    // Which message was it? The stand-in numbered them in order.
+    let all = sent.lock().unwrap().clone();
+    let pos = all
+        .iter()
+        .filter(|v| v["method"] == "sendMessage")
+        .position(|v| v == &msg)
+        .unwrap() as i64;
+    let mid = 100 + pos;
+
+    // A reply to it becomes a comment on the post, under the nudge.
+    update(
+        &secret,
+        json!({"update_id": 3, "message": {"message_id": 3, "from": from, "chat": chat, "text": "Glaze is even on all six tiles",
+            "reply_to_message": {"message_id": mid, "chat": chat}}}),
+    );
+    let c = wait_for_comment(&aiko, &post, "Glaze is even on all six tiles");
+    assert_eq!(c["author"]["handle"], "furnace");
+    assert_eq!(c["card"]["kind"], "channel_message");
+    let field = |l: &str| {
+        c["card"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == l)
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(field("Source"), "Telegram");
+    assert_eq!(field("From"), "@aiko");
+    assert!(c["parent"].is_string(), "under the nudge: {c}");
+    wait_for_sent(&sent, "the posted answer", |v| {
+        v["body"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Posted to")
+    });
+
+    // The Done button answers the person's own nudge.
+    let r = update(
+        &secret,
+        json!({"update_id": 4, "callback_query": {"id": "cq-1", "from": from, "message": {"message_id": mid, "chat": chat}, "data": done_data}}),
+    );
+    assert!(r.text().unwrap().contains("answerCallbackQuery"));
+    wait_for_sent(&sent, "marked done", |v| {
+        v["body"]["text"] == "Marked done."
+    });
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    assert_eq!(b["nudges"][0]["done"], true, "{b}");
+
+    // Quiet hours: nothing goes out while it's quiet for Aiko.
+    let now_min = (blastfurnace_proto::now_ms() / 60_000) % 1440;
+    let hm = |m: i64| {
+        format!(
+            "{:02}:{:02}",
+            m.rem_euclid(1440) / 60,
+            m.rem_euclid(1440) % 60
+        )
+    };
+    ok(
+        &aiko,
+        json!({"action": "set_delivery_prefs", "quiet_start": hm(now_min - 60), "quiet_end": hm(now_min + 60), "tz_offset": 0}),
+    );
+    let before = sent.lock().unwrap().len();
+    let t = fire_reminder(&aiko, &post, "unload the kiln");
+    assert_eq!(t["in_digest"], 1, "{t}");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(
+        !sent.lock().unwrap()[before..]
+            .iter()
+            .any(|v| v["body"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("unload the kiln")),
+        "sent in quiet hours"
+    );
+
+    // Receipts, newest first.
+    let rc = ok(&aiko, json!({"action": "delivery_receipts", "limit": 20}));
+    let reminder = rc
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["purpose"] == "reminder")
+        .unwrap();
+    assert_eq!(reminder["status"], "sent");
+    assert_eq!(reminder["kind"], "telegram");
+    let p = ok(&aiko, json!({"action": "delivery_prefs"}));
+    assert_eq!(p["kinds"]["nudges"], true);
+    assert_eq!(p["quiet_start"], hm(now_min - 60));
+
+    // The kill switch: a switched-off channel's webhook is gone.
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "telegram", "enabled": false}),
+    );
+    assert_eq!(update(&secret, json!({"update_id": 9})).status(), 404);
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "telegram", "enabled": true}),
+    );
+
+    // Saying stop unlinks.
+    update(
+        &secret,
+        json!({"update_id": 5, "message": {"message_id": 5, "from": from, "chat": chat, "text": "stop"}}),
+    );
+    for _ in 0..40 {
+        if ok(&aiko, json!({"action": "channel_identities"}))["identities"] == json!([]) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(
+        ok(&aiko, json!({"action": "channel_identities"}))["identities"],
+        json!([])
+    );
+}
+
+#[test]
+fn line_checks_signatures_and_turns_quoted_replies_into_comments() {
+    use base64::Engine as _;
+    use hmac::{Hmac, Mac};
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, _space, post) = tuyere_setup(&url, &dir);
+
+    // The Messaging API, stood in for.
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+    let sent: Sent = Default::default();
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let (s2, n2) = (sent.clone(), n.clone());
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        if h.get("authorization").map(String::as_str) != Some("Bearer line-token") {
+            return (
+                401,
+                vec![],
+                json!({"message": "Authentication failed"}).to_string(),
+            );
+        }
+        let b: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        match (method, path) {
+            ("GET", "/v2/bot/info") => (
+                200,
+                vec![],
+                json!({"userId": "Ubot", "basicId": "@kiln", "displayName": "Kiln"}).to_string(),
+            ),
+            ("POST", "/v2/bot/message/push") | ("POST", "/v2/bot/message/reply") => {
+                if path.ends_with("push") {
+                    assert!(h.contains_key("x-line-retry-key"));
+                }
+                let id = format!("s{}", n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+                s2.lock()
+                    .unwrap()
+                    .push(json!({"path": path, "body": b, "id": id}));
+                (
+                    200,
+                    vec![],
+                    json!({"sentMessages": [{"id": id, "quoteToken": "q"}]}).to_string(),
+                )
+            }
+            _ => (404, vec![], "{}".into()),
+        }
+    });
+    let line = tiny_server(handler);
+    let a = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "line", "channel_access_token": "line-token", "channel_secret": "line-secret", "base": line}),
+    );
+    assert_eq!(a["config"]["basic_id"], "@kiln");
+    let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
+    let http = reqwest::blocking::Client::new();
+    let event = |secret: &str, events: serde_json::Value| {
+        let raw = json!({"destination": "Ubot", "events": events}).to_string();
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(raw.as_bytes());
+        let sig = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+        http.post(&hook)
+            .header("content-type", "application/json")
+            .header("x-line-signature", sig)
+            .body(raw)
+            .send()
+            .unwrap()
+            .status()
+    };
+    let text = |id: &str, t: &str, quoted: Option<&str>| {
+        let mut m = json!({"type": "text", "id": id, "text": t, "quoteToken": "qq"});
+        if let Some(q) = quoted {
+            m["quotedMessageId"] = json!(q);
+        }
+        json!([{"type": "message", "message": m, "webhookEventId": format!("ev-{id}"), "deliveryContext": {"isRedelivery": false},
+            "timestamp": 1, "source": {"type": "user", "userId": "Uaiko"}, "replyToken": format!("rt-{id}"), "mode": "active"}])
+    };
+
+    // Linking by code; a bad signature is refused.
+    let code = ok(
+        &aiko,
+        json!({"action": "channel_link_code", "kind": "line"}),
+    );
+    assert!(code["how"].as_str().unwrap().contains("@kiln"));
+    let code = code["code"].as_str().unwrap().to_string();
+    assert_eq!(event("wrong-secret", text("m1", &code, None)), 401);
+    assert_eq!(event("line-secret", text("m2", &code, None)), 200);
+    let linked = wait_for_sent(&sent, "the link answer", |v| {
+        v["body"]["messages"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Linked to @aiko")
+    });
+    // Answers to someone who just wrote use their (free) reply token.
+    assert_eq!(linked["path"], "/v2/bot/message/reply");
+    assert_eq!(linked["body"]["replyToken"], "rt-m2");
+
+    // A reminder is pushed; a quoted reply comments, "snooze 2h" snoozes.
+    let t = fire_reminder(&aiko, &post, "photograph the test tiles");
+    assert_eq!(t["in_thread"], 1, "{t}");
+    let pushed = wait_for_sent(&sent, "the reminder", |v| {
+        v["path"] == "/v2/bot/message/push"
+            && v["body"]["messages"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("photograph the test tiles")
+    });
+    assert_eq!(pushed["body"]["to"], "Uaiko");
+    let sid = pushed["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        event(
+            "line-secret",
+            text("m3", "Photos are in the shared folder", Some(&sid))
+        ),
+        200
+    );
+    let c = wait_for_comment(&aiko, &post, "Photos are in the shared folder");
+    assert_eq!(c["card"]["kind"], "channel_message");
+    assert!(c["card"]["fields"].to_string().contains("LINE"));
+    assert_eq!(
+        event("line-secret", text("m4", "snooze 2h", Some(&sid))),
+        200
+    );
+    wait_for_sent(&sent, "snoozed", |v| {
+        v["body"]["messages"][0]["text"] == "Snoozed for 2 hours."
+    });
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    assert!(b["nudges"][0]["snoozed_until"].as_i64().unwrap() > blastfurnace_proto::now_ms());
+
+    // Inbound text goes through the secret firewall like everything else.
+    ok(&aiko, json!({"action": "set_firewall", "mode": "block"}));
+    let leak = format!(
+        "the deploy key is ghp_{}",
+        "q7Rk2LmX9vTz4NwB8cYd1HsJ6pFa3UeG5iKo"
+    );
+    assert_eq!(event("line-secret", text("m5", &leak, Some(&sid))), 200);
+    wait_for_sent(&sent, "refused", |v| {
+        v["body"]["messages"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Not posted")
+    });
+    assert!(!comment_bodies(&aiko, &post)
+        .iter()
+        .any(|b| b.contains("ghp_")));
+}

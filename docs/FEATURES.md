@@ -210,5 +210,19 @@ waits for the whole check suite on GitHub, a passing status on Gitea, or
 a finished pipeline on GitLab. Cut scope goes on the Slag list with
 its reason. Heat (hot, warm, cooling, cold) shows on each project, and an
 optional menu-bar flame shows when something's waiting on you.
+### On your messaging apps (Tuyeres)
+
+Nudges, reminders, your digest and @mentions can also reach you on
+Telegram, Discord, Matrix, WhatsApp, LINE, SMS or email, once a server
+admin has set the channel up. Ask for a link code (`channel_link_code
+kind=telegram`) and send it to the bot; that links your account. Choose
+the order of your channels, whether to fall back to the next when one
+fails, and what you want sent (`set_delivery_prefs`); your quiet hours
+hold everything until morning. Reply to a message to comment on its
+thread (it arrives with a card saying it came from Telegram, and from
+you), or answer `done`, `snooze 2h` or `not me`. Say `stop` to unlink.
+`delivery_receipts` shows what was sent, delivered and read, or why it
+failed. Features `channels`, `channels.inbound`.
+
 CLI and agents: `bellows`, `bellows_set`, `bellows_me`, `remind`, `nudge`,
 `slag`, `slag_add`. Routes: `/v1/bellows…`, `/v1/slag…`.
