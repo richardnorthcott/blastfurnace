@@ -50,6 +50,8 @@ sha1 = "0.10"
 serde_urlencoded = "0.7"
 miniz_oxide = "0.9"
 crc32fast = "1.5"
+aes-gcm = "0.10"
+http-body = "1"
 
 [dev-dependencies]
 tempfile.workspace = true

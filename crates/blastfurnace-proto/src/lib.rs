@@ -19,6 +19,7 @@ pub mod canonical;
 pub mod capabilities;
 pub mod dht;
 pub mod federation;
+pub mod files;
 pub mod firewall;
 pub mod httpsig;
 pub mod keys;
@@ -30,6 +31,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use files::FileRef;
 pub use keys::{DeviceKey, PublicDeviceKey};
 
 /// Protocol version carried by every event and advertised at `/.well-known/blastfurnace`.
@@ -521,6 +523,13 @@ pub enum Op {
     Delete {
         target: String,
     },
+    /// Attach a file to a post or comment, or take it off (`on: false`).
+    /// The file was uploaded to the host first (feature `files.attachments`).
+    Attach {
+        target: String,
+        file: FileRef,
+        on: bool,
+    },
 }
 
 /// A server-driven card: structured facts and buttons shown with a post or
@@ -696,6 +705,7 @@ impl Op {
                 .chain(columns.iter_mut().map(|c| &mut c.name))
                 .collect(),
             Op::ListItemSet { values, .. } => values.values_mut().collect(),
+            Op::Attach { file, .. } => vec![&mut file.name],
             _ => vec![],
         }
     }
@@ -743,6 +753,7 @@ impl Op {
             Op::ListSet { .. } => "list_set",
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
+            Op::Attach { .. } => "attach",
         }
     }
 
@@ -993,6 +1004,10 @@ impl Op {
                 body(summary.as_deref().unwrap_or(""))
             }
             Op::Delete { target } => check_id(target),
+            Op::Attach { target, file, .. } => {
+                check_id(target)?;
+                file.validate()
+            }
         }
     }
 }

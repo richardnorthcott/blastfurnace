@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod anchor;
+pub mod attachments;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
@@ -311,6 +312,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(workflow::routes())
         .merge(forms::routes())
         .merge(files::routes())
+        .merge(attachments::routes())
         .merge(tools::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
@@ -365,6 +367,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("files.attachments", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
@@ -1582,6 +1585,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
+    attachments::spawn(srv.clone());
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
     tongs::spawn(srv.clone());

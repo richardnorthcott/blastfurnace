@@ -501,6 +501,7 @@ dependencies = [
 name = "blastfurnace-server"
 version = "0.5.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "anyhow",
  "argon2",
  "axum",
@@ -516,6 +517,7 @@ dependencies = [
  "ed25519-dalek 2.2.0",
  "hex",
  "hmac 0.12.1",
+ "http-body",
  "hyper",
  "hyper-util",
  "libc",

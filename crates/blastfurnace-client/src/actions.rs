@@ -35,8 +35,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("feed", "{space?, before?, limit?, unread_only?}"),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
-    ("post", "{space, title, body?, type?, no_bump?, card?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post"),
-    ("comment", "{post, parent?, body, kind?, anchor?, card?}"),
+    ("post", "{space, title, body?, type?, no_bump?, card?, files?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post"),
+    ("comment", "{post, parent?, body, kind?, anchor?, card?, files?}: files as for post"),
     ("edit_post", "{post, title?, body?, card?}: card replaces the post's card"),
     ("edit_comment", "{comment, body}"),
     ("delete", "{target}: a post or comment"),
@@ -249,6 +249,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day"),
+    ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}"),
+    ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}"),
+    ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}"),
+    ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
+    ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
     ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
     ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
@@ -611,7 +617,7 @@ impl Client {
         })
     }
 
-    fn space_of_target(&self, target: &str) -> Result<String> {
+    pub(crate) fn space_of_target(&self, target: &str) -> Result<String> {
         self.with_store(|s| {
             s.conn()
                 .query_row(
@@ -645,7 +651,7 @@ impl Client {
     }
 
     /// Queue an op and try to send it straight away; offline is fine.
-    fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
+    pub(crate) fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
         let id = self.submit(space, op)?;
         let sent = match self.require_session().and_then(|sess| self.push(&sess)) {
             Ok(_) => true,
@@ -905,9 +911,14 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     .collect::<Vec<_>>())
             })?;
             v["pending"] = json!(pending);
+            v["attachments"] = json!(c.with_store(|st| st.attachments(None, Some(post), None))?);
             Ok(v)
         }
+        "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" => {
+            crate::attach::action(c, action, r)
+        }
         "post" => {
+            let files = c.files_from_request(r)?;
             let post = new_id("p");
             let op = Op::PostCreate {
                 post: post.clone(),
@@ -919,11 +930,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(s(r, "space")?, op)?;
             out["post"] = json!(post);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(s(r, "space")?, &post, &files, true)?);
+            }
             Ok(out)
         }
         "comment" => {
             let post = s(r, "post")?;
             let space = c.space_of_post(post)?;
+            let files = c.files_from_request(r)?;
             let comment = new_id("c");
             let op = Op::CommentCreate {
                 comment: comment.clone(),
@@ -936,6 +951,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(&space, op)?;
             out["comment"] = json!(comment);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(&space, &comment, &files, true)?);
+            }
             Ok(out)
         }
         "edit_post" => {

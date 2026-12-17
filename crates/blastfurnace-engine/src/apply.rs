@@ -259,10 +259,10 @@ impl Store {
     ///   in the same space;
     /// - the delete names the entry's post or comment, or the post a
     ///   redacted comment is on;
-    /// - it is a `post_create`, `post_edit`, `comment_create` or
-    ///   `comment_edit` (the only kinds a delete redacts) whose words are
-    ///   exactly `[deleted]` and that has no card, so the host can't put
-    ///   words in it;
+    /// - it is a `post_create`, `post_edit`, `comment_create`,
+    ///   `comment_edit` or `attach` (the only kinds a delete redacts) whose
+    ///   words (an attached file's name) are exactly `[deleted]` and that
+    ///   has no card, so the host can't put words in it;
     /// - its id, author and device are well formed, and the device is the
     ///   author's and isn't revoked.
     ///
@@ -327,6 +327,20 @@ impl Store {
                     s.id
                 );
                 vec![comment.clone(), post.clone()]
+            }
+            Op::Attach { target, file, .. } => {
+                ensure!(
+                    file.name == REDACTED,
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                let post: Option<String> = self
+                    .conn
+                    .query_row("SELECT post FROM comments WHERE id = ?1", [target], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                std::iter::once(target.clone()).chain(post).collect()
             }
             Op::CommentEdit { comment, body } => {
                 ensure!(
@@ -1301,6 +1315,35 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                 bail!("nothing to delete");
             }
         }
+        Op::Attach { target, on, .. } => {
+            // The target's author attaches; the author or a space admin
+            // takes a file off. Whether the file exists is the host
+            // server's check, before this (it holds the bytes).
+            let (post, author, deleted) = match post_row(c, target)? {
+                Some(p) => {
+                    ensure!(p.space == space, "nothing to attach to");
+                    (target.clone(), p.author, p.deleted)
+                }
+                None => {
+                    let cr =
+                        comment_row(c, target)?.ok_or_else(|| anyhow!("nothing to attach to"))?;
+                    let p = post_row(c, &cr.post)?.ok_or_else(|| anyhow!("no such post"))?;
+                    ensure!(p.space == space, "nothing to attach to");
+                    (cr.post, cr.author, p.deleted || cr.deleted != 0)
+                }
+            };
+            need(can_write, "you can't write in this space")?;
+            need(!deleted, "that was deleted")?;
+            if *on {
+                need(author == me, "only the author can attach files to it")?;
+            } else {
+                need(
+                    author == me || can_manage,
+                    "only the author or an admin can take a file off",
+                )?;
+            }
+            out.post = Some(post);
+        }
     }
     let _ = (PostType::Discussion, SpaceKind::Open);
     Ok(out)
@@ -1420,6 +1463,14 @@ fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
                  '$.event.op.card')
          WHERE (kind IN ('post_create', 'post_edit') AND json_extract(json, '$.event.op.post') = ?1)
             OR (kind IN ('comment_create', 'comment_edit') AND json_extract(json, '$.event.op.comment') = ?1)",
+        params![id, by, REDACTED],
+    )?;
+    // A file's name is words too; the file itself goes from the host when
+    // nothing else holds it.
+    c.execute(
+        "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
+             json = json_replace(json, '$.event.op.file.name', ?3)
+         WHERE kind = 'attach' AND json_extract(json, '$.event.op.target') = ?1",
         params![id, by, REDACTED],
     )?;
     c.execute("DELETE FROM fts WHERE target = ?1", [id])?;

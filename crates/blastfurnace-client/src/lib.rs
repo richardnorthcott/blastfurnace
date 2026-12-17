@@ -14,6 +14,7 @@
 //! client.
 
 mod actions;
+mod attach;
 mod cards;
 pub mod discover;
 pub mod jj;
@@ -75,6 +76,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("files.attachments", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
@@ -449,6 +451,8 @@ pub fn normalize_server(url: &str) -> Result<String> {
     Ok(u)
 }
 
+#[cfg(test)]
+mod attach_tests;
 #[cfg(test)]
 mod smelter_tests;
 #[cfg(test)]
