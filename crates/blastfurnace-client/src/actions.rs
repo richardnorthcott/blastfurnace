@@ -288,6 +288,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("federation_block", "{domain | key, on?}: refuse a domain or a federation key (key id fk_… or public key) for every request and link; on false unblocks (server admins)"),
     ("federation_rotate_key", "Replace this server's federation key; the change is signed by the old key and announced to every pinned peer (server admins)"),
     ("federation_sync", "Push, forward and pull shared spaces now instead of waiting (server admins) -> {pushed, forwarded, pulled, errors}"),
+    ("weld_status", "Weld (a space linked with another company's Slack channel): {admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}"),
+    ("weld_gateway", "{enabled?, product?, app_name?, client_id?, client_secret?, signing_secret?, listed?, bot_token?}: run this server as a Weld gateway, the Slack-facing end (server admins). With no settings, shows them (never secrets) with the Slack app manifest, the install, events, commands and redirect addresses, installs and links; bot_token adds a Slack workspace's install by hand (a self-run app) -> {enabled, product, app_name, manifest, install_url, events_url, commands_url, installs, links, queued}"),
+    ("weld_invite", "{space, gateway?, company_name?, retention_days?, days?}: weld a space with a channel in another company's Slack (server admins): gateway is the domain of the server running the Slack app, or direct for this server's own; adds @furnace to the space. company_name is how you're named in Slack; retention_days how long their messages stay (365). -> {link, code, expires_at, app_name, install, how}: give code to the Slack workspace's admin, who runs /weld connect <code> in the channel"),
+    ("weld_requests", "Welds the Slack side approved, waiting for this server's admin: {requests: [{id, space, space_name, team_name, team_domain, channel_name, approved_by, plan, code, …}]} (server admins); compare code with the Slack admin"),
+    ("weld_accept", "{request, retention_days?, slack_plan?: free|paid|auto, ai?: allowed|local_only|not_allowed}: accept a weld (server admins): the gateway posts a notice in the channel and new messages flow both ways. The space's AI label becomes local_only unless set -> the link"),
+    ("weld_decline", "{request}: decline a weld (server admins)"),
+    ("weld_links", "{space?}: welds: [{id, space, space_name, gateway, state: invited|pending|active|declined|disconnected|expired, company_name, team, team_name, team_domain, channel, channel_name, approved_by, product, plan, slack_plan, retention_days, keep_days, ai, code (the verification code), invite_code (while invited; server admins), error, messages_in, messages_out}]"),
+    ("weld_update", "{link, retention_days?, slack_plan?: free|paid|auto, ai?}: change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once"),
+    ("weld_disconnect", "{link}: end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention"),
     ("invite", "Make a one-time invite code (server admins)"),
     ("devices", "Your devices"),
     ("revoke_device", "{device}"),
@@ -2931,6 +2940,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             Ok(out)
         }
         a if a.starts_with("federation_") => federation(c, a, r),
+        a if a.starts_with("weld_") => weld(c, a, r),
         other => {
             let _ = normalize_server;
             bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
@@ -3097,6 +3107,114 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
             )?;
             let _ = c.sync(0);
             Ok(out)
+        }
+        other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
+    }
+}
+
+/// Weld (spec §15): a space linked with another company's Slack channel.
+/// The server does the work; these call its routes.
+fn weld(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let t = Duration::from_secs(60);
+    let pick = |keys: &[&str]| {
+        let mut b = json!({});
+        for k in keys {
+            if let Some(v) = r.get(*k).filter(|v| !v.is_null()) {
+                b[*k] = v.clone();
+            }
+        }
+        b
+    };
+    match action {
+        "weld_status" => c.get(&sess, "/v1/weld", t),
+        "weld_gateway" => {
+            if let Some(tok) = os(r, "bot_token") {
+                return c.post_long(
+                    &sess,
+                    "/v1/admin/weld/gateway/installs",
+                    &json!({"bot_token": tok}),
+                    t,
+                );
+            }
+            let b = pick(&[
+                "enabled",
+                "product",
+                "app_name",
+                "client_id",
+                "client_secret",
+                "signing_secret",
+                "listed",
+                "api",
+            ]);
+            if b.as_object().is_some_and(|o| o.is_empty()) {
+                c.get(&sess, "/v1/admin/weld/gateway", t)
+            } else {
+                c.put(&sess, "/v1/admin/weld/gateway", &b)
+            }
+        }
+        "weld_invite" => {
+            let space = s(r, "space")?;
+            // @furnace signs the posts the Slack side's messages become.
+            let bot = c
+                .with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?
+                .unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(
+                    space,
+                    Op::MemberSet {
+                        account: bot,
+                        role: Role::Agent,
+                    },
+                )?;
+            }
+            let b = pick(&["space", "gateway", "company_name", "retention_days", "days"]);
+            c.post_long(&sess, "/v1/weld/invites", &b, t)
+        }
+        "weld_requests" => c.get(&sess, "/v1/admin/weld/requests", t),
+        "weld_accept" => {
+            let id = urlencoding(s(r, "request")?);
+            let b = pick(&["retention_days", "slack_plan", "ai"]);
+            c.post_long(
+                &sess,
+                &format!("/v1/admin/weld/requests/{id}/accept"),
+                &b,
+                t,
+            )
+        }
+        "weld_decline" => {
+            let id = urlencoding(s(r, "request")?);
+            c.post_long(
+                &sess,
+                &format!("/v1/admin/weld/requests/{id}/decline"),
+                &json!({}),
+                t,
+            )
+        }
+        "weld_links" => match os(r, "space") {
+            Some(sp) => c.get(
+                &sess,
+                &format!("/v1/weld/links?space={}", urlencoding(&sp)),
+                t,
+            ),
+            None => c.get(&sess, "/v1/weld/links", t),
+        },
+        "weld_update" => {
+            let id = urlencoding(s(r, "link")?);
+            let mut b = pick(&["retention_days", "slack_plan", "ai"]);
+            b["do"] = json!("update");
+            let out = c.post_long(&sess, &format!("/v1/weld/links/{id}"), &b, t)?;
+            let _ = c.sync(0);
+            Ok(out)
+        }
+        "weld_disconnect" => {
+            let id = urlencoding(s(r, "link")?);
+            c.post_long(
+                &sess,
+                &format!("/v1/weld/links/{id}"),
+                &json!({"do": "disconnect"}),
+                t,
+            )
         }
         other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
     }

@@ -446,6 +446,70 @@ machine as the relay, plain `ws://127.0.0.1:<port>` works (`ws://` is
 refused for any other host). `packaging/flux-node/` has a Dockerfile and a
 compose file that runs the node in the relay's network namespace.
 
+### Weld gateway
+
+Weld links a space with a channel in **another company's** Slack
+workspace (see [PROTOCOL.md](PROTOCOL.md#weld-weld)). The Slack-facing
+end is a **gateway**: any server can be one, with a Slack app its admin
+makes once. Companies then link through it; a company can also be its own
+gateway (a "direct" link).
+
+Both the gateway and each company's server turn federation on first
+(`federation_settings enabled=true domain=… url=…`): their requests to
+each other are signed with the federation key.
+
+**Make the Slack app.** At api.slack.com/apps: Create New App, From a
+manifest, and paste [weld-slack-manifest.json](weld-slack-manifest.json)
+with `weld.example.com` changed to your server's address (or paste the
+manifest `weld_gateway` shows, which has it filled in). The scopes are
+only what one channel needs: reading and posting messages, reactions,
+people's names, the workspace's name and plan, and the `/weld` command.
+For other workspaces to install it, turn on Manage Distribution.
+
+**Turn the gateway on** with the app's Client ID, Client Secret and
+Signing Secret (Basic Information):
+
+```bash
+blastfurnace weld_gateway enabled=true product=Blastfurnace app_name="Blastfurnace Weld" client_id=… client_secret=… signing_secret=…
+```
+
+`product` is the name people's messages are "via" in Slack. Slack checks
+the events URL when you save the manifest, so turn the gateway on first.
+Slack admins install the app at `https://<server>/v1/weld/slack/install`.
+For a self-run app installed in one workspace, add its bot token instead:
+`blastfurnace weld_gateway bot_token=xoxb-…`.
+
+**The Slack Marketplace.** Slack lists a new app only once it has 10
+active workspace installs, after its own review, so a gateway starts as
+an unlisted beta (`listed` stays false) installed by link. The
+Marketplace's rules forbid apps that replicate Slack or export its data,
+and impersonating users: Weld posts as the app, labels each message
+"via …", shares one channel at a time and never imports history. Have
+your counsel check Slack's API terms before you offer a gateway to other
+companies.
+
+**Weld a space** (the company's server admin):
+
+```bash
+blastfurnace weld_invite space=s_… gateway=weld.example.com company_name="Beta Corp"
+```
+
+Give the code it prints to the Slack workspace's admin, who adds the app
+to the channel and runs `/weld connect <code>` there. Then:
+
+```bash
+blastfurnace weld_requests
+blastfurnace weld_accept request=wl_…
+```
+
+Compare the verification code with the Slack admin if you want to be sure
+you're linking with the right workspace. The other company's messages
+are kept for `retention_days` (365), and never more than 90 days on a
+free Slack workspace (`slack_plan=free|paid` on `weld_accept` or
+`weld_update` overrides what Slack reported). The space's AI label
+becomes `local_only`: only a model on this server answers there.
+`weld_disconnect link=wl_…` ends it; so does `/weld disconnect` in Slack.
+
 ### Messaging channels (Tuyeres)
 
 A server admin sets up each channel with `set_channel_adapter kind=…`

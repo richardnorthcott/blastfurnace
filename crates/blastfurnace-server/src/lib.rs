@@ -49,6 +49,7 @@ pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
 pub mod web;
+pub mod weld;
 pub mod workflow;
 
 use anyhow::{Context, Result};
@@ -333,6 +334,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(radicle::routes())
         .merge(federation::routes::routes())
         .merge(t3code::routes())
+        .merge(weld::routes::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -402,6 +404,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
@@ -436,6 +439,9 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     v["signatures"] = json!("ed25519+ml-dsa-65");
     if let Ok(Some(f)) = srv.with_store(|s| Ok(federation::well_known(s))) {
         v["federation"] = f;
+    }
+    if let Ok(Some(w)) = srv.with_store(|s| Ok(weld::well_known(&srv, s))) {
+        v["weld"] = w;
     }
     Json(v)
 }
@@ -1602,6 +1608,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     ai::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
     federation::spawn(srv.clone());
+    weld::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {
