@@ -427,7 +427,7 @@ pub fn pinned(s: &Store, domain: &str) -> Result<Option<Peer>> {
 
 /// Pin a peer's key on first contact. A different key for a pinned domain
 /// is refused unless signed rotations lead to it from the pinned one.
-fn pin(s: &Store, p: &Peer) -> Result<()> {
+pub(crate) fn pin(s: &Store, p: &Peer) -> Result<()> {
     if let Some(old) = pinned(s, &p.domain)? {
         if old.key_id != p.key_id {
             let k = fed::follow_rotations(&PublicDeviceKey::from_b64(&old.key)?, &p.rotations, &p.key_id)

@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS srv_slack_reactions(
 );
 "#;
 
-const API: &str = "https://slack.com/api";
+pub(crate) const API: &str = "https://slack.com/api";
 const AGENT: &str = "Blastfurnace (https://github.com/richardnorthcott/blastfurnace)";
 /// Seconds a signed request may be away from our clock.
 pub const WINDOW: i64 = 300;
@@ -171,7 +171,7 @@ fn http() -> &'static reqwest::Client {
     &H
 }
 
-fn safe_base(u: &str) -> bool {
+pub(crate) fn safe_base(u: &str) -> bool {
     cfg!(debug_assertions) && u.starts_with("http://127.0.0.1:")
 }
 
@@ -187,24 +187,36 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
-struct Api {
+/// A Slack Web API client (also used by Weld's gateway).
+pub(crate) struct Api {
     base: String,
     token: String,
 }
 
 impl Api {
+    pub(crate) fn new(base: &str, token: &str) -> Self {
+        Self {
+            base: base.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+        }
+    }
+
     /// Calls a Web API method with form arguments. A 429 (or `ratelimited`)
     /// waits as long as Retry-After says and tries again, up to three
     /// times; errors never carry the token.
-    async fn call(&self, method: &str, args: &[(&str, &str)]) -> Result<Value> {
+    pub(crate) async fn call(&self, method: &str, args: &[(&str, &str)]) -> Result<Value> {
         let body: Vec<String> = args
             .iter()
             .map(|(k, v)| format!("{k}={}", enc(v)))
             .collect();
         for attempt in 0..4 {
-            let r = http()
-                .post(format!("{}/{method}", self.base))
-                .bearer_auth(&self.token)
+            let mut req = http().post(format!("{}/{method}", self.base));
+            // oauth.v2.access is called with the app's client id and
+            // secret in the form instead of a token.
+            if !self.token.is_empty() {
+                req = req.bearer_auth(&self.token);
+            }
+            let r = req
                 .header("content-type", "application/x-www-form-urlencoded")
                 .body(body.join("&"))
                 .send()

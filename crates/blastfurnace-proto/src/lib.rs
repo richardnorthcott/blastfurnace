@@ -24,6 +24,7 @@ pub mod httpsig;
 pub mod keys;
 pub mod seclog;
 pub mod text;
+pub mod weld;
 
 use anyhow::{bail, ensure, Context, Result};
 use base64::Engine as _;

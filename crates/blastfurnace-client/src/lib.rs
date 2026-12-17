@@ -104,6 +104,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
