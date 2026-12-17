@@ -699,6 +699,10 @@ impl Server {
                                 status: Default::default(),
                                 priority: 0,
                                 labels: vec![],
+                                start: None,
+                                milestone: None,
+                                depends_on: None,
+                                clear: vec![],
                             },
                         )
                     })?;

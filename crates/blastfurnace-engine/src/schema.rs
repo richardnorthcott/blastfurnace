@@ -263,6 +263,43 @@ CREATE INDEX list_items_list ON list_items(list, removed, position);
 ALTER TABLE posts ADD COLUMN card TEXT;
 ALTER TABLE comments ADD COLUMN card TEXT;
 "#,
+    // 5: task plans (start, milestones, dependencies) and goals.
+    r#"
+ALTER TABLE tasks ADD COLUMN start INTEGER;
+ALTER TABLE tasks ADD COLUMN milestone INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE task_deps(
+    task TEXT NOT NULL,
+    depends_on TEXT NOT NULL,
+    lag_days INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(task, depends_on)
+);
+CREATE INDEX task_deps_on ON task_deps(depends_on);
+CREATE TABLE goals(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    target INTEGER,
+    owner TEXT,
+    status TEXT NOT NULL,
+    progress INTEGER,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX goals_space ON goals(space, archived);
+CREATE TABLE goal_links(
+    goal TEXT NOT NULL,
+    target TEXT NOT NULL,
+    -- task or post
+    kind TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(goal, target)
+);
+CREATE INDEX goal_links_target ON goal_links(target);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -217,6 +217,30 @@ pub enum TaskStatus {
     Cancelled,
 }
 
+/// How a goal is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalStatus {
+    #[default]
+    OnTrack,
+    AtRisk,
+    OffTrack,
+    Done,
+}
+
+/// A task another task waits for: finish-to-start, with an optional lag
+/// (or, negative, a lead) in whole days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskDep {
+    pub task: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lag_days: i32,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
@@ -383,6 +407,48 @@ pub enum Op {
         priority: u8,
         #[serde(default)]
         labels: Vec<String>,
+        // The fields below came with `tasks.dependencies`. Each is left out
+        // when unchanged, so events from before them keep their bytes (and
+        // signatures), and an older app re-saving a task keeps its plan.
+        /// When work starts (ms). Absent keeps the task's start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<i64>,
+        /// A milestone: a zero-length task on its due date. Absent keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        milestone: Option<bool>,
+        /// The tasks this one waits for, all of them (`[]` clears). Absent
+        /// keeps them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depends_on: Option<Vec<TaskDep>>,
+        /// Fields to clear that have no empty value: "start".
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clear: Vec<String>,
+    },
+    /// Create or change a goal: an outcome the space works toward, with
+    /// tasks and posts linked to it (feature `goals`).
+    GoalSet {
+        goal: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        description: String,
+        /// Target date (ms).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+        #[serde(default)]
+        status: GoalStatus,
+        /// Set by hand, 0 to 100. Absent: worked out from the linked tasks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<u8>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+    },
+    /// Link a task or post to a goal, or unlink it.
+    GoalLink {
+        goal: String,
+        target: String,
+        on: bool,
     },
     React {
         target: String,
@@ -571,6 +637,9 @@ impl Op {
             }
             Op::CommentEdit { body, .. } => vec![body],
             Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
+            Op::GoalSet {
+                title, description, ..
+            } => vec![title, description],
             Op::RunSet { steps, summary, .. } => steps
                 .iter_mut()
                 .map(|x| &mut x.text)
@@ -619,6 +688,8 @@ impl Op {
             Op::CommentEdit { .. } => "comment_edit",
             Op::Branch { .. } => "branch",
             Op::TaskSet { .. } => "task_set",
+            Op::GoalSet { .. } => "goal_set",
+            Op::GoalLink { .. } => "goal_link",
             Op::React { .. } => "react",
             Op::RunSet { .. } => "run_set",
             Op::NodeSet { .. } => "node_set",
@@ -737,6 +808,8 @@ impl Op {
                 owner,
                 priority,
                 labels,
+                depends_on,
+                clear,
                 ..
             } => {
                 check_id(task)?;
@@ -753,7 +826,44 @@ impl Op {
                     labels.len() <= 20 && labels.iter().all(|l| l.len() <= 40),
                     "too many labels"
                 );
+                if let Some(deps) = depends_on {
+                    ensure!(deps.len() <= 50, "a task waits for at most 50 others");
+                    let mut seen = std::collections::HashSet::new();
+                    for d in deps {
+                        check_id(&d.task)?;
+                        ensure!(d.task != *task, "a task can't wait for itself");
+                        ensure!(seen.insert(d.task.as_str()), "a dependency is listed twice");
+                        ensure!(
+                            (-365..=365).contains(&d.lag_days),
+                            "lag is -365 to 365 days"
+                        );
+                    }
+                }
+                ensure!(
+                    clear.iter().all(|c| c == "start"),
+                    "only start can be cleared"
+                );
                 Ok(())
+            }
+            Op::GoalSet {
+                goal,
+                title: t,
+                description,
+                owner,
+                progress,
+                ..
+            } => {
+                check_id(goal)?;
+                title(t)?;
+                if let Some(o) = owner {
+                    check_id(o)?;
+                }
+                ensure!(progress.unwrap_or(0) <= 100, "progress is 0 to 100");
+                body(description)
+            }
+            Op::GoalLink { goal, target, .. } => {
+                check_id(goal)?;
+                check_id(target)
             }
             Op::ListSet {
                 list,

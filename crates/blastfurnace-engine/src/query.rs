@@ -152,6 +152,13 @@ pub struct TaskRow {
     pub labels: Vec<String>,
     pub created_by: Person,
     pub updated_at: i64,
+    /// When work starts (ms); milestones have none (`tasks.dependencies`).
+    pub start: Option<i64>,
+    pub milestone: bool,
+    /// The tasks this one waits for (finish-to-start).
+    pub depends_on: Vec<crate::plan::DepRow>,
+    /// Goals it counts toward, directly or through its post (`goals`).
+    pub goals: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1094,7 +1101,12 @@ impl Store {
                     by,
                     updated_at,
                 )| {
+                    let plan = self.task_plan(&id)?;
                     Ok(TaskRow {
+                        start: plan.start,
+                        milestone: plan.milestone,
+                        depends_on: plan.depends_on,
+                        goals: plan.goals,
                         id,
                         space,
                         space_name,

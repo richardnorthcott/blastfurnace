@@ -13,6 +13,7 @@ mod activity;
 mod apply;
 pub mod ical;
 pub mod memory;
+mod plan;
 mod query;
 mod schema;
 
@@ -23,6 +24,7 @@ use std::path::Path;
 
 pub use activity::*;
 pub use apply::{Applied, Mode};
+pub use plan::*;
 pub use query::*;
 
 pub struct Store {
