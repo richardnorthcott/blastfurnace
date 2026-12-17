@@ -37,6 +37,7 @@ pub mod readstate;
 pub mod search;
 pub mod signpost;
 pub mod slack;
+pub mod smelter;
 pub mod spend;
 pub mod tailscale;
 pub mod tls;
@@ -317,6 +318,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(basecamp::routes())
         .merge(tongs::routes())
         .merge(slack::routes())
+        .merge(smelter::routes())
         .merge(connect::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
@@ -380,6 +382,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("runs", 1),
     ("search", 1),
     ("slack", 1),
+    ("smelter", 1),
     ("spend", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
@@ -1562,6 +1565,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     radicle::spawn(srv.clone());
     tongs::spawn(srv.clone());
     slack::spawn(srv.clone());
+    smelter::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());

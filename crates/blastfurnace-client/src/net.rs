@@ -4,7 +4,7 @@
 //! Talking to the host: sign-in, sending the outbox, pulling the log.
 
 use crate::{client_capabilities, normalize_server, Client, Session};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::LogEntry;
 use blastfurnace_proto::capabilities::{negotiate, Capabilities};
 use blastfurnace_proto::{AccountInfo, DeviceInfo, Op, Signed};
@@ -92,6 +92,51 @@ impl Client {
                 .timeout(Duration::from_secs(30)),
         );
         self.on_signed_out(r)
+    }
+
+    /// Sends a file on this device to the Smelter, in pieces that fit under
+    /// any upload limit the server may have.
+    pub(crate) fn smelter_upload(&self, sess: &Session, local: &str) -> Result<Value> {
+        use std::io::Read;
+        const PIECE: usize = 900 * 1024;
+        let mut f = std::fs::File::open(local).with_context(|| format!("not found: {local}"))?;
+        let mut buf = vec![0u8; PIECE];
+        let mut id: Option<String> = None;
+        let mut sent: u64 = 0;
+        let mut last = json!({});
+        loop {
+            let mut n = 0;
+            while n < PIECE {
+                let k = f.read(&mut buf[n..])?;
+                if k == 0 {
+                    break;
+                }
+                n += k;
+            }
+            if n == 0 && id.is_some() {
+                break;
+            }
+            let path = match &id {
+                None => "/v1/smelter/uploads".to_string(),
+                Some(i) => format!("/v1/smelter/uploads/{i}?offset={sent}"),
+            };
+            let r = self.send(
+                self.http
+                    .post(self.url(&sess.server, &path))
+                    .bearer_auth(&sess.token)
+                    .header("content-type", "application/octet-stream")
+                    .body(buf[..n].to_vec())
+                    .timeout(Duration::from_secs(120)),
+            );
+            last = self.on_signed_out(r)?;
+            id = last["upload"].as_str().map(str::to_string);
+            ensure!(id.is_some(), "the server didn't take the upload");
+            sent += n as u64;
+            if n < PIECE {
+                break;
+            }
+        }
+        Ok(last)
     }
 
     pub(crate) fn post(&self, sess: &Session, path: &str, body: &Value) -> Result<Value> {

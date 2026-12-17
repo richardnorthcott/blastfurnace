@@ -6,7 +6,7 @@
 use super::*;
 use serde_json::json;
 
-fn start_server() -> (String, tempfile::TempDir) {
+pub(crate) fn start_server() -> (String, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
@@ -41,17 +41,17 @@ fn start_server() -> (String, tempfile::TempDir) {
     (format!("http://{addr}"), dir)
 }
 
-fn client(dir: &tempfile::TempDir, name: &str) -> Client {
+pub(crate) fn client(dir: &tempfile::TempDir, name: &str) -> Client {
     Client::open(&dir.path().join(name), &[3u8; 32]).unwrap()
 }
 
-fn ok(c: &Client, req: serde_json::Value) -> serde_json::Value {
+pub(crate) fn ok(c: &Client, req: serde_json::Value) -> serde_json::Value {
     let out: serde_json::Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], true, "{req} -> {out}");
     out["result"].clone()
 }
 
-fn err(c: &Client, req: serde_json::Value) -> serde_json::Value {
+pub(crate) fn err(c: &Client, req: serde_json::Value) -> serde_json::Value {
     let out: serde_json::Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], false, "{req} -> {out}");
     out
@@ -1652,7 +1652,7 @@ fn the_server_ai_can_use_your_subscriptions_through_vibeproxy() {
     );
 }
 
-type Handler = dyn Fn(
+pub(crate) type Handler = dyn Fn(
         &str,
         &str,
         &std::collections::HashMap<String, String>,
@@ -1662,7 +1662,7 @@ type Handler = dyn Fn(
     + Sync;
 
 /// A tiny HTTP server for stand-ins; one request per connection.
-fn tiny_server(handler: std::sync::Arc<Handler>) -> String {
+pub(crate) fn tiny_server(handler: std::sync::Arc<Handler>) -> String {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2117,7 +2117,7 @@ fn tool_post(c: &Client, space: &str, title: &str) -> serde_json::Value {
         .unwrap_or_else(|| panic!("no {title} in {feed}"))
 }
 
-fn comment_bodies(c: &Client, post: &str) -> Vec<String> {
+pub(crate) fn comment_bodies(c: &Client, post: &str) -> Vec<String> {
     let tree = ok(c, json!({"action": "tree", "post": post}));
     tree["comments"]
         .as_array()
@@ -2127,7 +2127,7 @@ fn comment_bodies(c: &Client, post: &str) -> Vec<String> {
         .collect()
 }
 
-fn card_field(post: &serde_json::Value, label: &str) -> String {
+pub(crate) fn card_field(post: &serde_json::Value, label: &str) -> String {
     post["card"]["fields"]
         .as_array()
         .unwrap()

@@ -47,6 +47,8 @@ base64.workspace = true
 ed25519-dalek.workspace = true
 sha1 = "0.10"
 serde_urlencoded = "0.7"
+miniz_oxide = "0.9"
+crc32fast = "1.5"
 
 [dev-dependencies]
 tempfile.workspace = true

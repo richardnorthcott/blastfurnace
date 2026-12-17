@@ -135,6 +135,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::portfolios::SCHEMA)?;
     s.conn().execute_batch(crate::tuyeres::SCHEMA)?;
     s.conn().execute_batch(crate::radicle::SCHEMA)?;
+    s.conn().execute_batch(crate::smelter::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),

@@ -88,3 +88,12 @@ pub fn outbound(s: &Store, text: &str) -> String {
     }
     firewall::redact(text).0
 }
+
+/// Text coming in from outside (an import, a bridge) on its way to posts
+/// agents read: redacted unless the firewall is off or only warns.
+pub fn inbound(s: &Store, text: &str) -> String {
+    match policy(s).mode {
+        Mode::Redact | Mode::Block => firewall::redact(text).0,
+        Mode::Off | Mode::Warn => text.to_string(),
+    }
+}
