@@ -19,7 +19,8 @@ Usage:
   --server <url>        The server to check, such as http://127.0.0.1:8640.
                         It makes accounts, spaces and posts: use a test server.
   --invite <code>       An invite code, for a server without open registration.
-                        Give two for the checks that need a second account.
+                        Give two for the checks that need a second account,
+                        three for the skills check's agent account.
   --peer <url>          A second server, for the federation checks. They run
                         when both advertise federation; the suite shares a
                         space between them (it turns federation on with .test
