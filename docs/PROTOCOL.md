@@ -141,6 +141,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
 | `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`) |
 | `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
+| `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/readstate` | Your read, follow and snooze marks across devices (`readstate`): PUT `{marks: [{post, seen?, followed?, snoozed?}]}`, each part `{value, at}`, latest change per part wins; GET `?since=rev` returns the parts that changed |
 | `GET/PUT /v1/forge/token` | `{host, token}`: your own token for a forge host; GET lists hosts, never tokens |
 | `GET/PUT /v1/admin/ai`, `/v1/admin/firewall`, `/v1/admin/anchor`, `/v1/admin/maesters` | Server settings (Master Smiths) |
@@ -209,6 +210,21 @@ company record decides. Servers started with `--no-bonjour` stay quiet.
 `find_server` with an empty query lists the servers announced nearby and
 the machines on the device's Tailscale network that answer at
 `https://NAME:8640`; a name query includes those whose name matches.
+
+## Jujutsu changes (`changes`)
+
+A jj change keeps its change id (32 letters from k to z) while its commit
+is rewritten. Forges only see commits, so clients tell the server which
+commits belong to which change: the client core's `jj_publish {path}`
+runs `jj log` in the repository (by default `mutable() & ~(empty() &
+description(exact:""))`) and PUTs the pairs, with the repository named as
+the forge names it (`owner/name`, from the `origin` remote). A link from a
+post to a change is keyed by the change id, so it stays right after any
+rewrite. When a pull request opens or its head moves, the server links its
+post to the change at the head if it knows it; when a mapping arrives
+later, it links the posts of pull requests whose head is that commit.
+Only members' devices can record mappings, and posts are only listed to
+people who can see them.
 
 ## Anchoring
 

@@ -14,6 +14,7 @@ pub mod anchor;
 pub mod bellows;
 pub mod bonjour;
 pub mod calendar;
+pub mod changes;
 pub mod db;
 pub mod desk;
 pub mod dht;
@@ -258,6 +259,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(readstate::routes())
+        .merge(changes::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
@@ -275,6 +277,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("calendar", 1),
     ("cards", 1),
+    ("changes", 1),
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),

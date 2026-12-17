@@ -15,6 +15,7 @@
 
 mod actions;
 pub mod discover;
+pub mod jj;
 pub mod locks;
 pub mod logs;
 mod net;
@@ -56,6 +57,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("calendar", 1),
     ("cards", 1),
+    ("changes", 1),
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),

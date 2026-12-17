@@ -105,6 +105,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **Jujutsu changes.** Posts link to a jj change rather than a commit, so
+  the link survives every amend and rebase. `jj_publish` tells the server
+  which commits belong to which change; a pull request's post then links
+  to the change at its head and names it in "pushed new commits" notes.
+  `changes` shows a change's latest commit, history and posts. Feature
+  `changes`.
+- **Nearby servers.** Servers announce themselves on the local network
+  (Bonjour/mDNS) and serve HTTPS on a Tailscale network with a real
+  certificate; the server search lists both.
 - The `blastfurnace` CLI takes every action an app can, so scripts, bots and
   agents need no app.
 - Favourite editor (open code at the line) and favourite terminal (shell

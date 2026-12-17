@@ -151,6 +151,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("find_server", "{query?, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
+    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
+    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
+    ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
+    ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
     ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub); comments go through the secret firewall"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
@@ -197,6 +201,19 @@ fn civil_date(ms: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Percent-encodes a query value.
+fn urlencoding(v: &str) -> String {
+    v.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 fn os(v: &Value, k: &str) -> Option<String> {
@@ -1658,6 +1675,35 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
             }
             Ok(out)
+        }
+        "jj_changes" => {
+            let path = std::path::PathBuf::from(s(r, "path")?);
+            crate::jj::changes_json(&path, os(r, "revset").as_deref(), os(r, "repo").as_deref())
+        }
+        "jj_publish" => {
+            let sess = c.require_session()?;
+            let path = std::path::PathBuf::from(s(r, "path")?);
+            let v = crate::jj::changes_json(&path, os(r, "revset").as_deref(), os(r, "repo").as_deref())?;
+            let repo = v["repo"].as_str().context("invalid: can't tell the repository; give repo")?.to_string();
+            let mut out = c.put(&sess, "/v1/changes", &json!({"repo": repo, "changes": v["changes"]}))?;
+            out["repo"] = json!(repo);
+            out["changes"] = json!(v["changes"].as_array().map(|a| a.len()).unwrap_or(0));
+            Ok(out)
+        }
+        "link_change" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/changes/link", &json!({"post": s(r, "post")?, "repo": s(r, "repo")?, "change": s(r, "change")?}))
+        }
+        "changes" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            for k in ["post", "repo", "change", "commit"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            anyhow::ensure!(!q.is_empty(), "invalid: give post, or repo with change or commit");
+            c.get(&sess, &format!("/v1/changes?{}", q.join("&")), std::time::Duration::from_secs(20))
         }
         "forge_action" => {
             let sess = c.require_session()?;

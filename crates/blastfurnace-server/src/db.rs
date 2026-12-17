@@ -123,6 +123,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::readstate::SCHEMA)?;
+    s.conn().execute_batch(crate::changes::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),

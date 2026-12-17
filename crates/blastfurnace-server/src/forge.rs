@@ -182,6 +182,16 @@ impl Ctx<'_> {
             .optional()?)
     }
 
+    /// Links the post to the jj change at `sha`, if known; returns
+    /// " (change `…`)" for the note, or nothing.
+    fn follow_change(&self, repo: &str, post: &str, sha: &str) -> Result<String> {
+        let Some(c) = crate::changes::change_of(self.store, repo, sha)? else {
+            return Ok(String::new());
+        };
+        crate::changes::link(self.store, post, repo, &c, &self.bot.account)?;
+        Ok(format!(" (change `{}`)", &c[..c.len().min(12)]))
+    }
+
     fn set_link(&self, kind: &str, key: &str, post: &str, sha: Option<&str>) -> Result<()> {
         self.store.conn().execute(
             "INSERT INTO srv_forge_links(hook, kind, key, post, sha) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -406,6 +416,7 @@ pub fn handle(
                         Some(&sha),
                         Some(card),
                     )?;
+                    cx.follow_change(&repo, &post, &sha)?;
                     if action == "opened" {
                         return Ok(Handled {
                             applied: cx.applied,
@@ -441,10 +452,11 @@ pub fn handle(
                 }
                 "synchronize" | "synchronized" => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
                         &post,
                         format!(
-                            "{sender} pushed new commits; head is now `{}`",
+                            "{sender} pushed new commits; head is now `{}`{change}",
                             &sha[..sha.len().min(10)]
                         ),
                     )?;
@@ -738,6 +750,7 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                         Some(&sha),
                         Some(card),
                     )?;
+                    cx.follow_change(&repo, &post, &sha)?;
                     if action == "open" {
                         return Ok(());
                     }
@@ -765,10 +778,11 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 }
                 "update" if !sha.is_empty() && p["object_attributes"]["oldrev"].is_string() => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
                         &post,
                         format!(
-                            "{sender} pushed new commits; head is now `{}`",
+                            "{sender} pushed new commits; head is now `{}`{change}",
                             &sha[..sha.len().min(10)]
                         ),
                     )?;

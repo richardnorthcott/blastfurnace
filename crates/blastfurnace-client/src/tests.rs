@@ -1375,3 +1375,200 @@ fn find_a_server_by_domain_address_or_company_name() {
     assert_eq!(r[0]["verified"], false);
     assert!(r[0]["note"].as_str().unwrap().contains("anyone can claim"));
 }
+
+/// Runs jj in `dir` with a throwaway identity; None when jj isn't installed.
+fn jj(dir: &std::path::Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("jj")
+        .current_dir(dir)
+        .env("JJ_CONFIG", "/dev/null")
+        .env("JJ_USER", "Test")
+        .env("JJ_EMAIL", "test@example.invalid")
+        .arg("--quiet")
+        .args(args)
+        .output()
+        .ok()?;
+    assert!(
+        out.status.success(),
+        "jj {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+#[test]
+fn pull_requests_keep_their_jj_change_across_rewrites() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Butter"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea"}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap().to_string(),
+        hook["secret"].as_str().unwrap().to_string(),
+    );
+    let pr = |action: &str, sha: &str| {
+        json!({"action": action, "number": 4, "repository": {"full_name": "enfour/butter"}, "sender": {"login": "ken"},
+            "pull_request": {"number": 4, "title": "Threads", "html_url": "https://git.example/enfour/butter/pulls/4", "merged": false,
+                "user": {"login": "ken"}, "head": {"ref": "threads", "sha": sha}, "base": {"ref": "main"}}})
+    };
+
+    // A jj repository with one change (the real jj when it's installed).
+    let repo = tempfile::tempdir().unwrap();
+    let have_jj = jj(repo.path(), &["git", "init", "."]).is_some();
+    let (change, first, second) = if have_jj {
+        std::fs::write(repo.path().join("a"), "a").unwrap();
+        jj(repo.path(), &["describe", "-m", "Threads"]).unwrap();
+        jj(
+            repo.path(),
+            &[
+                "git",
+                "remote",
+                "add",
+                "origin",
+                "git@git.example:enfour/butter.git",
+            ],
+        )
+        .unwrap();
+        let v = ok(&aiko, json!({"action": "jj_changes", "path": repo.path()}));
+        assert_eq!(v["repo"], "enfour/butter", "{v}");
+        let c = v["changes"][0].clone();
+        assert_eq!(c["title"], "Threads");
+        let change = c["change"].as_str().unwrap().to_string();
+        let first = c["commit"].as_str().unwrap().to_string();
+        // Rewrite it: same change, new commit.
+        std::fs::write(repo.path().join("a"), "b").unwrap();
+        jj(repo.path(), &["describe", "-m", "Threads, take two"]).unwrap();
+        let v = ok(&aiko, json!({"action": "jj_changes", "path": repo.path()}));
+        assert_eq!(v["changes"][0]["change"], change.as_str());
+        let second = v["changes"][0]["commit"].as_str().unwrap().to_string();
+        assert_ne!(first, second);
+        (change, first, second)
+    } else {
+        (
+            "qpvuntsmwlqtsoxpnyzktlwyyxzrkmqk".to_string(),
+            "1".repeat(40),
+            "2".repeat(40),
+        )
+    };
+
+    // The pull request opens at the first commit; nobody has said what change it is yet.
+    assert_eq!(
+        deliver(
+            &url,
+            &hook_url,
+            Some(&secret),
+            "pull_request",
+            &pr("opened", &first)
+        ),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let post = ok(&aiko, json!({"action": "feed", "space": space}))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ok(&aiko, json!({"action": "changes", "post": post}))["changes"],
+        json!([])
+    );
+
+    // Publishing the first commit links the post to its change.
+    let seen = json!([{"change": change, "commit": first, "title": "Threads"}]);
+    let r = ok(
+        &aiko,
+        json!({"action": "changes", "repo": "enfour/butter", "commit": first}),
+    );
+    assert!(r["change"].is_null());
+    // (Publish the old commit by hand, as the repository has moved on.)
+    let s = aiko_session_put(
+        &aiko,
+        &url,
+        &json!({"repo": "enfour/butter", "changes": seen}),
+    );
+    assert_eq!(s["linked"], 1, "{s}");
+
+    // The rewrite is pushed: publish, then the forge reports the new head.
+    if have_jj {
+        let r = ok(&aiko, json!({"action": "jj_publish", "path": repo.path()}));
+        assert_eq!(r["repo"], "enfour/butter");
+        assert_eq!(r["recorded"], 1, "{r}");
+    } else {
+        aiko_session_put(
+            &aiko,
+            &url,
+            &json!({"repo": "enfour/butter", "changes": [{"change": change, "commit": second, "title": "Threads, take two"}]}),
+        );
+    }
+    assert_eq!(
+        deliver(
+            &url,
+            &hook_url,
+            Some(&secret),
+            "pull_request",
+            &pr("synchronize", &second)
+        ),
+        200
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    let note = tree["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap_or(""))
+        .find(|b| b.contains("pushed new commits"))
+        .unwrap()
+        .to_string();
+    assert!(
+        note.contains(&format!("change `{}`", &change[..12])),
+        "{note}"
+    );
+
+    // The post still follows the change, now at its new commit.
+    let r = ok(&aiko, json!({"action": "changes", "post": post}));
+    let c = &r["changes"][0];
+    assert_eq!(c["change"], change.as_str());
+    assert_eq!(c["commit"], second.as_str(), "{r}");
+    assert_eq!(c["history"].as_array().unwrap().len(), 2);
+    assert_eq!(c["posts"], json!([post]));
+    let r = ok(
+        &aiko,
+        json!({"action": "changes", "repo": "enfour/butter", "commit": first}),
+    );
+    assert_eq!(r["change"], change.as_str());
+
+    // Any post can be linked by hand; bad ids are refused.
+    let p = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Release notes"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "link_change", "post": p["post"], "repo": "enfour/butter", "change": change}),
+    );
+    err(
+        &aiko,
+        json!({"action": "link_change", "post": p["post"], "repo": "enfour/butter", "change": "ABC123"}),
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "changes", "repo": "enfour/butter", "change": change}),
+    );
+    assert_eq!(r["posts"].as_array().unwrap().len(), 2);
+}
+
+/// PUT /v1/changes as the signed-in account.
+fn aiko_session_put(c: &Client, _url: &str, body: &serde_json::Value) -> serde_json::Value {
+    let sess = c.require_session().unwrap();
+    c.put(&sess, "/v1/changes", body).unwrap()
+}

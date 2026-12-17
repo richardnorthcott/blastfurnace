@@ -42,6 +42,12 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Jujutsu: posts link to jj changes, keyed by change id so the link
+  survives rewrites. `jj_changes` reads a local jj repository,
+  `jj_publish` tells the server which commits belong to which change,
+  pull request posts link to the change at their head and name it when
+  the head moves, and `changes` / `link_change` read and add links
+  (`changes`).
 
 ### Changed
 
