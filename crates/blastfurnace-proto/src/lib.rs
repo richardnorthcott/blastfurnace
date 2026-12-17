@@ -26,6 +26,7 @@ pub mod httpsig;
 pub mod hub;
 pub mod keys;
 pub mod links;
+pub mod perms;
 pub mod seclog;
 pub mod skill;
 pub mod text;
@@ -636,6 +637,93 @@ pub enum Op {
         file: FileRef,
         on: bool,
     },
+    /// Make, change or remove a custom role, or override a built-in role's
+    /// permissions in this space (feature `roles`; see [`perms`]). A
+    /// built-in role's id is its name, and its override has only `allow`
+    /// and `deny`.
+    RoleSet {
+        role: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        /// `#rrggbb`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        /// 1 to 999, higher outranks lower. Custom roles only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+        /// People may @mention the role by its id.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mentionable: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        allow: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        deny: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Give a member a custom role, or take it away (feature `roles`).
+    RoleAssign {
+        account: String,
+        role: String,
+        on: bool,
+    },
+    /// A moderator's act, kept on the space's moderation log (feature
+    /// `moderation`).
+    Moderate {
+        action: perms::ModAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// `timeout`: when it ends (ms since 1970, the moderator's clock).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+        /// `slow_mode`: seconds between one person's posts and comments.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// `ban`: how many hours of their words the `delete` events that
+        /// follow take away.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delete_hours: Option<u32>,
+    },
+    /// Add, replace or remove the space's custom emoji or sticker `:name:`
+    /// (feature `emoji`). The image was uploaded to the host first.
+    EmojiSet {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<FileRef>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sticker: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Start a poll on a post, or close it (feature `polls`). Once made,
+    /// only `closed` changes.
+    PollSet {
+        poll: String,
+        post: String,
+        question: String,
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        multi: bool,
+        /// Votes go to the host, not the log; the host keeps the tally
+        /// and never shows who voted for what.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        anonymous: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        closes_at: Option<i64>,
+        #[serde(default)]
+        results: perms::PollResults,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
+    },
+    /// Vote in a poll that isn't anonymous, replacing this account's
+    /// earlier vote; no choices takes the vote back (feature `polls`).
+    PollVote {
+        poll: String,
+        #[serde(default)]
+        choices: Vec<u8>,
+    },
 }
 
 /// A server-driven card: structured facts and buttons shown with a post or
@@ -677,10 +765,13 @@ pub struct CardAction {
 /// New events only ([`Card::check_actions`]); events signed before this rule
 /// still verify and apply.
 pub const CARD_ACTIONS: &[&str] = &[
+    "automod_review",
     "basecamp_action",
+    "event_rsvp",
     "forge_action",
     "form_submissions",
     "meeting_tasks",
+    "poll_vote",
     "react",
     "resolve",
     "run_permission",
@@ -832,6 +923,13 @@ impl Op {
                 .collect(),
             Op::ListItemSet { values, .. } => values.values_mut().collect(),
             Op::Attach { file, .. } => vec![&mut file.name],
+            Op::RoleSet { name, .. } => vec![name],
+            Op::Moderate { reason, .. } => reason.iter_mut().collect(),
+            Op::PollSet {
+                question, options, ..
+            } => std::iter::once(question)
+                .chain(options.iter_mut())
+                .collect(),
             _ => vec![],
         }
     }
@@ -883,6 +981,12 @@ impl Op {
             Op::Delete { .. } => "delete",
             Op::MlsCommit { .. } => "mls_commit",
             Op::Attach { .. } => "attach",
+            Op::RoleSet { .. } => "role_set",
+            Op::RoleAssign { .. } => "role_assign",
+            Op::Moderate { .. } => "moderate",
+            Op::EmojiSet { .. } => "emoji_set",
+            Op::PollSet { .. } => "poll_set",
+            Op::PollVote { .. } => "poll_vote",
         }
     }
 
@@ -1180,7 +1284,8 @@ impl Op {
             Op::React { target, emoji, .. } => {
                 check_id(target)?;
                 ensure!(
-                    !emoji.is_empty() && emoji.chars().count() <= 16,
+                    (!emoji.is_empty() && emoji.chars().count() <= 16)
+                        || perms::custom_emoji(emoji).is_some(),
                     "bad reaction"
                 );
                 Ok(())
@@ -1255,6 +1360,92 @@ impl Op {
             Op::Attach { target, file, .. } => {
                 check_id(target)?;
                 file.validate()
+            }
+            Op::RoleSet {
+                role,
+                name,
+                color,
+                position,
+                mentionable,
+                allow,
+                deny,
+                removed,
+            } => perms::check_role_set(
+                role,
+                name,
+                color.as_deref(),
+                *position,
+                *mentionable,
+                allow,
+                deny,
+                *removed,
+            ),
+            Op::RoleAssign { account, role, .. } => {
+                check_id(account)?;
+                ensure!(
+                    perms::role_id_ok(role) && perms::builtin(role).is_none(),
+                    "role_assign names a custom role; member_set changes the built-in one"
+                );
+                Ok(())
+            }
+            Op::Moderate {
+                action,
+                account,
+                until,
+                seconds,
+                reason,
+                delete_hours,
+            } => perms::check_moderate(
+                *action,
+                account.as_deref(),
+                *until,
+                *seconds,
+                reason.as_deref(),
+                *delete_hours,
+            ),
+            Op::EmojiSet {
+                name,
+                file,
+                sticker,
+                removed,
+            } => {
+                ensure!(
+                    perms::emoji_name_ok(name),
+                    "an emoji name is 2 to 32 of a-z, 0-9 and _"
+                );
+                match (file, removed) {
+                    (Some(f), false) => perms::check_emoji_file(f, *sticker),
+                    (None, true) => Ok(()),
+                    _ => bail!("an emoji has a file, unless it is being removed"),
+                }
+            }
+            Op::PollSet {
+                poll,
+                post,
+                question,
+                options,
+                closes_at,
+                ..
+            } => {
+                check_id(poll)?;
+                check_id(post)?;
+                perms::check_poll(question, options, *closes_at)
+            }
+            Op::PollVote { poll, choices } => {
+                check_id(poll)?;
+                ensure!(
+                    choices.len() <= perms::MAX_POLL_OPTIONS
+                        && choices
+                            .iter()
+                            .all(|c| (*c as usize) < perms::MAX_POLL_OPTIONS),
+                    "bad choices"
+                );
+                let mut seen = std::collections::HashSet::new();
+                ensure!(
+                    choices.iter().all(|c| seen.insert(*c)),
+                    "a choice is named twice"
+                );
+                Ok(())
             }
         }
     }

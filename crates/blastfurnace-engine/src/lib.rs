@@ -17,6 +17,7 @@ pub mod ical;
 pub mod memory;
 mod plan;
 mod query;
+mod roles;
 mod schema;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -30,6 +31,7 @@ pub use attach::Attached;
 pub use floor::*;
 pub use plan::*;
 pub use query::*;
+pub use roles::{EmojiInfo, ModEntry, PollInfo, RoleInfo};
 
 pub struct Store {
     pub(crate) conn: Connection,
@@ -314,7 +316,24 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM fts WHERE space = ?1", [space])?;
-        for t in ["posts", "tasks", "members", "events", "mls_roster"] {
+        tx.execute(
+            "DELETE FROM poll_votes WHERE poll IN (SELECT id FROM polls WHERE space = ?1)",
+            [space],
+        )?;
+        for t in [
+            "posts",
+            "tasks",
+            "members",
+            "events",
+            "mls_roster",
+            "roles",
+            "role_members",
+            "mod_timeouts",
+            "mod_bans",
+            "mod_log",
+            "emoji",
+            "polls",
+        ] {
             tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
         }
         tx.execute("DELETE FROM spaces WHERE id = ?1", [space])?;

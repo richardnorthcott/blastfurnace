@@ -8,8 +8,10 @@
 //! host can judge (membership of spaces the replica can't see) are the host's
 //! job, which is what the design calls "the host orders and checks".
 
+use crate::roles::{self, banned, outranks, perms_of, timed_out};
 use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
+use blastfurnace_proto::perms::{self, ModAction};
 use blastfurnace_proto::{
     derived_id, e2ee::Sealed, text, BranchMode, CommentKind, Event, Op, PostState, PostType,
     ReviewVerdict, Role, RunArtifact, RunState, Signed, SpaceKind, TaskDep,
@@ -50,17 +52,14 @@ fn seg(n: i64) -> String {
 }
 
 fn role_of(c: &Connection, space: &str, account: &str) -> Result<Option<Role>> {
-    let r: Option<String> = c
-        .query_row(
-            "SELECT role FROM members WHERE space = ?1 AND account = ?2",
-            params![space, account],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(match r {
-        Some(s) => Some(serde_json::from_value(serde_json::Value::String(s))?),
-        None => None,
-    })
+    roles::role_of(c, space, account)
+}
+
+/// Whether the text mentions @everyone or @here.
+fn mentions_everyone(text: &str) -> bool {
+    text::mentions(text)
+        .iter()
+        .any(|h| h == "everyone" || h == "here")
 }
 
 fn enum_str<T: serde::Serialize>(v: &T) -> String {
@@ -595,6 +594,71 @@ fn apply(
     let can_write = matches!(my_role, Some(r) if r >= Role::Agent);
     let can_manage = matches!(my_role, Some(r) if r.can_manage());
     let can_check = matches!(my_role, Some(r) if r.can_check());
+    // Permissions (spec §6.12): what the author may do by the space's
+    // signed roles. The host checks them on every op; replicas check them
+    // on the role ops, and on the older ops too once the space has roles.
+    let my_perms = if space_exists {
+        perms_of(c, space, me)?.unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let may = |p: &str| my_perms.contains(p);
+    let enabled = space_exists && roles::role_enabled(c, space)?;
+    let chk = |ok: bool, msg: &str| -> Result<()> {
+        if (host || enabled) && !ok {
+            Err(anyhow!("forbidden: {msg}"))
+        } else {
+            Ok(())
+        }
+    };
+    // A rule every replica checks.
+    let all = |ok: bool, msg: &str| -> Result<()> {
+        if ok {
+            Ok(())
+        } else {
+            Err(anyhow!("forbidden: {msg}"))
+        }
+    };
+    let my_highest = if space_exists {
+        roles::highest(c, space, me)?.unwrap_or(0)
+    } else {
+        0
+    };
+    // Timeouts and slow mode go by the host's clock, so only the host
+    // checks them.
+    let muted = |perm: &str| -> Result<()> {
+        if host && perms::TIMEOUT_BLOCKS.contains(&perm) && my_role != Some(Role::Owner) {
+            if let Some(until) = timed_out(c, space, me, blastfurnace_proto::now_ms())? {
+                bail!("forbidden: you're timed out in this space until {until}");
+            }
+        }
+        Ok(())
+    };
+    let slowed = || -> Result<()> {
+        if !host || may("manage.posts") || may("moderate.timeout") {
+            return Ok(());
+        }
+        let secs = roles::slow_mode(c, space)?;
+        if secs <= 0 {
+            return Ok(());
+        }
+        let last: Option<i64> = c.query_row(
+            "SELECT max(received) FROM events WHERE space = ?1 AND author = ?2
+             AND kind IN ('post_create', 'comment_create', 'branch')",
+            params![space, me],
+            |r| r.get(0),
+        )?;
+        if let Some(last) = last {
+            let wait = last + secs * 1000 - blastfurnace_proto::now_ms();
+            if wait > 0 {
+                bail!(
+                    "forbidden: slow mode: wait {}s before posting again",
+                    (wait + 999) / 1000
+                );
+            }
+        }
+        Ok(())
+    };
     let (e2ee, epoch): (bool, i64) = if space_exists {
         c.query_row(
             "SELECT e2ee, mls_epoch FROM spaces WHERE id = ?1",
@@ -676,7 +740,10 @@ fn apply(
             topic,
             archived,
         } => {
-            need(can_manage, "only space admins can change the space")?;
+            chk(
+                may("manage.space"),
+                "only space admins can change the space",
+            )?;
             if let Some(n) = name {
                 c.execute(
                     "UPDATE spaces SET name = ?2 WHERE id = ?1",
@@ -704,7 +771,21 @@ fn apply(
             let current = role_of(c, space, account)?;
             let self_join =
                 account == me && current.is_none() && *role == Role::Member && kind == "open";
-            need(can_manage || self_join, "only space admins can add people")?;
+            all(
+                !banned(c, space, account)?,
+                "that account is banned from this space",
+            )?;
+            let manager = may("manage.members");
+            chk(manager || self_join, "only space admins can add people")?;
+            // Someone who manages members through a custom role works
+            // below their own highest role.
+            if manager && !can_manage && !self_join {
+                chk(
+                    perms::builtin_position(*role) < my_highest
+                        && (current.is_none() || outranks(c, space, me, account)?),
+                    "you can only manage people and roles below your highest role",
+                )?;
+            }
             need(
                 !(*role == Role::Owner || current == Some(Role::Owner))
                     || my_role == Some(Role::Owner),
@@ -719,9 +800,12 @@ fn apply(
         Op::MemberRemove { account } => {
             let current = role_of(c, space, account)?;
             ensure!(current.is_some(), "not a member");
-            need(
-                can_manage || account == me,
-                "only space admins can remove people",
+            let below = outranks(c, space, me, account)?;
+            chk(
+                account == me
+                    || (may("manage.members") && (can_manage || below))
+                    || ((may("moderate.kick") || may("moderate.ban")) && below),
+                "only space admins and moderators above them can remove people",
             )?;
             if current == Some(Role::Owner) {
                 let owners: i64 = c.query_row(
@@ -739,6 +823,10 @@ fn apply(
                 "DELETE FROM members WHERE space = ?1 AND account = ?2",
                 params![space, account],
             )?;
+            c.execute(
+                "DELETE FROM role_members WHERE space = ?1 AND account = ?2",
+                params![space, account],
+            )?;
         }
         Op::PostCreate {
             post,
@@ -748,7 +836,12 @@ fn apply(
             no_bump,
             card,
         } => {
-            need(can_write, "you can't post in this space")?;
+            chk(may("post.create"), "you can't post in this space")?;
+            muted("post.create")?;
+            slowed()?;
+            if mentions_everyone(&format!("{title}\n{body}")) {
+                chk(may("mention.everyone"), "you can't mention @everyone here")?;
+            }
             ensure!(post_row(c, post)?.is_none(), "post already exists");
             let card_json = card.as_ref().map(serde_json::to_string).transpose()?;
             c.execute(
@@ -770,8 +863,8 @@ fn apply(
         } => {
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
-            need(
-                p.author == me || can_manage,
+            chk(
+                p.author == me || may("manage.posts"),
                 "only the author can edit a post",
             )?;
             if let Some(card) = card {
@@ -846,6 +939,12 @@ fn apply(
             card,
         } => {
             need(member, "you're not a member of this space")?;
+            chk(may("comment.create"), "you can't comment in this space")?;
+            muted("comment.create")?;
+            slowed()?;
+            if mentions_everyone(body) {
+                chk(may("mention.everyone"), "you can't mention @everyone here")?;
+            }
             ensure!(
                 !matches!(comment_kind, CommentKind::Moved)
                     && (host_or_system_ok(comment_kind, my_role) || !host),
@@ -926,7 +1025,9 @@ fn apply(
             title,
             mode: bmode,
         } => {
-            need(can_write, "you can't post in this space")?;
+            chk(may("post.create"), "you can't post in this space")?;
+            muted("post.create")?;
+            slowed()?;
             ensure!(post_row(c, new_post)?.is_none(), "post already exists");
             let src = post_row(c, from_post)?;
             let from = comment_row(c, from_comment)?;
@@ -1299,6 +1400,10 @@ fn apply(
         }
         Op::React { target, emoji, on } => {
             need(member, "you're not a member of this space")?;
+            if *on {
+                chk(may("react"), "you can't react in this space")?;
+                muted("react")?;
+            }
             let in_space = match post_row(c, target)? {
                 Some(p) => p.space == space,
                 None => match comment_row(c, target)? {
@@ -1552,7 +1657,9 @@ fn apply(
         Op::Delete { target } => {
             if let Some(p) = post_row(c, target)? {
                 ensure!(p.space == space, "no such post");
-                let allowed = p.author == me || can_manage;
+                let allowed = p.author == me
+                    || may("manage.posts")
+                    || (may("moderate.ban") && banned(c, space, &p.author)?);
                 need(allowed, "only the author or an admin can delete a post")?;
                 backs_redactions(c, &s.id, allowed)?;
                 c.execute(
@@ -1578,7 +1685,9 @@ fn apply(
             } else if let Some(cr) = comment_row(c, target)? {
                 let p = post_row(c, &cr.post)?.ok_or_else(|| anyhow!("no such post"))?;
                 ensure!(p.space == space, "no such comment");
-                let allowed = cr.author == me || can_manage;
+                let allowed = cr.author == me
+                    || may("manage.posts")
+                    || (may("moderate.ban") && banned(c, space, &cr.author)?);
                 need(allowed, "only the author or an admin can delete a comment")?;
                 backs_redactions(c, &s.id, allowed)?;
                 c.execute(
@@ -1682,14 +1791,364 @@ fn apply(
                     (cr.post, cr.author, p.deleted || cr.deleted != 0)
                 }
             };
-            need(can_write, "you can't write in this space")?;
+            need(can_write || may("attach"), "you can't write in this space")?;
             need(!deleted, "that was deleted")?;
             if *on {
+                chk(may("attach"), "you can't attach files in this space")?;
+                muted("attach")?;
                 need(author == me, "only the author can attach files to it")?;
             } else {
-                need(
-                    author == me || can_manage,
+                chk(
+                    author == me || may("manage.posts"),
                     "only the author or an admin can take a file off",
+                )?;
+            }
+            out.post = Some(post);
+        }
+        Op::RoleSet {
+            role,
+            name,
+            color,
+            position,
+            mentionable,
+            allow,
+            deny,
+            removed,
+        } => {
+            let owner = my_role == Some(Role::Owner);
+            all(may("manage.roles"), "you can't manage roles in this space")?;
+            let current: Option<Option<u32>> = c
+                .query_row(
+                    "SELECT position FROM roles WHERE space = ?1 AND id = ?2",
+                    params![space, role],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let rank = match perms::builtin(role) {
+                Some(b) => perms::builtin_position(b),
+                None => current.flatten().unwrap_or(0).max(position.unwrap_or(0)),
+            };
+            all(
+                rank < my_highest,
+                "you can only manage roles below your highest role",
+            )?;
+            if !owner {
+                for p in allow.iter().chain(deny) {
+                    let ok = if p == "*" {
+                        perms::PERMS.iter().all(|(n, _)| may(n))
+                    } else {
+                        may(p)
+                    };
+                    all(ok, &format!("you can't hand out {p}, which you don't have"))?;
+                }
+            }
+            if *removed {
+                ensure!(current.is_some(), "no such role");
+                c.execute(
+                    "DELETE FROM roles WHERE space = ?1 AND id = ?2",
+                    params![space, role],
+                )?;
+                c.execute(
+                    "DELETE FROM role_members WHERE space = ?1 AND role = ?2",
+                    params![space, role],
+                )?;
+            } else {
+                c.execute(
+                    "INSERT INTO roles(space, id, name, color, position, mentionable, allow, deny, seq)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT(space, id) DO UPDATE SET name = excluded.name, color = excluded.color,
+                       position = excluded.position, mentionable = excluded.mentionable,
+                       allow = excluded.allow, deny = excluded.deny, seq = excluded.seq",
+                    params![
+                        space,
+                        role,
+                        name,
+                        color,
+                        position,
+                        mentionable,
+                        serde_json::to_string(allow)?,
+                        serde_json::to_string(deny)?,
+                        seq
+                    ],
+                )?;
+            }
+        }
+        Op::RoleAssign { account, role, on } => {
+            all(may("manage.roles"), "you can't manage roles in this space")?;
+            let pos: Option<u32> = c
+                .query_row(
+                    "SELECT position FROM roles WHERE space = ?1 AND id = ?2 AND position IS NOT NULL",
+                    params![space, role],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let pos = pos.ok_or_else(|| anyhow!("no such role"))?;
+            all(
+                pos < my_highest,
+                "you can only hand out roles below your highest role",
+            )?;
+            if *on {
+                ensure!(role_of(c, space, account)?.is_some(), "not a member");
+                c.execute(
+                    "INSERT OR IGNORE INTO role_members(space, role, account, seq) VALUES (?1, ?2, ?3, ?4)",
+                    params![space, role, account, seq],
+                )?;
+            } else {
+                c.execute(
+                    "DELETE FROM role_members WHERE space = ?1 AND role = ?2 AND account = ?3",
+                    params![space, role, account],
+                )?;
+            }
+        }
+        Op::Moderate {
+            action,
+            account,
+            until,
+            seconds,
+            reason,
+            delete_hours,
+        } => {
+            let perm = match action {
+                ModAction::Timeout | ModAction::Untimeout | ModAction::Warn => "moderate.timeout",
+                ModAction::Kick => "moderate.kick",
+                ModAction::Ban | ModAction::Unban => "moderate.ban",
+                ModAction::SlowMode => "manage.space",
+            };
+            all(may(perm), &format!("you need {perm} to do that"))?;
+            if let Some(a) = account {
+                let target_in = role_of(c, space, a)?.is_some();
+                match action {
+                    ModAction::Timeout | ModAction::Warn | ModAction::Kick => {
+                        ensure!(target_in, "not a member");
+                        all(
+                            outranks(c, space, me, a)?,
+                            "you can only moderate people below your highest role",
+                        )?;
+                    }
+                    ModAction::Ban if target_in => all(
+                        outranks(c, space, me, a)?,
+                        "you can only moderate people below your highest role",
+                    )?,
+                    _ => {}
+                }
+            }
+            match action {
+                ModAction::Timeout => {
+                    let u = until.unwrap_or_default();
+                    ensure!(
+                        u > ts && u <= ts + perms::MAX_TIMEOUT_MS,
+                        "a timeout ends in the future, within 28 days"
+                    );
+                    c.execute(
+                        "INSERT INTO mod_timeouts(space, account, until, by, seq) VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(space, account) DO UPDATE SET until = excluded.until, by = excluded.by, seq = excluded.seq",
+                        params![space, account, u, me, seq],
+                    )?;
+                }
+                ModAction::Untimeout => {
+                    c.execute(
+                        "DELETE FROM mod_timeouts WHERE space = ?1 AND account = ?2",
+                        params![space, account],
+                    )?;
+                }
+                ModAction::Ban => {
+                    c.execute(
+                        "INSERT INTO mod_bans(space, account, by, reason, seq) VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(space, account) DO UPDATE SET by = excluded.by, reason = excluded.reason, seq = excluded.seq",
+                        params![space, account, me, reason, seq],
+                    )?;
+                }
+                ModAction::Unban => {
+                    c.execute(
+                        "DELETE FROM mod_bans WHERE space = ?1 AND account = ?2",
+                        params![space, account],
+                    )?;
+                }
+                ModAction::SlowMode => {
+                    c.execute(
+                        "UPDATE spaces SET slow_mode = ?2 WHERE id = ?1",
+                        params![space, seconds.unwrap_or(0)],
+                    )?;
+                }
+                ModAction::Kick | ModAction::Warn => {}
+            }
+            c.execute(
+                "INSERT INTO mod_log(seq, space, actor, action, account, reason, until, seconds, delete_hours, at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    seq,
+                    space,
+                    me,
+                    roles::mod_action_name(*action),
+                    account,
+                    reason,
+                    until,
+                    seconds,
+                    delete_hours,
+                    ts
+                ],
+            )?;
+        }
+        Op::EmojiSet {
+            name,
+            file,
+            sticker,
+            removed,
+        } => {
+            ensure!(
+                !e2ee,
+                "e2ee: custom emoji can't be added to an end-to-end encrypted space (the server would hold them readable)"
+            );
+            all(may("emoji.manage"), "you can't manage this space's emoji")?;
+            if *removed {
+                c.execute(
+                    "DELETE FROM emoji WHERE space = ?1 AND name = ?2",
+                    params![space, name],
+                )?;
+            } else {
+                let f = file
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("an emoji needs a file"))?;
+                let count: i64 = c.query_row(
+                    "SELECT count(*) FROM emoji WHERE space = ?1 AND name != ?2",
+                    params![space, name],
+                    |r| r.get(0),
+                )?;
+                ensure!(count < 500, "a space holds at most 500 emoji and stickers");
+                c.execute(
+                    "INSERT INTO emoji(space, name, file, sticker, by, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(space, name) DO UPDATE SET file = excluded.file, sticker = excluded.sticker,
+                       by = excluded.by, seq = excluded.seq",
+                    params![space, name, serde_json::to_string(f)?, sticker, me, seq],
+                )?;
+            }
+        }
+        Op::PollSet {
+            poll,
+            post,
+            question,
+            options,
+            multi,
+            anonymous,
+            closes_at,
+            results,
+            closed,
+        } => {
+            ensure!(
+                !e2ee,
+                "e2ee: polls aren't offered in end-to-end encrypted spaces yet (their words would travel in the clear)"
+            );
+            let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
+            ensure!(p.space == space && !p.deleted, "no such post");
+            let row: Option<(String, String, String, String, bool, bool, Option<i64>, String, bool)> = c
+                .query_row(
+                    "SELECT post, author, question, options, multi, anonymous, closes_at, results, closed
+                     FROM polls WHERE id = ?1",
+                    [poll],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            match row {
+                None => {
+                    all(may("polls.create"), "you can't start polls in this space")?;
+                    muted("polls.create")?;
+                    all(p.author == me, "a poll goes on your own post")?;
+                    ensure!(!closed, "a new poll is open");
+                    c.execute(
+                        "INSERT INTO polls(id, space, post, author, question, options, multi, anonymous, closes_at, results, closed, seq)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)",
+                        params![
+                            poll,
+                            space,
+                            post,
+                            me,
+                            question,
+                            serde_json::to_string(options)?,
+                            multi,
+                            anonymous,
+                            closes_at,
+                            enum_str(results),
+                            seq
+                        ],
+                    )?;
+                }
+                Some((rp, author, q, o, m, a, ca, res, was_closed)) => {
+                    ensure!(
+                        rp == *post
+                            && q == *question
+                            && o == serde_json::to_string(options)?
+                            && m == *multi
+                            && a == *anonymous
+                            && ca == *closes_at
+                            && res == enum_str(results),
+                        "a poll can only be closed once made"
+                    );
+                    ensure!(
+                        *closed && !was_closed,
+                        "only closing an open poll changes it"
+                    );
+                    all(
+                        author == me || may("manage.posts"),
+                        "only the poll's author or a moderator can close it",
+                    )?;
+                    c.execute("UPDATE polls SET closed = 1 WHERE id = ?1", [poll])?;
+                }
+            }
+            out.post = Some(post.clone());
+        }
+        Op::PollVote { poll, choices } => {
+            let (pspace, post, n, multi, anonymous, closes_at, closed): (String, String, String, bool, bool, Option<i64>, bool) = c
+                .query_row(
+                    "SELECT space, post, options, multi, anonymous, closes_at, closed FROM polls WHERE id = ?1",
+                    [poll],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow!("no such poll"))?;
+            ensure!(pspace == space, "no such poll");
+            all(may("polls.vote"), "you can't vote in this space")?;
+            muted("polls.vote")?;
+            ensure!(
+                !anonymous,
+                "invalid: votes in an anonymous poll go to the host, not the log"
+            );
+            ensure!(!closed, "closed: that poll has closed");
+            if host {
+                if let Some(t) = closes_at {
+                    ensure!(
+                        blastfurnace_proto::now_ms() < t,
+                        "closed: that poll has closed"
+                    );
+                }
+            }
+            let n = serde_json::from_str::<Vec<String>>(&n)?.len();
+            ensure!(
+                choices.iter().all(|c| (*c as usize) < n),
+                "that poll has no such option"
+            );
+            ensure!(multi || choices.len() <= 1, "that poll takes one choice");
+            if choices.is_empty() {
+                c.execute(
+                    "DELETE FROM poll_votes WHERE poll = ?1 AND account = ?2",
+                    params![poll, me],
+                )?;
+            } else {
+                c.execute(
+                    "INSERT INTO poll_votes(poll, account, choices, seq) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(poll, account) DO UPDATE SET choices = excluded.choices, seq = excluded.seq",
+                    params![poll, me, serde_json::to_string(choices)?, seq],
                 )?;
             }
             out.post = Some(post);

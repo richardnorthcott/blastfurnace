@@ -1485,7 +1485,11 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE mls_roster;
+            "DROP TABLE roles; DROP TABLE role_members; DROP TABLE mod_timeouts;
+             DROP TABLE mod_bans; DROP TABLE mod_log; DROP TABLE emoji;
+             DROP TABLE polls; DROP TABLE poll_votes;
+             ALTER TABLE spaces DROP COLUMN slow_mode;
+             DROP TABLE mls_roster;
              ALTER TABLE spaces DROP COLUMN e2ee;
              ALTER TABLE spaces DROP COLUMN mls_epoch;
              DROP INDEX runs_seq;
@@ -1789,3 +1793,6 @@ fn floor_pause_is_kept_and_reviews_requeue() {
     assert_eq!(f[0].state, "done");
     assert_eq!(f[0].review.as_ref().unwrap().state, "accepted");
 }
+
+#[path = "roles_tests.rs"]
+mod roles_tests;
