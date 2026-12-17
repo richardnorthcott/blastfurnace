@@ -1246,3 +1246,132 @@ fn gitlab_merge_requests_pipelines_and_write_back() {
     assert_eq!(tree["card"]["card"]["fields"][0]["value"], "Merged");
     assert_eq!(tree["card"]["state"], "resolved");
 }
+
+/// A server with a name and its real address as its public URL, so it
+/// publishes a company record.
+fn start_named_server(name: &str) -> (String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let store =
+        blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
+    let srv = blastfurnace_server::Server::new(
+        store,
+        blastfurnace_server::Config {
+            name: name.into(),
+            open_registration: true,
+            public_url: url.clone(),
+            memory_vault: None,
+            library_vault: None,
+            dht_peers: vec![],
+            data_dir: None,
+            signpost: false,
+            signpost_keys: vec![],
+        },
+    )
+    .unwrap();
+    std::thread::spawn(move || {
+        rt.block_on(blastfurnace_server::serve(srv, listener, None))
+            .unwrap();
+    });
+    (url, dir)
+}
+
+struct FakeDns(Vec<(String, String)>);
+impl crate::discover::Txt for FakeDns {
+    fn txt(&self, name: &str) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, t)| t.clone())
+            .collect()
+    }
+}
+
+#[test]
+fn find_a_server_by_domain_address_or_company_name() {
+    let (url, _sd) = start_named_server("Blue Kiln Pottery, Inc.");
+    let (other, _sd2) = start_named_server("Someone Else");
+    let company: serde_json::Value = reqwest::blocking::get(format!("{url}/v1/company"))
+        .unwrap()
+        .json()
+        .unwrap();
+    let id = company["id"].as_str().unwrap().to_string();
+    let host = url.trim_start_matches("http://").to_string();
+    let none = FakeDns(vec![]);
+
+    // By domain, with no DNS record: found, not verified.
+    let f = crate::discover::find(&none, &host, &[], &[]);
+    assert_eq!(f[0].url, url);
+    assert_eq!(f[0].name, "Blue Kiln Pottery, Inc.");
+    assert_eq!(f[0].company.as_deref(), Some(id.as_str()));
+    assert_eq!(f[0].how, "well_known");
+    assert!(!f[0].verified);
+
+    // With a TXT record naming the company: verified.
+    let dns = FakeDns(vec![(
+        format!("_blastfurnace.{host}"),
+        format!("v=blastfurnace1 id={id} url={url}"),
+    )]);
+    let f = crate::discover::find(&dns, &host, &[], &[]);
+    assert_eq!(f[0].how, "dns");
+    assert!(f[0].verified, "{f:?}");
+    // A TXT record naming another company doesn't verify it.
+    let wrong = FakeDns(vec![(
+        format!("_blastfurnace.{host}"),
+        "v=blastfurnace1 id=c_00".into(),
+    )]);
+    assert!(!crate::discover::find(&wrong, &host, &[], &[])[0].verified);
+
+    // By company name: a server answers for its own name.
+    let f = crate::discover::find(&none, "blue kiln pottery", std::slice::from_ref(&url), &[]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].how, "dht_name");
+    assert_eq!(f[0].url, url);
+    assert!(!f[0].verified);
+    assert!(
+        crate::discover::find(&none, "blue kiln", &[url.clone(), other.clone()], &[]).is_empty()
+    );
+
+    // And for names filed with it: the other company files its record here
+    // (as servers do with the nodes nearest their name), and it's found
+    // through this server alone. A record whose signature fails is refused.
+    let theirs: serde_json::Value = reqwest::blocking::get(format!("{other}/v1/company"))
+        .unwrap()
+        .json()
+        .unwrap();
+    let http = reqwest::blocking::Client::new();
+    let store = |record: &serde_json::Value| {
+        http.post(format!("{url}/v1/dht"))
+            .json(&json!({"op": "store_name", "record": record}))
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let mut forged = theirs["record"].clone();
+    forged["endpoints"] = json!(["https://evil.example"]);
+    assert_ne!(store(&forged), 200);
+    assert_eq!(store(&theirs["record"]), 200);
+    let f = crate::discover::find(&none, "someone else", std::slice::from_ref(&url), &[]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].url, other);
+
+    // Through the client core, with no account.
+    let dir = tempfile::tempdir().unwrap();
+    let c = client(&dir, "new");
+    let r = ok(
+        &c,
+        json!({"action": "find_server", "query": "Blue Kiln Pottery", "via": [url]}),
+    );
+    assert_eq!(r[0]["company"], id);
+    assert_eq!(r[0]["verified"], false);
+    assert!(r[0]["note"].as_str().unwrap().contains("anyone can claim"));
+}

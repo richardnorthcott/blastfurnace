@@ -175,6 +175,26 @@ use alone (HMAC-SHA256 of the key with `blastfurnace-signpost-v1`). `seq` is the
 time in seconds. A server publishes it only with `--signpost`; others read
 it with `--signpost-key <hex>` (the key is in `GET /v1/company`).
 
+### Finding a server by name (`discovery.names`)
+
+A company's record is also filed under its name: the key is `nm_` + the hex
+of SHA-256 over `blastfurnace-name-v1\0` and the normalized name (Unicode
+lower case, letters and digits only, legal forms such as Inc., Ltd., GmbH
+and 株式会社 left out). `{"op": "store_name", "record": …}` files a record
+under the key of its own signed name; `{"op": "find_name", "target":
+"nm_…"}` answers with `records` (up to 32, newest first) and `closer`
+nodes. Servers file their record with the K nodes nearest their name
+every 30 minutes. Anyone can file a record under any name, so a name match
+proves nothing about who runs the server: a client calls it verified only
+when the server's domain has a `_blastfurnace` TXT record naming the same
+company id.
+
+The client core's `find_server {query, via?}` does all of this before
+sign-in: a domain is looked up in DNS (the system's own resolvers) and at
+`https://DOMAIN`, `https://blastfurnace.DOMAIN` and `https://smithy.DOMAIN`;
+a company name through the table, starting from `via`, servers the device
+already knows and `BLASTFURNACE_SEEDS`.
+
 ## Anchoring
 
 Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed

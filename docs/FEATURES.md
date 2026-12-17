@@ -92,6 +92,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 ## Getting around
 
+- **Find your team's server.** Type a domain, an address or a company
+  name when creating an account (`find_server`). A domain is checked
+  against its `_blastfurnace` DNS record and the server's signed company
+  record; a name is looked up through the discovery table, and marked
+  unverified unless DNS confirms it, since anyone can claim a name.
+  Feature `discovery.names`.
 - **Web client.** Read and post from a browser at `/web`, no app needed.
   The browser is one more device: it makes its own key and signs what you
   post, so the server still can't post as you.

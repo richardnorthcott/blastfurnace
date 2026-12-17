@@ -29,6 +29,11 @@ All notable changes are recorded here. The format follows
   as posts and notes like the other forges, pipelines wake build
   reminders, and write-back (comment, close, reopen, label) uses GitLab's
   API (`connect_forge` with `forge=gitlab`).
+- `find_server`: find a team's server before signing in, by domain (DNS
+  TXT record and the usual addresses, verified against the server's signed
+  company record), address or company name. Servers file their company
+  record under their name in the discovery table (`find_name`,
+  `store_name`; feature `discovery.names`).
 
 ### Changed
 

@@ -26,6 +26,15 @@ CREATE TABLE IF NOT EXISTS srv_dht_records(
     expires_at INTEGER NOT NULL,
     json TEXT NOT NULL
 );
+-- Records filed under a company name's key (feature discovery.names).
+CREATE TABLE IF NOT EXISTS srv_dht_names(
+    key TEXT NOT NULL,
+    id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    json TEXT NOT NULL,
+    PRIMARY KEY(key, id)
+);
 CREATE TABLE IF NOT EXISTS srv_dht_contacts(
     id TEXT PRIMARY KEY,
     url TEXT NOT NULL,
@@ -137,6 +146,49 @@ fn keep(s: &Store, r: &CompanyRecord) -> Result<bool> {
     Ok(true)
 }
 
+/// Most records kept under one name: newest first, so a flood of fakes
+/// under a popular name pushes out old entries, not the table.
+const PER_NAME: i64 = 32;
+
+fn keep_name(s: &Store, r: &CompanyRecord) -> Result<bool> {
+    r.verify(blastfurnace_proto::now_ms())?;
+    ensure!(
+        !dht::normalize_name(&r.name).is_empty(),
+        "a record needs a name to be filed under it"
+    );
+    let key = dht::name_key(&r.name);
+    let n: i64 = s
+        .conn()
+        .query_row("SELECT count(*) FROM srv_dht_names", [], |x| x.get(0))?;
+    ensure!(n < 100_000, "this node is full");
+    let changed = s.conn().execute(
+        "INSERT INTO srv_dht_names(key, id, seq, expires_at, json) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(key, id) DO UPDATE SET seq = excluded.seq, expires_at = excluded.expires_at, json = excluded.json
+         WHERE excluded.seq > srv_dht_names.seq",
+        rusqlite::params![key, r.id, r.seq, r.expires_at, serde_json::to_string(r)?],
+    )?;
+    s.conn().execute(
+        "DELETE FROM srv_dht_names WHERE key = ?1 AND id NOT IN
+           (SELECT id FROM srv_dht_names WHERE key = ?1 ORDER BY expires_at DESC LIMIT ?2)",
+        rusqlite::params![key, PER_NAME],
+    )?;
+    Ok(changed > 0)
+}
+
+fn find_names(s: &Store, key: &str) -> Result<Vec<CompanyRecord>> {
+    let mut q = s.conn().prepare(
+        "SELECT json FROM srv_dht_names WHERE key = ?1 AND expires_at > ?2 ORDER BY expires_at DESC LIMIT ?3",
+    )?;
+    let v = q
+        .query_map(
+            rusqlite::params![key, blastfurnace_proto::now_ms(), PER_NAME],
+            |r| r.get::<_, String>(0),
+        )?
+        .filter_map(|j| j.ok().and_then(|j| serde_json::from_str(&j).ok()))
+        .collect();
+    Ok(v)
+}
+
 fn find(s: &Store, id: &str) -> Result<Option<CompanyRecord>> {
     let j: Option<String> = s
         .conn()
@@ -218,7 +270,7 @@ pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> 
         Request::FindNode { target } => Reply {
             node,
             closer: closest(&target)?,
-            record: None,
+            ..Default::default()
         },
         Request::FindValue { target } => match find(s, &target)?.or_else(|| {
             (company_id(s).ok().as_deref() == Some(target.as_str()))
@@ -227,17 +279,38 @@ pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> 
         }) {
             Some(r) => Reply {
                 node,
-                closer: vec![],
                 record: Some(r),
+                ..Default::default()
             },
             None => Reply {
                 node,
                 closer: closest(&target)?,
-                record: None,
+                ..Default::default()
             },
         },
         Request::Store { record } => {
             keep(s, &record)?;
+            Reply {
+                node,
+                ..Default::default()
+            }
+        }
+        Request::FindName { target } => {
+            let mut records = find_names(s, &target)?;
+            if let Ok(own) = own_record(srv, s) {
+                if dht::name_key(&own.name) == target && !records.iter().any(|r| r.id == own.id) {
+                    records.insert(0, own);
+                }
+            }
+            Reply {
+                node,
+                closer: closest(&target)?,
+                record: None,
+                records,
+            }
+        }
+        Request::StoreName { record } => {
+            keep_name(s, &record)?;
             Reply {
                 node,
                 ..Default::default()
@@ -504,6 +577,23 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
         .is_ok()
         {
             stored += 1;
+        }
+    }
+    // And under the company's name, so people can find it by name.
+    if !dht::normalize_name(&rec.name).is_empty() {
+        let (closest, _) = lookup(srv, &dht::name_key(&rec.name), false).await?;
+        for c in closest {
+            let _ = ask(
+                &http,
+                &c,
+                &Message {
+                    from: None,
+                    req: Request::StoreName {
+                        record: rec.clone(),
+                    },
+                },
+            )
+            .await;
         }
     }
     Ok(stored)

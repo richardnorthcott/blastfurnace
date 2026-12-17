@@ -276,6 +276,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),
+    ("discovery.names", 1),
     ("files", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),

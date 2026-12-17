@@ -209,9 +209,24 @@ impl Table {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Ping,
-    FindNode { target: String },
-    FindValue { target: String },
-    Store { record: CompanyRecord },
+    FindNode {
+        target: String,
+    },
+    FindValue {
+        target: String,
+    },
+    Store {
+        record: CompanyRecord,
+    },
+    /// Records filed under a name key ([`name_key`]), and closer nodes.
+    /// Feature `discovery.names`.
+    FindName {
+        target: String,
+    },
+    /// File a record under the key of its own (signed) name.
+    StoreName {
+        record: CompanyRecord,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,6 +245,9 @@ pub struct Reply {
     pub closer: Vec<Contact>,
     #[serde(default)]
     pub record: Option<CompanyRecord>,
+    /// Answers to FindName.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub records: Vec<CompanyRecord>,
 }
 
 /// The signpost kept on the public BitTorrent DHT (BEP 44 mutable item under
@@ -249,6 +267,56 @@ impl Signpost {
         ensure!(b.len() <= 1000, "a signpost holds under 1000 bytes");
         Ok(b)
     }
+}
+
+/// Legal-form words left out when comparing company names.
+const LEGAL_FORMS: &[&str] = &[
+    "inc",
+    "incorporated",
+    "ltd",
+    "limited",
+    "llc",
+    "llp",
+    "co",
+    "corp",
+    "corporation",
+    "company",
+    "gmbh",
+    "ag",
+    "sa",
+    "sarl",
+    "bv",
+    "nv",
+    "plc",
+    "pty",
+    "kk",
+    "株式会社",
+    "有限会社",
+    "合同会社",
+];
+
+/// A company name as it's compared: Unicode lower case, letters and digits
+/// only, without legal forms ("Enfour, Inc." and "enfour" are the same).
+pub fn normalize_name(name: &str) -> String {
+    let mut t = name.to_lowercase();
+    for f in ["株式会社", "有限会社", "合同会社"] {
+        t = t.replace(f, " ");
+    }
+    t.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !LEGAL_FORMS.contains(w))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+/// Where records for a company name are filed in the table: "nm_" and the
+/// hex of SHA-256 over the normalized name. Anyone can file a record under
+/// any name, so a name match says nothing about who runs the server; check
+/// it against DNS or ask the people involved.
+pub fn name_key(name: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"blastfurnace-name-v1\0");
+    h.update(normalize_name(name).as_bytes());
+    format!("nm_{}", hex::encode(h.finalize()))
 }
 
 /// A `_blastfurnace` DNS TXT record: "v=blastfurnace1 id=c_… url=https://…".
@@ -271,6 +339,17 @@ pub fn parse_dns(txt: &str) -> Option<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_compare_without_case_punctuation_or_legal_form() {
+        assert_eq!(normalize_name("Enfour, Inc."), "enfour");
+        assert_eq!(normalize_name("ENFOUR"), "enfour");
+        assert_eq!(normalize_name("株式会社エンフォー"), "エンフォー");
+        assert_eq!(normalize_name("Blue Kiln Co. Ltd"), "bluekiln");
+        assert_eq!(name_key("Enfour Inc"), name_key("enfour"));
+        assert_ne!(name_key("Enfour"), name_key("Enfour Labs"));
+        assert!(key_of(&name_key("x")).is_ok());
+    }
 
     #[test]
     fn records_check_against_the_name() {

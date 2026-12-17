@@ -1,0 +1,466 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Finding a team's server before you have an account (`find_server`).
+//!
+//! By domain: the `_blastfurnace.DOMAIN` TXT record (asked of the system's
+//! own DNS servers, never a third-party resolver), then the usual addresses
+//! (`https://DOMAIN`, `https://blastfurnace.DOMAIN`, `https://smithy.DOMAIN`)
+//! at `/.well-known/blastfurnace`. A server is *verified* when the company
+//! id in the domain's TXT record matches the server's own signed company
+//! record (`/v1/company`).
+//!
+//! By company name: through the discovery table (feature
+//! `discovery.names`), starting from servers the caller names (`via`),
+//! the servers this library already knows, and `BLASTFURNACE_SEEDS`. Every
+//! record found is checked against its company key, but anyone can file a
+//! record under any name, so a name match is only verified when the
+//! server's own domain has a TXT record naming the same company.
+
+use anyhow::{Context, Result};
+use blastfurnace_proto::dht::{self, CompanyRecord, Contact, Message, Reply, Request};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::net::{SocketAddr, UdpSocket};
+use std::time::Duration;
+
+/// One server found.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Found {
+    pub name: String,
+    pub url: String,
+    pub company: Option<String>,
+    pub software: Option<String>,
+    /// dns, well_known or dht_name.
+    pub how: &'static str,
+    pub verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// TXT lookups, replaceable in tests.
+pub trait Txt {
+    fn txt(&self, name: &str) -> Vec<String>;
+}
+
+/// The system's DNS servers, from /etc/resolv.conf.
+pub struct SystemDns;
+
+impl Txt for SystemDns {
+    fn txt(&self, name: &str) -> Vec<String> {
+        let servers: Vec<SocketAddr> = std::fs::read_to_string("/etc/resolv.conf")
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("nameserver"))
+            .filter_map(|a| a.trim().split('%').next()?.parse::<std::net::IpAddr>().ok())
+            .map(|ip| SocketAddr::new(ip, 53))
+            .collect();
+        for s in servers.iter().take(3) {
+            if let Ok(v) = txt_query(*s, name) {
+                return v;
+            }
+        }
+        vec![]
+    }
+}
+
+fn dns_query(name: &str, id: u16) -> Result<Vec<u8>> {
+    let mut q = Vec::with_capacity(32 + name.len());
+    q.extend_from_slice(&id.to_be_bytes());
+    q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]); // RD, 1 question
+    for label in name.trim_end_matches('.').split('.') {
+        anyhow::ensure!(!label.is_empty() && label.len() < 64, "bad domain");
+        q.push(label.len() as u8);
+        q.extend_from_slice(label.as_bytes());
+    }
+    q.extend_from_slice(&[0, 0, 16, 0, 1]); // TXT, IN
+    Ok(q)
+}
+
+fn skip_name(b: &[u8], mut i: usize) -> Result<usize> {
+    loop {
+        let l = *b.get(i).context("short answer")? as usize;
+        if l == 0 {
+            return Ok(i + 1);
+        }
+        if l & 0xc0 == 0xc0 {
+            return Ok(i + 2);
+        }
+        i += 1 + l;
+    }
+}
+
+/// The TXT strings in a DNS answer with the given id.
+pub fn parse_txt_answer(b: &[u8], id: u16) -> Result<(Vec<String>, bool)> {
+    anyhow::ensure!(
+        b.len() >= 12 && b[0..2] == id.to_be_bytes(),
+        "not our answer"
+    );
+    let truncated = b[2] & 0x02 != 0;
+    let (qd, an) = (
+        u16::from_be_bytes([b[4], b[5]]) as usize,
+        u16::from_be_bytes([b[6], b[7]]) as usize,
+    );
+    let mut i = 12;
+    for _ in 0..qd {
+        i = skip_name(b, i)? + 4;
+    }
+    let mut out = vec![];
+    for _ in 0..an {
+        i = skip_name(b, i)?;
+        let h = b.get(i..i + 10).context("short answer")?;
+        let (ty, len) = (
+            u16::from_be_bytes([h[0], h[1]]),
+            u16::from_be_bytes([h[8], h[9]]) as usize,
+        );
+        i += 10;
+        let rdata = b.get(i..i + len).context("short answer")?;
+        if ty == 16 {
+            // One record may be split into several strings: join them.
+            let (mut j, mut s) = (0, Vec::new());
+            while j < rdata.len() {
+                let l = rdata[j] as usize;
+                s.extend_from_slice(rdata.get(j + 1..j + 1 + l).context("bad TXT")?);
+                j += 1 + l;
+            }
+            out.push(String::from_utf8_lossy(&s).into_owned());
+        }
+        i += len;
+    }
+    Ok((out, truncated))
+}
+
+fn txt_query(server: SocketAddr, name: &str) -> Result<Vec<String>> {
+    let id: u16 = rand::random();
+    let q = dns_query(name, id)?;
+    let sock = UdpSocket::bind(if server.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    })?;
+    sock.set_read_timeout(Some(Duration::from_secs(3)))?;
+    sock.send_to(&q, server)?;
+    let mut buf = [0u8; 4096];
+    loop {
+        let (n, from) = sock.recv_from(&mut buf)?;
+        if from != server {
+            continue;
+        }
+        let (v, truncated) = parse_txt_answer(&buf[..n], id)?;
+        if !truncated {
+            return Ok(v);
+        }
+        // Too big for UDP: ask again over TCP.
+        use std::io::{Read, Write};
+        let mut t = std::net::TcpStream::connect_timeout(&server, Duration::from_secs(3))?;
+        t.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let mut m = (q.len() as u16).to_be_bytes().to_vec();
+        m.extend_from_slice(&q);
+        t.write_all(&m)?;
+        let mut len = [0u8; 2];
+        t.read_exact(&mut len)?;
+        let mut a = vec![0u8; u16::from_be_bytes(len) as usize];
+        t.read_exact(&mut a)?;
+        return Ok(parse_txt_answer(&a, id)?.0);
+    }
+}
+
+fn http() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .user_agent(concat!("blastfurnace/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("http client")
+}
+
+/// A server's well-known document and signed company record, if it is one.
+fn probe(h: &reqwest::blocking::Client, url: &str) -> Option<(Value, Option<CompanyRecord>)> {
+    let url = url.trim_end_matches('/');
+    let wk: Value = h
+        .get(format!("{url}/.well-known/blastfurnace"))
+        .send()
+        .ok()?
+        .json()
+        .ok()?;
+    if wk["protocol"] != "blastfurnace" {
+        return None;
+    }
+    let rec = h
+        .get(format!("{url}/v1/company"))
+        .send()
+        .ok()
+        .and_then(|r| r.json::<Value>().ok())
+        .and_then(|v| serde_json::from_value::<CompanyRecord>(v["record"].clone()).ok())
+        .filter(|r| r.verify(blastfurnace_proto::now_ms()).is_ok());
+    Some((wk, rec))
+}
+
+/// The company ids and addresses a domain's `_blastfurnace` TXT records give.
+fn dns_ids(dns: &dyn Txt, domain: &str) -> Vec<(String, Vec<String>)> {
+    dns.txt(&format!("_blastfurnace.{domain}"))
+        .iter()
+        .filter_map(|t| dht::parse_dns(t))
+        .collect()
+}
+
+fn by_domain(dns: &dyn Txt, domain: &str, scheme: &str) -> Vec<Found> {
+    let h = http();
+    let ids = dns_ids(dns, domain);
+    let mut urls: Vec<(String, bool)> = ids
+        .iter()
+        .flat_map(|(_, u)| u.iter().map(|u| (u.clone(), true)))
+        .collect();
+    for prefix in ["", "blastfurnace.", "smithy."] {
+        urls.push((format!("{scheme}://{prefix}{domain}"), false));
+    }
+    let mut seen = HashSet::new();
+    let mut out = vec![];
+    for (url, from_dns) in urls {
+        let url = url.trim_end_matches('/').to_string();
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let Some((wk, rec)) = probe(&h, &url) else {
+            continue;
+        };
+        let company = rec.as_ref().map(|r| r.id.clone());
+        let verified = company
+            .as_ref()
+            .is_some_and(|c| ids.iter().any(|(id, _)| id == c));
+        let note = if verified {
+            None
+        } else if !ids.is_empty() {
+            Some(format!(
+                "{domain}'s DNS names a different company than this server's own record"
+            ))
+        } else {
+            Some(format!(
+                "{domain} has no _blastfurnace DNS record vouching for this server"
+            ))
+        };
+        out.push(Found {
+            name: wk["server"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| rec.as_ref().map(|r| r.name.clone()))
+                .unwrap_or_default(),
+            url,
+            company,
+            software: wk["software"].as_str().map(str::to_string),
+            how: if from_dns { "dns" } else { "well_known" },
+            verified,
+            note,
+        });
+    }
+    out
+}
+
+fn ask(h: &reqwest::blocking::Client, url: &str, req: Request) -> Option<Reply> {
+    h.post(format!("{}/v1/dht", url.trim_end_matches('/')))
+        .json(&Message { from: None, req })
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())?
+        .json()
+        .ok()
+}
+
+/// The host of an address, and its parent domains (`a.b.example.com`,
+/// `b.example.com`, `example.com`).
+fn domains_of(url: &str) -> Vec<String> {
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let parts: Vec<&str> = host.split('.').collect();
+    (0..parts.len().saturating_sub(1))
+        .map(|i| parts[i..].join("."))
+        .collect()
+}
+
+fn by_name(dns: &dyn Txt, name: &str, seeds: &[String]) -> Vec<Found> {
+    let target = dht::name_key(name);
+    let h = http();
+    let mut queue: Vec<String> = seeds.to_vec();
+    let mut asked = HashSet::new();
+    let mut records: Vec<CompanyRecord> = vec![];
+    // Breadth-first over the closer nodes each one names, up to 24 asks.
+    while let Some(url) = queue.pop() {
+        if asked.len() >= 24 || !asked.insert(url.trim_end_matches('/').to_string()) {
+            continue;
+        }
+        let Some(r) = ask(
+            &h,
+            &url,
+            Request::FindName {
+                target: target.clone(),
+            },
+        ) else {
+            continue;
+        };
+        for rec in r.records {
+            if rec.verify(blastfurnace_proto::now_ms()).is_ok()
+                && dht::name_key(&rec.name) == target
+                && !records.iter().any(|x| x.id == rec.id)
+            {
+                records.push(rec);
+            }
+        }
+        let closer: Vec<Contact> = r.closer;
+        queue.splice(0..0, closer.into_iter().map(|c| c.url));
+    }
+    records
+        .into_iter()
+        .map(|r| {
+            let url = r.endpoints[0].trim_end_matches('/').to_string();
+            let vouched = domains_of(&url)
+                .iter()
+                .find(|d| dns_ids(dns, d).iter().any(|(id, _)| *id == r.id))
+                .cloned();
+            Found {
+                name: r.name.clone(),
+                url,
+                company: Some(r.id.clone()),
+                software: None,
+                how: "dht_name",
+                verified: vouched.is_some(),
+                note: Some(match vouched {
+                    Some(d) => format!("{d}'s DNS confirms this company"),
+                    None => "anyone can claim a name: check the address with your team".into(),
+                }),
+            }
+        })
+        .collect()
+}
+
+/// Finds servers for `query` (a domain, an address or a company name).
+/// `via` and `known` are servers to start a name search from.
+pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec<Found> {
+    let q = query.trim();
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut out = if let Some(rest) = q
+        .strip_prefix("https://")
+        .or_else(|| q.strip_prefix("http://"))
+    {
+        // An address: that server, checked against its domain's DNS.
+        let scheme = if q.starts_with("https://") {
+            "https"
+        } else {
+            "http"
+        };
+        let host = rest.split('/').next().unwrap_or(rest);
+        let url = format!("{scheme}://{host}");
+        let h = http();
+        match probe(&h, &url) {
+            Some((wk, rec)) => {
+                let company = rec.as_ref().map(|r| r.id.clone());
+                let vouched = company.as_ref().and_then(|c| {
+                    domains_of(&url)
+                        .into_iter()
+                        .find(|d| dns_ids(dns, d).iter().any(|(id, _)| id == c))
+                });
+                vec![Found {
+                    name: wk["server"].as_str().unwrap_or_default().to_string(),
+                    url,
+                    company,
+                    software: wk["software"].as_str().map(str::to_string),
+                    how: "well_known",
+                    verified: vouched.is_some(),
+                    note: None,
+                }]
+            }
+            None => vec![],
+        }
+    } else if q.contains('.') && !q.contains(char::is_whitespace) {
+        let domain = q.trim_end_matches('.').to_ascii_lowercase();
+        let scheme = if domain.starts_with("localhost") || domain.starts_with("127.") {
+            "http"
+        } else {
+            "https"
+        };
+        by_domain(dns, &domain, scheme)
+    } else {
+        let mut seeds: Vec<String> = via.to_vec();
+        seeds.extend(known.iter().cloned());
+        if let Ok(env) = std::env::var("BLASTFURNACE_SEEDS") {
+            seeds.extend(
+                env.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+        }
+        by_name(dns, q, &seeds)
+    };
+    // Verified first, then DNS, well-known, name.
+    out.sort_by_key(|f| {
+        (
+            !f.verified,
+            match f.how {
+                "dns" => 0,
+                "well_known" => 1,
+                _ => 2,
+            },
+        )
+    });
+    out
+}
+
+/// The `find_server` action.
+pub fn action(r: &Value, known: &[String]) -> Result<Value> {
+    let q = r["query"].as_str().context("invalid: query is required")?;
+    let via: Vec<String> = r["via"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!(find(&SystemDns, q, &via, known)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_txt_answers() {
+        // An answer for _blastfurnace.example.com with one TXT split in two.
+        let q = dns_query("_blastfurnace.example.com", 0x1234).unwrap();
+        let mut a = q.clone();
+        a[2] = 0x81;
+        a[3] = 0x80;
+        a[7] = 1; // one answer
+        let txt = ["v=blastfurnace1 id=c_ab", " url=https://x.example.com"];
+        let mut rdata = vec![];
+        for t in txt {
+            rdata.push(t.len() as u8);
+            rdata.extend_from_slice(t.as_bytes());
+        }
+        a.extend_from_slice(&[0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60]);
+        a.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        a.extend_from_slice(&rdata);
+        let (v, truncated) = parse_txt_answer(&a, 0x1234).unwrap();
+        assert!(!truncated);
+        assert_eq!(v, ["v=blastfurnace1 id=c_ab url=https://x.example.com"]);
+        assert_eq!(
+            dht::parse_dns(&v[0]),
+            Some((
+                "c_ab".to_string(),
+                vec!["https://x.example.com".to_string()]
+            ))
+        );
+        assert!(parse_txt_answer(&a, 0x9999).is_err());
+        assert_eq!(
+            domains_of("https://a.b.example.com:8443/x"),
+            ["a.b.example.com", "b.example.com", "example.com"]
+        );
+    }
+}

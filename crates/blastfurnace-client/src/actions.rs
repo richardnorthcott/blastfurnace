@@ -148,6 +148,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("follow", "{post, on?}"),
     ("snooze", "{post, until?}: until is ms since 1970, null to wake"),
     ("versions", "{target}: earlier versions of a post or comment"),
+    ("find_server", "{query, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; [{name, url, company, software, how: dns|well_known|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
     ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub); comments go through the secret firewall"),
@@ -482,6 +483,10 @@ pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
 fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
     let action = r["action"].as_str().context("action is required")?;
     match action {
+        "find_server" => {
+            let known: Vec<String> = c.session()?.map(|s| vec![s.server]).unwrap_or_default();
+            crate::discover::action(r, &known)
+        }
         "help" => Ok(json!(ACTIONS.iter().map(|(a, d)| json!({"action": a, "about": d})).collect::<Vec<_>>())),
         "status" => {
             let sess = c.session()?;
