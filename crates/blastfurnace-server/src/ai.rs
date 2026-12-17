@@ -820,7 +820,8 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
         anyhow::ensure!(!me.agent, "forbidden: agents use runs, not ai_complete");
         match &space {
             Some(sp) => {
-                anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space")
+                anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space");
+                crate::e2ee::refuse(s, sp, "the server's AI")?;
             }
             None => {
                 let n: i64 = s.conn().query_row(
