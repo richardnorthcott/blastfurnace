@@ -84,7 +84,7 @@ fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
 for missing input (a comment's text, say) before running it. A new card's
 actions may only be `basecamp_action`, `forge_action`, `form_submissions`,
-`meeting_tasks`, `react`, `resolve` or `tool_action` (cards signed before
+`meeting_tasks`, `react`, `resolve`, `t3_action` or `tool_action` (cards signed before
 this rule still verify). Apps run one only when the person presses it,
 on the card's own post, and ask before one that changes something outside
 (`card_action {target, id, confirmed?}` in the client core does all this). The server
@@ -1181,6 +1181,109 @@ and `rad issue comment|state --open|--closed` and `--message` are from
 radicle-cli's manual and source; `--repo <rid>` is read from the source's
 argument handling but not tried against a real `rad`. The explorer link
 shape `…/nodes/<seed>/<rid>/patches/<id>` matches links seen in the wild.
+
+## Works with T3 Code (`t3code`)
+
+T3 Code is an open-source app that runs coding agents (Claude Code,
+Codex and others) on your own machine. A space admin connects one of its
+environments to a space; its threads then show up like native posts.
+
+| Request | Who, and what it answers |
+|---|---|
+| `POST /v1/t3 {space, url, project?, name?, token?}` | space admins, with @furnace in the space as an agent. `url` is the environment's address (what `t3 mcp url` prints; https, or a loopback stand-in in debug builds). `project` limits it to one T3 Code project. `{id, status: "needs sign-in", sign_in, redirect_uri}`; with `token` (an MCP access token got elsewhere) `status` is `connected` and the first sync runs at once |
+| `GET /v1/t3?space` | `[{id, space, name, url, project, status, webhooks, last_sync, error}]`; `webhooks` is whether T3 Code delivers milestones by webhook |
+| `POST /v1/t3/{id}/sign_in` | space admins; `{sign_in}`, a fresh link |
+| `GET /v1/t3/oauth?code&state` | where the browser comes back after signing in |
+| `POST /v1/t3/{id}/sync`, `DELETE /v1/t3/{id}` | members sync now; space admins disconnect (posts stay) |
+| `POST /v1/t3/action {post, do, body?, run?}` | `do: reply` (members) sends `body` into the thread; `answer` (reviewers and up) answers the question the agent waits on with `body`; `deny` (reviewers and up) stops the waiting turn (`run`, else the newest). `approve` is refused: see below. Answers and denials are audited (`t3_answered`, `t3_denied`) |
+| `POST /v1/t3/hook/{id}` | T3 Code's webhook deliveries (no session; signed) |
+
+Client actions: `connect_t3`, `t3_connections`, `t3_sign_in`, `t3_sync`,
+`disconnect_t3`, `t3_action {post, do: reply|answer|deny, body?, run?}`.
+
+**Signing in.** The server registers itself with the environment
+(`POST <url>/oauth/mcp/register`, dynamic client registration, public
+client) and answers a sign-in link to `<url>/oauth/mcp/authorize` with
+PKCE (S256) and a state good for 15 minutes. The person approves it in
+T3 Code (with their T3 Connect account, a browser that's signed in, or a
+pairing code from `t3 auth pairing create`); the code comes back to
+`<public URL>/v1/t3/oauth` and is swapped at `<url>/oauth/mcp/token` for
+an access token. T3 Code's tokens last 30 days and aren't refreshed:
+when one ends the connection shows `needs sign-in`.
+
+**What arrives.** Every three minutes, and on `t3_sync`, the server calls
+the MCP tool `t3_thread_list` (the project, or `allProjects`) and, for
+each thread updated since last time, `t3_thread_read` with
+`view: "activity"`, from the position it had reached. When the server's
+public URL is https, it also subscribes (MCP events, `events/subscribe`,
+one-hour leases renewed ten minutes before they lapse) to the milestones
+`thread.run_settled`, `thread.needs_input`, `thread.input_resolved` and
+`pr.watch_wake`, with webhook delivery to `/v1/t3/hook/{id}`; a delivery
+makes the server read that thread at once. Each thread becomes a
+Discussion post signed by @furnace with this card:
+
+```json
+{
+  "kind": "t3_thread",
+  "title": "Speed up the tests",
+  "fields": [
+    {"label": "State", "value": "Waiting for approval"},
+    {"label": "Waiting on", "value": "Run `rm -rf target`"},
+    {"label": "Project", "value": "pr_1"},
+    {"label": "Model", "value": "claude-…"},
+    {"label": "Branch", "value": "t3/speed"},
+    {"label": "Pull request", "value": "https://github.com/o/r/pull/4"},
+    {"label": "Link", "value": "https://app.t3.codes/…"}
+  ],
+  "actions": [
+    {"id": "reply", "label": "Reply", "action": "t3_action", "params": {"do": "reply", "post": "p_…"}},
+    {"id": "deny", "label": "Deny and stop", "action": "t3_action", "params": {"do": "deny", "post": "p_…", "run": "run_…"}}
+  ]
+}
+```
+
+State is Working, Waiting for approval, Waiting for an answer, Idle,
+Settled (the post is then resolved; unsettling reopens it), or T3 Code's
+own run status. While a question waits the buttons are Reply, Answer
+(`do: answer`, which needs `body`) and Stop the turn (`do: deny`); while
+an approval waits, Reply and Deny and stop; otherwise only Reply. Every
+button but Reply needs confirming (`card_action … confirmed: true`).
+
+Activity becomes system comments, in order: user messages
+(`**Someone in T3 Code**` and the text), agent messages (`**Agent**`),
+plans and errors; tool calls (commands, file edits with lines added and
+removed, searches, other tools) are summarised in one "Tool calls:" list
+per stretch between messages; an approval request adds "**Approval
+needed**: …" and a question "**The agent asks** …". Items still being
+written wait for the next read, so nothing appears half-done or out of
+order. A turn that changed files, once it has ended, becomes a Change
+post with a `t3_change` card (Thread, Turn, Files, Lines `+A −D`,
+Changed, Branch, Pull request, Link, Run; no buttons), and the thread's
+post gets a note naming it. A `pr.watch_wake` milestone adds a note with
+its summary.
+
+**Writing back.** `reply` calls `t3_thread_send` (`mode: "auto"`: it
+starts an idle thread, steers a running turn, or queues), signed "— Name,
+from Blastfurnace", after the secret firewall; the message id that comes
+back is remembered, so when the thread is read again the message isn't
+posted twice, and a comment "**Name** wrote in T3 Code" records it.
+`answer` works as T3 Code's own CLI does: `t3_pending_request` `list`,
+`read` and `respond`, taking the text as a free answer or as the option
+it names. `deny` calls `t3_thread_interrupt`. T3 Code doesn't let outside
+apps approve a permission request (`t3_pending_request` can't), so the
+card has no Approve button and `do: approve` answers `unsupported:`;
+people approve in T3 Code, through the card's Link.
+
+**Webhooks** follow Standard Webhooks as MCP events specifies:
+`webhook-id`, `webhook-timestamp` (Unix seconds, refused when more than
+five minutes away) and `webhook-signature` (`v1,` and base64 HMAC-SHA256
+over `id.timestamp.body` with the connection's own `whsec_` secret; any
+one of several may match). A bad signature answers 403, an unknown
+connection 410 (T3 Code stops retrying), a `verification` envelope echoes
+its `challenge`, `gap` starts a full sync and `terminated` drops the
+subscription so the next sync makes a new one. Handling is idempotent:
+everything goes through `srv_forge_links` (kinds `t3_thread`, `t3_item`,
+`t3_msg`, `t3_change`), so a retried delivery changes nothing.
 
 ## Jujutsu changes (`changes`)
 

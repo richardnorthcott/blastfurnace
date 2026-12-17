@@ -185,6 +185,40 @@ URI `<public URL>/v1/basecamp/oauth`, then in a space (as its admin):
 `sign_in` link it answers with. The server needs `--public-url` for the
 sign-in to come back to it.
 
+### Connecting T3 Code
+
+Blastfurnace works with T3 Code through the MCP endpoint every T3 Code
+environment serves. The environment needs an https address: turn on T3
+Connect (Settings, Sharing & access, or `t3 connect`) or Tailscale HTTPS,
+then print the address with `t3 mcp url`. In a space, as its admin:
+`connect_t3 space=… url=https://…/mcp` (add `project=…` to follow one
+project, else all of them) and open the `sign_in` link it answers with.
+Approve it on T3 Code's page with your T3 Connect account or a pairing
+code from `t3 auth pairing create`. The server needs `--public-url` for
+the sign-in to come back. Grant at least "Supervised" access so replies
+and stopping a turn work; "Read only" shows threads but can't write.
+
+Milestones arrive at once by webhook only when `--public-url` is https
+(T3 Code calls public https addresses only); otherwise the server reads
+the threads every three minutes. The sign-in lasts 30 days; then
+`t3_connections` shows `needs sign-in` and `t3_sign_in` gives a new link.
+
+What was checked: the MCP path, the OAuth endpoints and PKCE rules, the
+tool names and their arguments and results (`t3_thread_list`,
+`t3_thread_read`, `t3_thread_send`, `t3_thread_interrupt`,
+`t3_pending_request`), the activity item types, the milestone event
+shapes, and that outside apps can't approve a permission request, all
+read from T3 Code's public source on 2026-12-17. The webhook format
+(Standard Webhooks headers and signature) is from the MCP events
+specification (SEP-3415) that T3 Code's server implements. Not checked
+against a live T3 Code: that `initialize` with protocol revision
+2025-06-18 and a session id is accepted next to the newer stateless
+revision, that `events/subscribe` works in such a session with the
+extension declared in `_meta`, the `file_change` text layout (`+A -D` on
+its second line), and whether a token from `t3 auth session issue` is
+accepted as `token`. There is no `t3 thread` CLI fallback: it only runs
+on the T3 Code machine itself and adds nothing the MCP endpoint lacks.
+
 ### Connecting Linear, Jira, Asana, Trello, monday.com or ClickUp
 
 A space admin makes a token in the tool, lists what it can follow with

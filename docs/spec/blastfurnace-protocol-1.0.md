@@ -685,6 +685,7 @@ or only reads:
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
 | `resolve` | resolve the post |
+| `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
 
 Clients MUST check this when they make an event and hosts when they take a
@@ -979,7 +980,7 @@ and are informative in this draft: `admin.health`, `admin.keys`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
-`search`, `smelter`, `spend`, `tongs`, `tools`, `workflows.bellows`,
+`search`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature

@@ -64,6 +64,20 @@ All notable changes are recorded here. The format follows
   `flux_node`, `flux_identity_start`, `flux_identity_finish`,
   `flux_policy`, `flux_approval_request`, `flux_approvals`. New crate
   `blastfurnace-flux`; new dependency `k256` (Apache-2.0 OR MIT).
+- **Works with T3 Code** (feature `t3code`): `connect_t3 {space, url,
+  project?}` signs in to a T3 Code environment's MCP endpoint with OAuth
+  (PKCE) and follows its threads, by signed webhook (MCP events) when the
+  server has an https address and every three minutes regardless. Each
+  thread becomes a Discussion post with a `t3_thread` card; user and
+  agent messages arrive as comments, tool calls summarised; approvals and
+  questions show on the card, where reviewers answer a question or deny
+  and stop the turn (confirmed, audited). A turn that changed files
+  becomes a Change post with a `t3_change` card (files, `+A −D`, branch,
+  pull requests). `t3_action do: reply` writes into the thread without
+  the message coming back twice. New card action `t3_action` (spec
+  §5.13). Approving stays in T3 Code, which doesn't let other apps
+  approve. Also `t3_connections`, `t3_sign_in`, `t3_sync`,
+  `disconnect_t3`. See docs/RUNNING.md.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every

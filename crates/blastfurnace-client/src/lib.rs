@@ -100,6 +100,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("slack", 1),
     ("smelter", 1),
     ("spend", 1),
+    ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),

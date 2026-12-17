@@ -184,6 +184,27 @@ classical signatures, and it keeps them apart:
   (`ws://` only to this machine, for a node beside its relay). Text
   passes the secret firewall both ways.
 
+## T3 Code
+
+The connection's MCP access token and webhook secret stay in the
+server's encrypted database and are never answered. Sign-in uses
+authorization code with PKCE (S256) and a 15-minute state compared in
+constant time; the environment's address must be https (a loopback
+stand-in only in debug builds), and the server follows no redirects from
+it. Webhook deliveries must carry a Standard Webhooks signature
+(HMAC-SHA256 with the connection's own random 32-byte `whsec_` secret,
+over the id, timestamp and raw body) with a timestamp within five
+minutes; handling is idempotent, so a replay inside that window changes
+nothing. Everything read from T3 Code is agent output and treated as
+untrusted: it passes the secret firewall (always redacted) before it's
+posted, is signed by @furnace, never runs a workflow or an action, and
+its links are shown as text. Writing back is limited by role: members
+reply; only reviewers, admins and owners answer a question or deny a
+request, apps ask before either (`t3_action` other than `reply` needs
+confirming), and each is audited. Nothing approves a request from here:
+T3 Code itself refuses outside approvals, which keeps a stolen
+Blastfurnace session from widening what an agent may do.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)

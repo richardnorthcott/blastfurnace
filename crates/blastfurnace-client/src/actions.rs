@@ -54,7 +54,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment) needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), or answers or denies an agent's request, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
@@ -203,6 +203,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_connections", "{space?}: project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error}]; never their tokens"),
     ("tool_sync", "{connection}: read what changed in the tool now -> {events}"),
     ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay"),
+    ("connect_t3", "{space, url, project?, name?, token?}: connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts"),
+    ("t3_connections", "{space?}: T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error}]"),
+    ("t3_sign_in", "{t3}: a fresh T3 Code sign-in link (space admins)"),
+    ("t3_sync", "{t3}: read what changed in T3 Code now"),
+    ("disconnect_t3", "{t3}: stop following a T3 Code environment (space admins)"),
+    ("t3_action", "{post, do: reply|answer|deny, body?, run?}: act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code"),
     ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall"),
     ("tool_statuses", "{post}: the statuses the item behind a post can move to: [{id, name, done}]"),
     ("tool_people", "{post}: the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username)"),
@@ -2291,6 +2297,43 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "basecamp_action" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/basecamp/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body")}))
+        }
+        "connect_t3" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            // @furnace signs the posts T3 Code's threads become.
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "url": s(r, "url")?});
+            for k in ["project", "name", "token"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/t3", &b)
+        }
+        "t3_connections" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/t3{q}"), std::time::Duration::from_secs(20))
+        }
+        "t3_sign_in" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/t3/{}/sign_in", urlencoding(s(r, "t3")?)), &json!({}))
+        }
+        "t3_sync" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/t3/{}/sync", urlencoding(s(r, "t3")?)), &json!({}))
+        }
+        "disconnect_t3" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/t3/{}", urlencoding(s(r, "t3")?)))
+        }
+        "t3_action" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/t3/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body"), "run": os(r, "run")}))
         }
         "tool_projects" | "connect_tool" => {
             let sess = c.require_session()?;

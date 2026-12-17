@@ -97,13 +97,16 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 }
 
 /// Whether a press changes something outside Blastfurnace (an issue's
-/// state, labels, owner or dates, a to-do's state). Comments, reactions,
+/// state, labels, owner or dates, a to-do's state, an agent's request in
+/// T3 Code). Comments and replies, reactions,
 /// resolving, making to-dos and reading responses don't need asking.
 fn needs_confirming(req: &Value) -> bool {
     match req["action"].as_str().unwrap_or("") {
         "forge_action" | "basecamp_action" | "tool_action" => {
             req["do"].as_str().unwrap_or("") != "comment"
         }
+        // Answering or denying an agent's request steers work outside.
+        "t3_action" => req["do"].as_str().unwrap_or("") != "reply",
         _ => false,
     }
 }
