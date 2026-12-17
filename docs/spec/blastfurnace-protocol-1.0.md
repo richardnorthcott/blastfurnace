@@ -1,0 +1,1500 @@
+# Blastfurnace Protocol 1.0 (draft)
+
+| | |
+| --- | --- |
+| Document | Blastfurnace Protocol, version 1.0, **draft** |
+| Protocol version | `1` (the event field `v`, and `version` in the capability document) |
+| Date | 2026-12-17 |
+| Status | Draft for Blastfurnace 1.0. Normative once 1.0 is released; until then it may change, and each change is listed in [CHANGELOG.md](../../CHANGELOG.md). |
+| Friendly reference | [docs/PROTOCOL.md](../PROTOCOL.md) |
+| Test vectors | [vectors.json](vectors.json) |
+| Conformance suite | `crates/blastfurnace-conformance` ([§13.3](#133-the-conformance-suite)) |
+| Licence | CC BY 4.0 |
+
+This document specifies the Blastfurnace protocol: the signed events that
+carry every change to a team's spaces, the rules every replica applies to
+them, and the HTTP interface of a host server. It is derived from the
+reference implementation (`crates/blastfurnace-proto`,
+`crates/blastfurnace-engine` and `crates/blastfurnace-server`) as of
+Blastfurnace 0.5.0. Where the code and this document disagree, the
+difference is a bug in one of them; known differences are listed in
+[Appendix B](#appendix-b-known-differences-and-open-questions).
+
+[docs/PROTOCOL.md](../PROTOCOL.md) is the friendly reference: shorter, with
+examples, and covering every feature API. This document is the normative
+one for what it covers.
+
+## Contents
+
+1. [Introduction](#1-introduction)
+2. [Encoding](#2-encoding)
+3. [Keys and signatures](#3-keys-and-signatures)
+4. [Events](#4-events)
+5. [Operations](#5-operations)
+6. [Applying events](#6-applying-events)
+7. [Versions and capabilities](#7-versions-and-capabilities)
+8. [HTTP API](#8-http-api)
+9. [Webhooks](#9-webhooks)
+10. [Discovery](#10-discovery)
+11. [Anchoring](#11-anchoring)
+12. [Security considerations](#12-security-considerations)
+13. [Conformance](#13-conformance)
+- [Appendix A. Test vectors](#appendix-a-test-vectors)
+- [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
+
+## 1. Introduction
+
+### 1.1 Overview
+
+A Blastfurnace server hosts **spaces** for a team. Everything that happens
+in a space (creating it, adding people, posting, replying, setting tasks,
+reporting an agent's run) is an **event**: one **operation** signed by the
+**device** that made it. A **host** checks each event against the rules,
+gives it the next **sequence number** (seq) in its log and stores it.
+**Replicas** (client apps, and in future other servers) fetch the host's log
+and apply the same events in the same order with the same rules, so every
+copy of a space holds the same state.
+
+Because every event is signed by a device key that the account directory
+binds to an account, a host cannot put words in a member's mouth, and a
+replica can check every event it receives.
+
+### 1.2 Conventions
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+"SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+"OPTIONAL" in this document are to be interpreted as described in
+[BCP 14](https://www.rfc-editor.org/info/bcp14) (RFC 2119, RFC 8174) when,
+and only when, they appear in all capitals, as shown here.
+
+Byte strings are written in hex unless marked base64. `‖` is
+concatenation. `0x00` is a single zero byte. JSON examples may be
+abbreviated with `…`.
+
+Optional parts of the protocol are marked with the **feature name** a server
+advertises for them ([§7.4](#74-features)), like this: *Feature: `cards`.*
+A part without a feature mark is core: every conforming implementation of
+protocol version 1 supports it.
+
+### 1.3 Terminology
+
+- **Account**: a person or agent on a server. Id prefix `a_`.
+- **Device**: a key pair held by one install of an app (or a bot). Id
+  prefix `d_`. An account has one or more devices.
+- **Space**: a team area with members, each with a role. Id prefix `s_`.
+- **Event**: an unsigned record `{v, space, author, device, ts, op}`.
+- **Signed event**: an event with its id and signature, as it travels.
+- **Host**: the server that orders a space's events and enforces every rule.
+- **Replica**: any store that applies the host's events in the host's order.
+- **Log entry**: `{seq, event, redacted?}`, one event at its place in the
+  host's log.
+- **Feature**: a named, versioned optional part of the protocol.
+
+### 1.4 Versioning of this document
+
+This is version 1.0 of the specification, for protocol version 1. Minor
+revisions (1.1, 1.2…) add features and clarify text without changing what
+a conforming 1.0 implementation does. A change that would make a
+conforming implementation non-conforming needs a new protocol version
+([§7.2](#72-negotiation)).
+
+## 2. Encoding
+
+### 2.1 JSON
+
+All protocol messages are JSON ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259))
+encoded as UTF-8. Implementations MUST ignore object members they don't
+know in HTTP request and response bodies and in the capability document,
+except inside events, where [§4.2](#42-field-presence) applies.
+
+Numbers in events MUST be integers in the range −2^53+1 to 2^53−1. Events
+SHOULD NOT contain non-integer numbers anywhere, including the free-form
+`params` of a card action ([§5.13](#513-cards)); their canonical form is not
+specified by this version.
+
+### 2.2 Canonical JSON
+
+The canonical form of a JSON value, used for event ids, signatures, company
+records and capability digests, is:
+
+1. Objects: members sorted by key, comparing keys as sequences of **UTF-8
+   bytes**; written `{` key `:` value `,` … `}` with no whitespace.
+2. Arrays: elements in order, written `[` … `,` … `]` with no whitespace.
+3. Strings: a `"`, the string, a `"`. The characters `"` and `\` are
+   escaped as `\"` and `\\`; U+0008, U+0009, U+000A, U+000C and U+000D as
+   `\b`, `\t`, `\n`, `\f` and `\r`; every other character below U+0020 as
+   `\u00XX` with lower-case hex. Every other character, including `/`,
+   U+007F and everything beyond ASCII, is written as itself in UTF-8.
+4. Integers: decimal, no leading zeros, a leading `-` when negative, no
+   exponent or fraction.
+5. `true`, `false` and `null` as themselves.
+
+This matches [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) (JCS) for
+the values events carry, **except** for key order: JCS compares keys as
+UTF-16 code units, Blastfurnace as UTF-8 bytes. The two differ only for keys
+that mix characters above U+FFFF with characters from U+E000 to U+FFFF.
+Implementations MUST use UTF-8 byte order. The vectors in
+[Appendix A](#appendix-a-test-vectors) include such a case.
+
+### 2.3 Base64
+
+Binary values in JSON (keys, signatures, hashes in ids) are base64url
+([RFC 4648 §5](https://www.rfc-editor.org/rfc/rfc4648#section-5)) without
+padding. Implementations MUST write them without padding and SHOULD accept
+input with trailing `=` padding.
+
+### 2.4 Identifiers
+
+Ids are ASCII strings: a kind prefix, `_`, and a body.
+
+| Prefix | Kind | Body |
+| --- | --- | --- |
+| `a_` | account | chosen by the server (`a_furnace` is the server's bot) |
+| `d_` | device | first 12 bytes of SHA-256 of the public key, hex ([§3.2](#32-device-ids-and-fingerprints)) |
+| `s_` | space | random |
+| `p_` | post | random |
+| `c_` | comment | random, or derived ([§6.8](#68-branch-copies)) |
+| `t_` | task | random |
+| `g_` | goal | random |
+| `r_` | run | random |
+| `e_` | event | base64url SHA-256 of the canonical event ([§4.3](#43-event-ids)) |
+| `c_` | company (discovery) | SHA-256 of the company key, hex (64 digits) ([§10.1](#101-company-ids-and-records)) |
+| `n_` | discovery node | 64 hex digits |
+| `nm_` | discovery name key | 64 hex digits ([§10.3](#103-names)) |
+
+Lists and list items use ids of the sender's choosing that meet the rule
+below; the reference client uses `l_` and `li_`.
+
+Every id that appears in an op, and the event's `space` and `author`, MUST
+be 3 to 64 characters, each an ASCII letter, digit, `_` or `-`. Receivers
+MUST refuse events that break this rule.
+
+New random ids SHOULD be the prefix and 96 random bits as 24 lower-case hex
+digits (`p_3f9c0e…`). Ids are global on a host: a post id, comment id, task
+id, goal id or list id that exists in one space MUST NOT be reused in any
+space.
+
+A **derived id** is `prefix_` followed by the first 12 bytes, in hex, of
+SHA-256 over each part followed by `0x00`:
+`SHA-256(part₁ ‖ 0x00 ‖ part₂ ‖ 0x00 ‖ …)`.
+
+### 2.5 Time
+
+Times are integers: milliseconds since 1970-01-01T00:00:00Z, ignoring leap
+seconds. An event's `ts` is the author's clock and is informative; order
+comes from the host's seq ([§6.5](#65-ordering-causality-and-replays)).
+
+## 3. Keys and signatures
+
+### 3.1 Device keys
+
+A device key is a hybrid of Ed25519 ([RFC 8032](https://www.rfc-editor.org/rfc/rfc8032))
+and ML-DSA-65 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)). Both
+halves sign everything, and a signature is valid only when **both** halves
+verify, so it stays sound if either algorithm is broken.
+
+- **Secret key**: 64 bytes, the 32-byte Ed25519 seed ‖ the 32-byte ML-DSA-65
+  seed (ξ in FIPS 204). It never leaves the device.
+- **Public key**: 1984 bytes, the 32-byte Ed25519 public key ‖ the 1952-byte
+  encoded ML-DSA-65 public key. In JSON it is base64url.
+- **Signature**: 3373 bytes, the 64-byte Ed25519 signature ‖ the 3309-byte
+  encoded ML-DSA-65 signature. In JSON it is base64url.
+
+Implementations MUST refuse public keys and signatures of any other length,
+and public keys whose Ed25519 half is not a valid point encoding.
+
+### 3.2 Device ids and fingerprints
+
+A device id is `d_` followed by the hex of the first 12 bytes of SHA-256 of
+the 1984-byte public key.
+
+A key's **fingerprint**, for people to compare, is six groups of five
+digits: for i = 0…5, take bytes 3i, 3i+1 and 3i+2 of SHA-256 of the public
+key as a big-endian 24-bit number, reduce it modulo 100000, and write it
+with five digits; separate the groups with spaces.
+
+### 3.3 Signing
+
+To sign message *m* with context string *ctx*:
+
+1. Ed25519 signs *ctx* ‖ `0x00` ‖ *m* (pure Ed25519, no prehash).
+2. ML-DSA-65 signs *m* with *ctx* as its FIPS 204 context string
+   (ML-DSA.Sign, pure, not HashML-DSA).
+3. The signature is the Ed25519 signature ‖ the ML-DSA-65 signature.
+
+Signers MAY use the hedged (randomised) or the deterministic variant of
+ML-DSA; verifiers can't tell them apart. The reference code uses the
+deterministic variant, which is what makes the test vectors reproducible.
+
+### 3.4 Verifying
+
+A verifier MUST check the length of the signature, then verify the Ed25519
+half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
+*ctx*, and MUST treat the signature as invalid unless both verify.
+
+### 3.5 Signature contexts
+
+| Context | Signs | Section |
+| --- | --- | --- |
+| `blastfurnace-event-v1` | the canonical bytes of an event | [§4.4](#44-signed-events) |
+| `blastfurnace-company-record-v1` | the canonical bytes of a company record | [§10.1](#101-company-ids-and-records) |
+
+Other contexts are used by parts of the reference implementation outside
+this specification (encrypted logs). A key MUST NOT sign data for one
+context with another context's string.
+
+## 4. Events
+
+### 4.1 The event object
+
+```json
+{
+  "v": 1,
+  "space": "s_…",
+  "author": "a_…",
+  "device": "d_…",
+  "ts": 1797465601000,
+  "op": { "kind": "post_create", "post": "p_…", "title": "…", "body": "…", "post_type": "question", "no_bump": false }
+}
+```
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `v` | integer | Protocol version. MUST be `1` in this version. |
+| `space` | id | The space the event belongs to. For `space_create`, the id of the new space. |
+| `author` | id | The account that made the change. |
+| `device` | id | The device that signed it. Its key MUST belong to `author`. |
+| `ts` | integer | The author's clock ([§2.5](#25-time)). |
+| `op` | object | The operation: a `kind` member naming it, and that kind's members ([§5](#5-operations)). |
+
+### 4.2 Field presence
+
+A verifier computes an event's canonical bytes from the event as it
+**understands** it. A field it doesn't know is dropped, and a field left out
+that has a default is filled in, so in both cases the bytes it computes
+differ from the bytes that were signed and the event fails to verify.
+Therefore:
+
+- A signer MUST write every member this document marks **always** in
+  [§5](#5-operations), even when it holds the default value (an empty
+  string, `false`, `0`, `[]`).
+- A signer MUST leave out every member marked **omit when absent** (or
+  *omit when empty*, *omit when false*, *omit when 0*) when it has no value
+  (or is empty, false or 0), rather than writing `null`, `""`, `[]`,
+  `false` or `0`.
+- A signer MUST NOT add members this document doesn't define, and MUST NOT
+  use a member that belongs to a feature ([§7.4](#74-features)) unless the
+  host advertises that feature. An implementation that doesn't know a
+  feature can't verify events that use its members.
+
+Hosts and replicas MUST refuse an event that doesn't verify under these
+rules ([§4.5](#45-verifying-an-event)).
+
+### 4.3 Event ids
+
+An event's id is `e_` followed by the base64url (no padding) SHA-256 of the
+event's canonical bytes ([§2.2](#22-canonical-json)). The canonical bytes
+cover the whole event object (`v`, `space`, `author`, `device`, `ts` and
+`op`), not the id or the signature.
+
+### 4.4 Signed events
+
+```json
+{ "id": "e_…", "event": { … }, "sig": "<base64url signature>" }
+```
+
+`sig` is the hybrid signature ([§3.3](#33-signing)) with context
+`blastfurnace-event-v1` over the event's canonical bytes.
+
+### 4.5 Verifying an event
+
+A host, and a replica for every log entry that isn't redacted
+([§4.6](#46-log-entries-and-redaction)), MUST check, and refuse the event
+unless all hold:
+
+1. `event.v` is a protocol version it speaks (`1`).
+2. `event.space` and `event.author` are valid ids ([§2.4](#24-identifiers)).
+3. `event.device` names a device in the directory that belongs to
+   `event.author` and is not revoked.
+4. The device id is the id of that device's public key ([§3.2](#32-device-ids-and-fingerprints)).
+5. `id` equals the id computed from the event ([§4.3](#43-event-ids)).
+6. The op passes the shape checks of [§5](#5-operations).
+7. `sig` verifies ([§3.4](#34-verifying)) with the device's public key.
+
+A host also applies the rules of [§6](#6-applying-events) before it gives
+the event a seq.
+
+### 4.6 Log entries and redaction
+
+A host's log is a sequence of entries, each `{seq, event, redacted?}`:
+`seq` is a positive integer, strictly increasing along the log; `event` is
+the signed event; `redacted` is present and `true` only on a redacted
+entry.
+
+When a post or comment is deleted ([§5.12](#512-delete)), the host
+**redacts** the entries that carried its words: in each `post_create`,
+`post_edit`, `comment_create` and `comment_edit` entry for that post or
+comment it replaces `op.title` and `op.body` (where present) with
+`"[deleted]"` and marks the entry `redacted: true`. A redacted entry keeps
+its id, seq and structure but no longer verifies. A replica MUST NOT
+expect a valid signature on a redacted entry, and MUST apply it to keep the
+structure (ids, parents, comment paths) its later entries need.
+
+## 5. Operations
+
+### 5.1 Common rules
+
+Each op is an object with `kind` and the members listed for it below. In
+the tables, **always** members MUST be present, and the presence of the
+others follows [§4.2](#42-field-presence). Every host and replica MUST
+refuse an op that breaks a rule in this section, before looking at any
+state.
+
+Shared limits:
+
+- A **title** (post title, space name, goal title, list name, branch
+  title, task title) MUST NOT be empty or only whitespace, and MUST NOT be
+  longer than 300 bytes.
+- A **body** (post body, comment body, space topic, goal description, run
+  summary) MUST NOT be longer than 262144 bytes (256 KiB).
+- Every id member MUST be a valid id ([§2.4](#24-identifiers)).
+
+Enumerations are written as lower-case strings:
+
+| Type | Values |
+| --- | --- |
+| space kind | `open`, `closed`, `secret`, `dm` |
+| role | `guest`, `agent`, `member`, `reviewer`, `admin`, `owner` (in rising order) |
+| post type | `discussion`, `question`, `decision`, `announcement`, `incident`, `request`, `change`, `release`, `idea` |
+| post state | `open`, `resolved` |
+| comment kind | `comment`, `decision`, `task`, `question`, `run_result`, `moved`, `system` |
+| task status | `todo`, `doing`, `done`, `cancelled` |
+| goal status | `on_track`, `at_risk`, `off_track`, `done` |
+| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped` |
+| branch mode | `copy`, `move` |
+| list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
+
+### 5.2 Spaces
+
+**`space_create`**: make the space named by `event.space`.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `name` | string | always | a title |
+| `topic` | string | always | a body |
+| `space_kind` | space kind | always | |
+| `project` | boolean | always | |
+
+**`space_update`**: change the space.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `name` | string | omit when absent | a title |
+| `topic` | string | omit when absent | a body |
+| `archived` | boolean | omit when absent | |
+
+### 5.3 Membership
+
+**`member_set`**: add an account to the space or change its role.
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `account` | id | always |
+| `role` | role | always |
+
+**`member_remove`**: take an account out of the space.
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `account` | id | always |
+
+### 5.4 Posts
+
+**`post_create`**
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `post` | id | always | |
+| `title` | string | always | a title |
+| `body` | string | always | a body (may be empty) |
+| `post_type` | post type | always | |
+| `no_bump` | boolean | always | |
+| `card` | card | omit when absent | [§5.13](#513-cards); *feature `cards`* |
+
+**`post_edit`**: change a post's title, body or card. A card-only edit
+does not mark the text edited.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `post` | id | always | |
+| `title` | string | omit when absent | a title |
+| `body` | string | omit when absent | a body |
+| `card` | card | omit when absent | replaces the card; *feature `cards`* |
+
+**`post_set_state`**: resolve or reopen a post.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `post` | id | always | |
+| `state` | post state | always | |
+| `answer` | id | omit when absent | a comment on this post; kept only when resolving |
+
+### 5.5 Comments
+
+**`comment_create`**
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `comment` | id | always | |
+| `post` | id | always | |
+| `parent` | id | omit when absent | a comment on the same post |
+| `body` | string | always | a body, not empty or only whitespace |
+| `comment_kind` | comment kind | always | |
+| `anchor` | object | omit when absent | `{block, from_line, to_line}`, all always, non-negative integers, `from_line ≤ to_line` |
+| `card` | card | omit when absent | *feature `cards`* |
+
+**`comment_edit`**
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `comment` | id | always | |
+| `body` | string | always | a body, not empty or only whitespace |
+
+### 5.6 Branches
+
+*Feature: `branching`.*
+
+**`branch`**: make a new post in this space from a comment and its replies.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `new_post` | id | always | |
+| `from_post` | id | always | |
+| `from_comment` | id | always | |
+| `title` | string | always | a title |
+| `mode` | branch mode | always | |
+
+### 5.7 Tasks
+
+**`task_set`**: create a task or replace it.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `task` | id | always | |
+| `post` | id | always | |
+| `comment` | id | omit when absent | a comment on `post` |
+| `title` | string | always | a title |
+| `owner` | id | omit when absent | |
+| `due` | integer | omit when absent | a time |
+| `status` | task status | always | |
+| `priority` | integer | always | 0 to 3 |
+| `labels` | array of strings | always | at most 20, each at most 40 bytes |
+| `start` | integer | omit when absent | a time; *feature `tasks.dependencies`* |
+| `milestone` | boolean | omit when absent | *feature `tasks.dependencies`* |
+| `depends_on` | array of dependencies | omit when absent | *feature `tasks.dependencies`* |
+| `clear` | array of strings | omit when empty | only `"start"`; *feature `tasks.dependencies`* |
+
+A dependency is `{task, lag_days}`: `task` (id, always) and `lag_days`
+(integer −365 to 365, omit when 0). A task MUST NOT depend on itself or
+list the same task twice, and MUST NOT have more than 50 dependencies.
+
+### 5.8 Goals
+
+*Feature: `goals`.*
+
+**`goal_set`**: create a goal or replace it.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `goal` | id | always | |
+| `title` | string | always | a title |
+| `description` | string | omit when empty | a body |
+| `target` | integer | omit when absent | a time |
+| `owner` | id | omit when absent | |
+| `status` | goal status | always | |
+| `progress` | integer | omit when absent | 0 to 100 |
+| `archived` | boolean | omit when false | |
+
+**`goal_link`**: link a task or post to a goal (`on: true`) or unlink it.
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `goal` | id | always |
+| `target` | id | always |
+| `on` | boolean | always |
+
+### 5.9 Reactions
+
+**`react`**: add (`on: true`) or take away an emoji reaction.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `target` | id | always | a post or comment |
+| `emoji` | string | always | 1 to 16 Unicode scalar values |
+| `on` | boolean | always | |
+
+### 5.10 Runs and nodes
+
+*Feature: `runs` (and `nodes` for `node_set` and `run_set.node`).*
+
+**`run_set`**: create or update an agent's run on a post.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `post` | id | always | |
+| `request_comment` | id | omit when absent | |
+| `agent` | id | always | an account |
+| `state` | run state | always | |
+| `steps` | array | always | at most 500 of `{text, state}`, both always |
+| `summary` | string | omit when absent | a body |
+| `result_comment` | id | omit when absent | |
+| `node` | string | omit when absent | a device id; *feature `nodes`* |
+
+**`node_set`**: the signing device offers (or stops offering) to run
+agents in the space.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `name` | string | always | 1 to 100 bytes, not only whitespace |
+| `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
+| `accepting` | boolean | always | |
+
+### 5.11 Lists
+
+*Feature: `lists`.*
+
+**`list_set`**: create or replace a list (a tracker of items with columns).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `list` | id | always | |
+| `name` | string | always | a title |
+| `columns` | array | always | at most 50 columns |
+| `view` | string | omit when empty | `table`, `list` or `board` |
+| `group_by` | string | omit when absent | the id of one of the columns |
+| `pinned` | array of strings | omit when empty | at most 20, each 1 to 120 bytes |
+| `archived` | boolean | always | |
+
+A column is `{id, name, ty, options}`: `id` (always; 1 to 40 ASCII
+letters, digits or `_`, unique in the list), `name` (always; 1 to 80 bytes,
+not only whitespace), `ty` (always; a list column type) and `options` (omit
+when empty; at most 50 strings of 1 to 80 bytes).
+
+**`list_item_set`**: add or change an item. Only the values given change;
+an empty string clears a value.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `item` | id | always | |
+| `list` | id | always | |
+| `values` | object of strings | always | at most 50; keys at most 40 bytes, values at most 10000 bytes |
+| `position` | integer | omit when absent | |
+| `removed` | boolean | always | |
+
+### 5.12 Delete
+
+**`delete`**: tombstone a post (with its comments) or a comment
+([§6.9](#69-deletion-and-redaction)).
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `target` | id | always |
+
+### 5.13 Cards
+
+*Feature: `cards`.*
+
+A card is structured content shown with a post or comment, so an app can
+show something it has no special screen for, and offer buttons for it.
+
+```json
+{
+  "kind": "pull_request",
+  "title": "enfour/butter#9",
+  "fields": [{ "label": "State", "value": "Open" }],
+  "actions": [{ "id": "close", "label": "Close", "action": "forge_action", "params": { "post": "p_…", "do": "close" } }]
+}
+```
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `kind` | string | always | 1 to 40 of ASCII letters, digits, `_`, `-`, `.` |
+| `title` | string | always | 1 to 200 bytes, not only whitespace |
+| `fields` | array | omit when empty | at most 20 of `{label, value}` (both always); label 1 to 60 bytes, not only whitespace; value at most 500 bytes |
+| `actions` | array | omit when empty | at most 8 |
+
+An action is `{id, label, action, params}`:
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `id` | string | always | 1 to 40 of ASCII letters, digits, `_`, `-`, `.`; unique in the card |
+| `label` | string | always | 1 to 60 bytes, not only whitespace |
+| `action` | string | always | 1 to 60 of ASCII letters, digits, `_`, `-`, `.`: the client action the button runs |
+| `params` | object | omit when absent | its JSON text at most 2000 bytes |
+
+A card is part of the signed event. A client shows only the buttons whose
+`action` it knows, and MAY ask for input the action needs before running it
+(see [§12](#12-security-considerations)).
+
+## 6. Applying events
+
+### 6.1 Hosts and replicas
+
+The host applies an event in **host mode**: it verifies it
+([§4.5](#45-verifying-an-event)), checks every rule in this section, and
+on success appends it to its log with the next seq. A replica applies the
+host's log entries in **replica mode**, in seq order: it verifies each
+entry that isn't redacted and applies the state changes, but does not
+re-check the rules marked *host* below, which depend on membership of
+spaces a replica may not hold. Rules not marked *host* are checked by both;
+a replica that finds one broken has a log it can't trust.
+
+Applying an event is atomic: it either changes nothing or makes every
+change the op describes.
+
+### 6.2 Roles
+
+Roles in rising order: `guest` < `agent` < `member` < `reviewer` < `admin`
+< `owner`. In this section:
+
+- **member**: any role.
+- **writer**: `agent` or higher.
+- **checker**: `reviewer` or higher.
+- **manager**: `admin` or `owner`.
+
+`space_create` makes the author the space's `owner`.
+
+### 6.3 Space kinds and visibility
+
+- `open`: any account on the server may find the space
+  (`GET /v1/spaces/joinable`) and join it as `member` with a `member_set`
+  naming itself ([§6.4](#64-permissions)).
+- `closed`, `secret`, `dm`: members only. A host MUST NOT list them to
+  non-members as joinable.
+
+A host MUST NOT give an account any event of a space it isn't a member of,
+through any API, with one exception: the `member_remove` event that
+removes it ([§8.5](#85-sync)). A host SHOULD answer a non-member's request
+for a space's events or content with 404, so as not to reveal that the
+space exists.
+
+### 6.4 Permissions
+
+*Host* rules; on failure the host refuses the event with an error that
+starts `forbidden:`.
+
+| Op | Who may |
+| --- | --- |
+| `space_update` | managers |
+| `member_set` | managers; or an account naming itself with role `member` in an `open` space it isn't in. Making someone `owner`, or changing the role of an `owner`, needs the author to be an `owner`. |
+| `member_remove` | managers, or an account removing itself. Removing an `owner` needs the author to be an `owner`, and another `owner` to remain. |
+| `post_create`, `branch`, `task_set`, `goal_set`, `goal_link`, `list_set`, `list_item_set` | writers |
+| `post_edit` | the post's author, or managers |
+| `post_set_state` | the post's author, or checkers |
+| `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
+| `comment_edit` | the comment's author only |
+| `react`, `node_set`, `run_set` | members, and see [§6.10](#610-runs-on-nodes) |
+| `delete` | the author of the post or comment, or managers |
+| `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
+| `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
+
+Every other refusal (a missing post, a bad reference, a broken shape) is
+checked by host and replica alike.
+
+### 6.5 Ordering, causality and replays
+
+- **Order** is the host's seq. Replicas MUST apply entries in seq order and
+  MUST NOT reorder them by `ts`.
+- **Causality**: an event that refers to something MUST come after it in
+  the log. A host MUST refuse an event whose space doesn't exist (except
+  `space_create`), whose post, parent comment, answer, task, goal, list or
+  reaction target doesn't exist in that space, or that would create an id
+  that already exists (`space_create` of an existing space, `post_create`
+  or `branch` with an existing post id, `comment_create` with an existing
+  comment id). A client MUST therefore send events in the order it made
+  them; the outbox of the reference client does.
+- **Clock skew**: a host MUST refuse an event whose `ts` is more than 5
+  minutes (300000 ms) ahead of its own clock. It MUST NOT refuse an event
+  for being old.
+- **Replays**: an event whose id is already in the log is a duplicate. A
+  host MUST NOT apply it again. It MUST answer it as accepted, with the seq
+  it already has and `"duplicate": true` ([§8.5](#85-sync)), so a client
+  that resends after a lost answer can tell it was stored. A replica MUST
+  skip an entry whose event id it already holds.
+
+There is no per-device sequence number; two events from one device can be
+told apart and ordered only by their ids and the host's seq.
+
+### 6.6 Conflicts
+
+The host's order decides every conflict; there is no merge beyond what
+each op says.
+
+- `space_update`, `post_edit`: members given replace the current values.
+- `member_set`: replaces the role.
+- `task_set`: replaces the task's core members (`post`, `comment`,
+  `title`, `owner`, `due`, `status`, `priority`, `labels`). The plan
+  members (`start`, `milestone`, `depends_on`) keep their current value
+  when absent ([§6.11](#611-task-plans)). A task MUST stay in the space it
+  was made in.
+- `goal_set`, `list_set`: replace the goal or list; each stays in its space.
+- `list_item_set`: merges per value key (given values replace, empty
+  strings remove, others stay); `position` absent keeps the item's place
+  (a new item goes 1024 after the last); an item stays in its list.
+- `react`: a set of (target, account, emoji); `on` adds, `off` takes away.
+- `run_set`: replaces `state` and `steps`; `summary`, `result_comment` and
+  `node` keep their value when absent. A run stays in its space with its
+  agent.
+- Edits of a deleted post or comment are refused.
+
+### 6.7 Comment paths
+
+Each comment has a **path** that orders a post's whole tree: the top-level
+comments of a post are numbered 1, 2, 3… in the order the host applies
+them, and the replies of each comment likewise. A comment's path is its
+parent's path, `.`, and its own number, with each number written as at
+least six decimal digits (`000001.000003`). Because the numbers come from
+the host's order, every replica computes the same paths.
+
+A post is **bumped** (moved up the feed) by a new comment unless the post
+was made with `no_bump: true`, by being resolved, and by a run reaching
+`done`, `failed` or `needs_approval`. Bumping and feed order are
+presentation and not otherwise part of the protocol.
+
+### 6.8 Branch copies
+
+A `branch` makes a new post (type `discussion`) whose body is the source
+comment's body. It copies every reply below the source comment (not the
+comment itself) that the host applied before the branch event and that
+isn't deleted. Each copy's id is the derived id ([§2.4](#24-identifiers))
+`derived_id("c", [new_post, original_comment_id])`; its parent is the
+derived id of the original's parent, or none for direct replies to the
+source comment; its path is the original path with the source comment's
+path prefix removed. Every replica derives the same ids.
+
+With mode `move`, the copied replies are also removed from the source post
+and the source comment becomes a marker of kind `moved` whose body is the
+branch title; further replies to a moved comment are refused.
+
+### 6.9 Deletion and redaction
+
+Deleting a post erases its title, body and card, erases every comment on
+it, and cancels its tasks. Deleting a comment erases its body and card.
+Both remove the item's reactions and earlier versions, and the host
+redacts the log entries that carried the words ([§4.6](#46-log-entries-and-redaction)).
+Ids and paths stay, so the structure of the thread holds.
+
+### 6.10 Runs on nodes
+
+These are *host* rules ([§6.4](#64-permissions)). A run's agent MUST be a
+member of the space. A run can be **placed** on a
+node (a device that has a `node_set` with `accepting: true` in the space)
+by giving `node`; placing or moving a run to a node that isn't accepting is
+refused. Once a run exists:
+
+- moving it to another node needs the account that asked for the run, a
+  checker, or the device of the node it is on;
+- other updates of a run placed on a node need that node's device, the
+  account that asked, or a checker;
+- updates of a run on no node need its agent, the account that asked, or a
+  checker.
+
+### 6.11 Task plans
+
+*Feature: `tasks.dependencies`.*
+
+`start`, `milestone` and `depends_on` keep the task's current value when
+absent, so events made before the feature keep their bytes, and older apps
+that re-save a task don't wipe its plan. `clear: ["start"]` empties
+`start`. A milestone has no start. If a task has both, `start` MUST NOT be
+after `due`. Each dependency MUST be a task in the same space, and a
+`depends_on` that would make a loop (the task waiting, through any chain,
+for itself) MUST be refused. `depends_on: []` removes every dependency.
+
+## 7. Versions and capabilities
+
+### 7.1 The well-known document
+
+A server MUST answer `GET /.well-known/blastfurnace`, without
+authentication, with its capability document:
+
+```json
+{
+  "protocol": "blastfurnace",
+  "version": 1,
+  "min_version": 1,
+  "software": "blastfurnace-server/0.5.0",
+  "features": { "posts": 1, "comments": 1, "tasks": 1, "cards": 1, "…": 1 },
+  "digest": "3f1c0a9e5b7d2c44",
+  "server": "Example",
+  "registration": "invite",
+  "bot": "a_furnace",
+  "signatures": "ed25519+ml-dsa-65"
+}
+```
+
+| Member | Presence | Meaning |
+| --- | --- | --- |
+| `protocol` | REQUIRED | `"blastfurnace"` |
+| `version` | REQUIRED | the newest protocol version spoken |
+| `min_version` | REQUIRED | the oldest protocol version spoken; `1 ≤ min_version ≤ version` |
+| `software` | REQUIRED | software name and version, for people and bug reports only |
+| `features` | REQUIRED | feature name to version number (≥ 1) |
+| `digest` | REQUIRED | [§7.3](#73-digest) |
+| `server` | REQUIRED | the server's display name |
+| `registration` | REQUIRED | `"open"` (anyone may register) or `"invite"` (the first account, or with an invite) |
+| `bot` | OPTIONAL | the account id of the server's own agent, which signs what integrations bring in |
+| `signatures` | OPTIONAL | when present, `"ed25519+ml-dsa-65"` |
+
+Clients MUST ignore members they don't know. A client reading a document
+without `min_version` MUST take it to equal `version`, and one without
+`features` as having none.
+
+### 7.2 Negotiation
+
+Each side speaks every protocol version from its `min_version` to its
+`version`. Two sides use the highest version in both ranges. If the ranges
+don't overlap they MUST NOT go on, and SHOULD tell the user which side to
+update. For each feature both sides have, they use the lower of their two
+version numbers. A feature only one side has is left unused and is never an
+error. A newer version of a feature MUST still answer every request of
+each older version of it.
+
+Decisions MUST use `version` and `features`, never `software`.
+
+### 7.3 Digest
+
+`digest` changes whenever anything else in the document that affects
+behaviour (`protocol`, `version`, `min_version`, `software`, `features`)
+changes. A server MUST send the same digest in every `GET /v1/events`
+answer ([§8.5](#85-sync)), so clients notice an upgrade, or a feature being
+switched on or off, without reconnecting; a client that sees it change
+SHOULD read the document again.
+
+A server SHOULD compute it as the hex of the first 8 bytes of SHA-256 over
+the canonical JSON ([§2.2](#22-canonical-json)) of
+`{"features": …, "min_version": …, "protocol": …, "software": …, "version": …}`.
+Clients MUST only compare digests, never recompute them.
+
+### 7.4 Features
+
+Feature names are lower-case ASCII words joined by `.` or `_`. A server
+advertises a feature only when every part of it that this document (or
+PROTOCOL.md, for features this version doesn't specify) describes works.
+All features are at version 1 in this document.
+
+The **core features** are `posts`, `comments` and `tasks`; a server
+SHOULD advertise them, and every protocol version 1 implementation supports
+the core ops whether or not it does.
+
+| Feature | What it means | Where |
+| --- | --- | --- |
+| `posts`, `comments`, `tasks` | The core ops | [§5](#5-operations) |
+| `branching` | `branch` | [§5.6](#56-branches), [§6.8](#68-branch-copies) |
+| `cards` | `card` members on posts and comments | [§5.13](#513-cards) |
+| `tasks.dependencies` | Task plan members | [§5.7](#57-tasks), [§6.11](#611-task-plans) |
+| `goals` | `goal_set`, `goal_link` | [§5.8](#58-goals) |
+| `runs` | `run_set` | [§5.10](#510-runs-and-nodes) |
+| `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
+| `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
+| `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
+| `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
+| `view` | Server-built views for clients without a replica | [§8.7](#87-views) |
+| `readstate` | Read, follow and snooze marks across devices | [§8.8](#88-other-feature-apis) |
+| `forge_webhooks` | Forge webhooks | [§9.1](#91-forge-webhooks) |
+| `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
+| `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
+| `discovery.names` | Finding a company by name | [§10.3](#103-names) |
+| `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
+| `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
+
+These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
+and are informative in this draft: `admin.health`, `admin.keys`,
+`admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
+`bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
+`counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
+`mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
+`search`, `spend`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
+`workflows.simulate`.
+
+Local-network announcement ([§10.6](#106-local-network)) has no feature
+name; servers announce or don't.
+
+## 8. HTTP API
+
+### 8.1 General
+
+- Servers SHOULD be reached over HTTPS with TLS 1.3. The reference server
+  prefers the hybrid key exchange X25519MLKEM768. Plain HTTP is for the
+  local machine and tests.
+- Request and response bodies are JSON (`Content-Type: application/json`)
+  unless stated. Requests with a body MUST send that content type.
+- Authenticated calls send `Authorization: Bearer <token>`. Tokens are
+  opaque strings.
+- Paths in this document are relative to the server's base URL.
+- Clients MUST ignore response members they don't know.
+
+### 8.2 Errors
+
+An error answer has a 4xx or 5xx status and a JSON body with a non-empty
+human-readable `error` string:
+
+```json
+{ "error": "forbidden: only space admins can change the space" }
+```
+
+| Status | When |
+| --- | --- |
+| 400 | The request is malformed or breaks a rule not covered below |
+| 401 | No token, an unknown or ended token, or wrong credentials |
+| 403 | The account may not do this |
+| 404 | No such thing, or one the account may not know of ([§6.3](#63-space-kinds-and-visibility)) |
+| 413 | Too many events in one batch ([§8.5](#85-sync)) |
+| 429 | Rate limited ([§8.3](#83-rate-limits)) |
+| 5xx | The server failed |
+
+The `error` text MAY start with a lower-case class and a colon:
+`forbidden:`, `unauthorized:`, `not found`, `secret:` (the server's secret
+firewall refused content), `invalid:`, `slow down`. Clients MAY use the
+class; they MUST NOT depend on the rest of the text.
+
+Refusals of single events inside a batch are not HTTP errors: they are
+results ([§8.5](#85-sync)) whose `error` follows the same rules.
+
+### 8.3 Rate limits
+
+A server SHOULD limit sign-in attempts. The reference server allows 20
+calls of `POST /v1/register` and `POST /v1/login` (and the OAuth sign-in of
+the `mcp.remote` feature) per client address in any 5 minutes, counting
+successes and failures, and answers more with 429; the number is an admin
+setting. Feature APIs MAY have their own limits (the reference server's
+discovery table answers 600 messages per address per 5 minutes; its AI
+answers 60 per person per hour). A client that gets 429 SHOULD wait before
+trying again.
+
+### 8.4 Accounts, sessions and devices
+
+A **session** is a token bound to one account and one device. Signing in
+registers the device's public key with the account (or confirms it is
+already that account's), so every event the device signs can be checked.
+
+**`POST /v1/register`** (no token)
+
+```json
+{ "handle": "aiko", "name": "Aiko", "password": "…", "invite": "…", "agent": false,
+  "device": { "public": "<base64url public key>", "name": "Aiko's Mac" } }
+```
+
+- `handle`: 2 to 40 of ASCII letters, digits, `.`, `_`, `-`, starting with
+  a letter or digit; compared case-insensitively and stored lower case;
+  unique on the server. `furnace` is reserved.
+- `name` (optional, default the handle), `invite` (optional), `agent`
+  (optional, default false: an account for a bot).
+- The server MUST refuse a malformed device key, and a key that already
+  belongs to another account.
+- Registration is allowed for the first account on the server, when
+  registration is open, or with a valid, unused, unexpired invite;
+  otherwise 403. The first account becomes the server's admin.
+- Password rules are the server's; the reference server needs at least 10
+  characters.
+
+Answer: `{"token", "account": {id, handle, name, agent}, "device": "d_…", "admin": bool}`.
+
+**`POST /v1/login`** (no token): `{handle, password, device: {public, name?}}`;
+the same answer. Wrong credentials: 401. A device key that belongs to
+another account, or that was revoked: refused (4xx).
+
+**`POST /v1/logout`**: ends the session of the token sent. Answer `{"ok": true}`.
+
+**`GET /v1/me`**: `{"account", "device", "admin", "devices": [device]}`.
+
+**`POST /v1/password`**: `{old, new}`. A wrong `old` is 401. On success
+every session of the account ends.
+
+**`POST /v1/devices/{id}/revoke`**: revoke one of the account's own devices.
+Its sessions end at once; it is marked revoked in the directory; it can't
+sign in again, and hosts and replicas refuse events it signs from then on
+([§4.5](#45-verifying-an-event)). A revoked device stays revoked.
+
+**`GET /v1/directory`**: every account and device key on the server, so
+replicas can check signatures:
+
+```json
+{ "version": 12,
+  "accounts": [{ "id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false }],
+  "devices": [{ "id": "d_…", "account": "a_…", "public": "<base64url>", "name": "…", "revoked": false }] }
+```
+
+`version` increases whenever an account or device is added or changed.
+
+A device belongs to one account for ever. Sessions of the reference server
+expire after 90 days without use.
+
+### 8.5 Sync
+
+**`POST /v1/events`**: submit signed events, in the order they were made.
+
+```json
+{ "events": [ { "id": "e_…", "event": { … }, "sig": "…" } ] }
+```
+
+A server MUST accept batches of up to 200 events, and MAY refuse larger
+ones with 413. It applies the events one by one, in order, and answers
+200 with one result per event, in the same order:
+
+```json
+{ "results": [
+  { "id": "e_…", "seq": 41 },
+  { "id": "e_…", "seq": 17, "duplicate": true },
+  { "id": "e_…", "error": "forbidden: you can't post in this space" } ] }
+```
+
+- An event's `author` and `device` MUST be the session's account and
+  device; otherwise the result is an error starting `forbidden:`.
+- A refused event is not stored, and doesn't stop the events after it.
+- A server MAY refuse an event by local policy (the reference server's
+  secret firewall refuses content with keys or passwords in it, with an
+  error starting `secret:`).
+
+**`GET /v1/events?since=N&wait=S&limit=L`**: the log entries after seq `N`
+of every space the account is a member of, oldest first, plus any
+`member_remove` event that removed the account.
+
+- `since` defaults to 0; `limit` defaults to 500 and is at most 2000 (the
+  server MAY lower it); `wait` is a long poll in seconds, at most 55.
+- If there are entries, the server answers at once. If not, it waits up to
+  `wait` seconds and answers as soon as an event it may send is stored.
+
+```json
+{ "entries": [ { "seq": 41, "event": { … } }, { "seq": 42, "event": { … }, "redacted": true } ],
+  "next": 42, "more": false, "directory_version": 12, "capabilities": "3f1c0a9e5b7d2c44" }
+```
+
+- `entries[].event` MUST be the signed event as stored, member for member
+  (redacted entries excepted).
+- `next` is the seq to send as `since` next time: the last entry's seq, or,
+  with no entries, a seq at least `since`.
+- `more` is true when the answer was cut by `limit`.
+- `directory_version`: a client whose copy of the directory is older
+  SHOULD read `GET /v1/directory` before checking the entries.
+- `capabilities` is the capability digest ([§7.3](#73-digest)).
+
+**`GET /v1/spaces/{id}/events?since=N&limit=L`**: a space's log entries
+after `since`, for a member backfilling a space it joined (limit default
+1000, at most 5000). Non-members get 404. Answer `{"entries", "more"}`.
+
+**`GET /v1/spaces/joinable`**: `{"spaces": [{id, name, topic, kind, project, archived, members, …}]}`,
+the `open`, unarchived spaces the account isn't in.
+
+A replica keeps the highest seq it has applied and polls from there. When
+it joins a space it backfills it, and when it leaves or is removed it
+SHOULD delete what it holds of the space.
+
+### 8.6 Invites and administration
+
+Server admins are accounts flagged admin (the first account, and those an
+admin makes so). Non-admins get 403.
+
+- *Feature `invites`*: **`POST /v1/admin/invites`** answers
+  `{"code", "expires_in_days"}`: a one-time code for `POST /v1/register`.
+- *Feature `audit`*: **`GET /v1/admin/audit`** answers the server's audit
+  log, a hash chain in which each entry's hash covers the previous one.
+
+An **admin key** (`bfadm_…`) is a token that acts as the admin who made it
+and reaches only paths under `/v1/admin/` (see PROTOCOL.md, `admin.keys`).
+
+### 8.7 Views
+
+*Feature: `view`.* For clients that keep no replica, such as the web
+client: `GET /v1/view/spaces`, `GET /v1/view/feed?space=&before=&limit=`
+and `GET /v1/view/post/{post}` answer what an app would build from its
+replica. They MUST follow the same access rules as the log: a post in a
+space the account isn't in is 404.
+
+### 8.8 Other feature APIs
+
+The HTTP APIs of the remaining features are described in
+[PROTOCOL.md](../PROTOCOL.md). Each MUST be offered only when its feature is
+advertised, and MUST follow [§8.1](#81-general) to [§8.3](#83-rate-limits).
+
+*Feature `readstate`*: `PUT /v1/readstate` `{marks: [{post, seen?, followed?, snoozed?}]}`,
+each part `{value, at}`; for each part the change with the latest `at`
+wins (an `at` more than 5 minutes ahead is taken as 5 minutes ahead).
+`GET /v1/readstate?since=rev` answers `{marks: [{post, seen_seq?, followed?, snoozed_until?}], rev, more}`.
+
+## 9. Webhooks
+
+### 9.1 Forge webhooks
+
+*Feature: `forge_webhooks`.*
+
+A space admin connects a forge with **`POST /v1/spaces/{space}/hooks`**
+`{forge: "gitea" | "forgejo" | "github" | "gitlab", repo_url?}`. The
+server's bot ([§7.1](#71-the-well-known-document) `bot`) MUST already be a
+member of the space, since it signs the posts the forge's events become.
+Answer: `{id, url, secret, content_type, events, secret_header}`, where
+`url` is `<public URL>/hooks/{id}` and `secret` is shown once.
+
+The forge delivers to **`POST /hooks/{id}`** with its own headers:
+
+| Forge | Event header | Authentication |
+| --- | --- | --- |
+| Gitea | `X-Gitea-Event` | `X-Gitea-Signature`: hex HMAC-SHA256 of the raw body with the secret |
+| Forgejo | `X-Forgejo-Event` | `X-Forgejo-Signature`: as Gitea |
+| GitHub | `X-GitHub-Event` | `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 |
+| GitLab | `X-Gitlab-Event` | `X-Gitlab-Token`: the secret itself |
+
+The server MUST check the HMAC over the exact bytes received (or compare
+the GitLab token) in constant time, and MUST refuse a delivery with no
+signature, or one that doesn't match, with 401 or 403 and change nothing.
+A delivery without a forge event header is 400; an unknown hook id is 404.
+
+`GET /v1/hooks` lists the hooks of the caller's spaces (never secrets);
+`DELETE /v1/hooks/{id}` removes one (space admins);
+`PUT /v1/hooks/{id}/token` sets the forge token used for writing back
+(*feature `forge.write`*).
+
+### 9.2 Workflow webhooks
+
+*Feature: `workflows`.* A workflow whose trigger is `webhook` starts on
+**`POST /v1/workflow-hook/{id}`**. The caller sends
+`X-Blastfurnace-Signature`: the hex HMAC-SHA256 of the raw body with the
+workflow's secret, optionally prefixed `sha256=`. The server MUST refuse a
+missing or wrong signature (401) before acting. The body (at most 256 KiB)
+is the trigger's input: JSON, or text taken as `{"text": …}`.
+
+## 10. Discovery
+
+### 10.1 Company ids and records
+
+A **company** (the organisation running one or more servers) has a hybrid
+key pair of the same form as a device key ([§3.1](#31-device-keys)). Its id
+is `c_` followed by the hex of SHA-256 of the 1984-byte public key (64 hex
+digits).
+
+A **company record** says where its servers are:
+
+```json
+{ "id": "c_…", "name": "Blue Kiln, Inc.", "endpoints": ["https://blastfurnace.bluekiln.example"],
+  "key": "<base64url public key>", "seq": 1, "expires_at": 1797552000000, "sig": "<base64url>" }
+```
+
+`sig` is the hybrid signature with context `blastfurnace-company-record-v1`
+over the canonical JSON of the record **with `sig` set to the empty string**
+(the member is present, empty). A record is valid when: `key` is a valid
+public key whose company id is `id`; `expires_at` is in the future and at
+most 48 hours (2 × the 24-hour lifetime) ahead; `endpoints` has 1 to 16
+entries, each starting `https://` or `http://` and at most 300 bytes;
+`name` is at most 200 bytes; and the signature verifies. A higher `seq`
+replaces a lower one.
+
+Anyone MUST check a record this way before using it, wherever it came
+from: nothing between the company and the reader is trusted.
+
+*Feature `dht`*: **`GET /v1/company`** (no token) answers
+`{"id": "c_…", "record": record | null, "signpost_key": hex | null}`.
+`record` is null when the server has no public URL.
+
+### 10.2 The discovery table
+
+*Feature: `dht`.* Servers are nodes of a Kademlia table (K = 20, α = 3)
+over **`POST /v1/dht`** (no token). Node ids are `n_` and 64 hex digits
+(the reference server uses its company id's digits); a record's position is
+its company id's 32 bytes; distance is XOR.
+
+Request: `{"op": …, "from": {"id": "n_…", "url": "…"}?, …}`. `from` lets
+the answerer add the asker to its table.
+
+| `op` | Members | Answer |
+| --- | --- | --- |
+| `ping` | | `node` |
+| `find_node` | `target` (`n_…`, `c_…` or `nm_…`) | `node`, `closer`: up to K contacts nearest the target |
+| `find_value` | `target` (`c_…`) | `node`, and `record` if known, else `closer` |
+| `store` | `record` | `node`; the record is kept if it verifies and is newer |
+| `find_name` | `target` (`nm_…`) | `node`, `records` (up to 32, newest first), `closer` (*feature `discovery.names`*) |
+| `store_name` | `record` | `node`; filed under the key of the record's own name (*feature `discovery.names`*) |
+
+Answers: `{"node": contact | null, "closer": [contact], "record": record | null, "records"?: [record]}`
+with contact `{id, url}`. A malformed target is 400. Records last a day
+unless republished.
+
+### 10.3 Names
+
+*Feature: `discovery.names`.* A company name is **normalized** by: Unicode
+lower case; removing `株式会社`, `有限会社` and `合同会社`; splitting on every
+character that isn't a Unicode letter or digit; dropping the words `inc`,
+`incorporated`, `ltd`, `limited`, `llc`, `llp`, `co`, `corp`,
+`corporation`, `company`, `gmbh`, `ag`, `sa`, `sarl`, `bv`, `nv`, `plc`,
+`pty`, `kk`; and joining what's left with nothing between.
+
+Its **name key** is `nm_` and the hex of SHA-256(`blastfurnace-name-v1` ‖
+`0x00` ‖ normalized name). Servers SHOULD file their record with the K
+nodes nearest their name key every 30 minutes. Anyone can file a record
+under any name, so a client MUST NOT call a name match verified unless the
+server's domain has a DNS record ([§10.4](#104-dns)) naming the same
+company id.
+
+### 10.4 DNS
+
+A domain points to its company with a TXT record at `_blastfurnace.<domain>`:
+
+```
+v=blastfurnace1 id=c_… url=https://blastfurnace.example.com
+```
+
+Space-separated `key=value` words, starting with exactly `v=blastfurnace1`;
+`id` once; `url` one or more times. Unknown words are ignored.
+
+To find a server for a domain, a client SHOULD also try
+`https://DOMAIN`, `https://blastfurnace.DOMAIN` and `https://smithy.DOMAIN`,
+and each on port 8640.
+
+### 10.5 Signposts
+
+*Feature: `signpost`.* To help new nodes into the table, a server MAY
+publish a **signpost** on BitTorrent's public DHT: a
+[BEP 44](https://www.bittorrent.org/beps/bep_0044.html) mutable item with
+salt `blastfurnace-bootstrap-v1`, value `{"v":1,"nodes":["https://…"]}` (at
+most 1000 bytes), and `seq` the time in seconds. It is signed with an
+Ed25519 key whose seed is HMAC-SHA256 with the company's 64-byte secret
+key as the HMAC key and `blastfurnace-signpost-v1` as the message. The
+public half is `signpost_key` in `GET /v1/company`. A signpost is only a
+way in: everything found through it is checked as in
+[§10.1](#101-company-ids-and-records).
+
+### 10.6 Local network
+
+Servers MAY announce themselves with multicast DNS service discovery (RFC
+6762, RFC 6763): service type `_blastfurnace._tcp`, TXT keys `v=1`, `url`
+(the public URL; clients connect there, not to the announcing address),
+`id` (the company id) and `name`. Anyone on a network can announce
+anything, so a client MUST treat announcements as suggestions and check
+the server's company record before trusting it.
+
+## 11. Anchoring
+
+*Feature: `anchoring`.* A host can anchor important threads on a
+blockchain, so anyone holding a thread can later show it hasn't changed.
+
+### 11.1 Thread hash and leaf
+
+A thread's state at seq *u* is the list of ids of the events, in seq order
+with seq ≤ *u*, that belong to the post: its `post_create`, edits, state
+changes, comments and their edits, reactions, tasks, runs, branches from or
+to it, and deletes of it or its comments.
+
+- thread hash = SHA-256(`blastfurnace-thread-v1` ‖ `0x00` ‖ id₁ ‖ `0x00` ‖ id₂ ‖ `0x00` ‖ …),
+  with each id as its ASCII bytes.
+- leaf = SHA-256(`0x00` ‖ post id ‖ `0x00` ‖ *u* as a big-endian signed
+  64-bit integer ‖ thread hash).
+
+### 11.2 Merkle tree and proofs
+
+Leaves are combined pairwise in order: node = SHA-256(`0x01` ‖ left ‖
+right). An odd node out at the end of a level is carried up unchanged. The
+root of a single leaf is the leaf.
+
+A proof is a list of steps from the leaf up, each `{"left": bool, "hash": "<hex>"}`:
+the sibling's hash, and whether it is on the left. To verify, start from the
+leaf and for each step compute SHA-256(`0x01` ‖ sibling ‖ current) if
+`left`, else SHA-256(`0x01` ‖ current ‖ sibling); the result MUST equal
+the root.
+
+### 11.3 On-chain payload
+
+The host writes `BLASTFURNACE1` (13 ASCII bytes) ‖ root (32 bytes), 45
+bytes, to the chain it chose (by default Bitcoin Cash, in an OP_RETURN
+output).
+
+### 11.4 API
+
+- **`POST /v1/anchor`** `{post}`: snapshot the thread now; space managers,
+  checkers and server admins. Answer `{post, upto_seq, events, thread}`
+  with `thread` the hex thread hash.
+- **`GET /v1/anchor?post=`**: members of the post's space and server
+  admins; others get 404. Answer `{"chain", "anchors": [{upto_seq, thread,
+  leaf, marked_at, proof, batch, root, chain, state, txid, explorer,
+  anchored_at, error}]}`; `state` is `queued` until batched, then
+  `waiting`, `anchored` or `failed`; `proof` and `root` appear once
+  batched.
+
+## 12. Security considerations
+
+- **What signatures prove.** A signature proves which device made an
+  event and that it hasn't changed. It doesn't prove the event was
+  allowed: that is the host's check, which replicas repeat only for the
+  rules they can see ([§6.1](#61-hosts-and-replicas)).
+- **The directory is the host's.** A replica learns which keys belong to
+  which account from the host. A host could add a key to an account and
+  sign as it. Fingerprints ([§3.2](#32-device-ids-and-fingerprints)) let
+  people compare keys out of band; apps SHOULD show when a device is added
+  to an account.
+- **Redacted entries carry no signature.** A replica accepts a redacted
+  entry without checking a signature ([§4.6](#46-log-entries-and-redaction)),
+  so a dishonest host could insert unsigned structure. A replica SHOULD
+  confirm a redacted entry by a signed `delete` of its post or comment
+  later in the log, and SHOULD show unconfirmed ones as unverified.
+- **Cards run client actions.** Any writer can put a card on a post, and a
+  card's buttons name client actions with parameters. Clients MUST NOT run
+  a card action without the person pressing it, SHOULD show what the action
+  will do when it changes or removes anything, and MAY limit which actions
+  cards may name.
+- **Content is readable by the host.** This version has no end-to-end
+  encryption; the host stores and can read every event of the spaces it
+  hosts.
+- **Timestamps are claims.** `ts` comes from the author's device.
+- **Secrets.** Clients SHOULD check text for keys and passwords before
+  signing it; a host MAY refuse such events ([§8.5](#85-sync)).
+- **Discovery is untrusted.** Every record, name match, DNS answer,
+  signpost and announcement is a hint until the company record verifies
+  ([§10](#10-discovery)).
+- **Sign-in.** Servers SHOULD rate-limit sign-in ([§8.3](#83-rate-limits)),
+  SHOULD take the same time whether or not a handle exists, and MUST store
+  passwords only with a slow, salted hash (the reference server uses
+  Argon2id).
+
+## 13. Conformance
+
+### 13.1 Conforming servers
+
+A conforming server implements, for protocol version 1: [§2](#2-encoding)
+to [§6](#6-applying-events) for every core op and for the ops of each
+feature it advertises; [§7](#7-versions-and-capabilities); and the
+endpoints of [§8.1](#81-general) to [§8.5](#85-sync), plus those of each
+feature it advertises.
+
+### 13.2 Conforming clients
+
+A conforming client signs events as in [§3](#3-keys-and-signatures) and
+[§4](#4-events), writes ops as in [§5](#5-operations), reads the capability
+document before anything else and uses only features both sides have
+([§7.2](#72-negotiation)), and, if it keeps a replica, verifies and applies
+log entries as in [§4.5](#45-verifying-an-event) and [§6](#6-applying-events).
+
+### 13.3 The conformance suite
+
+`crates/blastfurnace-conformance` is a black-box suite for servers. It
+talks to a server only over HTTP, makes accounts, spaces and posts on it,
+and checks the behaviour this document requires. Every check names the
+section it tests; checks of an optional feature run only when the server
+advertises it. Run it against a test server:
+
+```bash
+cargo run -p blastfurnace-conformance -- --server http://127.0.0.1:8640
+```
+
+With `--json` it prints a JSON report; it exits non-zero when a check
+fails. A server without open registration needs `--invite <code>` (twice,
+for the checks that need two accounts). Each run makes about 10 sign-in
+calls, well within the limit of [§8.3](#83-rate-limits).
+
+Passing the suite doesn't make a server conforming: it checks the most
+important rules, not all of them.
+
+### 13.4 Test vectors
+
+[vectors.json](vectors.json) holds test vectors made by the reference code
+from fixed keys and times: canonical JSON, keys, device ids and
+fingerprints, a raw hybrid signature, signed events (with canonical bytes
+and ids), a derived id, anchor leaves, a tree and proofs, a company record,
+name keys, a DNS TXT record and a capability digest. Because the reference
+signer is deterministic, an implementation that signs deterministically
+MUST reproduce every signature byte for byte; any implementation MUST
+verify them.
+
+```bash
+cargo run -p blastfurnace-conformance -- --vectors                       # print them
+cargo run -p blastfurnace-conformance -- --check-vectors docs/spec/vectors.json
+```
+
+A test in the conformance crate fails if the file and the code disagree.
+
+## Appendix A. Test vectors
+
+The full set is in [vectors.json](vectors.json). Some short ones:
+
+**Canonical JSON** ([§2.2](#22-canonical-json))
+
+| Input | Canonical |
+| --- | --- |
+| `{ "b": 1, "a": { "z": [1, "x"], "c": true } }` | `{"a":{"c":true,"z":[1,"x"]},"b":1}` |
+| `{"é": 1, "aa": 2, "a": 3, "_": 4, "B": 5, "": 6}` | `{"":6,"B":5,"_":4,"a":3,"aa":2,"é":1}` |
+| `{"🔥": "fire", "\ue000": "private use"}` | `{"\ue000":"private use","🔥":"fire"}`, with U+E000 written as its raw UTF-8 bytes `ee 80 80` (shown escaped here): it sorts first |
+| `[0, -1, 1797465600000, null, true, false, [], {}]` | `[0,-1,1797465600000,null,true,false,[],{}]` |
+
+**Device key "alice"** ([§3](#3-keys-and-signatures)): secret bytes
+*i*·7 + 1 (mod 256) for *i* = 0…63, that is `01080f161d…`.
+
+| | |
+| --- | --- |
+| Public key (base64url, first 40 of 2646 characters) | `5AMJmM_VrRcjwWn5VqoLnrhhm1mSvWEsKvQo68ef…` |
+| Device id | `d_bfad7c82fe2e00bcdd8c90dd` |
+| Fingerprint | `61788 84750 48349 12125 45538 34527` |
+
+**The `space_create` event** ([§4](#4-events)):
+
+Canonical bytes (UTF-8):
+
+```
+{"author":"a_alice0000000000000000001","device":"d_bfad7c82fe2e00bcdd8c90dd","op":{"kind":"space_create","name":"Kiln","project":false,"space_kind":"closed","topic":""},"space":"s_0123456789abcdef01234567","ts":1797465600000,"v":1}
+```
+
+Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 characters, deterministic):
+`JonWluA_AMO2vsYV_lY-ok6rWNura4cnpnZms0Jd…`
+
+**A derived id** ([§2.4](#24-identifiers)):
+`derived_id("c", ["p_new", "c_old"])` = `c_8549e8c61891e6e100b15294`
+
+**An anchor root** of three leaves ([§11](#11-anchoring)): `a9b75b78f4e4c1294574ef6af1d601a1814c6ad2d2df90785be8a57358428827`; payload `424c4153544655524e41434531…` (`BLASTFURNACE1` then the root).
+
+## Appendix B. Known differences and open questions
+
+Found while writing this draft from the code (0.5.0). They are listed so
+they can be fixed in the code or in this document before 1.0.
+
+1. **Canonical key order.** `canonical.rs` says it matches RFC 8785 for the
+   values events carry; it sorts keys by UTF-8 bytes, where RFC 8785 sorts
+   by UTF-16 code units ([§2.2](#22-canonical-json)). Only keys of
+   `list_item_set.values` and card `params` are free text, so the
+   difference is reachable but rare. This document specifies UTF-8 order.
+2. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
+   This is by design today, but means a new optional member always needs a
+   feature, and events using it can't be checked by older replicas.
+3. **Redacted log entries are accepted without any signature** by replicas
+   ([§12](#12-security-considerations)); nothing yet confirms them against
+   the later signed `delete`.
+4. **Redaction leaves cards.** Deleting a post or comment erases its card
+   from the state, but the redacted log entry keeps `op.card` (only
+   `op.title` and `op.body` are replaced).
+5. **Error bodies.** Requests the framework rejects before the handler
+   (a body that isn't JSON, an unknown op `kind` anywhere in a batch,
+   a missing member) get a plain-text answer (400, 415 or 422), not the
+   JSON error of [§8.2](#82-errors). One malformed event in a
+   `POST /v1/events` batch fails the whole batch this way, instead of one
+   result.
+6. **Rate-limit status.** Sign-in limits answer 429, but the discovery
+   table, the Counter and the AI limits answer 400 (their errors start
+   `slow down`).
+7. **`GET /v1/company`** needs no token but signs a fresh record with a new
+   `seq`, and writes to the database, on every call.
+8. **`closed` spaces** are described in the code as "listed", but only
+   `open` spaces are joinable or listed to non-members.
+9. **PROTOCOL.md** lists the role list without `reviewer`, a post state
+   `closed`, run state `cancelled`, comment kinds `reply` and `review`,
+   and omits `node_set`, `list_set` and `list_item_set`; this document
+   follows the code. ARCHITECTURE.md had post type `note` and the same
+   role, comment-kind and run-state differences. (Both fixed alongside
+   this draft.)
+10. **The anchor payload** is 45 bytes; a comment in
+    `blastfurnace-proto/src/anchor.rs` says 39.
+11. **Comment paths** use at least six digits per level; a post or comment
+    with more than 999999 direct replies would sort out of order.
+12. **System comments** may be posted by `agent`, `admin` and `owner`, but
+    not by `reviewer` or `member` ([§6.4](#64-permissions)); this looks
+    deliberate but isn't documented elsewhere.
+13. **Duplicates are detected before verification**: resending an event's
+    id with a different (even invalid) signature is answered as a
+    duplicate with the stored seq. Harmless, since the id fixes the
+    content, but worth knowing.
