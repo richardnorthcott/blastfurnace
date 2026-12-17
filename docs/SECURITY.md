@@ -551,6 +551,44 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   on some networks; the per-person limits and the narrow commands keep
   that to nuisance.
 
+## Roles, moderation and auto-mod
+
+**Who may do what is in the signed log.** Custom roles, their holders,
+overrides of the built-in roles, bans and timeouts are signed events, and
+`Store::can` works permissions out from them alone. The host checks every
+event against them; replicas check the role and moderation ops always,
+and the older ops once a space has roles, so a host that let a refused
+event through is caught by every member's device (a security warning,
+and the event isn't applied). Timeouts and slow mode go by the host's
+clock, which a replica can't check, so a host could let a timed-out
+member through early; it can't stop a timeout or ban that was signed.
+
+**The hierarchy.** Nobody manages a role at or above their own highest,
+grants or denies a permission they don't hold, or moderates someone who
+outranks or equals them; only an owner changes what admins may do, and
+owners always may do everything. A space's owners therefore can't be
+locked out by a role.
+
+**Auto-mod is the host's.** The host can't change a signed event, only
+take it, refuse it or hold it; a held event is kept on the host (in the
+encrypted database) and, when a moderator approves, goes in the log as
+its author signed it, after every rule is checked again. Patterns are
+compiled by the `regex` crate, which runs in linear time, with size and
+count limits, so a moderator can't stall the host with a pathological
+expression. Auto-mod reads only what the host can read: in an end-to-end
+encrypted space only the account-age rule applies. Excerpts in alerts and
+the auto-mod log pass through the secret firewall first.
+
+**Anonymous polls.** Votes go to the host, not the log, so the host knows
+who voted for what and nobody else does; an anonymous poll is only as
+private as the host is trustworthy. Polls and custom emoji aren't offered
+in end-to-end encrypted spaces.
+
+**Custom emoji.** Images are uploaded and checked like attachments
+(content sniffed, never served inline from the server's address), limited
+to PNG, GIF and WebP and to small sizes, and readable only by members of
+the space (any signed-in account, for server-wide emoji).
+
 ## End-to-end encrypted spaces
 
 A space made with `e2ee` is encrypted with MLS (RFC 9420) between its

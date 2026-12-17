@@ -236,6 +236,36 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `stakeholder_add`, `email_post`, `email_approval`, `mail_outbox`,
   `mail_settings`. Feature `mail` (version 2).
 
+## Communities
+
+- **Custom roles and permissions** (Discord-style). Per-space roles with a
+  name, colour, position and permissions (`post.create`, `react`,
+  `manage.posts`, `moderate.ban`, `voice.speak`, …), handed to members;
+  overrides of the built-in roles per space. Higher roles win, and you
+  only manage what is below your own highest role. Enforced from the
+  signed log, so every replica agrees. `roles`, `role_set`,
+  `role_assign`, `permissions`, `can`. Feature `roles`.
+- **Moderation.** Timeouts, kicks, bans (deleting up to a week of the
+  person's words), warnings and slow mode, all on a moderation log with
+  who did it and why. `timeout`, `kick`, `ban`, `unban`, `warn`,
+  `slow_mode`, `mod_log`. Feature `moderation`.
+- **Auto-mod.** Keyword and pattern lists, blocked links and domains,
+  invite-link spam, mention floods, repeated messages, new accounts and
+  shouting; block, hold for a moderator, warn, time out or alert, with
+  roles exempted. Moderators get a card from @furnace with Approve and
+  Reject. `set_automod`, `automod_held`, `automod_review`. Feature
+  `automod`.
+- **Custom emoji and stickers** for a space or the whole server, in
+  reactions and text as `:name:`. `emoji`, `emoji_add`. Feature `emoji`.
+- **Polls** on a post: one or several choices, a closing time, results
+  always, after voting or after closing, and anonymous polls the server
+  tallies without saying who voted for what. `poll_create`, `poll_vote`,
+  `poll_close`. Feature `polls`.
+- **Community events.** Events in a voice room, at a link or a place,
+  repeating daily, weekly or monthly, with going/interested RSVPs, Bellows
+  reminders and an event card. `event_create`, `event_rsvp`, `events`.
+  Feature `events.rsvp`.
+
 ## Money
 
 - **Spend**: AI and SaaS costs per person, space, vendor, kind or month.
