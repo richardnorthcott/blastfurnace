@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Forms</title>
+<style>
+:root{color-scheme:light dark;--bg:#1b1714;--card:#26201b;--ink:#efe6dc;--dim:#a89a8c;--ember:#e8762c;--line:#3a312a}
+@media (prefers-color-scheme:light){:root{--bg:#f6f1ea;--card:#fffaf4;--ink:#2a221c;--dim:#6f6257;--line:#e2d6c8}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 -apple-system,system-ui,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:860px;margin:0 auto;padding:24px 18px 64px}h1{margin:0 0 12px;font-size:24px}h2{font-size:18px;margin:4px 0 10px}
+.dim{color:var(--dim)}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
+input,select,textarea{width:100%;font:inherit;padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+input[type=checkbox]{width:auto}textarea{min-height:70px;resize:vertical}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 12px;cursor:pointer}
+.go{background:var(--ember);color:#fff;border:0;font-weight:600}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+.field{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}.tools{display:flex;gap:6px;justify-content:flex-end}.tools button{padding:3px 9px}
+.list .item{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.err{color:#d9534f}.ok{color:#3c9a5f}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;vertical-align:top;white-space:pre-wrap}
+.inline{display:flex;gap:8px;align-items:center;font-weight:400}.link{word-break:break-all;font-size:13px}
+</style></head><body><main>
+<h1>Forms</h1>
+<p id="status" class="dim"></p>
+<section id="list" class="card list"></section>
+<section id="edit" class="card" hidden></section>
+<section id="resp" class="card" hidden></section>
+</main><script>
+"use strict";
+const h=new URLSearchParams(location.hash.slice(1)),space=h.get("space")||"",grant=h.get("k")||"",$=id=>document.getElementById(id);
+const KINDS=[["short_text","Short text"],["long_text","Long text"],["choice","Choice"],["multi_choice","Multiple choice"],["email","Email"],["date","Date"],["number","Number"],["checkbox","Checkbox"],["file_link","File link"]];
+const TICKET=["question","bug","suggestion","other"];
+let data=null,cur=null;
+function el(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(k==="text")e.textContent=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(k==="checked"||k==="selected"){if(v)e.setAttribute(k,"")}else e.setAttribute(k,v)}for(const k of kids)if(k!=null)e.append(k);return e}
+async function j(m,u,b){const r=await fetch(u,{method:m,headers:{"content-type":"application/json","x-blastfurnace-grant":grant},body:b?JSON.stringify(b):undefined});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
+function say(t,cls){$("status").textContent=t||"";$("status").className=cls||"dim"}
+function select(opts,val){const s=el("select");for(const[v,t]of opts)s.append(el("option",{value:v,text:t,selected:v===val}));return s}
+async function load(){try{data=await j("GET","/v1/forms?space="+encodeURIComponent(space));list()}catch(e){say(e.message,"err")}}
+function list(){const l=$("list");l.textContent="";l.append(el("h2",{text:"Forms in this space"}));
+ if(!data.furnace_in_space)l.append(el("p",{class:"err",text:"Add @furnace to this space as an agent first: it writes the responses."}));
+ if(!data.forms.length)l.append(el("p",{class:"dim",text:"No forms yet."}));
+ for(const f of data.forms){l.append(el("div",{class:"item"},el("div",{},el("b",{text:f.form.title}),el("div",{class:"dim",text:(f.form.public?"Public":"Internal")+" · "+(f.form.open?"open":"closed")+" · "+f.responses+" responses"})),
+  el("div",{class:"row",style:"flex:0 0 auto"},el("button",{text:"Responses",onclick:()=>responses(f)}),el("button",{text:"Edit",onclick:()=>edit(f)}))))}
+ if(data.can_edit)l.append(el("p",{},el("button",{class:"go",text:"New form",onclick:()=>edit(null)})))}
+function fieldBox(f){const label=el("input",{value:f.label||"",maxlength:"60",placeholder:"Question"}),kind=select(KINDS,f.kind||"short_text"),req=el("input",{type:"checkbox",checked:!!f.required}),
+ help=el("input",{value:f.help||"",maxlength:"300",placeholder:"Help (optional)"}),opts=el("textarea",{placeholder:"One option per line"});opts.value=(f.options||[]).join("\n");
+ const optsWrap=el("div",{},el("label",{text:"Options"}),opts);const show=()=>{optsWrap.hidden=!["choice","multi_choice"].includes(kind.value)};kind.onchange=show;show();
+ const box=el("div",{class:"field"});box._get=()=>({id:f.id||"",label:label.value,kind:kind.value,required:req.checked,help:help.value,options:opts.value.split("\n").map(x=>x.trim()).filter(Boolean)});
+ const move=d=>{const sib=d<0?box.previousElementSibling:box.nextElementSibling;if(sib)d<0?box.parentNode.insertBefore(box,sib):box.parentNode.insertBefore(sib,box)};
+ box.append(el("div",{class:"row"},label,kind,el("label",{class:"inline",style:"flex:0 0 auto"},req,document.createTextNode("Required"))),help,optsWrap,
+  el("div",{class:"tools"},el("button",{text:"↑",title:"Move up",onclick:()=>move(-1)}),el("button",{text:"↓",title:"Move down",onclick:()=>move(1)}),el("button",{text:"Remove",onclick:()=>box.remove()})));return box}
+function edit(f){cur=f;const d=f?f.form:{title:"",description:"",fields:[{label:"",kind:"short_text",required:true}],target:{kind:"post"},public:false,open:true,pow_bits:16,confirmation:""};
+ const e=$("edit");e.hidden=false;$("resp").hidden=true;e.textContent="";e.append(el("h2",{text:f?"Edit form":"New form"}));
+ const title=el("input",{value:d.title,maxlength:"120"}),desc=el("textarea",{maxlength:"2000"});desc.value=d.description||"";
+ const tk=select([["post","a new Request post in this space"],["task","a task on a post"],["ticket","a ticket in this space's Counter"]],d.target.kind);
+ const post=select([["","Choose a post…"],...data.posts.map(p=>[p.id,p.title])],d.target.post||""),owner=el("input",{value:d.target.owner||"",placeholder:"@handle (optional)"}),
+ tkind=select(TICKET.map(k=>[k,k]),d.target.ticket_kind||"question"),ttitle=el("input",{value:d.target.title||"",maxlength:"200",placeholder:"{{form.title}}: {{answers.f1}}"});
+ const taskBox=el("div",{},el("label",{text:"On which post"}),post,el("label",{text:"For"}),owner),ticketBox=el("div",{},el("label",{text:"Ticket kind"}),tkind);
+ const show=()=>{taskBox.hidden=tk.value!=="task";ticketBox.hidden=tk.value!=="ticket"};tk.onchange=show;show();
+ const pub=el("input",{type:"checkbox",checked:!!d.public}),open=el("input",{type:"checkbox",checked:d.open!==false}),bits=el("input",{type:"number",min:"8",max:"24",value:String(d.pow_bits||16)}),
+ conf=el("textarea",{maxlength:"500",placeholder:"Thanks, we got it."});conf.value=d.confirmation||"";
+ const fields=el("div");for(const x of d.fields)fields.append(fieldBox(x));
+ const st=el("span",{class:"dim"});
+ e.append(el("label",{text:"Title"}),title,el("label",{text:"Description"}),desc,el("h2",{text:"Fields",style:"margin-top:18px"}),fields,
+  el("button",{text:"Add a field",onclick:()=>fields.append(fieldBox({kind:"short_text"}))}),
+  el("h2",{text:"Each response makes",style:"margin-top:18px"}),tk,taskBox,ticketBox,el("label",{text:"Title of what it makes"}),ttitle,
+  el("h2",{text:"Who can answer",style:"margin-top:18px"}),el("label",{class:"inline"},pub,document.createTextNode("Public: anyone with the link (otherwise people signed in to this server)")),
+  el("label",{class:"inline"},open,document.createTextNode("Taking responses")),el("label",{text:"Spam guard for public responses (proof-of-work bits, 8–24)"}),bits,
+  el("label",{text:"Shown after sending"}),conf);
+ if(f)e.append(el("p",{class:"link"},document.createTextNode("Link: "),el("a",{href:f.url,text:f.url})));
+ const save=el("button",{class:"go",text:"Save"});save.onclick=async()=>{save.disabled=true;st.textContent="Saving…";st.className="dim";
+  const form={title:title.value,description:desc.value,fields:[...fields.children].map(b=>b._get()),target:{kind:tk.value},public:pub.checked,open:open.checked,pow_bits:Number(bits.value)||16,confirmation:conf.value};
+  if(tk.value==="task"){form.target.post=post.value;if(owner.value.trim())form.target.owner=owner.value.trim()}
+  if(tk.value==="ticket")form.target.ticket_kind=tkind.value;if(ttitle.value.trim())form.target.title=ttitle.value.trim();
+  try{const r=cur?await j("PUT","/v1/forms/"+encodeURIComponent(cur.id),form):await j("POST","/v1/forms",{space,form});st.textContent="Saved.";st.className="ok";await load();const n=data.forms.find(x=>x.id===r.id);if(n)edit(n)}
+  catch(x){st.textContent=x.message;st.className="err"}finally{save.disabled=false}};
+ const row=el("p",{class:"row",style:"justify-content:flex-start"},save);
+ if(f){row.append(el("button",{text:"Delete",onclick:async()=>{if(!confirm("Delete this form and its list of responses? The posts and tasks it made stay."))return;try{await j("DELETE","/v1/forms/"+encodeURIComponent(f.id));e.hidden=true;load()}catch(x){st.textContent=x.message;st.className="err"}}}))}
+ row.append(el("button",{text:"Close",onclick:()=>{e.hidden=true}}),st);e.append(row)}
+async function responses(f){const r=$("resp");r.hidden=false;$("edit").hidden=true;r.textContent="";r.append(el("h2",{text:"Responses: "+f.form.title}));
+ try{const d=await j("GET","/v1/forms/"+encodeURIComponent(f.id)+"/submissions?limit=200");
+  if(!d.responses.length){r.append(el("p",{class:"dim",text:"No responses yet."}));return}
+  const t=el("table"),head=el("tr",{},el("th",{text:"When"}),el("th",{text:"From"}));for(const x of d.form.fields)head.append(el("th",{text:x.label}));t.append(head);
+  for(const s of d.responses){const tr=el("tr",{},el("td",{text:new Date(s.at).toLocaleString()}),el("td",{text:s.by?"@"+s.by:s.via}));
+   for(const x of d.form.fields){const v=s.answers[x.id];tr.append(el("td",{text:Array.isArray(v)?v.join(", "):v==null?"":String(v)}))}t.append(tr)}
+  r.append(t)}catch(e){r.append(el("p",{class:"err",text:e.message}))}}
+if(!space||!grant)say("Open this page from the app: it signs you in for one space.","err");else load();
+</script></body></html>

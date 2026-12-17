@@ -26,13 +26,28 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   itself can take agent runs. Runs report steps in the thread they were
   asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
 - **Workflows.** When something happens in a space (a post, comment,
-  reaction, task done, list item, schedule, a signed webhook, or by hand),
-  if it matches the conditions, do the steps: comment, react, resolve or
-  reopen, start a post, add to a list, make a task, ask an Apprentice, or
-  call an https address. Text takes `{{post.title}}`-style fields. They run
-  on the server as @furnace; @furnace's own events never trigger them, so
-  they can't loop; 60 runs an hour at most. `workflows`, `workflow_save`,
-  `workflow_runs`, `workflow_run`.
+  reaction, task done, list item, schedule, a signed webhook, by hand, a
+  Bellows nudge, a reminder coming due, a Bellows level changing, or a
+  form's response), if it matches the conditions, do the steps: comment,
+  react, resolve or reopen, start a post, add to a list, make a task, ask
+  an Apprentice, or call an https address. Text takes `{{post.title}}`-style
+  fields. They run on the server as @furnace; @furnace's own events never
+  trigger them, so they can't loop; 60 runs an hour at most. Simulate one
+  before switching it on: against the space's latest fitting event, or one
+  you give, it shows which conditions match and which steps would run with
+  their text filled in, and does nothing. `workflows`, `workflow_save`,
+  `workflow_runs`, `workflow_run`, `workflow_simulate`
+  (`workflows.simulate`, `workflows.bellows`, `workflows.forms`).
+- **Intake forms.** A space admin builds a form (in the server's form
+  builder page, or with actions): title, description, up to 20 fields
+  (short or long text, choice, multiple choice, email, date, number,
+  checkbox, file link), required or not. Each response becomes a task on a
+  chosen post, a new Request post, or a ticket in the space's Counter,
+  written by @furnace with a `form_submission` card of the answers, and can
+  start a workflow. Internal forms are for anyone signed in to the server;
+  public ones for anyone with the link, behind the Counter's spam guards.
+  `forms`, `form_create`, `form_update`, `form_delete`, `form_submissions`,
+  `form_submit`, `form_builder`, `form_open` (`forms`).
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

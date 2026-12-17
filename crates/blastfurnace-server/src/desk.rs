@@ -127,7 +127,7 @@ struct Limits {
 static LIMITS: Mutex<Option<Limits>> = Mutex::new(None);
 
 /// At most `n` events per `window_ms` for a key.
-fn limit(key: &str, n: u32, window_ms: i64) -> Result<()> {
+pub(crate) fn limit(key: &str, n: u32, window_ms: i64) -> Result<()> {
     let mut g = LIMITS.lock().map_err(|_| anyhow::anyhow!("limits"))?;
     let l = g.get_or_insert_with(Limits::default);
     let now = now_ms();
@@ -157,7 +157,7 @@ fn pow_key(s: &Store) -> Result<Vec<u8>> {
 }
 
 /// A challenge good for 10 minutes: time and an HMAC, so the server keeps no state.
-fn challenge(s: &Store, slug: &str) -> Result<String> {
+pub(crate) fn challenge(s: &Store, slug: &str) -> Result<String> {
     let t = now_ms();
     let mut m = Hmac::<Sha256>::new_from_slice(&pow_key(s)?)?;
     m.update(format!("{slug}:{t}").as_bytes());
@@ -181,7 +181,7 @@ fn leading_zero_bits(h: &[u8]) -> u32 {
 
 static SPENT: Mutex<Vec<(i64, String)>> = Mutex::new(Vec::new());
 
-fn check_pow(s: &Store, slug: &str, ch: &str, nonce: &str, bits: u32) -> Result<()> {
+pub(crate) fn check_pow(s: &Store, slug: &str, ch: &str, nonce: &str, bits: u32) -> Result<()> {
     let (t, mac) = ch.split_once('.').context("bad stamp")?;
     let t: i64 = t.parse().context("bad stamp")?;
     ensure!(
@@ -237,17 +237,17 @@ fn desk_of(s: &Store, space: &str) -> Result<Option<(String, DeskConfig)>> {
     })
 }
 
-fn bot_apply(srv: &crate::Server, s: &mut Store, space: &str, op: Op) -> Result<()> {
+pub(crate) fn bot_apply(srv: &crate::Server, s: &mut Store, space: &str, op: Op) -> Result<()> {
     let ev = Event::new(space, &srv.bot.account, &srv.bot.key.public().id(), op).sign(&srv.bot.key);
     s.host_apply(&ev)?;
     Ok(())
 }
 
-fn clip(t: &str, n: usize) -> String {
+pub(crate) fn clip(t: &str, n: usize) -> String {
     t.chars().take(n).collect()
 }
 
-fn valid_email(e: &str) -> bool {
+pub(crate) fn valid_email(e: &str) -> bool {
     let e = e.trim();
     e.len() <= 200
         && e.contains('@')
@@ -973,7 +973,7 @@ async fn post_link(State(srv): State<Shared>, h: HeaderMap, Json(r): Json<LinkRe
     Ok(Json(out))
 }
 
-fn ip_key(addr: &SocketAddr, h: &HeaderMap) -> IpAddr {
+pub(crate) fn ip_key(addr: &SocketAddr, h: &HeaderMap) -> IpAddr {
     // Behind a proxy on this machine, trust its forwarded address.
     if addr.ip().is_loopback() {
         if let Some(ip) = h

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Form</title>
+<style>
+:root{color-scheme:light dark;--bg:#1b1714;--card:#26201b;--ink:#efe6dc;--dim:#a89a8c;--ember:#e8762c;--line:#3a312a}
+@media (prefers-color-scheme:light){:root{--bg:#f6f1ea;--card:#fffaf4;--ink:#2a221c;--dim:#6f6257;--line:#e2d6c8}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 -apple-system,system-ui,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:680px;margin:0 auto;padding:32px 20px 64px}h1{margin:0 0 4px;font-size:28px}
+.dim{color:var(--dim)}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:12px 0}
+label{display:block;margin:14px 0 4px;font-weight:600;font-size:14px}.req{color:var(--ember)}.help{font-size:13px;color:var(--dim);margin:2px 0 4px}
+input,select,textarea{width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+textarea{min-height:130px;resize:vertical}.opt{display:flex;gap:8px;align-items:center;font-weight:400;margin:4px 0}.opt input{width:auto}
+.go{margin-top:18px;background:var(--ember);color:#fff;border:0;border-radius:9px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}.go[disabled]{opacity:.5}
+.hp{position:absolute;left:-9999px;height:0;overflow:hidden}.err{color:#d9534f}.desc{white-space:pre-wrap}
+</style></head><body><main>
+<h1 id="title">Form</h1><p class="dim desc" id="desc"></p>
+<div class="card" id="box"><p class="dim">Loading…</p></div>
+</main><script>
+"use strict";
+const slug="{{SLUG}}",api="/v1/public/form/"+slug,$=id=>document.getElementById(id);
+const grant=new URLSearchParams(location.hash.slice(1)).get("k");
+function el(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(k==="text")e.textContent=v;else e.setAttribute(k,v)}for(const k of kids)if(k!=null)e.append(k);return e}
+async function j(u,o={}){o.headers=Object.assign({"content-type":"application/json"},o.headers||{});if(grant)o.headers["x-blastfurnace-grant"]=grant;
+const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
+async function sha(b){return new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(b)))}
+function zeros(h){let n=0;for(const b of h){if(b===0){n+=8;continue}return n+Math.clz32(b)-24}return n}
+async function stamp(){const s=await j(api+"/stamp");for(let i=0;;i++){if(zeros(await sha(s.stamp+":"+i))>=s.bits)return{stamp:s.stamp,nonce:String(i)}}}
+let form=null;
+function input(f){const id="f_"+f.id;
+ switch(f.kind){
+ case "long_text":return el("textarea",{id,maxlength:"10000"});
+ case "choice":{const s=el("select",{id});s.append(el("option",{value:"",text:"Choose…"}));for(const o of f.options)s.append(el("option",{value:o,text:o}));return s}
+ case "multi_choice":{const d=el("div",{id});f.options.forEach((o,i)=>{const c=el("input",{type:"checkbox",value:o,id:id+"_"+i});d.append(el("label",{class:"opt",for:id+"_"+i},c,document.createTextNode(o)))});return d}
+ case "checkbox":return el("input",{type:"checkbox",id});
+ case "email":return el("input",{type:"email",id,maxlength:"200",autocomplete:"email"});
+ case "date":return el("input",{type:"date",id});
+ case "number":return el("input",{type:"number",id,step:"any"});
+ case "file_link":return el("input",{type:"url",id,maxlength:"2000",placeholder:"https://"});
+ default:return el("input",{type:"text",id,maxlength:"500"});
+ }}
+function value(f){const e=$("f_"+f.id);
+ if(f.kind==="checkbox")return e.checked;
+ if(f.kind==="multi_choice")return[...e.querySelectorAll("input:checked")].map(c=>c.value);
+ return e.value}
+function render(){const box=$("box");box.textContent="";
+ for(const f of form.fields){
+  const l=el("label",{for:"f_"+f.id,text:f.label});if(f.required)l.append(el("span",{class:"req",text:" *"}));
+  if(f.kind==="checkbox"){const c=input(f);box.append(el("label",{class:"opt",for:"f_"+f.id},c,document.createTextNode(f.label+(f.required?" *":""))))}
+  else{box.append(l);if(f.help)box.append(el("p",{class:"help",text:f.help}));box.append(input(f))}
+  if(f.kind==="checkbox"&&f.help)box.append(el("p",{class:"help",text:f.help}));
+ }
+ if(!form.signed_in){box.append(el("div",{class:"hp","aria-hidden":"true"},el("label",{for:"website",text:"Website"}),el("input",{id:"website",tabindex:"-1",autocomplete:"off"})));
+  box.append(el("p",{class:"dim",style:"font-size:13px",text:"Don't include passwords or keys; anything that looks like one is removed."}))}
+ const b=el("button",{class:"go",id:"send",text:"Send"});const st=el("span",{class:"dim",id:"status"});box.append(b,document.createTextNode(" "),st);
+ if(!form.open){b.disabled=true;st.textContent="This form isn't taking responses right now."}
+ b.onclick=send}
+async function send(){const b=$("send"),st=$("status");b.disabled=true;st.className="dim";st.textContent="Sending…";
+ try{const answers={};for(const f of form.fields)answers[f.id]=value(f);let d;
+  if(form.signed_in)d=await j("/v1/forms/"+encodeURIComponent(form.id)+"/submit",{method:"POST",body:JSON.stringify({answers})});
+  else{const p=await stamp();d=await j(api,{method:"POST",body:JSON.stringify({answers,website:$("website").value,...p})})}
+  const box=$("box");box.textContent="";box.append(el("p",{class:"desc",text:d.confirmation||"Thanks, we got it."}));
+  if(d.ticket){box.append(el("p",{class:"dim",text:"Your ticket is #"+d.ticket+"."}));
+   if(typeof d.follow==="string"&&d.follow.startsWith(location.origin+"/desk/"))box.append(el("p",{},el("a",{href:d.follow,text:"Follow your ticket"}),document.createTextNode(" (bookmark it: it is the only way back to it)")))}
+ }catch(e){st.textContent=e.message;st.className="err";b.disabled=false}}
+j(api).then(d=>{form=d;$("title").textContent=d.title;document.title=d.title;$("desc").textContent=d.description||"";render()})
+ .catch(e=>{$("box").textContent="";$("box").append(el("p",{class:"err",text:grant?e.message:"This form isn't here, or it's for people signed in to the team's server: open it from the app."}))});
+</script></body></html>

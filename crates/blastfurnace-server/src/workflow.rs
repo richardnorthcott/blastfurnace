@@ -5,8 +5,9 @@
 //!
 //! A workflow belongs to a space and runs on the server as @furnace, so it
 //! works while everyone's away. Triggers: a post, a comment, a reaction, a
-//! task done, a list item changed, a schedule, an incoming webhook, or by
-//! hand. Conditions check the event (`post.title contains outage`). Steps
+//! task done, a list item changed, a schedule, an incoming webhook, by
+//! hand, a Bellows nudge, a reminder coming due, a Bellows level changing,
+//! or an intake form's response. Conditions check the event (`post.title contains outage`). Steps
 //! comment, react, resolve or reopen, start a post, add a list item, assign
 //! a task, ask an Apprentice (an agent run), or call a web address.
 //!
@@ -22,7 +23,7 @@ use blastfurnace_engine::Store;
 use blastfurnace_proto::{new_id, now_ms, CommentKind, Event, Op, PostState, PostType, RunState};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 pub const SCHEMA: &str = r#"
@@ -46,6 +47,14 @@ CREATE TABLE IF NOT EXISTS srv_workflow_runs(
     log TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS srv_workflow_runs_w ON srv_workflow_runs(workflow, at);
+CREATE TABLE IF NOT EXISTS srv_workflow_queue(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    json TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS srv_workflow_queue_s ON srv_workflow_queue(space, trigger, id);
 "#;
 
 pub const TRIGGERS: &[&str] = &[
@@ -57,6 +66,18 @@ pub const TRIGGERS: &[&str] = &[
     "schedule",
     "webhook",
     "manual",
+    "bellows_nudge",
+    "reminder_due",
+    "bellows_level",
+    "form_submitted",
+];
+/// Triggers fed by the server itself (the Bellows, forms) through
+/// [`enqueue`] rather than by the event log.
+pub const QUEUED: &[&str] = &[
+    "bellows_nudge",
+    "reminder_due",
+    "bellows_level",
+    "form_submitted",
 ];
 pub const STEPS: &[&str] = &[
     "comment",
@@ -94,6 +115,9 @@ pub struct Trigger {
     /// …or a daily time, "HH:MM" UTC.
     #[serde(default)]
     pub at: Option<String>,
+    /// For form_submitted: only this form's responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -127,6 +151,10 @@ impl Workflow {
                 _ => bail!("a schedule needs every_minutes or at"),
             }
         }
+        ensure!(
+            self.trigger.form.is_none() || self.trigger.on == "form_submitted",
+            "only a form_submitted trigger names a form"
+        );
         ensure!(
             !self.steps.is_empty() && self.steps.len() <= 20,
             "1 to 20 steps"
@@ -226,6 +254,18 @@ pub fn save(
         "give the workflow a name"
     );
     w.check()?;
+    if let Some(f) = &w.trigger.form {
+        let fsp: Option<String> = s
+            .conn()
+            .query_row("SELECT space FROM srv_forms WHERE id = ?1", [f], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        ensure!(
+            fsp.as_deref() == Some(space),
+            "the trigger's form must be in the workflow's space"
+        );
+    }
     let now = now_ms();
     let id = match id {
         Some(id) => {
@@ -361,22 +401,32 @@ fn text(v: Option<&Value>) -> String {
     }
 }
 
+fn cond_matches(c: &Condition, ev: &Value) -> bool {
+    let have = text(at_path(ev, &c.field));
+    let (h, want) = (have.to_lowercase(), c.value.to_lowercase());
+    match c.op.as_str() {
+        "equals" => h == want,
+        "not_equals" => h != want,
+        "contains" => h.contains(&want),
+        "not_contains" => !h.contains(&want),
+        "starts_with" => h.starts_with(&want),
+        "matches" => regex::Regex::new(&c.value).is_ok_and(|r| r.is_match(&have)),
+        "is_empty" => have.trim().is_empty(),
+        "not_empty" => !have.trim().is_empty(),
+        _ => false,
+    }
+}
+
 pub fn matches(w: &Workflow, ev: &Value) -> bool {
-    w.when.iter().all(|c| {
-        let have = text(at_path(ev, &c.field));
-        let (h, want) = (have.to_lowercase(), c.value.to_lowercase());
-        match c.op.as_str() {
-            "equals" => h == want,
-            "not_equals" => h != want,
-            "contains" => h.contains(&want),
-            "not_contains" => !h.contains(&want),
-            "starts_with" => h.starts_with(&want),
-            "matches" => regex::Regex::new(&c.value).is_ok_and(|r| r.is_match(&have)),
-            "is_empty" => have.trim().is_empty(),
-            "not_empty" => !have.trim().is_empty(),
-            _ => false,
-        }
-    })
+    w.when.iter().all(|c| cond_matches(c, ev))
+}
+
+/// A form_submitted workflow that names a form fires only for that form.
+fn form_ok(w: &Workflow, ev: &Value) -> bool {
+    w.trigger
+        .form
+        .as_deref()
+        .is_none_or(|f| ev["form"]["id"].as_str() == Some(f))
 }
 
 /// Fills {{path}} from the event.
@@ -486,6 +536,40 @@ fn context(s: &Store, space: &str, author: &str, op: &Op) -> Option<(&'static st
         }
         _ => None,
     }
+}
+
+fn space_name(s: &Store, space: &str) -> String {
+    s.conn()
+        .query_row("SELECT name FROM spaces WHERE id = ?1", [space], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap_or_default()
+}
+
+/// Queues an event the event log doesn't carry (a Bellows nudge, a
+/// reminder coming due, a Bellows level changing, a form's response) for
+/// the workflows of `space`. A `post_id` in `extra` becomes the `post`.
+pub fn enqueue(s: &Store, space: &str, trigger: &str, extra: Value) -> Result<()> {
+    if space.is_empty() {
+        return Ok(());
+    }
+    let mut v = json!({ "space": { "id": space, "name": space_name(s, space) }, "at": now_ms() });
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        for (k, x) in e {
+            if k == "post_id" {
+                if let Some(p) = x.as_str() {
+                    o.insert("post".into(), post_ctx(s, p));
+                }
+            } else {
+                o.insert(k.clone(), x.clone());
+            }
+        }
+    }
+    s.conn().execute(
+        "INSERT INTO srv_workflow_queue(space, trigger, json, at) VALUES (?1, ?2, ?3, ?4)",
+        params![space, trigger, serde_json::to_string(&v)?, now_ms()],
+    )?;
+    Ok(())
 }
 
 // MARK: Running
@@ -849,6 +933,45 @@ impl Server {
         Ok(last)
     }
 
+    /// Fires workflows for queued events (see [`enqueue`]); keeps a week of
+    /// them for simulating.
+    fn wf_queue(self: &Shared) -> Result<()> {
+        let rows: Vec<(i64, String, String, String)> = self.with_store(|s| {
+            let from: i64 = s
+                .meta_get("workflow_queue")?
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let mut q = s.conn().prepare(
+                "SELECT id, space, trigger, json FROM srv_workflow_queue WHERE id > ?1 ORDER BY id LIMIT 500",
+            )?;
+            let v = q
+                .query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(v)
+        })?;
+        for (id, space, on, j) in rows {
+            if let Ok(ev) = serde_json::from_str::<Value>(&j) {
+                let flows = self.with_store(|s| enabled(s, Some(&space), &on))?;
+                for row in flows
+                    .iter()
+                    .filter(|r| form_ok(&r.w, &ev) && matches(&r.w, &ev))
+                {
+                    if let Err(e) = self.fire(row, &on, &ev) {
+                        crate::report!("workflow {}: {e:#}", row.id);
+                    }
+                }
+            }
+            self.with_store(|s| s.meta_set("workflow_queue", &id.to_string()))?;
+        }
+        self.with_store(|s| {
+            s.conn().execute(
+                "DELETE FROM srv_workflow_queue WHERE at < ?1",
+                [now_ms() - 7 * 86_400_000],
+            )?;
+            Ok(())
+        })
+    }
+
     fn wf_schedules(self: &Shared) -> Result<()> {
         let flows = self.with_store(|s| enabled(s, None, "schedule"))?;
         let now = now_ms();
@@ -938,6 +1061,328 @@ pub fn run_now(
     srv.fire(&row, trigger, &ev)
 }
 
+// MARK: Simulating
+
+#[derive(Deserialize, Default)]
+pub struct Simulate {
+    /// A saved workflow…
+    pub id: Option<String>,
+    /// …or a draft one, in a space (with `id`, the draft replaces the
+    /// saved one for this simulation).
+    pub space: Option<String>,
+    pub workflow: Option<Workflow>,
+    /// The event to try; without one, the space's most recent event that
+    /// fits the trigger.
+    pub event: Option<Value>,
+    /// A post to put in the event as `post`.
+    pub post: Option<String>,
+}
+
+/// The space's most recent event that would reach this trigger.
+fn recent(s: &Store, space: &str, w: &Workflow, bot: &str) -> Result<Option<Value>> {
+    let on = w.trigger.on.as_str();
+    if QUEUED.contains(&on) {
+        let mut q = s.conn().prepare(
+            "SELECT json FROM srv_workflow_queue WHERE space = ?1 AND trigger = ?2 ORDER BY id DESC LIMIT 200",
+        )?;
+        let rows: Vec<String> = q
+            .query_map(params![space, on], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        return Ok(rows
+            .iter()
+            .filter_map(|j| serde_json::from_str::<Value>(j).ok())
+            .find(|ev| form_ok(w, ev)));
+    }
+    if !matches!(
+        on,
+        "post" | "comment" | "reaction" | "task_done" | "list_item"
+    ) {
+        return Ok(None);
+    }
+    let mut q = s.conn().prepare(
+        "SELECT author, json FROM events WHERE space = ?1 AND author != ?2 ORDER BY seq DESC LIMIT 500",
+    )?;
+    let rows: Vec<(String, String)> = q
+        .query_map(params![space, bot], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (author, j) in rows {
+        let Ok(v) = serde_json::from_str::<Value>(&j) else {
+            continue;
+        };
+        let Ok(op) = serde_json::from_value::<Op>(v["event"]["op"].clone()) else {
+            continue;
+        };
+        if let Some((name, ev)) = context(s, space, &author, &op) {
+            if name == on {
+                return Ok(Some(ev));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A step's settings with the event filled in, as they would be sent.
+fn resolve(s: &Store, st: &Step, ev: &Value) -> Map<String, Value> {
+    st.with
+        .iter()
+        .map(|(k, v)| {
+            let r = match v {
+                Value::String(t) => {
+                    let t = render(t, ev);
+                    json!(if matches!(k.as_str(), "body" | "title" | "prompt") {
+                        crate::guard::outbound(s, &t)
+                    } else {
+                        t
+                    })
+                }
+                Value::Object(m) => Value::Object(
+                    m.iter()
+                        .map(|(a, b)| (a.clone(), json!(render(b.as_str().unwrap_or(""), ev))))
+                        .collect(),
+                ),
+                x => x.clone(),
+            };
+            (k.clone(), r)
+        })
+        .collect()
+}
+
+/// What a step would do with this event, or why it would fail.
+fn preview(
+    srv: &Server,
+    s: &Store,
+    space: &str,
+    created_by: &str,
+    st: &Step,
+    with: &Map<String, Value>,
+    ev: &Value,
+) -> Result<String> {
+    let f = |k: &str| {
+        with.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let post = || -> Result<String> {
+        ev["post"]["id"]
+            .as_str()
+            .map(str::to_string)
+            .context("the event has no post")
+    };
+    Ok(match st.kind.as_str() {
+        "comment" => format!("comment on {}", post()?),
+        "react" => {
+            let target = ev["comment"]["id"]
+                .as_str()
+                .map(str::to_string)
+                .map_or_else(post, Ok)
+                .context("nothing to react to")?;
+            format!("react {} to {target}", f("emoji"))
+        }
+        "resolve" | "reopen" => format!("{} {}", st.kind, post()?),
+        "create_post" => {
+            let sp = st
+                .with
+                .get("space")
+                .and_then(Value::as_str)
+                .unwrap_or(space)
+                .to_string();
+            ensure!(
+                sp == space || can_manage(s, &sp, created_by)?,
+                "the workflow's maker doesn't run that space"
+            );
+            ensure!(
+                s.role(&sp, &srv.bot.account)?.is_some(),
+                "@furnace isn't in that space"
+            );
+            format!("post “{}” in {}", f("title"), space_name(s, &sp))
+        }
+        "add_list_item" => {
+            let list = f("list");
+            let lsp: String = s
+                .conn()
+                .query_row("SELECT space FROM lists WHERE id = ?1", [&list], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .context("no such list")?;
+            ensure!(lsp == space, "the list must be in the workflow's space");
+            format!("add an item to the list {list}")
+        }
+        "assign_task" => {
+            let p = post()?;
+            match f("owner").trim_start_matches('@') {
+                "" => format!("add the task “{}” on {p}", f("title")),
+                h => {
+                    s.account_by_handle(h)?.context("no such person")?;
+                    format!("add the task “{}” on {p} for @{h}", f("title"))
+                }
+            }
+        }
+        "ask_agent" => {
+            let p = post()?;
+            let handle = f("agent").trim_start_matches('@').to_string();
+            let a = s.account_by_handle(&handle)?.context("no such agent")?;
+            ensure!(a.agent, "@{handle} isn't an agent");
+            let node: Option<String> = s
+                .conn()
+                .query_row(
+                    "SELECT device FROM nodes WHERE space = ?1 AND accepting = 1 LIMIT 1",
+                    [space],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            node.context("no node is taking work in this space")?;
+            format!("ask @{handle} on {p}")
+        }
+        "call_url" => format!("POST the event to {}", f("url")),
+        other => bail!("unknown step {other}"),
+    })
+}
+
+/// Runs a workflow against an event without acting: which conditions
+/// match, and which steps would run with what text.
+pub fn simulate(srv: &Server, s: &Store, actor: &str, b: &Simulate) -> Result<Value> {
+    let (id, space, name, created_by, saved, enabled) = match &b.id {
+        Some(id) => {
+            let (space, name, created_by, j, en): (String, String, String, String, bool) = s
+                .conn()
+                .query_row(
+                    "SELECT space, name, created_by, json, enabled FROM srv_workflows WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?
+                .context("not found")?;
+            ensure!(s.role(&space, actor)?.is_some(), "not found");
+            let w: Workflow = serde_json::from_str(&j)?;
+            (Some(id.clone()), space, name, created_by, Some(w), en)
+        }
+        None => (
+            None,
+            b.space
+                .clone()
+                .context("give a workflow id, or a space and a workflow")?,
+            "(draft)".to_string(),
+            actor.to_string(),
+            None,
+            true,
+        ),
+    };
+    ensure!(
+        can_manage(s, &space, actor)?,
+        "forbidden: space admins simulate workflows"
+    );
+    let w = b
+        .workflow
+        .clone()
+        .or(saved)
+        .context("give a workflow id, or a space and a workflow")?;
+    w.check()?;
+    let mut ev = json!({ "space": { "id": space, "name": space_name(s, &space) }, "at": now_ms() });
+    let source = if let Some(e) = &b.event {
+        let e = e.as_object().context("the event is an object")?;
+        for (k, x) in e {
+            ev[k] = x.clone();
+        }
+        "given"
+    } else if b.post.is_some() {
+        "post"
+    } else {
+        match recent(s, &space, &w, &srv.bot.account)? {
+            Some(r) => {
+                ev = r;
+                "recent"
+            }
+            None => "none",
+        }
+    };
+    let post = b
+        .post
+        .clone()
+        .or_else(|| ev["post"].as_str().map(str::to_string))
+        .or_else(|| ev["input"]["post"].as_str().map(str::to_string));
+    if let Some(p) = post {
+        let sp: Option<String> = s
+            .conn()
+            .query_row("SELECT space FROM posts WHERE id = ?1", [&p], |r| r.get(0))
+            .optional()?;
+        ensure!(
+            sp.as_deref() == Some(space.as_str()),
+            "that post isn't in the workflow's space"
+        );
+        ev["post"] = post_ctx(s, &p);
+    }
+    let mut notes = vec![];
+    match source {
+        "none" => notes.push(format!(
+            "no recent {} event in this space; tried an empty one",
+            w.trigger.on
+        )),
+        "recent" => notes.push(format!("tried the most recent {} event", w.trigger.on)),
+        _ => {}
+    }
+    if !enabled {
+        notes.push("the workflow is switched off, so it wouldn't run on its own".into());
+    }
+    if let Some(id) = &id {
+        let recent: i64 = s.conn().query_row(
+            "SELECT count(*) FROM srv_workflow_runs WHERE workflow = ?1 AND at > ?2",
+            params![id, now_ms() - 3_600_000],
+            |r| r.get(0),
+        )?;
+        if recent >= 60 {
+            notes.push("it ran 60 times this hour, so it would be skipped".into());
+        }
+    }
+    if s.role(&space, &srv.bot.account)?.is_none() {
+        notes.push("@furnace isn't in the space, so no step could act".into());
+    }
+    let conditions: Vec<Value> = w
+        .when
+        .iter()
+        .map(|c| {
+            json!({ "field": c.field, "op": c.op, "value": c.value, "have": text(at_path(&ev, &c.field)), "matched": cond_matches(c, &ev) })
+        })
+        .collect();
+    let form_matched = form_ok(&w, &ev);
+    if !form_matched {
+        notes.push("the event is from another form".into());
+    }
+    let matched = form_matched && matches(&w, &ev);
+    let mut failed = false;
+    let mut steps = vec![];
+    for (i, st) in w.steps.iter().enumerate() {
+        let with = resolve(s, st, &ev);
+        let mut v = json!({ "step": i + 1, "do": st.kind, "resolved": with });
+        if !matched {
+            v["would_run"] = json!(false);
+            v["note"] = json!("the conditions don't match");
+        } else if failed {
+            v["would_run"] = json!(false);
+            v["note"] = json!("an earlier step would fail, so this one wouldn't run");
+        } else {
+            match preview(srv, s, &space, &created_by, st, &with, &ev) {
+                Ok(m) => {
+                    v["would_run"] = json!(true);
+                    v["would"] = json!(m);
+                }
+                Err(e) => {
+                    failed = true;
+                    v["would_run"] = json!(false);
+                    v["error"] = json!(format!("{e:#}"));
+                }
+            }
+        }
+        steps.push(v);
+    }
+    Ok(json!({
+        "id": id, "name": name, "space": space, "trigger": w.trigger.on, "source": source, "event": ev,
+        "matched": matched, "conditions": conditions, "steps": steps,
+        "would_act": matched && !failed && enabled, "notes": notes,
+    }))
+}
+
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
         let mut seq = srv.seq.subscribe();
@@ -953,6 +1398,7 @@ pub fn spawn(srv: Shared) {
             let s2 = srv.clone();
             if let Ok(Ok(last)) = tokio::task::spawn_blocking(move || {
                 let last = s2.wf_events(from)?;
+                s2.wf_queue()?;
                 s2.wf_schedules()?;
                 s2.with_store(|s| s.meta_set("workflow_seq", &last.to_string()))?;
                 Ok::<_, anyhow::Error>(last)
@@ -984,7 +1430,20 @@ pub fn routes() -> Router<Shared> {
             "/v1/workflows/{id}",
             get(get_runs).delete(del_wf).post(post_run),
         )
+        .route("/v1/workflows/simulate", post(post_simulate))
         .route("/v1/workflow-hook/{id}", post(hook))
+}
+
+async fn post_simulate(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<Simulate>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || s2.with_store(|s| simulate(&s2, s, &a.account, &b))).await?,
+    ))
 }
 
 #[derive(Deserialize)]

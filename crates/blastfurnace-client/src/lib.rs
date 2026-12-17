@@ -74,6 +74,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.write", 1),
+    ("forms", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
@@ -93,6 +94,9 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tools", 1),
     ("view", 1),
     ("workflows", 1),
+    ("workflows.bellows", 1),
+    ("workflows.forms", 1),
+    ("workflows.simulate", 1),
 ];
 
 /// This client core's capabilities.
