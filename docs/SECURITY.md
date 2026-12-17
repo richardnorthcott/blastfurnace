@@ -112,6 +112,50 @@ Whole actions of that kind aren't listed in `tools/list` either. Send
 contents instead (`files`, `text`, `csv`); paths work only in the app or
 CLI on the person's own computer.
 
+## Integration tokens and space hooks
+
+An integration token (`bfit_…`) is made by a person in an app, never by
+an admin key, a connector, another integration or an agent over `/mcp`.
+It is shown once and stored as a SHA-256 hash; it names its spaces and
+scopes (`post`, `comment`, `task`, `upload`, `read`), may expire, and is
+revoked by its maker, by an admin of a space it names, or by a server
+admin, which signs its device out at once. Every space must be one its
+maker is in (not as a guest), and a space admin can keep tokens to space
+admins. A token reaches only the upload routes, the REST writes, its own
+`/v1/integration` and (with `read`) `GET /v1/posts/{id}`; anything else,
+`/mcp` included, is 403. Each token, connector and hook may write 60 times
+a minute. Making, revoking and policy changes are audited.
+
+Like a connector's, an integration's device key is held by the server,
+in a per-integration library encrypted with a random key kept in the
+encrypted database; its writes are client actions of that device, so the
+person's permissions, the prompt firewall, card rules and attachment
+checks apply. Such devices carry `via` in the directory and a name ending
+`(integration)` or `(space hook)`, so apps can show who really typed. A
+REST write may attach only files the token's account uploaded and hasn't
+attached anywhere, so a token can't copy a file it learned the id of from
+another space into its own. A person's own session token can't use the
+REST writes.
+
+A space hook's secret is shown once and kept in the encrypted database.
+Deliveries carry an HMAC-SHA256 over the timestamp and body, checked in
+constant time; a timestamp more than 5 minutes off and a signature seen
+before within the window are refused before anything happens, and bad
+signatures count against the sender's address. A hook writes as the
+space admin who made it, only while they are still an admin, with a
+`space_hook` card naming it as the source, so agents read its text as
+untrusted data. It can't send a card of its own or any button, and its
+links must be http(s) or a scheme the server allows.
+
+**Links in cards.** New cards can't carry `javascript:`, `vbscript:`,
+`data:`, `file:`, `blob:` or `filesystem:` links (every replica checks);
+apps open other app schemes only when the server lists them in
+`link_schemes`, and ask first otherwise.
+
+**Connector files.** A connector's `post`, `comment` and `attach` take
+`f_` ids or file objects; a string that isn't an `f_` id is refused rather
+than read as a path on the server's machine.
+
 ## Forge webhooks
 
 Each hook has its own random secret. Deliveries must carry a valid

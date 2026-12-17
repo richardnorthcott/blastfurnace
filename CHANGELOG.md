@@ -9,6 +9,27 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Integrations** (features `integrations`, `rest.writes`,
+  `space_hooks`, `cards.links`; guide in docs/INTEGRATIONS.md). People
+  make integration tokens (`bfit_…`) for apps such as Butter, for chosen
+  spaces and scopes (post, comment, task, upload, read), optionally
+  expiring; shown once, stored hashed, revocable, audited, and signed for
+  by a device of their own that the directory marks `via`. Plain REST
+  writes for those tokens and connectors' access tokens:
+  `POST /v1/spaces/{id}/posts`, `/v1/posts/{id}/comments`,
+  `/v1/posts/{id}/tasks`, `/v1/spaces/{id}/tasks`, with `GET
+  /v1/integration` and `GET /v1/posts/{id}`. Space admins can keep tokens
+  to admins and make incoming space hooks (HMAC-signed, 5-minute replay
+  window) that post cards with links, due dates and owners. Uploads take
+  integration and connector tokens, and one request can carry a whole
+  file (`POST /v1/files/uploads?name=…`, `files.attachments` 2). Card
+  fields may link to app schemes the admin allows (`link_schemes`,
+  default `blastfurnace`, `butter`, `mailto`). `task {space, title}`
+  makes the task's request post itself. Actions `integration_tokens`,
+  `integration_token_create`, `integration_token_revoke`,
+  `integration_policy`, `space_hooks`, `space_hook_create`,
+  `space_hook_delete`; `blastfurnace://compose` documented as a client
+  convention.
 - **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app
@@ -376,6 +397,11 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Connector files and card links.** A connector's `post`, `comment`
+  or `attach` given a string that wasn't an `f_` id would have read it as
+  a path on the server's machine and uploaded that file; it is now
+  refused. New cards can't carry `javascript:`, `vbscript:`, `data:`,
+  `file:`, `blob:` or `filesystem:` links.
 - **Connectors can't reach the server's disk.** Through `/mcp`, actions
   run inside the server, so `skill_propose dir`, `tool_submit dir`,
   `share file`, `spend_import file`, `tool_install`, `skills_sync`,
