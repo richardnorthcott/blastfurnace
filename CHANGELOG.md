@@ -111,6 +111,22 @@ All notable changes are recorded here. The format follows
   limit?}` (`GET /v1/forge/pulls`) lists pull requests across your
   spaces with their CI checks, mergeability and latest review, kept from
   the forges' webhooks.
+- **Team skills** (feature `skills`): a company skill library in the
+  `SKILL.md` folder format of Claude Code and Codex. Proposals
+  (`skill_propose`, `blastfurnace skills publish`) become content-addressed
+  draft versions with a review post (diff, files that run code, prompt
+  firewall warnings) and a `skill` card whose Approve / Send back buttons
+  run the new card action `skill_review`; approved versions are signed
+  with the company key (`blastfurnace-skill-v1`). Grants to the company,
+  spaces or named Apprentices (`skill_grant`, `skill_revoke`); agents get
+  approved, granted skills through `skills_list` / `skill_get` (MCP tools
+  too, and listed in worker prompts); `skill_versions`,
+  `skill_rollback`; usage, stale and duplicate reports and a tidy-up hook
+  for the Maester (`skill_usage`, `skill_curate`, merges with
+  `merge_of`). `blastfurnace skills sync|list|publish|pull` writes
+  approved skills into `~/.claude/skills` and `~/.agents/skills` with a
+  manifest, checking signatures and never touching skills it didn't
+  write. Routes under `/v1/skills`. See docs/PROTOCOL.md.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every
@@ -324,6 +340,13 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Connectors can't reach the server's disk.** Through `/mcp`, actions
+  run inside the server, so `skill_propose dir`, `tool_submit dir`,
+  `share file`, `spend_import file`, `tool_install`, `skills_sync`,
+  `memory_folder`, `jj_*` and the log actions would have used the server's
+  own files. A connector's client now refuses every action and parameter
+  that names a local path, in one check in the dispatch path, and doesn't
+  offer such tools; they work only on the person's own computer.
 - **Redacted log entries must be backed by a signed delete.** A replica
   used to accept a redacted entry with no signature at all, so a dishonest
   host could slip in unsigned events. Now the host sends, with each

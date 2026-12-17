@@ -98,9 +98,9 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 
 /// Whether a press changes something outside Blastfurnace (an issue's
 /// state, labels, owner or dates, merging or reviewing a pull request, a
-/// to-do's state, an agent's request in T3 Code). Comments and replies,
-/// reactions, resolving, making to-dos and reading responses don't need
-/// asking.
+/// to-do's state, an agent's request in T3 Code) or approves a skill.
+/// Comments and replies, reactions, resolving, making to-dos, reading
+/// responses and sending a skill back don't need asking.
 fn needs_confirming(req: &Value) -> bool {
     // A button can ask for it itself (the server's Merge button does).
     if req["confirm"] == true {
@@ -112,6 +112,9 @@ fn needs_confirming(req: &Value) -> bool {
         }
         // Answering or denying an agent's request steers work outside.
         "t3_action" => req["do"].as_str().unwrap_or("") != "reply",
+        // Approving a skill puts its text (and any scripts) in front of
+        // every agent it's granted to, and is signed with the company key.
+        "skill_review" => req["decision"].as_str().unwrap_or("") != "reject",
         _ => false,
     }
 }

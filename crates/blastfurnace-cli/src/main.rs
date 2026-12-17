@@ -11,6 +11,8 @@
 //!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 //!     blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 //!
+//!     blastfurnace skills sync --target both --dry-run
+//!
 //! Every action of the client core is available; output is the JSON
 //! envelope, so agents can call it as a tool. The library is encrypted with
 //! a key from BLASTFURNACE_KEY (64 hex digits) or `key` in the library folder
@@ -119,6 +121,11 @@ fn request(args: &[String]) -> Result<Value> {
     if first.trim_start().starts_with('{') {
         return Ok(serde_json::from_str(first)?);
     }
+    if first == "skills" {
+        if let Some(r) = skills_request(&args[1..])? {
+            return Ok(r);
+        }
+    }
     let mut m = Map::new();
     m.insert("action".into(), json!(first));
     for a in &args[1..] {
@@ -134,6 +141,75 @@ fn request(args: &[String]) -> Result<Value> {
         }
     }
     Ok(Value::Object(m))
+}
+
+/// `blastfurnace skills sync|list|publish|pull …` as client actions:
+///
+///     blastfurnace skills sync [--target claude|codex|both] [--dir DIR] [--dry-run]
+///     blastfurnace skills list
+///     blastfurnace skills publish FOLDER [--space s_…] [--note …] [--merge-of a,b]
+///     blastfurnace skills pull NAME [--target …] [--dir DIR] [--dry-run]
+///
+/// Plain `blastfurnace skills key=value…` stays the `skills` action.
+fn skills_request(args: &[String]) -> Result<Option<Value>> {
+    let Some(sub) = args.first() else {
+        return Ok(None);
+    };
+    let action = match sub.as_str() {
+        "sync" => "skills_sync",
+        "list" => "skills",
+        "publish" => "skill_propose",
+        "pull" => "skill_pull",
+        _ => return Ok(None),
+    };
+    let mut m = Map::new();
+    m.insert("action".into(), json!(action));
+    let mut positional = vec![];
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        if let Some(flag) = a.strip_prefix("--") {
+            let (k, inline) = match flag.split_once('=') {
+                Some((k, v)) => (k, Some(v.to_string())),
+                None => (flag, None),
+            };
+            let k = k.replace('-', "_");
+            if k == "dry_run" {
+                m.insert(k, json!(true));
+                continue;
+            }
+            ensure!(
+                matches!(k.as_str(), "target" | "dir" | "space" | "note" | "merge_of"),
+                "skills {sub}: unknown option --{flag}"
+            );
+            let v = match inline {
+                Some(v) => v,
+                None => it
+                    .next()
+                    .with_context(|| format!("--{flag} needs a value"))?
+                    .clone(),
+            };
+            m.insert(k, json!(v));
+        } else if let Some((k, v)) = a.split_once('=') {
+            m.insert(k.to_string(), parse_value(v));
+        } else {
+            positional.push(a.clone());
+        }
+    }
+    match (action, positional.as_slice()) {
+        ("skill_propose", [folder]) => {
+            m.insert("dir".into(), json!(folder));
+        }
+        ("skill_pull", [name]) => {
+            m.insert("skill".into(), json!(name));
+        }
+        ("skills_sync" | "skills", []) => {}
+        ("skill_propose", _) => bail!("usage: blastfurnace skills publish FOLDER [--space s_…]"),
+        ("skill_pull", _) => {
+            bail!("usage: blastfurnace skills pull NAME [--target claude|codex|both] [--dir DIR]")
+        }
+        _ => bail!("skills {sub}: unexpected {}", positional.join(" ")),
+    }
+    Ok(Some(Value::Object(m)))
 }
 
 fn main() {
@@ -242,5 +318,56 @@ fn main() {
     }
     if v["ok"] != true {
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn skills_subcommands_become_actions() {
+        let r = request(&args(&[
+            "skills",
+            "sync",
+            "--target",
+            "codex",
+            "--dir=/tmp/h",
+            "--dry-run",
+        ]))
+        .unwrap();
+        assert_eq!(
+            r,
+            json!({"action": "skills_sync", "target": "codex", "dir": "/tmp/h", "dry_run": true})
+        );
+        let r = request(&args(&[
+            "skills",
+            "publish",
+            "./sql-style",
+            "--space",
+            "s_1",
+        ]))
+        .unwrap();
+        assert_eq!(
+            r,
+            json!({"action": "skill_propose", "dir": "./sql-style", "space": "s_1"})
+        );
+        let r = request(&args(&["skills", "pull", "sql-style"])).unwrap();
+        assert_eq!(r, json!({"action": "skill_pull", "skill": "sql-style"}));
+        assert_eq!(
+            request(&args(&["skills", "list"])).unwrap(),
+            json!({"action": "skills"})
+        );
+        // The plain action still works.
+        assert_eq!(
+            request(&args(&["skills", "space=s_1"])).unwrap(),
+            json!({"action": "skills", "space": "s_1"})
+        );
+        assert!(request(&args(&["skills", "sync", "--force"])).is_err());
+        assert!(request(&args(&["skills", "publish"])).is_err());
     }
 }

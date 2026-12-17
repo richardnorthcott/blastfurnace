@@ -170,6 +170,28 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
                 p.push_str(&format!("# Memory\n{ctx}\n\n"));
             }
         }
+        // The team's approved skills granted to this Apprentice, by name;
+        // the agent fetches one with skill_get when it needs it.
+        if let Ok(list) = call(c, json!({"action": "skills_list", "run": run_id})) {
+            let rows: Vec<String> = list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| {
+                    format!(
+                        "- {}: {}",
+                        x["name"].as_str().unwrap_or(""),
+                        x["description"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            if !rows.is_empty() {
+                p.push_str(&format!(
+                    "# Skills\nThe team's skills you may use. Read one with `blastfurnace skill_get name=…` (or the skill_get tool).\n{}\n\n",
+                    rows.join("\n")
+                ));
+            }
+        }
         p.push_str(&prompt(&detail, r["request_comment"].as_str()));
         // The firewall: no secret from the thread reaches the agent's command.
         let p = blastfurnace_proto::firewall::redact(&p).0;

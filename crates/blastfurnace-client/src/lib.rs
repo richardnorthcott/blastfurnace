@@ -13,7 +13,7 @@
 //! surface the CLI and agents use, so a feature added here reaches every
 //! client.
 
-mod actions;
+pub mod actions;
 mod cards;
 pub mod discover;
 pub mod jj;
@@ -23,6 +23,7 @@ pub mod mcp;
 mod net;
 mod readsync;
 pub mod search;
+pub mod skills;
 pub mod tools;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -99,6 +100,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("spend", 1),
@@ -136,6 +138,10 @@ pub struct Client {
     pub(crate) allow_secrets: Mutex<bool>,
     /// When the second lock was last opened (or used), if it's open.
     pub(crate) unlocked_at: Mutex<Option<std::time::Instant>>,
+    /// Set when this client runs inside a server (a connector's `/mcp`):
+    /// then nothing may name a path on that machine (see
+    /// [`actions::LOCAL_ONLY`]).
+    server_side: std::sync::atomic::AtomicBool,
 }
 
 const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS outbox(
@@ -175,6 +181,7 @@ impl Client {
             http,
             allow_secrets: Mutex::new(false),
             unlocked_at: Mutex::new(None),
+            server_side: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -333,6 +340,18 @@ impl Client {
     }
 
     /// Run one JSON action. See `actions.rs` for the list.
+    /// Marks this client as running inside a server, on its behalf
+    /// (connectors). From then on every action or parameter that reads or
+    /// writes the local file system is refused. It can't be turned off.
+    pub fn set_server_side(&self) {
+        self.server_side
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_server_side(&self) -> bool {
+        self.server_side.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn call(&self, req: &Value) -> Result<Value> {
         actions::dispatch(self, req)
     }
@@ -455,6 +474,10 @@ pub fn normalize_server(url: &str) -> Result<String> {
 
 #[cfg(test)]
 mod smelter_tests;
+#[cfg(test)]
+mod local_paths_tests;
+#[cfg(test)]
+mod skills_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -85,6 +85,26 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   approves it; members install it on their devices; a Master Smith can put
   it on the server's shelf (`Tools/` in the Library). Files with secrets
   are refused. `tool_request`, `tool_review`, `tool_publish`, `tool_install`.
+- **Team skills.** A company-wide library of agent skills in the format
+  Claude Code and Codex read (a folder with `SKILL.md`). Anyone proposes
+  a skill or a change from its folder (`skill_propose`, or `blastfurnace
+  skills publish`); it becomes a review post with the diff and Approve /
+  Send back buttons, in the Skills space unless another is named. An
+  Artisan or Maester who didn't propose it approves; the server signs the
+  approved version with the company key. Skills are granted to the
+  company, to spaces or to named Apprentices (`skill_grant`,
+  `skill_revoke`); agents get the approved ones granted to them through
+  `skills_list` and `skill_get` (also MCP tools, and listed in each
+  worker run's prompt); people sync them into `~/.claude/skills` and
+  `~/.agents/skills` (`blastfurnace skills sync`), signatures checked,
+  never touching skills they didn't write. Versions roll back
+  (`skill_rollback`). Secrets are refused and prompt-injection text and
+  scripts are flagged for the reviewer. For the Maester: usage counts,
+  unused, stale and duplicate skills (`skill_usage`), a tidy-up request
+  that can hand the job to an Apprentice (`skill_curate`), and merges
+  through the same review (`merge_of`). In Smithy's words: Smiths are
+  people, Apprentices agents, Artisans reviewers, the Maester the
+  library's keeper. Feature `skills`.
 
 ## Knowledge
 

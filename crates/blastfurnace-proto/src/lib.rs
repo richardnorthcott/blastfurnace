@@ -23,6 +23,7 @@ pub mod firewall;
 pub mod httpsig;
 pub mod keys;
 pub mod seclog;
+pub mod skill;
 pub mod text;
 pub mod weld;
 
@@ -569,6 +570,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "meeting_tasks",
     "react",
     "resolve",
+    "skill_review",
     "t3_action",
     "tool_action",
 ];
