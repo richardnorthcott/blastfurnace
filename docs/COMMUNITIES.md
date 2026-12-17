@@ -153,6 +153,20 @@ Both work signed out, so a website can embed them. The public routes are
 `GET /v1/public/communities`, `/v1/public/apps` and
 `/v1/public/directory?kind=communities|apps`.
 
+**Reaching further: the hub's directory.** If your server's admin turned
+on a hub's `directory` service, you can also publish there, so people on
+any server using that hub can find you:
+
+- a community: `community_update {space, listed: true, hub_listed: true}`
+- an app: `app_list {app, hub: true}`
+
+Your server signs each listing with its federation key; the member count
+is rounded. Every server's `community_directory` and `app_directory`
+then show hub entries marked `how: "hub"`, each checked against its
+server's signed profile. People join on your server and install your app
+from its manifest; the hub only points. Turn `hub_listed` off (or
+`app_list {listed: false}`) and the listing is taken down.
+
 ## Bot apps
 
 ### The manifest
@@ -370,10 +384,26 @@ and the join page point people to the new home. The fork is a
 conforming server like any other: the conformance suite's
 `community.*` and `apps.*` checks run against it.
 
+### Keeping a fork and its original in touch
+
+A fork and its original can link, once both owners agree:
+
+1. The fork's owner: `community_fork_link {space, mirror}`, where
+   `mirror` is `both` (default), `to_fork` (the original's posts appear
+   in the fork) or `to_original`. The fork's server finds the original's
+   from `forked_from` (or give `domain`). Both servers need federation
+   turned on.
+2. The original's owner sees the request in `community_forks {space}`
+   and answers `community_fork_accept {link, moved?}` or
+   `community_fork_decline {link}`. `moved: true` also points the
+   original's page at the fork.
+3. New posts then flow as agreed, with a line naming their author and
+   community. Comments, edits and deletions stay where they happened.
+4. Either owner ends it with `community_fork_stop {link}`.
+
+Both communities' public pages list their active fork links.
+
 Not done yet:
 
-- Federation between the original and the fork. Today they are two
-  communities that link to each other. The federation link and the hub
-  could keep them in sync later.
 - Copying attached files into the bundle.
-- A hub-wide directory.
+- Mirroring comments, edits and deletions over a fork link.

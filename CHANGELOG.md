@@ -9,6 +9,29 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Federation as a platform** (features `federation` 2, `voice` 2,
+  `hub` 2, `community.directory` 2). Files can be attached in shared
+  spaces (up to 20 MiB): a partner pushes its people's files to the host
+  before forwarding the `attach` (`POST /v1/federation/files`) and
+  fetches others' from the host on first read
+  (`GET /v1/federation/files/{id}`), each checked against the signed
+  event (spec §14.9). People of a partner join a shared space's voice
+  rooms and huddles through their own server, which relays every voice
+  request to the room's home (`POST /v1/federation/voice`); the home's
+  permissions decide and it mints SFU tokens and TURN credentials (spec
+  §14.10). A fork made with `community_import` can link with its
+  original once both owners agree (`community_fork_link`,
+  `community_fork_accept`, `community_fork_decline`,
+  `community_fork_stop`, `community_forks`), mirroring new posts one way
+  or both, with `moved_to` and `fork_links` shown on both pages (spec
+  §14.11). Communities (`hub_listed`) and apps (`app_list {hub: true}`)
+  can be published to a hub's directory as listings signed by the
+  server's federation key, with rounded counts; directories merge the
+  hub's checked listings marked `how: "hub"` (spec §16.9; the spec's
+  "Not in this version" is now §16.10). The reference hub fixture
+  serves listings. Tests: `crates/blastfurnace-client/tests/federation_platform.rs`
+  (two and three servers, and a hub).
+
 - **Custom roles, moderation, auto-mod, custom emoji, polls and
   community events** (features `roles`, `moderation`, `automod`, `emoji`,
   `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,

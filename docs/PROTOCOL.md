@@ -900,16 +900,19 @@ voice", room id, 32)`), so the SFU forwards only ciphertext. No huddle
 cards are posted in encrypted spaces, since the server can't write in
 them.
 
-### Federation (not yet)
+### Federation (`voice` version 2)
 
-Members of another company in a federated space can't join voice rooms
-yet. The planned design: the remote server asks the host server for a
-join over the federation link on its member's behalf (the member's
-account is the host's federated shadow account), and relays the
-signalling messages for that member over the link, so the person's
-client talks only to their own server; SFU rooms need only the token,
-which the home server passes back. Mesh calls with remote members expose
-addresses as below.
+People of another company in a shared space join its voice rooms and
+huddles through their own server, which relays each voice request to the
+space's host, the room's home (spec §14.10). The home decides with its
+own permissions and room settings, keeps the live state and signalling
+log, and mints SFU tokens and TURN credentials; the person's client talks
+only to their own server, with the same routes and actions as for local
+rooms (`voice_rooms`, `voice_join`, `voice_signal`, `voice_poll`, …).
+Differences: a relayed long poll waits at most 10 s, and a room's SSE
+stream (`/events`) isn't relayed (400; use `voice_poll`). A room a server
+hasn't seen yet is found by asking the homes of the person's shared
+spaces. Mesh calls with remote members expose addresses as below.
 
 ## Project tools (`tongs`)
 
@@ -2451,6 +2454,9 @@ messages) or register apps.
 | `POST /v1/community/{space}/export` | | space admins | `{bundle, digest, sig}` |
 | `POST /v1/community/import` | the export | any account (self-serve policy) | `{space, posts, comments, forked_from, apps}` |
 | `POST /v1/community/{space}/moved` | `{to: {server, space?, url?, note?} \| null}` | owners | |
+| `GET /v1/community/{space}/forks` | | members | `{space, forked_from, moved_to, links}` (Federation, Fork links) |
+| `POST /v1/community/{space}/forks` | `{mirror?, domain?}` | owners of a fork | the new fork link |
+| `POST /v1/community/forks/{link}` | `{do: accept\|decline\|stop, mirror?, moved?}` | owners | the link |
 | `GET /v1/public/join/{code}`, `GET /v1/public/join/{code}/stamp`, `GET /join/{code}` | | anyone | the link's community, a proof-of-work challenge, the HTML join page |
 
 These are the settings:
@@ -2459,6 +2465,8 @@ These are the settings:
   `education`, `entertainment`, `gaming`, `music`, `open-source`,
   `other`, `science`, `software`, `sports`, `support`), `tags` (up to 5),
   `language`
+- `hub_listed`: a `listed` community is also published to the hub's
+  directory, when the server uses one (Hub, Listings)
 - `verification`: `none`, `email` or `approved`
 - `slow_mode_secs` (at most 21600)
 - `guest_write`: `all`, `open_posts` or `none`
@@ -2522,7 +2530,8 @@ Anyone may read these, with no sign-in:
 - `GET /v1/public/apps?q=&category=&sort=installs|new|name` answers
   `{apps}`: listed apps, each with its `manifest`, `digest`, `commands`,
   `scopes` and `installs`. An app owner lists an app with
-  `PUT /v1/apps/{id}/listed {listed}`.
+  `PUT /v1/apps/{id}/listed {listed, hub?}` (`hub: true` also publishes
+  it to the hub's directory).
 - `GET /v1/public/directory?kind=communities|apps&…` adds other servers'
   entries to this server's:
   - Which servers: federation peers (unless
@@ -2533,6 +2542,9 @@ Anyone may read these, with no sign-in:
   - Each remote entry is cut down to plain fields, marked
     `remote: true`, and names its `server`.
   - A `join_url` is kept only when it is on that server.
+  - With the hub's `directory` service on, the hub's listings too
+    (Hub, Listings below), marked `how: "hub"`; local entries are
+    `how: "here"`, peers' `how: "peer"`. `hub=false` skips the hub.
   - Answers `{communities|apps, servers: [{server, count}], categories}`.
 - `GET /v1/public/community-templates` answers `{templates}`.
   `POST /v1/community/templates/check {template}` checks one, and
@@ -3774,10 +3786,53 @@ partner keeps its copy, read-only. `federation_links` lists links with
 their state, policy, cursor, queue and last error. `federation_block
 {domain | key}` refuses a domain or key for everything.
 
+**Files** (version 2, spec §14.9). Files can be attached in shared
+spaces (at most 20 MiB each there). A partner pushes each of its
+people's files to the host (`POST /v1/federation/files`, base64 in JSON)
+before forwarding the `attach` event; the host checks size, SHA-256,
+type and dimensions against the reference and stores the file as that
+person's upload. A partner fetches a file from the host
+(`GET /v1/federation/files/{id}?link=&account=`) the first time one of
+its people downloads it, reads its info or its text, checks it against
+the signed `attach` event, and keeps it. Offline hosts answer 502 then.
+
+**Voice** (version 2, spec §14.10): see Voice, video and stages,
+Federation.
+
+**Fork links** (version 2, spec §14.11). A community imported from
+another server (`community_import`) can link with its original once both
+owners agree:
+
+- `community_fork_link {space, mirror?: both|to_fork|to_original,
+  domain?}` (the fork's owners) finds the original's server from
+  `forked_from.server` (or `domain`), pins its key and asks →
+  the link, `state: "requested"`.
+- The original's owners see it in `community_forks {space}` as
+  `pending` and answer `community_fork_accept {link, mirror?, moved?}`
+  or `community_fork_decline {link}`; `moved: true` also sets the
+  original's `moved_to` to the fork.
+- While active, new top-level posts by people go the way `mirror` says,
+  written by @furnace with an attribution line
+  (`*— Name (@handle) in Community (domain), date*`), never sent back.
+- `community_fork_stop {link}` from either side ends it.
+- Routes: `GET`, `POST /v1/community/{space}/forks`,
+  `POST /v1/community/forks/{link} {do: accept|decline|stop, mirror?,
+  moved?}`; between servers `POST /v1/federation/forks`, `…/answer`,
+  `…/stop`, `…/posts`. Community pages show `fork_links`.
+
+```json
+{"action": "community_fork_link", "space": "s_…", "mirror": "both"}
+→ {"id": "fl_…", "kind": "fork", "space": "s_…", "role": "fork",
+   "peer": "alpha.example", "remote_space": "s_…", "mirror": "both",
+   "state": "requested", "cursor": 0, …}
+```
+
 **Not built yet:** handing a space's hosting to another company,
 abuse reports reaching both admins, DNSSEC checks of the SRV and TXT
 answers, invites by email to domains without a server, telling partners
-about a revoked device before that person's next event.
+about a revoked device before that person's next event, chunked file
+transfer for files over 20 MiB, mirroring comments, edits or deletions
+over fork links, and relaying a voice room's SSE stream.
 
 ## Weld (`weld`)
 
@@ -4068,11 +4123,35 @@ members (at most once per device every 15 seconds) with
 | `GET /v1/hub/invites/{code}` | anyone, when invites or the directory are on |
 | `POST /v1/hub/push {platform, token}` | the signed-in device |
 
+**Listings** (`hub` version 2, spec §16.9). With `directory` on, the
+server publishes, signed with its federation key, each community whose
+owners set `listed` and `hub_listed` (`community_update {space,
+hub_listed: true}`) and each app whose owner ran `app_list {app, hub:
+true}`: name, description, category, tags, language, the join link on
+this server (communities) or this server's address with the manifest and
+its digest (apps), and a rounded member or install count. It republishes
+them with the profile (every 30 minutes and on `hub_sync`) and deletes
+them at the hub as soon as they aren't wanted. `/v1/public/directory`
+then also asks the hub (`GET /hub/v1/listings`), checks each listing
+against its server's signed profile, drops this server's own and
+duplicates of what peers answered, and marks entries `how: "hub"`
+(local ones `here`, peers' `peer`); `hub=false` skips the hub. Answers
+are cached 5 minutes per query. `hub_status.listings` shows what is
+published.
+
+```json
+{"action": "community_directory", "server": "https://chat.beta.example", "q": "pottery"}
+→ {"communities": [{"name": "Kiln Club", "space": "s_…", "domain": "alpha.example",
+     "server": "https://chat.alpha.example", "join_url": "https://chat.alpha.example/join/…",
+     "members": 120, "how": "hub", "remote": true, …}],
+   "servers": [{"server": "https://chat.beta.example", "count": 0}, {"server": "hub", "count": 1}], …}
+```
+
 A minimal reference hub for tests is in
 `crates/blastfurnace-client/tests/reference_hub/`; it is a test fixture,
 not a service.
 
-**Not built yet:** the uptime and backup host (spec §16.9), relaying
+**Not built yet:** the uptime and backup host (spec §16.10), relaying
 Weld's gateway traffic, mirroring a hub's blocklist to other servers, a
 web page for invite links (a hub's own), sending wake-ups for a space's
 mentions only, and per-space choice of whether to use the relay.
