@@ -356,7 +356,7 @@ fn collect_log(mut rows: rusqlite::Rows<'_>) -> Result<Vec<LogEntry>> {
 }
 
 /// The handle of an account that lives on another server (federation,
-/// spec §14.7): its handle there, `@`, and that server's domain.
+/// spec §14.1): its handle there, `@`, and that server's domain.
 pub fn valid_remote_handle(h: &str) -> bool {
     h.split_once('@').is_some_and(|(local, domain)| {
         valid_handle(local) && blastfurnace_proto::federation::valid_domain(domain)

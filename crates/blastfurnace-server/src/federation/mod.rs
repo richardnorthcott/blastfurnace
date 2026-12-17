@@ -953,7 +953,7 @@ pub fn import_directory(
 
 // MARK: rules for shared spaces
 
-/// Rules a host adds for events in a shared space (spec §14.8), on top of
+/// Rules a host adds for events in a shared space (spec §14.7), on top of
 /// the engine's: each company adds and removes only its own people (the
 /// host's admins may remove anyone, and the federation agent adds each
 /// partner's delegate); only the host's people change the space or other

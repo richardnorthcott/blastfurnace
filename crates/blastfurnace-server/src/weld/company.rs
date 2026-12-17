@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Weld's company end (spec §15.4): the WeldLink with the space.
+//! Weld's company end (spec §15, §15.3 to §15.6): the WeldLink with the space.
 //!
 //! A server admin (the Master Smith) makes an invite for a space through a
 //! gateway (another server's Slack app, or this server's own for a direct

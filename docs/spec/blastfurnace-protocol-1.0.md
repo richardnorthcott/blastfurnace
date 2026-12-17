@@ -4,7 +4,7 @@
 | --- | --- |
 | Document | Blastfurnace Protocol, version 1.0, **draft** |
 | Protocol version | `1` (the event field `v`, and `version` in the capability document) |
-| Date | 2026-12-17 |
+| Date | 2026-12-18 |
 | Status | Draft for Blastfurnace 1.0. Normative once 1.0 is released; until then it may change, and each change is listed in [CHANGELOG.md](../../CHANGELOG.md). |
 | Friendly reference | [docs/PROTOCOL.md](../PROTOCOL.md) |
 | Test vectors | [vectors.json](vectors.json) |
@@ -245,12 +245,37 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-federation-http-v1` | the RFC 9421 signature base of a server-to-server request | [§14.3](#143-signed-requests) |
 | `blastfurnace-federation-invite-v1` | the canonical bytes of an invite | [§14.5](#145-invites) |
 | `blastfurnace-federation-rotation-v1` | the canonical bytes of a federation key rotation | [§14.4](#144-keys-and-pinning) |
+| `blastfurnace-flux-attestation-v1` | the canonical bytes of a furnace or identity attestation | [§10.7](#107-flux) |
+| `blastfurnace-hub-answer-v1` | the canonical bytes of a hub's signed answer with `sig` empty | [§16.2](#162-requests-and-answers) |
+| `blastfurnace-hub-profile-v1` | the canonical bytes of a server's hub profile with `sig` and `company_sig` empty, by its federation key | [§16.3](#163-profiles-and-the-directory) |
+| `blastfurnace-hub-profile-company-v1` | the same bytes, by its company key | [§16.3](#163-profiles-and-the-directory) |
+| `blastfurnace-hub-relay-reply-v1` | the canonical bytes of a relayed reply with `sig` empty | [§16.5](#165-relay) |
+| `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 
-Other contexts are used by parts of the reference implementation outside
-this specification (encrypted logs). A key MUST NOT sign data for one
-context with another context's string.
+A key MUST NOT sign data for one context with another context's string.
+The reference implementation's encrypted logs sign with two contexts of
+their own (`pancake-log-close-v1`, `pancake-escrow-cert-v1`), outside this
+specification.
+
+These strings separate domains but are not signature contexts:
+
+| String | Use | Section |
+| --- | --- | --- |
+| `blastfurnace-federation-v1` | the `tag` of a signed server-to-server request | [§14.3](#143-signed-requests) |
+| `blastfurnace-federation-relay-v1` | the `tag` of a request sent through a hub's relay | [§16.5](#165-relay) |
+| `blastfurnace-hub-v1` | the `tag` of a request a server sends a hub | [§16.2](#162-requests-and-answers) |
+| `blastfurnace-hub-relay-v1` | the HPKE `info` of a sealed relay message | [§16.5](#165-relay) |
+| `blastfurnace-e2ee-v1` | the prefix of an MLS message's authenticated data | [§17.2](#172-sealed-events) |
+| `blastfurnace-name-v1` | hashed into a name key | [§10.3](#103-names) |
+| `blastfurnace-bootstrap-v1` | the BEP 44 salt of a signpost | [§10.5](#105-signposts) |
+| `blastfurnace-signpost-v1` | the HMAC message that derives a signpost key | [§10.5](#105-signposts) |
+| `blastfurnace-thread-v1` | hashed into an anchor's thread hash | [§11.1](#111-thread-hash-and-leaf) |
+| `blastfurnace-skill-version-v1` | hashed into a skill version id | [§8.8](#88-other-feature-apis) |
+| `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
+| `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
+| `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
 
 ## 4. Events
 
@@ -705,20 +730,21 @@ An action is `{id, label, action, params}`:
 
 A card is part of the signed event. A button's `action` MUST be one of
 these client actions, each of which acts only on the post the card is on,
-or only reads:
+or only reads. The last column says which presses need the person's yes
+first (below):
 
-| Action | What a press does |
-| --- | --- |
-| `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is |
-| `form_submissions` | list a form's responses (space admins) |
-| `meeting_tasks` | make the meeting's action items to-dos on the post |
-| `react` | react to the post or comment |
-| `resolve` | resolve the post |
-| `run_permission` | answer the permission request an ACP agent's run on the post waits on (*feature `acp`*) |
-| `skill_review` | approve or send back the skill version whose review post the card is on |
-| `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from |
-| `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
+| Action | What a press does | Asks first |
+| --- | --- | --- |
+| `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
+| `form_submissions` | list a form's responses (space admins) | no |
+| `meeting_tasks` | make the meeting's action items to-dos on the post | no |
+| `react` | react to the post or comment | no |
+| `resolve` | resolve the post | no |
+| `run_permission` | answer the permission request an ACP agent's run on the post waits on (*feature `acp`*) | every press whose `kind` param doesn't start with `reject` |
+| `skill_review` | approve or send back the skill version whose review post the card is on (*feature `skills`*) | every press whose `decision` isn't `reject` |
+| `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
+| `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
 
 Clients MUST check this when they make an event and hosts when they take a
 new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
@@ -727,24 +753,21 @@ the buttons whose `action` it knows, and MAY ask for input the action
 needs before running it. It runs a button only when the person presses
 it, on the post the card is on (whatever the params say), and asks before
 one that changes something outside Blastfurnace or can't simply be undone
-(see [§12](#12-security-considerations)). For `forge_action` that is every
-press whose `do` isn't `comment` (close, reopen, label, merge, review),
-and any button whose params carry `"confirm": true`: the client MUST get
+(see [§12](#12-security-considerations)): every press the table marks,
+and any button whose params carry `"confirm": true`. The client MUST get
 the person's yes for that press first (in the reference client,
 `card_action` refuses with a `confirm` error until it is pressed again
 with `confirmed: true`). A button's params win over input the person
 gives with the press, so a card can't be pressed into a different action.
 
-(see [§12](#12-security-considerations)). A press of `run_permission`
-whose `kind` param doesn't start with `reject` is such a press too: it
-lets an agent edit files or run commands on someone's machine. Clients
-MUST send the card's post with it and refuse it unless the run is on that
-post, and MUST refuse a `kind` that differs from the option's kind on the
-node's own card. A press of `skill_review` with
-`decision` other than `reject` is such a press: it approves text and
-scripts for every agent the skill is granted to. Clients MUST send the
-card's post with it, and servers MUST refuse it unless that post is the
-named version's review post.
+A `run_permission` press that allows lets an agent edit files or run
+commands on someone's machine. Clients MUST send the card's post with it
+and refuse it unless the run is on that post, and MUST refuse a `kind`
+that differs from the option's kind on the node's own card. A
+`skill_review` press that approves puts text and scripts in front of
+every agent the skill is granted to. Clients MUST send the card's post
+with it, and servers MUST refuse it unless that post is the named
+version's review post.
 
 ### 5.14 Attachments
 
@@ -1029,6 +1052,7 @@ authentication, with its capability document:
 | `bot` | OPTIONAL | the account id of the server's own agent, which signs what integrations bring in |
 | `signatures` | OPTIONAL | when present, `"ed25519+ml-dsa-65"` |
 | `federation` | OPTIONAL | present when federation is on ([§14.2](#142-discovery)) |
+| `weld` | OPTIONAL | present when the server is a Weld gateway ([§15.2](#152-discovery-and-signing)) |
 
 Clients MUST ignore members they don't know. A client reading a document
 without `min_version` MUST take it to equal `version`, and one without
@@ -1088,6 +1112,7 @@ the core ops whether or not it does.
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
 | `view` | Server-built views for clients without a replica | [§8.7](#87-views) |
 | `readstate` | Read, follow and snooze marks across devices | [§8.8](#88-other-feature-apis) |
+| `skills` | Team skills: version ids, digests and signed statements (the rest of the API in PROTOCOL.md) | [§8.8](#88-other-feature-apis) |
 | `forge_webhooks` | Forge webhooks | [§9.1](#91-forge-webhooks) |
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
@@ -1104,12 +1129,13 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
-`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
-`forge.write`, `forms`, `library`, `logs`,
-`mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
-`search`, `skills`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate`.
+`channels`, `channels.inbound`, `counter`, `files`, `forecourt`,
+`forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
+`forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
+`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`,
+`portfolios`, `reminders`, `search`, `slack`, `smelter`, `spend`,
+`t3code`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
+`workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
 name; servers announce or don't.
@@ -1721,8 +1747,11 @@ cargo run -p blastfurnace-conformance -- --server http://127.0.0.1:8640
 
 With `--json` it prints a JSON report; it exits non-zero when a check
 fails. A server without open registration needs `--invite <code>` (twice,
-for the checks that need two accounts). Each run makes about 10 sign-in
-calls, well within the limit of [§8.3](#83-rate-limits). With
+for the checks that need two accounts, three for the skills checks'
+agent account). Each run makes about a dozen sign-in calls, well within
+the limit of [§8.3](#83-rate-limits). With `--peer <url>`, a second
+server with open registration, it also runs the federation checks of
+[§14](#14-federation). With
 `--rate-limits` it also checks that limit, by checking wrong passwords
 until it gets 429; that uses up the limit for its address for a few
 minutes.
@@ -2703,69 +2732,56 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 
 ## Appendix B. Known differences and open questions
 
-Found while writing this draft from the code (0.5.0). They are listed so
-they can be fixed in the code or in this document before 1.0.
+Open items found while writing this draft from the code, and parts the
+feature descriptions in PROTOCOL.md list as not built yet. They are listed
+so they can be settled in the code or in this document before 1.0.
+Differences found earlier and since fixed (canonical key order, unsigned
+redacted entries, cards left by redaction, error bodies, rate-limit
+statuses, `GET /v1/company` re-signing, `closed` spaces, PROTOCOL.md's
+enumerations, the anchor payload's length) are recorded in
+[CHANGELOG.md](../../CHANGELOG.md).
 
-1. **Canonical key order.** *Resolved:* the code sorts keys by UTF-8 bytes,
-   which this document specifies ([§2.2](#22-canonical-json)); the comment
-   in `canonical.rs` that claimed RFC 8785 now says it differs from JCS.
-   The order stays, since changing it would break every signature. Only
-   keys of `list_item_set.values` and card `params` are free text, so the
-   difference is reachable but rare.
-2. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
+1. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
    This is by design today, but means a new optional member always needs a
    feature, and events using it can't be checked by older replicas.
-3. **Redacted log entries were accepted without any signature** by
-   replicas, so a dishonest host could slip in unsigned events.
-   *Resolved:* a redacted entry now carries the signed `delete` that
-   redacted it, which replicas check, along with what the entry may still
-   say, and the delete's author's right to delete it when the delete
-   arrives ([§4.6](#46-log-entries-and-redaction)). Hosts from before this
-   don't send `redaction`, so new replicas refuse their redacted entries.
-4. **Redaction left cards.** Deleting a post or comment erased its card
-   from the state, but the redacted log entry kept `op.card`. *Resolved:*
-   redaction removes `op.card` too, and a replica refuses a redacted entry
-   that has one; the reference server strips cards from entries it
-   redacted earlier when it upgrades.
-5. **Error bodies.** Requests the framework rejected before the handler
-   (a body that isn't JSON, an unknown op `kind` anywhere in a batch,
-   a missing member) got a plain-text answer (400, 415 or 422), not the
-   JSON error of [§8.2](#82-errors), and one malformed event in a
-   `POST /v1/events` batch failed the whole batch. *Resolved:* every error
-   under `/v1/` is JSON (a body of the wrong shape is 400, no longer 422),
-   and a malformed event is one refused result ([§8.5](#85-sync)).
-6. **Rate-limit status.** Sign-in limits answered 429, but the discovery
-   table, the Counter and the AI limits answered 400 (their errors start
-   `slow down`). *Resolved:* every limit answers 429 with `Retry-After`
-   ([§8.3](#83-rate-limits)), and `POST /v1/password` now counts toward
-   the sign-in limit.
-7. **`GET /v1/company`** needs no token but signed a fresh record with a
-   new `seq`, and wrote to the database, on every call. *Resolved:* the
-   last record is served again until it changes or passes half its
-   lifetime ([§10.1](#101-company-ids-and-records)).
-8. **`closed` spaces.** *Resolved:* the code called them "listed", but only
-   `open` spaces are joinable or listed to non-members, which this document
-   specifies ([§6.3](#63-space-kinds-and-visibility)); the comment now says so.
-9. **PROTOCOL.md** lists the role list without `reviewer`, a post state
-   `closed`, run state `cancelled`, comment kinds `reply` and `review`,
-   and omits `node_set`, `list_set` and `list_item_set`; this document
-   follows the code. ARCHITECTURE.md had post type `note` and the same
-   role, comment-kind and run-state differences. (Both fixed alongside
-   this draft.)
-10. **The anchor payload** is 45 bytes ([§11.3](#113-on-chain-payload)).
-    *Resolved:* a comment in `blastfurnace-proto/src/anchor.rs` said 39.
-11. **Comment paths** use at least six digits per level; a post or comment
-    with more than 999999 direct replies would sort out of order.
-12. **System comments** may be posted by `agent`, `admin` and `owner`, but
-    not by `reviewer` or `member` ([§6.4](#64-permissions)); this looks
-    deliberate but isn't documented elsewhere.
-13. **Duplicates are detected before verification**: resending an event's
-    id with a different (even invalid) signature is answered as a
-    duplicate with the stored seq. Harmless, since the id fixes the
-    content, but worth knowing.
-14. **Attachments and federation.** An `attach` in a space another server
-    hosts is refused for now: the bytes are on the author's server, and
-    the host checks files it holds. The intended design is that the host
-    records the file's origin server and fetches it on demand with a
-    signed server-to-server request ([§14](#14-federation)), checking the
-    hash from the event.
+2. **Comment paths** use at least six digits per level; a post or comment
+   with more than 999999 direct replies would sort out of order.
+3. **System comments** may be posted by `agent`, `admin` and `owner`, but
+   not by `reviewer` or `member` ([§6.4](#64-permissions)); this looks
+   deliberate but isn't documented elsewhere.
+4. **Duplicates are detected before verification**: resending an event's
+   id with a different (even invalid) signature is answered as a
+   duplicate with the stored seq. Harmless, since the id fixes the
+   content, but worth knowing.
+5. **Attachments and federation.** An `attach` in a space another server
+   hosts is refused for now: the bytes are on the author's server, and
+   the host checks files it holds. The intended design is that the host
+   records the file's origin server and fetches it on demand with a
+   signed server-to-server request ([§14](#14-federation)), checking the
+   hash from the event.
+6. **Attachments in encrypted spaces.** A host refuses `attach` in an
+   encrypted space ([§17.2](#172-sealed-events)); encrypting files on the
+   device, with their keys in `attachment_keys`, is not specified yet.
+7. **The MLS cipher suite's code point** (`0x004D`,
+   [§17.1](#171-cipher-suite-and-credentials)) is not registered with
+   IANA; moving to a registered post-quantum suite needs a new group.
+8. **Federation** ([§14](#14-federation)) has no hand-over of a space's
+   hosting to another company, no abuse reports that reach both admins,
+   no DNSSEC checks of the SRV and TXT answers, no invites by email to
+   domains without a server, and doesn't tell partners about a revoked
+   device before that person's next event.
+9. **Weld** ([§15](#15-weld)) doesn't copy files (it links them), send
+   reactions to Slack, show run and Change cards with an Open button in
+   Slack, link "replying to" lines to the exact comment, support Socket
+   Mode for a gateway without a public address or Enterprise Grid
+   org-wide installs, relay through a hub when the company's server
+   can't be reached, or find a company by its id in the discovery table;
+   the conformance suite checks only its status and admin routes.
+10. **Hub** ([§16](#16-hub)): the uptime and backup host is not specified
+    ([§16.9](#169-not-in-this-version)); Weld's gateway traffic isn't
+    relayed; a hub's blocklist isn't mirrored to other servers; there is
+    no hub page for invite links, no wake-ups limited to a space's
+    mentions, and no per-space choice of whether to use the relay.
+11. **Informative features.** The features [§7.4](#74-features) lists as
+    specified only in PROTOCOL.md need normative text (or to be marked
+    implementation-specific) before this document is final.

@@ -7,7 +7,7 @@
 //! a button may only run an action from [`CARD_ACTIONS`], always on the post
 //! the card is on, and one that changes something outside Blastfurnace or
 //! can't simply be undone needs `confirmed: true`, which an app sends only
-//! after asking the person (spec §12).
+//! after asking the person (spec §5.13, §12).
 
 use crate::Client;
 use anyhow::{anyhow, bail, Context, Result};
