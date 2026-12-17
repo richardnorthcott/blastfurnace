@@ -7,3 +7,5 @@
 db.key
 .env
 web/blastfurnace.wasm
+/target-agents
+/.claude/worktrees

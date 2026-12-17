@@ -2783,3 +2783,19 @@ fn meeting_minutes_become_posts_and_their_action_items_to_dos() {
         1
     );
 }
+
+#[test]
+fn log_retention_reads_back_and_escrow_holders_can_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = client(&dir, "solo");
+    assert!(
+        ok(&c, json!({"action": "log_retention"}))["days"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+    ok(&c, json!({"action": "log_retention", "days": 45}));
+    assert_eq!(ok(&c, json!({"action": "log_retention"}))["days"], 45);
+    assert_eq!(ok(&c, json!({"action": "log_escrow"})), json!([]));
+    err(&c, json!({"action": "log_escrow", "remove": "nope"}));
+}

@@ -156,6 +156,17 @@ impl Client {
         self.with_store(|s| s.meta_set("log_escrow", &serde_json::to_string(&all)?))?;
         Ok(json!({ "holder": cert.holder_name, "fingerprint": cert.fingerprint() }))
     }
+
+    /// Stops sealing new log segments to an escrow holder. Segments already
+    /// sealed to them stay readable by them.
+    pub fn remove_escrow(&self, fingerprint: &str) -> Result<Value> {
+        let mut all = self.escrow()?;
+        let before = all.len();
+        all.retain(|c| c.fingerprint() != fingerprint.trim());
+        ensure!(all.len() < before, "no escrow holder with that fingerprint");
+        self.with_store(|s| s.meta_set("log_escrow", &serde_json::to_string(&all)?))?;
+        Ok(json!({ "removed": fingerprint.trim(), "holders": all.len() }))
+    }
 }
 
 /// Seals a run's working folder into log records, then shreds the files.

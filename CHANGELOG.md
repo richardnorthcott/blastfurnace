@@ -42,6 +42,8 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- `log_retention` without `days` answers the current setting; `log_escrow
+  remove=<fingerprint>` removes an escrow holder (new segments only).
 - Meeting notes (`meetings`): `connect_meetings` reads Granola or
   Fireflies with an API key every 10 minutes; each meeting is a post with
   a `meeting` card (When, Attendees, Source, Link, Action items) and a

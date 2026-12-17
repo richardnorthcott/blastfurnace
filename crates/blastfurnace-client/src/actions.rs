@@ -96,8 +96,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("logs", "This device's encrypted logs (PLE1): agent runs in full, with their working files"),
     ("log_read", "{path}: open one log with this device's key"),
     ("logs_wipe", "{keep_days?}: shred logs older than that (0 for all)"),
-    ("log_retention", "{days}: how long logs are kept before they're shredded"),
-    ("log_escrow", "{cert?}: add a FrontierStack escrow holder's certificate (JSON), or list them"),
+    ("log_retention", "{days?}: how long logs are kept before they're shredded; without days, the current setting -> {days}"),
+    ("log_escrow", "{cert?, remove?: fingerprint}: add a FrontierStack escrow holder's certificate (JSON), remove one by fingerprint, or list them [{holder, fingerprint}]"),
     ("bellows", "{space?}: the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders"),
     ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post)"),
     ("bellows_me", "{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}: your own Bellows, which caps how hard you're nudged"),
@@ -1199,14 +1199,17 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(json!({ "shredded": c.log_wipe(keep)? }))
         }
         "log_retention" => {
-            let days = r.get("days").and_then(Value::as_i64).context("days is required")?;
+            let Some(days) = r.get("days").and_then(Value::as_i64) else {
+                return Ok(json!({ "days": c.retention_days() }));
+            };
             ensure!((1..=3650).contains(&days), "keep logs 1 to 3650 days");
             c.with_store(|st| st.meta_set("log_retention_days", &days.to_string()))?;
             Ok(json!({ "days": days, "shredded": c.log_wipe(days)? }))
         }
-        "log_escrow" => match os(r, "cert") {
-            Some(cert) => c.add_escrow(&cert),
-            None => Ok(json!(c.escrow()?.iter().map(|e| json!({"holder": e.holder_name, "fingerprint": e.fingerprint()})).collect::<Vec<_>>())),
+        "log_escrow" => match (os(r, "cert"), os(r, "remove")) {
+            (Some(cert), _) => c.add_escrow(&cert),
+            (None, Some(fp)) => c.remove_escrow(&fp),
+            (None, None) => Ok(json!(c.escrow()?.iter().map(|e| json!({"holder": e.holder_name, "fingerprint": e.fingerprint()})).collect::<Vec<_>>())),
         },
         "spend" => {
             let sess = c.require_session()?;
