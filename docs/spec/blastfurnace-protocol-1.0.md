@@ -995,7 +995,9 @@ name; servers announce or don't.
 ### 8.2 Errors
 
 An error answer has a 4xx or 5xx status and a JSON body with a non-empty
-human-readable `error` string:
+human-readable `error` string. This holds for every request under `/v1/`,
+including ones a server can't read: a body that isn't JSON or lacks a
+member, an unknown path or method.
 
 ```json
 { "error": "forbidden: only space admins can change the space" }
@@ -1003,12 +1005,14 @@ human-readable `error` string:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed or breaks a rule not covered below |
+| 400 | The request is malformed (including a JSON body of the wrong shape) or breaks a rule not covered below |
 | 401 | No token, an unknown or ended token, or wrong credentials |
 | 403 | The account may not do this |
 | 404 | No such thing, or one the account may not know of ([§6.3](#63-space-kinds-and-visibility)) |
-| 413 | Too many events in one batch ([§8.5](#85-sync)) |
-| 429 | Rate limited ([§8.3](#83-rate-limits)) |
+| 405 | The path doesn't take that method |
+| 413 | Too many events in one batch ([§8.5](#85-sync)), or a body over the server's limit |
+| 415 | A request with a body didn't send `Content-Type: application/json` |
+| 429 | Rate limited ([§8.3](#83-rate-limits)); the error starts `slow down` or says to try again later |
 | 5xx | The server failed |
 
 The `error` text MAY start with a lower-case class and a colon:
@@ -1021,13 +1025,18 @@ results ([§8.5](#85-sync)) whose `error` follows the same rules.
 
 ### 8.3 Rate limits
 
-A server SHOULD limit sign-in attempts. The reference server allows 20
-calls of `POST /v1/register` and `POST /v1/login` (and the OAuth sign-in of
-the `mcp.remote` feature) per client address in any 5 minutes, counting
+A server SHOULD limit sign-in attempts, which include every check of a
+password. The reference server allows 20 calls of `POST /v1/register`,
+`POST /v1/login` and `POST /v1/password` (and the OAuth sign-in of the
+`mcp.remote` feature) per client address in any 5 minutes, counting
 successes and failures, and answers more with 429; the number is an admin
 setting. Feature APIs MAY have their own limits (the reference server's
 discovery table answers 600 messages per address per 5 minutes; its AI
-answers 60 per person per hour). A client that gets 429 SHOULD wait before
+answers 60 per person per hour).
+
+A server MUST answer a request refused by any rate limit with 429, not
+400, and SHOULD send `Retry-After` (seconds; the reference server sends
+60). A client that gets 429 SHOULD wait that long, or a while, before
 trying again.
 
 ### 8.4 Accounts, sessions and devices
@@ -1066,8 +1075,10 @@ another account, or that was revoked: refused (4xx).
 
 **`GET /v1/me`**: `{"account", "device", "admin", "devices": [device]}`.
 
-**`POST /v1/password`**: `{old, new}`. A wrong `old` is 401. On success
-every session of the account ends.
+**`POST /v1/password`**: `{old, new}`. A wrong `old` is 401. It counts
+toward the sign-in limit ([§8.3](#83-rate-limits)), so a stolen session
+can't be used to guess the password. On success every session of the
+account ends.
 
 **`POST /v1/devices/{id}/revoke`**: revoke one of the account's own devices.
 Its sessions end at once; it is marked revoked in the directory; it can't
@@ -1110,6 +1121,11 @@ ones with 413. It applies the events one by one, in order, and answers
 - An event's `author` and `device` MUST be the session's account and
   device; otherwise the result is an error starting `forbidden:`.
 - A refused event is not stored, and doesn't stop the events after it.
+- An element of `events` that isn't a well-formed signed event (an unknown
+  op `kind`, a missing member, a wrong type) is refused as its own result,
+  with an error starting `invalid:` and `id` as the element's `id` (null
+  if it has none); the others are applied. Only a body that isn't
+  `{"events": [ … ]}` at all is an HTTP error ([§8.2](#82-errors)).
 - A server MAY refuse an event by local policy (the reference server's
   secret firewall refuses content with keys or passwords in it, with an
   error starting `secret:`).
@@ -1450,7 +1466,10 @@ cargo run -p blastfurnace-conformance -- --server http://127.0.0.1:8640
 With `--json` it prints a JSON report; it exits non-zero when a check
 fails. A server without open registration needs `--invite <code>` (twice,
 for the checks that need two accounts). Each run makes about 10 sign-in
-calls, well within the limit of [§8.3](#83-rate-limits).
+calls, well within the limit of [§8.3](#83-rate-limits). With
+`--rate-limits` it also checks that limit, by checking wrong passwords
+until it gets 429; that uses up the limit for its address for a few
+minutes.
 
 Passing the suite doesn't make a server conforming: it checks the most
 important rules, not all of them.
@@ -1537,15 +1556,18 @@ they can be fixed in the code or in this document before 1.0.
    redaction removes `op.card` too, and a replica refuses a redacted entry
    that has one; the reference server strips cards from entries it
    redacted earlier when it upgrades.
-5. **Error bodies.** Requests the framework rejects before the handler
+5. **Error bodies.** Requests the framework rejected before the handler
    (a body that isn't JSON, an unknown op `kind` anywhere in a batch,
-   a missing member) get a plain-text answer (400, 415 or 422), not the
-   JSON error of [§8.2](#82-errors). One malformed event in a
-   `POST /v1/events` batch fails the whole batch this way, instead of one
-   result.
-6. **Rate-limit status.** Sign-in limits answer 429, but the discovery
-   table, the Counter and the AI limits answer 400 (their errors start
-   `slow down`).
+   a missing member) got a plain-text answer (400, 415 or 422), not the
+   JSON error of [§8.2](#82-errors), and one malformed event in a
+   `POST /v1/events` batch failed the whole batch. *Resolved:* every error
+   under `/v1/` is JSON (a body of the wrong shape is 400, no longer 422),
+   and a malformed event is one refused result ([§8.5](#85-sync)).
+6. **Rate-limit status.** Sign-in limits answered 429, but the discovery
+   table, the Counter and the AI limits answered 400 (their errors start
+   `slow down`). *Resolved:* every limit answers 429 with `Retry-After`
+   ([§8.3](#83-rate-limits)), and `POST /v1/password` now counts toward
+   the sign-in limit.
 7. **`GET /v1/company`** needs no token but signs a fresh record with a new
    `seq`, and writes to the database, on every call.
 8. **`closed` spaces.** *Resolved:* the code called them "listed", but only

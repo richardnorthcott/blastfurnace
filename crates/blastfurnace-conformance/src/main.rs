@@ -12,7 +12,7 @@ const USAGE: &str = "\
 blastfurnace-conformance: check a Blastfurnace server against the protocol spec
 
 Usage:
-  blastfurnace-conformance --server <url> [--invite <code>]... [--json] [--timeout <seconds>]
+  blastfurnace-conformance --server <url> [--invite <code>]... [--json] [--timeout <seconds>] [--rate-limits]
   blastfurnace-conformance --vectors
   blastfurnace-conformance --check-vectors <file>
 
@@ -23,6 +23,8 @@ Usage:
   --json                Print the report as JSON.
   --timeout <seconds>   How long one request may take; at least 30, the
                         default, for the long-poll checks.
+  --rate-limits         Also check that sign-in is rate-limited (429). This
+                        uses up the limit for your address for some minutes.
   --vectors             Print the spec's test vectors (docs/spec/vectors.json).
   --check-vectors <f>   Check a test vector file with the reference code.
 
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
     let mut server = None;
     let mut invites = Vec::new();
     let mut json = false;
+    let mut rate_limits = false;
     let mut timeout = 30u64;
     let mut i = 0;
     let value = |i: usize| args.get(i + 1).cloned();
@@ -62,6 +65,7 @@ fn main() -> ExitCode {
                 None => return usage("--invite needs a code"),
             },
             "--json" => json = true,
+            "--rate-limits" => rate_limits = true,
             "--timeout" => match take().and_then(|v| v.parse().ok()) {
                 Some(t) => timeout = t,
                 None => return usage("--timeout needs a number of seconds"),
@@ -101,6 +105,7 @@ fn main() -> ExitCode {
     };
     let mut opts = Options::new(&server);
     opts.invites = invites;
+    opts.rate_limits = rate_limits;
     opts.timeout = Duration::from_secs(timeout.max(1));
     let report = run(&opts);
     if json {
