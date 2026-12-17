@@ -393,6 +393,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "blastfurnace-conformance"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "blastfurnace-engine",
+ "blastfurnace-proto",
+ "blastfurnace-server",
+ "hex",
+ "hmac 0.12.1",
+ "reqwest",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "blastfurnace-engine"
 version = "0.5.0"
 dependencies = [

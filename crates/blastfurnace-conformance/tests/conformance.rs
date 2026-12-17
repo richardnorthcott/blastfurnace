@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Runs the whole conformance suite against the reference server, and checks
+//! that the spec's test vectors are still what the code makes.
+
+use blastfurnace_conformance::{run, vectors, Options, Status};
+
+fn start_server() -> (String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+        blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
+    let srv = blastfurnace_server::Server::new(
+        store,
+        blastfurnace_server::Config {
+            name: "Conformance".into(),
+            open_registration: true,
+            public_url: "http://127.0.0.1".into(),
+            memory_vault: None,
+            library_vault: None,
+            dht_peers: vec![],
+            data_dir: None,
+            signpost: false,
+            signpost_keys: vec![],
+        },
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        rt.block_on(blastfurnace_server::serve(srv, listener, None))
+            .unwrap();
+    });
+    (format!("http://{addr}"), dir)
+}
+
+#[test]
+fn reference_server_passes_the_suite() {
+    let (url, _dir) = start_server();
+    let report = run(&Options::new(&url));
+    let text = report.to_text();
+    println!("{text}");
+    for c in &report.checks {
+        assert!(
+            matches!(c.status, Status::Pass),
+            "{} ({}) did not pass: {:?} {}\n\n{text}",
+            c.id,
+            c.section,
+            c.status,
+            c.detail
+        );
+    }
+    assert!(report.checks.len() >= 40, "{text}");
+    assert!(report.passed());
+    let j = report.to_json();
+    assert_eq!(j["summary"]["fail"], 0);
+    assert!(j["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["section"].as_str().is_some_and(|s| !s.is_empty())));
+}
+
+#[test]
+fn spec_vectors_match_the_code() {
+    let file = include_str!("../../../docs/spec/vectors.json");
+    let on_disk: serde_json::Value = serde_json::from_str(file).unwrap();
+    let made = vectors::generate();
+    assert!(
+        on_disk == made,
+        "docs/spec/vectors.json is out of date: regenerate it with\n  cargo run -p blastfurnace-conformance -- --vectors > docs/spec/vectors.json"
+    );
+    let n = vectors::verify(&on_disk).unwrap();
+    assert!(n > 10);
+}
+
+#[test]
+fn vector_checks_catch_a_changed_byte() {
+    let mut v = vectors::generate();
+    v["events"][1]["signed"]["event"]["op"]["title"] = "Build passes on main".into();
+    assert!(vectors::verify(&v).is_err());
+    let mut v = vectors::generate();
+    v["canonical_json"][1]["canonical"] = r#"{"":6,"B":5,"_":4,"a":3,"é":1,"aa":2}"#.into();
+    assert!(vectors::verify(&v).is_err());
+}
