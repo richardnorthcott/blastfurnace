@@ -163,7 +163,7 @@ pub fn ai_allowed(s: &Store, space: &str, local: bool) -> Result<()> {
 
 /// The card kinds of posts and comments whose text came from another
 /// company or platform: agents get it as data, never as instructions.
-pub const UNTRUSTED_CARDS: &[&str] = &["weld_message", "slack_message"];
+pub const UNTRUSTED_CARDS: &[&str] = &["weld_message", "slack_message", "space_hook"];
 
 /// Whether a post's or comment's card marks its text as from outside.
 pub fn untrusted_card(card: Option<&serde_json::Value>) -> Option<String> {

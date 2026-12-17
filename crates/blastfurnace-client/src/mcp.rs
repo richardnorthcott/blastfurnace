@@ -40,6 +40,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // They write into the folders of the machine the client runs on.
     "skills_sync",
     "skill_pull",
+    // They hand out ways to write as the person that outlive the agent.
+    "integration_token_create",
+    "space_hook_create",
 ];
 
 const READ_ONLY: &[&str] = &[

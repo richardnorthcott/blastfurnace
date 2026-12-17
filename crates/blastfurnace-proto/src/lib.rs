@@ -23,6 +23,7 @@ pub mod files;
 pub mod firewall;
 pub mod httpsig;
 pub mod keys;
+pub mod links;
 pub mod seclog;
 pub mod skill;
 pub mod text;
@@ -677,6 +678,16 @@ impl Card {
         Ok(())
     }
 
+    /// No field's value is a link of a blocked scheme (`javascript:`,
+    /// `data:`, `file:` and the like; see [`links`]). New events only, like
+    /// [`Card::check_actions`].
+    pub fn check_links(&self) -> Result<()> {
+        for f in &self.fields {
+            links::check_value(&f.value)?;
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         let word = |w: &str, max: usize| {
             !w.is_empty()
@@ -741,7 +752,10 @@ impl Op {
         match self {
             Op::PostCreate { card: Some(c), .. }
             | Op::PostEdit { card: Some(c), .. }
-            | Op::CommentCreate { card: Some(c), .. } => c.check_actions(),
+            | Op::CommentCreate { card: Some(c), .. } => {
+                c.check_actions()?;
+                c.check_links()
+            }
             _ => Ok(()),
         }
     }

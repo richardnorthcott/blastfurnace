@@ -115,6 +115,9 @@ impl Client {
                 )?;
                 Ok(serde_json::from_value(info["file"].clone())?)
             }
+            Value::String(_) if self.is_server_side() => bail!(
+                "forbidden: files here are f_ ids from an upload (POST /v1/files/uploads) or file objects; a path would name a file on the server's machine"
+            ),
             Value::String(local) => {
                 let up = self.file_upload(sess, local, None, None)?;
                 Ok(serde_json::from_value(up["file"].clone())?)

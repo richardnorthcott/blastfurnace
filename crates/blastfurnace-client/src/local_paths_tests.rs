@@ -53,7 +53,7 @@ fn ok(c: &Client, req: Value) -> Value {
 
 /// Signs `handle` in to the server's `/mcp` the way Claude does (OAuth with
 /// PKCE, no workspace limit) and returns the access token.
-fn connector_token(url: &str, handle: &str, password: &str) -> String {
+pub(crate) fn connector_token(url: &str, handle: &str, password: &str) -> String {
     use base64::Engine;
     use sha2::Digest;
     let http = reqwest::blocking::Client::builder()

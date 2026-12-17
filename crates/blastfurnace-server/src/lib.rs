@@ -32,6 +32,7 @@ pub mod forge_prs;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
+pub mod integrations;
 pub mod library;
 pub mod logs;
 pub mod mcp;
@@ -332,6 +333,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(smelter::routes())
         .merge(flux::routes())
         .merge(connect::routes())
+        .merge(integrations::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
@@ -345,6 +347,9 @@ pub fn router(srv: Shared) -> Router {
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
+        .layer(axum::middleware::from_fn(
+            integrations::tokens_only_where_allowed,
+        ))
         .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
 }
@@ -368,6 +373,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("calendar", 1),
     ("cards", 1),
+    ("cards.links", 1),
     ("changes", 1),
     ("channels", 1),
     ("channels.inbound", 1),
@@ -377,7 +383,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
-    ("files.attachments", 1),
+    ("files.attachments", 2),
     ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
@@ -388,6 +394,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
+    ("integrations", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
@@ -401,11 +408,13 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
+    ("rest.writes", 1),
     ("runs", 1),
     ("search", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
+    ("space_hooks", 1),
     ("spend", 1),
     ("t3code", 1),
     ("tasks", 1),
@@ -446,6 +455,9 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     });
     v["bot"] = json!(srv.bot.account);
     v["signatures"] = json!("ed25519+ml-dsa-65");
+    if let Ok(l) = srv.with_store(|s| Ok(integrations::link_schemes(s))) {
+        v["link_schemes"] = json!(l);
+    }
     if let Ok(Some(f)) = srv.with_store(|s| Ok(federation::well_known(s))) {
         v["federation"] = f;
     }
@@ -641,6 +653,8 @@ async fn directory(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
             for a in &accounts {
                 devices.extend(s.devices_of(&a.id)?);
             }
+            let mut devices = json!(devices);
+            integrations::mark_via(s, &mut devices)?;
             Ok(json!({ "version": db::directory_version(s)?, "accounts": accounts, "devices": devices }))
         })
     })

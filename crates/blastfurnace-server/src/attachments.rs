@@ -1389,11 +1389,55 @@ async fn to_library(
 
 // MARK: upload routes
 
-async fn upload_route(State(srv): State<Shared>, h: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&srv, &h).await?;
+/// With `?name=` the request is the whole file (`files.attachments` 2):
+/// it is finished at once, checked against `sha256` when given, and
+/// answered `{file, url}`.
+#[derive(Deserialize, Default)]
+struct OneShotQ {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    mime: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+async fn upload_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<OneShotQ>,
+    body: Bytes,
+) -> ApiResult {
+    let account = crate::integrations::upload_account(&srv, &h).await?;
     let s2 = srv.clone();
+    let Some(name) = q.name.filter(|n| !n.trim().is_empty()) else {
+        return Ok(Json(
+            blocking(move || upload_new(&s2, &account, &body)).await?,
+        ));
+    };
+    let mime = q.mime.filter(|m| !m.trim().is_empty()).or_else(|| {
+        h.get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .filter(|m| *m != "application/octet-stream")
+            .map(str::to_string)
+    });
     Ok(Json(
-        blocking(move || upload_new(&s2, &a.account, &body)).await?,
+        blocking(move || {
+            let sha256 = q
+                .sha256
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| hex::encode(Sha256::digest(&body)));
+            let up = upload_new(&s2, &account, &body)?;
+            let id = up["upload"].as_str().context("no upload")?.to_string();
+            let mut out = upload_finish(&s2, &account, &id, &Finish { sha256, name, mime })?;
+            let base = s2.config.public_url.trim_end_matches('/').to_string();
+            out["url"] = json!(format!(
+                "{base}/v1/files/{}",
+                out["file"]["id"].as_str().unwrap_or("")
+            ));
+            Ok(out)
+        })
+        .await?,
     ))
 }
 
@@ -1410,10 +1454,10 @@ async fn upload_more_route(
     Query(q): Query<OffsetQ>,
     body: Bytes,
 ) -> ApiResult {
-    let a = auth(&srv, &h).await?;
+    let account = crate::integrations::upload_account(&srv, &h).await?;
     let s2 = srv.clone();
     Ok(Json(
-        blocking(move || upload_more(&s2, &a.account, &id, q.offset, &body)).await?,
+        blocking(move || upload_more(&s2, &account, &id, q.offset, &body)).await?,
     ))
 }
 
@@ -1422,9 +1466,9 @@ async fn upload_delete_route(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let a = auth(&srv, &h).await?;
+    let account = crate::integrations::upload_account(&srv, &h).await?;
     let s2 = srv.clone();
-    blocking(move || upload_delete(&s2, &a.account, &id)).await?;
+    blocking(move || upload_delete(&s2, &account, &id)).await?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1434,10 +1478,10 @@ async fn finish_route(
     Path(id): Path<String>,
     Json(req): Json<Finish>,
 ) -> ApiResult {
-    let a = auth(&srv, &h).await?;
+    let account = crate::integrations::upload_account(&srv, &h).await?;
     let s2 = srv.clone();
     Ok(Json(
-        blocking(move || upload_finish(&s2, &a.account, &id, &req)).await?,
+        blocking(move || upload_finish(&s2, &account, &id, &req)).await?,
     ))
 }
 
