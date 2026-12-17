@@ -68,6 +68,22 @@ fn reference_server_passes_the_suite() {
         "limits.sign-in",
         "federation.unsigned",
         "federation.replicate",
+        "files.upload",
+        "files.attach",
+        "files.download",
+        "files.active-types",
+        "floor.runs",
+        "e2ee.unsealed",
+        "e2ee.key-packages",
+        "skills.not-served-before-approval",
+        "hub.status",
+        "weld.status",
+        "t3code.status",
+        "files.upload-single",
+        "cards.links",
+        "integrations.rest-writes",
+        "space_hooks.signature",
+        "mail.inbound",
     ] {
         assert!(report.checks.iter().any(|c| c.id == id), "{id} ran");
     }

@@ -90,10 +90,13 @@ fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
 for missing input (a comment's text, say) before running it. A new card's
 actions may only be `basecamp_action`, `forge_action`, `form_submissions`,
-`meeting_tasks`, `react`, `resolve`, `skill_review`, `t3_action` or `tool_action` (cards signed before
-this rule still verify). Apps run one only when the person presses it,
-on the card's own post, and ask before one that changes something outside
-(`card_action {target, id, confirmed?}` in the client core does all this). The server
+`meeting_tasks`, `react`, `resolve`, `run_permission`, `skill_review`,
+`t3_action` or `tool_action` (cards signed before this rule still
+verify). Apps run one only when the person presses it, on the card's own
+post, and ask before one that changes something outside, answers an
+agent, allows an agent's tool or approves a skill (spec §5.13 lists
+which presses ask; `card_action {target, id, confirmed?}` in the client
+core does all this). The server
 puts cards on posts it makes from pull requests and issues, and keeps their
 State and buttons current. Cards are part of the signed event: an app
 from before `cards` (0.5.0) can't verify an event that carries one.
@@ -531,8 +534,8 @@ before anything else, a client or a peer server reads
   `capabilities`, the server's current `digest`. When it changes, the
   client reads the document again; the `sync` action reports
   `capabilities_changed`.
-- **Between servers:** before a server talks to a peer (discovery today,
-  federation later) it reads the peer's document and agrees on a version
+- **Between servers:** before a server talks to a peer (discovery,
+  federation, Weld) it reads the peer's document and agrees on a version
   and features the same way. A peer it can't talk to is left out.
 
 The rules are implemented once, in `blastfurnace_proto::capabilities`,
@@ -2960,7 +2963,8 @@ Slack, agent-run and Change cards with an Open button in Slack, a link to
 the exact comment on "replying to" lines, Socket Mode for a gateway
 without a public address, a relay through a hub when the company's server
 can't be reached, finding a company by its id in the discovery table,
-weld conformance checks, and Enterprise Grid org-wide installs.
+conformance checks of the link flow (the suite checks only the status
+and admin routes), and Enterprise Grid org-wide installs.
 
 ## Hub (`hub`)
 
@@ -3209,7 +3213,7 @@ last-resort one (replaced every 30 days), and tops up below 8:
 | --- | --- |
 | `GET /v1/e2ee/key_packages` | `{device, count, last_resort_at}` for the calling device |
 | `PUT /v1/e2ee/key_packages` `{packages, last_resort?}` | upload (base64url TLS-encoded KeyPackages, each at most 16 KiB; 100 at a time, 100 kept) |
-| `POST /v1/e2ee/claim` `{space, accounts, have}` | a member takes one package for each device of those accounts that isn't in `have`: a one-time one, else the last-resort one -> `{packages: [{device, key_package}], unreachable}` |
+| `POST /v1/e2ee/claim` `{space, accounts, have}` | a member takes one package for each device of those accounts that isn't in `have`: a one-time one, else the last-resort one -> `{packages: [{device: {id, account, public, name, revoked}, key_package}], unreachable}` (`unreachable`: partner domains that didn't answer) |
 | `POST /v1/federation/e2ee/claim` | the same between servers (signed, §14.3), for a shared space's partner's people |
 
 **Refused in encrypted spaces.** The server's AI (`ai_complete` with the

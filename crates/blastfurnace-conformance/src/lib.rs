@@ -24,7 +24,8 @@ pub struct Options {
     /// The server's base URL, such as `http://127.0.0.1:8640`.
     pub server: String,
     /// Invite codes for servers without open registration. The suite needs
-    /// two accounts for its permission checks; with fewer, those are skipped.
+    /// two accounts for its permission checks and a third (an agent) for the
+    /// skills check; with fewer, those are skipped.
     pub invites: Vec<String>,
     /// How long one HTTP request may take.
     pub timeout: Duration,

@@ -310,7 +310,6 @@ All notable changes are recorded here. The format follows
   signatures, replays, out-of-order and future events, permissions, cards,
   error shapes, and each optional feature the server advertises. Every
   check cites its spec section. The reference server passes it in CI.
-
 - **Tuyeres: Blastfurnace on your messaging apps.** Nudges, reminders,
   digests and @mentions also go out on Telegram, Discord, Matrix,
   WhatsApp (Business Cloud API, with the 24-hour window and approved
@@ -433,8 +432,6 @@ All notable changes are recorded here. The format follows
   `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
   `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
   `revoke_admin_key`.
-- Security: `PUT /v1/admin/anchor` no longer changes the program that
-  writes anchors to a chain; that is set only on the server's machine.
 - Claude and ChatGPT connectors (`mcp.remote`): the server is a remote
   MCP server at `/mcp` (Streamable HTTP) with OAuth 2.1 sign-in
   (discovery, dynamic registration, PKCE). `/mcp?space=<id>` keeps the
@@ -494,7 +491,17 @@ All notable changes are recorded here. The format follows
   one (and writing to the database) on every call.
 - `blastfurnace-conformance` checks the JSON error shape, malformed events
   in a batch and that reading the company record doesn't change it;
-  `--rate-limits` also checks the sign-in limit answers 429.
+  `--rate-limits` also checks the sign-in limit answers 429. When the
+  server advertises them, it also checks file attachments (pieces, the
+  hash, ranges, safe download headers, who may read), Forge Floor (the
+  runs list, who may control a run), encrypted spaces (key packages,
+  unsealed and `attach` events refused), team skills (no draft served
+  to an agent, no approving your own), the shape and access rules
+  of the hub, Weld and T3 Code status routes, single-request uploads,
+  `javascript:` card links refused, integration tokens kept to their
+  spaces and scopes and dead once revoked, space hook signatures
+  (bad, stale and replayed deliveries refused) and the mail webhook's
+  refusals.
 
 ### Security
 
@@ -526,16 +533,20 @@ All notable changes are recorded here. The format follows
   the server upgrades (schema 6).
 - **Card buttons can only run safe actions.** New cards may name only
   `basecamp_action`, `forge_action`, `form_submissions`, `meeting_tasks`,
-  `react`, `resolve` and `tool_action`; the app refuses others before
-  signing and the server refuses them in new events. Events signed before
-  still verify. The new `card_action {target, id}` presses a button: it
-  runs only those actions, only on the card's own post, and needs
-  `confirmed: true` for one that changes an issue or to-do outside (the
-  error code is `confirm`).
+  `react`, `resolve`, `run_permission`, `skill_review`, `t3_action` and
+  `tool_action`; the app refuses others before signing and the server
+  refuses them in new events. Events signed before still verify. The new
+  `card_action {target, id}` presses a button: it runs only those
+  actions, only on the card's own post, and needs `confirmed: true` for
+  one that changes an issue or to-do outside, answers or denies an
+  agent's request, allows an ACP agent's tool or approves a skill (the
+  error code is `confirm`); spec §5.13 lists which presses ask.
 - **Rate limits answer 429 with `Retry-After`** everywhere: the discovery
   table, the Counter and the AI limits answered 400.
 - **`POST /v1/password` counts toward the sign-in limit**, so a stolen
   session can't be used to guess the password.
+- `PUT /v1/admin/anchor` no longer changes the program that writes
+  anchors to a chain; that is set only on the server's machine.
 
 ## [0.5.0] - 2026-12-16
 
@@ -545,22 +556,6 @@ All notable changes are recorded here. The format follows
   and their features, each with a version; apps and other servers agree on
   what both support, notice upgrades during sync, and say which side to
   update when they can't talk. See docs/PROTOCOL.md.
-
-### Changed
-
-- The version is now 0.5.0.
-
-- Renamed everything from Smithy to Blastfurnace: the crates
-  (`blastfurnace-*`), the programs (`blastfurnace-server`, `blastfurnace`),
-  the C interface (`blastfurnace.h`, `blastfurnace_*` functions), settings
-  (`BLASTFURNACE_*`), the discovery address (`/.well-known/blastfurnace`),
-  links (`blastfurnace://`), webhook signatures (`X-Blastfurnace-Signature`),
-  the server's own account (`@furnace`) and the signing labels. Events,
-  stores and anchors made under the old names don't verify or open under the
-  new ones.
-
-### Added
-
 - First open-source tree: the protocol (`blastfurnace-proto`), engine
   (`blastfurnace-engine`), search (`blastfurnace-search`), client core
   (`blastfurnace-client`), C interface (`blastfurnace-ffi`), command line client
@@ -573,6 +568,18 @@ All notable changes are recorded here. The format follows
 - Forge webhooks for Gitea, Forgejo and GitHub.
 - Post-quantum protection: hybrid Ed25519 + ML-DSA-65 signatures on every
   event, and TLS 1.3 preferring X25519MLKEM768.
+
+### Changed
+
+- The version is now 0.5.0.
+- Renamed everything from Smithy to Blastfurnace: the crates
+  (`blastfurnace-*`), the programs (`blastfurnace-server`, `blastfurnace`),
+  the C interface (`blastfurnace.h`, `blastfurnace_*` functions), settings
+  (`BLASTFURNACE_*`), the discovery address (`/.well-known/blastfurnace`),
+  links (`blastfurnace://`), webhook signatures (`X-Blastfurnace-Signature`),
+  the server's own account (`@furnace`) and the signing labels. Events,
+  stores and anchors made under the old names don't verify or open under the
+  new ones.
 
 [Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/richardnorthcott/blastfurnace/releases/tag/v0.5.0

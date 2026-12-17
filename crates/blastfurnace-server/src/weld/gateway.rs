@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Weld's gateway: the Slack-facing end (spec §15.3).
+//! Weld's gateway: the Slack-facing end (spec §15, §15.3 to §15.6).
 //!
 //! A gateway operator makes one Slack app (from [`manifest`]) and gives
 //! this server its client id, client secret and signing secret. Slack

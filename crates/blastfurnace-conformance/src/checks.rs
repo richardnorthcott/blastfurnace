@@ -17,6 +17,8 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+#[path = "feature_checks.rs"]
+mod feature_checks;
 #[path = "fed_checks.rs"]
 mod fed_checks;
 
@@ -33,6 +35,18 @@ struct Resp {
     body: Value,
     text: String,
     retry_after: Option<String>,
+    headers: reqwest::header::HeaderMap,
+}
+
+impl Resp {
+    /// A response header as text, or "" when it is missing.
+    fn header(&self, name: &str) -> String {
+        self.headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    }
 }
 
 impl Resp {
@@ -97,7 +111,13 @@ impl Http {
             r = r.header(*k, *v);
         }
         if let Some(b) = body {
-            r = r.header("content-type", "application/json").body(b);
+            if !headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            {
+                r = r.header("content-type", "application/json");
+            }
+            r = r.body(b);
         }
         let resp = r
             .send()
@@ -108,6 +128,7 @@ impl Http {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
+        let headers = resp.headers().clone();
         let text = resp.text().unwrap_or_default();
         let body = serde_json::from_str(&text).unwrap_or(Value::Null);
         Ok(Resp {
@@ -115,6 +136,7 @@ impl Http {
             body,
             text,
             retry_after,
+            headers,
         })
     }
 
@@ -332,6 +354,11 @@ impl Ctx {
     }
 
     fn register(&mut self, label: &str) -> Result<User> {
+        self.register_as(label, false)
+    }
+
+    /// Registers a person, or with `agent` an agent account.
+    fn register_as(&mut self, label: &str, agent: bool) -> Result<User> {
         let open = self.wk["registration"] == "open";
         let invite = if open {
             None
@@ -356,6 +383,9 @@ impl Ctx {
             "password": password,
             "device": { "public": key.public().to_b64(), "name": "blastfurnace-conformance" },
         });
+        if agent {
+            body["agent"] = json!(true);
+        }
         if let Some(i) = invite {
             body["invite"] = json!(i);
         }
@@ -549,6 +579,7 @@ pub fn run(opts: &Options) -> Report {
     permissions(&mut c);
     features(&mut c);
     fed_checks::checks(&mut c);
+    feature_checks::checks(&mut c);
     sessions_end(&mut c);
     rate_limits(&mut c);
     Report {
