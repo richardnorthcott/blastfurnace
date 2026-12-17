@@ -2040,6 +2040,7 @@ fn apply(
             );
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
+            #[allow(clippy::type_complexity)]
             let row: Option<(String, String, String, String, bool, bool, Option<i64>, String, bool)> = c
                 .query_row(
                     "SELECT post, author, question, options, multi, anonymous, closes_at, results, closed

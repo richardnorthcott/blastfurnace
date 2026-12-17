@@ -150,6 +150,9 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::t3code::SCHEMA)?;
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;
+    s.conn().execute_batch(crate::roles::SCHEMA)?;
+    s.conn().execute_batch(crate::automod::SCHEMA)?;
+    s.conn().execute_batch(crate::calendar::RSVP_SCHEMA)?;
     s.conn().execute_batch(crate::mail::SCHEMA)?;
     crate::mail::upgrade(s)?;
     // Columns added after the first release of the schema.

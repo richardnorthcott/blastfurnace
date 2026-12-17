@@ -13,6 +13,7 @@ pub mod admin;
 pub mod ai;
 pub mod anchor;
 pub mod attachments;
+pub mod automod;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
@@ -47,6 +48,7 @@ pub mod meetings;
 pub mod portfolios;
 pub mod radicle;
 pub mod readstate;
+pub mod roles;
 pub mod search;
 pub mod signpost;
 pub mod skills;
@@ -326,6 +328,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(forms::routes())
         .merge(files::routes())
         .merge(attachments::routes())
+        .merge(roles::routes())
+        .merge(automod::routes())
+        .merge(calendar::community_routes())
         .merge(tools::routes())
         .merge(skills::routes())
         .merge(bellows::routes())
@@ -378,6 +383,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("ai.providers", 1),
     ("anchoring", 1),
     ("audit", 1),
+    ("automod", 1),
     ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
@@ -399,6 +405,8 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
+    ("emoji", 1),
+    ("events.rsvp", 1),
     ("federation", 1),
     ("files", 1),
     ("files.attachments", 2),
@@ -427,12 +435,15 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
+    ("moderation", 1),
     ("nodes", 1),
+    ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
     ("rest.writes", 1),
+    ("roles", 1),
     ("runs", 1),
     ("search", 1),
     ("skills", 1),
@@ -786,11 +797,23 @@ async fn post_events(
                     guard::check_event(s, ev)
                         .and_then(|_| federation::host_guard(s, ev))
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
+                        .and_then(|_| roles::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })
                 } else {
+                    // Auto-mod reads the words before the host orders them.
+                    let warning = match automod::screen(&s2, s, ev) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            out.push(json!({ "id": ev.id, "error": e.to_string() }));
+                            continue;
+                        }
+                    };
                     match s.host_apply(ev) {
-                        Ok(applied) => json!({ "id": ev.id, "seq": applied.seq }),
+                        Ok(applied) => match warning {
+                            Some(w) => json!({ "id": ev.id, "seq": applied.seq, "warning": w }),
+                            None => json!({ "id": ev.id, "seq": applied.seq }),
+                        },
                         Err(e) => {
                             let msg = e.to_string();
                             match msg.strip_prefix("duplicate:").and_then(|n| n.parse::<i64>().ok()) {
