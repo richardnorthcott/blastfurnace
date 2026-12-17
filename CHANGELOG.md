@@ -19,6 +19,43 @@ All notable changes are recorded here. The format follows
   meta table (no migration); replicas read the directory once more after
   upgrading.
 
+- **Project mail 2** (feature `mail` version 2). A Mail tab list
+  (`mail_threads`: each email thread's title, last message, people,
+  message count, unread and held mail); held mail keeps its attachments
+  until a space admin accepts it (then attached) or rejects it (then
+  deleted; held mail goes after 30 days); stakeholder digests and
+  notifications carry `List-Unsubscribe` (mailto and https) with RFC 8058
+  one-click `List-Unsubscribe-Post` and a footer link, and members see who
+  unsubscribed; digest hour and time zone per space (`space_mail_set
+  {digest_hour, time_zone}`) and per stakeholder, defaulting to the
+  server's; delivery status from the relay (DSNs posted to the inbound
+  webhook, or JSON to `/v1/mail/status`) shown per outbox item, with hard
+  bounces marking the address and stopping automatic mail to it.
+- **The Counter for customers' sites, apps and mail** (features
+  `counter.widget`, `counter.sdk`, `counter.mail`, `counter.sla`,
+  `counter.reports`; `counter` stays at version 1). A widget
+  (`/desk/{slug}/widget.js`, one script tag) opens the desk in a frame on
+  the origins a space admin lists (`widget_origins`), with
+  `frame-ancestors` and origin-checked `postMessage`, and CORS for the
+  same origins. A documented public API ([docs/COUNTER-SDK.md](docs/COUNTER-SDK.md)):
+  ticket tokens in `X-Counter-Token`, a mailed customer link
+  (`POST …/link`, `GET …/mine`, `X-Counter-Customer`) to list all of a
+  customer's tickets, Forecourt topics (`POST …/forum`, with
+  `forum_posting` off, review or open), search and votes, and a small
+  JavaScript client (`/desk/{slug}/sdk.js`). Mail through project mail:
+  `<slug>+desk@` the mail domain, and outsiders writing to the space's
+  address, open tickets; customers' replies (by reply address,
+  In-Reply-To or `[#n]`) land on their ticket as customer messages; staff
+  replies go out through the relay with a reply address. SLAs:
+  resolution targets beside first-response ones, a warning point,
+  business hours with a time zone, a clock that stops while waiting on
+  the customer, `sla` on every ticket, and warning and breach cards in
+  the thread that nudge the owner. Reports: `desk_report` (opened,
+  closed, median first response and resolution, SLA met %, by priority,
+  owner and tag, top suggestions by votes) and a CSV export for space
+  admins. Tickets have tags. `counter_setup` now changes only the
+  settings it's given. The desk's page uses a script nonce instead of
+  `'unsafe-inline'` scripts.
 - **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
   `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
   are then sealed with MLS (RFC 9420) between its members' devices and the

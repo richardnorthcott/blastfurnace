@@ -586,8 +586,8 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `/v1/calendar…` | Team events, feeds, ICS (`/v1/calendar.ics`) |
 | `GET/POST /v1/anchor` | Anchored threads and proofs; mark a thread |
 | `POST /v1/dht`, `GET /v1/company`, `GET /v1/resolve` | Discovery (ping, find_node, find_value, store); this server's signed record; find another company |
-| `GET/PUT /v1/desk`, `GET /v1/desks`, `GET/PUT /v1/desk/ticket`, `POST /v1/desk/reply`, `POST /v1/desk/link` | The Counter, for staff |
-| `/v1/public/desk/{slug}…`, `GET /desk/{slug}` | The Counter and The Forecourt, for the public (stamps, tickets, forum, mail in) |
+| `GET/PUT /v1/desk`, `GET /v1/desks`, `GET/PUT /v1/desk/ticket`, `POST /v1/desk/reply`, `POST /v1/desk/link`, `GET /v1/desk/report`, `GET /v1/desk/report.csv` | The Counter, for staff (see The Counter and The Forecourt) |
+| `/v1/public/desk/{slug}…`, `GET /desk/{slug}`, `GET /desk/{slug}/widget.js`, `GET /desk/{slug}/sdk.js` | The Counter and The Forecourt, for the public (stamps, tickets, customer links, forum and votes, mail in, the widget) |
 | `GET/POST /v1/spend`, `GET /v1/spend/lines`, `POST /v1/spend/import`, `GET/PUT /v1/spend/prices`, `DELETE /v1/spend/line/{id}` | Spend |
 | `GET/PUT /v1/workflows`, `GET/POST/DELETE /v1/workflows/{id}` | Workflows: list, save, runs, run now, remove |
 | `POST /v1/workflows/simulate` | Try a workflow without acting (`workflows.simulate`); see below |
@@ -1392,25 +1392,32 @@ relay (`send_url`, see Messaging channels).
 
 | Route | |
 |---|---|
-| `GET /v1/admin/mail`, `PUT /v1/admin/mail {domain?, enabled?, max_bytes?, authserv_id?, digest_hour?}` | server admins: `{domain, enabled, max_bytes, authserv_id, digest_hour, inbound_url, inbound_secret_set, outbound: {ready, from}, how}` |
-| `POST /v1/mail/inbound?rcpt=` | the relay's webhook (below) |
-| `GET /v1/mail/spaces/{space}` | members: `{space, name, enabled, ready, address, task_address, alias, alias_address, guests, stakeholders, held}` |
-| `PUT /v1/mail/spaces/{space} {enabled?, alias?, guests?}` | space admins; `alias: ""` removes it; `guests` is `off`, `guest` or `moderate` |
-| `GET/POST /v1/mail/spaces/{space}/stakeholders` `{email, name?}` | list (members), add (space admins): `[{id, email, name, added_by, added_at, last_digest}]` |
+| `GET /v1/admin/mail`, `PUT /v1/admin/mail {domain?, enabled?, max_bytes?, authserv_id?, digest_hour?, time_zone?}` | server admins: `{domain, enabled, max_bytes, authserv_id, digest_hour, time_zone, inbound_url, inbound_secret_set, outbound: {ready, from}, how}` |
+| `POST /v1/mail/inbound?rcpt=` | the relay's webhook (below); also takes delivery status notifications |
+| `POST /v1/mail/status` | the relay's JSON delivery status callback (below), signed as the inbound webhook |
+| `GET /v1/mail/spaces/{space}` | members: `{space, name, enabled, ready, address, task_address, alias, alias_address, guests, stakeholders, held, digest_hour, time_zone, digest_default}` |
+| `PUT /v1/mail/spaces/{space} {enabled?, alias?, guests?, digest_hour?, time_zone?}` | space admins; `alias: ""` removes it; `guests` is `off`, `guest` or `moderate`; `digest_hour: null` and `time_zone: ""` go back to the server's |
+| `GET /v1/mail/spaces/{space}/threads?limit&before` | members: the Mail tab (below) |
+| `GET/POST /v1/mail/spaces/{space}/stakeholders` `{email, name?, digest_hour?, time_zone?}` | list (members), add or update (space admins): `[{id, email, name, added_by, added_at, last_digest, unsubscribed_at, unsubscribed_via, bouncing_at, bounce_reason, digest_hour, time_zone}]` |
 | `DELETE /v1/mail/spaces/{space}/stakeholders/{id or email}` | space admins; the stakeholder's reply addresses stop working |
 | `POST /v1/mail/spaces/{space}/digest` | space admins: send the stakeholders' digest now → `{queued}` |
-| `GET /v1/mail/spaces/{space}/held`, `POST /v1/mail/held/{id} {accept}` | space admins: mail held for moderation; accept posts it as a guest's |
-| `GET /v1/mail/spaces/{space}/outbox?limit` | space admins: `[{id, post, to, subject, purpose, status, reason, attempts, at, updated_at}]` |
+| `GET /v1/mail/spaces/{space}/held`, `POST /v1/mail/held/{id} {accept}` | space admins: mail held for moderation `[{id, from, name, subject, excerpt, spf, dkim, dmarc, at, expires_at, post, files: [{name, mime, size}], skipped}]`; accept posts it as a guest's, with its files |
+| `GET /v1/mail/spaces/{space}/outbox?limit` | space admins: `[{id, post, to, subject, purpose, status, reason, attempts, at, updated_at, delivery}]`; `delivery` is null or `{status: delivered\|deferred\|bounced\|complained, code, detail, at}` |
 | `POST /v1/mail/send {post, comment?, to?, note?}` | members: "Email this" / "Reply by email" → `{queued, to}` |
 | `POST /v1/mail/approvals {post, action, summary?, to?}` | reviewers and admins: ask by email → `{request, action, native, to}` |
 | `GET /v1/mail/approvals?post&request` | members: `[{request, post, action, native, summary, to, asked_by, at, satisfied, answers: [{email, name, approve, assurance, satisfies, via, reason, at}]}]` |
 | `GET/POST /v1/mail/act/{token}` | the approval link (unauthenticated: the token is the credential) |
+| `GET/POST /v1/mail/unsubscribe/{token}` | the unsubscribe link (unauthenticated; below) |
 
 Client actions: `mail_settings`, `space_mail`, `space_mail_set`,
-`stakeholders`, `stakeholder_add`, `stakeholder_remove`,
+`mail_threads`, `stakeholders`, `stakeholder_add`, `stakeholder_remove`,
 `stakeholder_digest`, `email_post`, `email_approval` (`approval` names the
 action, as in `flux_approval_request`), `email_approvals`, `mail_held`,
 `mail_moderate`, `mail_outbox`.
+
+Feature `mail` version 2 added the Mail tab, files kept with held mail,
+unsubscribing, digest hours and time zones per space and stakeholder, and
+delivery status.
 
 **Addresses.** With the mail domain `mail.example.com`, a space named
 "Kiln Rebuild" gets `kiln-rebuild+k7d2x9qa@mail.example.com`: the slug of
@@ -1425,6 +1432,8 @@ unique on the server). Either form takes suffixes:
 - `+task` (`kiln-rebuild+k7d2x9qa+task@…`, `kiln+task@…`): the message
   makes a task;
 - `+r_<token>`: a reply address the server made for one recipient
+  (below);
+- `+u_<token>`: the mailto form of a stakeholder's unsubscribe link
   (below).
 
 Addresses are case-insensitive. Turning an address on needs the mail
@@ -1446,9 +1455,12 @@ envelope recipient; otherwise `Delivered-To`, `X-Original-To`, `To` and
 
 | Answer | |
 |---|---|
-| `200 {accepted: true, action: post\|task\|comment\|approval\|held, space, post, comment?, task?, sender, attachments, skipped}` | taken |
+| `200 {accepted: true, action: post\|task\|comment\|approval, space, post, comment?, task?, sender, attachments, skipped}` | taken |
+| `200 {accepted: true, action: held, held, space, attachments, skipped}` | held for a space admin, its files kept |
+| `200 {accepted: true, action: unsubscribed, space}` | mail to a `+u_` address |
+| `200 {accepted: true, action: delivery_status, reports, updated, bouncing}` | a delivery status notification (below) |
 | `200 {accepted: true, duplicate: true, post, comment}` | a Message-ID seen before (relays retry) |
-| `200 {accepted: false, reason, bounce}` | refused; `bounce` is a note the relay may send the sender (null: send nothing). `reason` is `no_such_address`, `disabled`, `not_a_member`, `bad_reply_address`, `secret`, `auto_submitted` or `no_furnace` |
+| `200 {accepted: false, reason, bounce}` | refused; `bounce` is a note the relay may send the sender (null: send nothing). `reason` is `no_such_address`, `disabled`, `not_a_member`, `bad_reply_address`, `bad_unsubscribe_address`, `secret`, `auto_submitted` or `no_furnace` |
 | `400 {accepted: false, reason: "malformed", error}` | not a mail message: no header fields, or no From address |
 | `401` | the signature doesn't match |
 | `404` | project mail isn't set up (no domain, switched off, or no email channel with an inbound secret) |
@@ -1487,8 +1499,10 @@ DMARC failed. In order, the sender is:
    emailed from the space), DMARC not failing;
 4. anyone else, by the space's `guests` policy: `off` (the default)
    refuses with a bounce; `guest` takes the message as a guest's;
-   `moderate` holds it for a space admin (files in held mail aren't
-   kept).
+   `moderate` holds it for a space admin. Its files are uploaded as
+   @furnace (encrypted, as any upload) and kept unattached with it;
+   accepting posts it with them, rejecting deletes them, and held mail
+   no one answers goes, files and all, after 30 days.
 
 A reply address whose token doesn't match the From address, or has
 expired, is refused (`bad_reply_address`).
@@ -1531,18 +1545,46 @@ days and once.
 **Stakeholders** (an address on a space, no account; space admins add
 and remove them) get:
 
-- a **daily digest** at `digest_hour` (UTC) when something happened in
-  the space since the last one (a new stakeholder's first covers what
-  happens after they were added): each active post's title, type, new
-  comments and a short excerpt, with a reply address per post; the
-  digest's own Reply-To is the space address, so answering it starts a
-  thread;
+- a **daily digest** when something happened in the space since the last
+  one (a new stakeholder's first covers what happens after they were
+  added): each active post's title, type, new comments and a short
+  excerpt, with a reply address per post; the digest's own Reply-To is
+  the space address, so answering it starts a thread. It goes out once a
+  local day, at the first pass from the digest hour on: the stakeholder's
+  own `digest_hour` and `time_zone` if set, else the space's, else the
+  server's (`mail_settings`, default 9 in `UTC`). A zone is `UTC`, a fixed
+  offset (`+09:00`, `UTC-5`) or an IANA name the server's system zoneinfo
+  has (`Asia/Tokyo`; its daylight saving rules apply). If nothing
+  happened by the hour, that day's digest is skipped;
 - **notifications**: the new comments on a thread they wrote to or were
   sent, one mail per thread, Reply-To a reply address under the latest
   comment, threaded with `In-Reply-To` on the mail that started it.
 
 Stakeholders see what the space's members write; add only people who may.
 Guests are never mailed automatically.
+
+**Unsubscribing.** Every digest and notification carries
+
+```
+List-Id: "Kiln Rebuild" <kiln-rebuild.k7d2x9qa.mail.example.com>
+List-Unsubscribe: <mailto:kiln-rebuild+k7d2x9qa+u_<token>@mail.example.com?subject=unsubscribe>, <https://bf.example.com/v1/mail/unsubscribe/<token>>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+```
+
+and a footer line with the link. The token is the stakeholder id's 24
+hex digits and the first 20 hex digits of HMAC-SHA256 over
+`blastfurnace-mail-unsubscribe-v1 ‖ 0x00 ‖ stakeholder id ‖ 0x00 ‖
+address` (the reply-token key), so it needs no row and works until the
+stakeholder is removed. `GET` on the link changes nothing: its page offers
+Unsubscribe (or Subscribe again) and "Remove me from the project". `POST`
+with `List-Unsubscribe=One-Click` (RFC 8058) or `choice=unsubscribe`
+unsubscribes; `choice=resubscribe` undoes it; `choice=remove` removes the
+stakeholder (their reply addresses stop working). Mail to the `+u_`
+address unsubscribes too. Unsubscribing stops the space's digests and
+notifications only: the address stays a stakeholder, so members can still
+send it posts and approvals. `stakeholders` shows `unsubscribed_at` and
+`unsubscribed_via` (`link`, `one_click`, `mail` or `complaint`); adding the
+address again doesn't undo it.
 
 **Email this, Reply by email.** `email_post` sends a post (or one of its
 comments) with an optional note to the space's stakeholders or to the
@@ -1570,7 +1612,246 @@ reply_to, headers: {Message-ID, In-Reply-To?, References?,
 Auto-Submitted: auto-generated}}`. Message-IDs are `<mo_…@<domain>>`.
 Text passes the secret firewall (redacted). A send that fails with a
 passing error is tried three times (after 1 and 5 minutes); `mail_outbox`
-shows each message's status.
+shows each message's status. Digests and notifications add `List-Id`,
+`List-Unsubscribe` and `List-Unsubscribe-Post` to `headers`.
+
+**Delivery status.** When the relay learns what became of a message, it
+tells the server one of two ways, each signed as the inbound webhook:
+
+- a delivery status notification (RFC 3464: `multipart/report;
+  report-type=delivery-status`) posted to `/v1/mail/inbound`, as raw mail
+  or `{raw}`. The original Message-ID comes from its `message/rfc822` or
+  `text/rfc822-headers` part; each recipient block's `Action` (`delivered`,
+  `relayed` and `expanded` count as delivered, `failed` as bounced,
+  `delayed` as deferred), `Status` and `Diagnostic-Code` are read. It is
+  never treated as mail, and never bounced;
+- JSON posted to `/v1/mail/status`: one report, a list, or `{events:
+  [...]}`, each `{status (or event): delivered|bounced|deferred|complained,
+  message_id?, recipient?, bounce_type?: hard|soft, code?, diagnostic?}`
+  (common provider words such as `bounce`, `failed`, `delayed` and
+  `complaint` are understood; others are ignored). Answer `200
+  {accepted: true, action: delivery_status, reports, updated, bouncing}`.
+
+A report is matched to the outbox item with that Message-ID (else the
+latest mail sent to the recipient in the past 7 days) and shown in
+`mail_outbox` as `delivery`; a delay never replaces a final answer. A hard
+bounce (a failure whose status isn't 4.x.x, or `bounce_type: hard`) marks
+the address as bouncing (`bouncing_at`, `bounce_reason` in
+`stakeholders`) on every space it is a stakeholder of, and digests and
+notifications to it stop; a later `delivered`, or a space admin adding the
+address again, clears the mark. A complaint unsubscribes the address.
+
+**The Mail tab.** `GET /v1/mail/spaces/{space}/threads?limit&before`
+(`mail_threads`; members of the space only) lists the posts mail came in
+on or went out from, newest mail first:
+
+```json
+{"space": "s_…", "held": 1, "next_before": 1797552000000,
+ "threads": [{"post": "p_…", "title": "Burner quotes", "type": "Discussion", "state": "open",
+   "last_message_at": 1797552000000, "activity_at": 1797552000000, "messages": 3,
+   "participants": [{"kind": "member", "name": "Ken", "handle": "ken", "account": "a_…", "email": "ken@example.net"},
+                    {"kind": "stakeholder", "name": "Ann Lee", "email": "ann@example.net"},
+                    {"kind": "guest", "name": "Mia", "email": "mia@example.org"}],
+   "unread": false, "held": 0}]}
+```
+
+`messages` counts mail in and out on the thread; `participants` are the
+people on it, senders and recipients (up to 50). A member's linked
+address shows only to that member and to space admins. `unread` compares
+the post's activity with the viewer's synced read mark (`/v1/readstate`),
+and is null when the viewer's devices haven't sent one. `held` counts
+held mail answering the thread; the top-level `held` all of the space's.
+`limit` is 1 to 200 (default 50); `next_before`, when not null, is the
+`before` for the next page.
+
+## The Counter and The Forecourt (`counter`, `forecourt`, `counter.mail`, `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`)
+
+A space opened to the public as a support desk (The Counter) with a user
+forum (The Forecourt). Each ticket is a post in the desk's space, written
+by @furnace; only replies sent with `desk_reply` (`ticket_reply`) reach
+the customer, and other comments stay internal. The five `counter.*`
+features are additions to the `counter` feature (version 1): a server
+that lacks one simply hasn't got that part, and apps hide it.
+
+**For staff** (signed in; members of the desk's space, settings for space
+admins):
+
+| Route | |
+|---|---|
+| `GET /v1/desks` | `[{space, slug, name, open, forum, waiting, overdue}]` |
+| `GET /v1/desk?space&status` | `{slug, config, tickets: [ticket]}`, most urgent first |
+| `PUT /v1/desk {space, slug, config}` | space admins; the keys of `config` given replace the desk's, the rest stay → `{slug, email_secret, config, mail_address, widget}` |
+| `GET /v1/desk/ticket?id` | one `ticket` with `messages: [{at, customer, author, body}]` (what the customer sees) |
+| `PUT /v1/desk/ticket {ticket, status?, priority?, assignee?, kind?, public?, tags?}` | `{ok}` |
+| `POST /v1/desk/reply {ticket, comment}` | lets the member's comment out to the customer → `{ok, mailed}` (`mailed`: the outbox id when it went by project mail) |
+| `POST /v1/desk/link {ticket, kind: post\|list_item, target, title}` | notes an escalation or a list item |
+| `GET /v1/desk/report?space&from&to` | `counter.reports`: the report (below) |
+| `GET /v1/desk/report.csv?space&from&to` | `counter.reports`, space admins: the tickets opened in the period as CSV |
+
+`config` is `{name, open, forum, pow_bits (8–24), welcome, notify_url,
+sla_hours, resolution_hours, sla_warn_percent, business_hours,
+sla_alerts, widget_origins, mail, forum_posting}`. `sla_hours` and
+`resolution_hours` give hours to a first response and to resolution by
+priority (`urgent`, `high`, `normal`, `low`; defaults 4/24/72/168 and
+24/72/168/336, 1 to 8760). `sla_warn_percent` (default 80) is when a
+warning goes out. `business_hours` is `null` (every hour counts) or
+`{days: [1..7] (1 Monday; default Monday to Friday), start: "HH:MM", end:
+"HH:MM", tz_offset_minutes}` (a fixed offset from UTC, as the Bellows'
+`tz_offset`). `sla_alerts` (default true) turns the cards and nudges
+on. `widget_origins` lists up to 20 origins (`https://host[:port]`, or
+`http://localhost[:port]` / `http://127.0.0.1[:port]` for development)
+that may embed the widget and call the public API from a browser. `mail`
+(default true) lets mail open tickets and staff replies go out by mail.
+`forum_posting` is `off`, `review` (the default: a person makes each
+customer topic public) or `open`.
+
+A `ticket` is `{id, number, post, name, email, kind, subject, status,
+priority, assignee, public, created_at, updated_at, sla_due,
+first_reply_at, overdue, links, tags, votes, source, wants_public,
+sla}`. `kind` is `question`, `bug`, `suggestion` or `other`; `status` is
+`new`, `open`, `waiting`, `solved` or `closed`; `source` is `web`,
+`forum`, `email`, `form` or `api`; `wants_public` says the customer asked
+for it on The Forecourt. `tags` (at most 10, lowercase, up to 40
+characters each) are for reports. `sla` (`counter.sla`):
+
+```json
+{"first_response_due": 1797253200000, "resolution_due": 1797325200000,
+ "state": "warning", "first_response": "warning", "resolution": "ok",
+ "first_response_target_ms": 14400000, "resolution_target_ms": 86400000,
+ "first_response_ms": 11100000, "resolution_ms": 11100000}
+```
+
+The SLA clock runs while the ticket is `new` or `open`, and stands still
+while it is `waiting` (on the customer), `solved` or `closed`; with
+business hours, only those hours count. `first_response_ms` and
+`resolution_ms` are the clock's time so far (to the first staff reply,
+or to resolution). Each target is `ok`, `warning` (at
+`sla_warn_percent`), `breached`, `paused` (the clock is stopped) or
+`met`; `state` is `breached` if either is, else `met` once the ticket is
+solved or closed, else `paused`, `warning` or `ok`. A due time is `null`
+while the clock is stopped. A customer's reply to a waiting or solved
+ticket opens it and starts the clock again; resolution counts until the
+last time it was solved or closed.
+
+Every five minutes the server checks open tickets. When a target newly
+reaches its warning point, or is missed, @furnace posts a comment in the
+ticket's thread with a card of kind `sla` (title `SLA warning: first
+response · #1042` or `SLA missed: …`; fields Ticket, Target, Priority,
+Due, State, Owner) that @mentions the ticket's owner, records a Bellows
+nudge for them, and sends it on their messaging apps outside their quiet
+hours. Each warning and miss is posted once per ticket (a miss covers its
+warning). Tickets opened before the server had `counter.sla` get no
+cards, so an upgrade doesn't post one on every old ticket.
+
+**The report** (`counter.reports`). `from` and `to` are milliseconds or
+dates (`2026-12-01`, UTC midnight); by default the last 30 days.
+
+```json
+{"space": "s_…", "slug": "help", "from": 1796083200000, "to": 1798761600000,
+ "totals": {"opened": 3, "closed": 2, "median_first_response_ms": 18000000,
+            "median_resolution_ms": 14400000, "sla_met": 1, "sla_breached": 1, "sla_met_percent": 50.0},
+ "by_priority": {"urgent": {…}, "normal": {…}}, "by_owner": {"aiko": {…}, "(nobody)": {…}},
+ "by_tag": {"web": {…}},
+ "top_suggestions": [{"number": 1002, "subject": "Add a calendar view", "status": "solved", "votes": 2}]}
+```
+
+`opened` counts tickets created in `[from, to)`; `closed`, tickets solved
+or closed in it. The median first response is over tickets opened in the
+period that have one; the median resolution over tickets closed in it
+(wall-clock milliseconds, `null` when there are none). `sla_met_percent`
+is met / (met + breached) over tickets opened in the period whose SLA is
+settled, to one decimal, or `null`. Groups with nothing in the period are
+left out. `top_suggestions` are the Forecourt's public suggestions with
+the most votes (ten). The CSV has a header row and one row per ticket
+opened in the period: `number, opened_at, closed_at, kind, status,
+priority, owner, tags, first_response_minutes, resolution_minutes, sla,
+subject`; every cell is quoted, and one starting with `=`, `+`, `-` or
+`@` gets a leading `'`. It holds no customer names or addresses.
+
+Client actions: `counter_setup` (also changes a desk; settings left out
+stay), `counters`, `counter`, `ticket`, `ticket_update` (`tags`),
+`ticket_reply`, `ticket_escalate`, `ticket_to_list`, `desk_report`.
+
+**For the public** (no account; see [COUNTER-SDK.md](COUNTER-SDK.md)):
+
+| Route | |
+|---|---|
+| `GET /v1/public/desk/{slug}` | `{name, open, forum, welcome, kinds, pow_bits, forum_posting, email}` |
+| `GET /v1/public/desk/{slug}/stamp` | `{stamp, bits}`: a proof-of-work challenge |
+| `POST /v1/public/desk/{slug}/tickets {name?, email, kind?, subject, body, public?, stamp, nonce, website}` | `{number, token, follow, public, review}` |
+| `GET /v1/public/desk/{slug}/ticket` | with the ticket token: `{number, subject, status, kind, messages}` |
+| `POST /v1/public/desk/{slug}/ticket {body, stamp, nonce}` | with the ticket token: the customer adds to their ticket |
+| `POST /v1/public/desk/{slug}/link {email, stamp, nonce}` | `counter.sdk`: mails a link to all the address's tickets here → `{ok}` (the same answer for unknown addresses) |
+| `GET /v1/public/desk/{slug}/mine` | `counter.sdk`, with a customer token: `{email, tickets: [{number, subject, status, kind, created_at, updated_at, token, public}]}` |
+| `GET /v1/public/desk/{slug}/forum?number&q&kind&sort` | `{name, posting, topics: [{number, subject, status, kind, updated_at, votes, messages?}]}`; `sort` is `recent` or `votes` |
+| `POST /v1/public/desk/{slug}/forum {name?, email, kind: question\|suggestion, subject, body, stamp, nonce}` | `counter.sdk`: a Forecourt topic → as for tickets |
+| `POST /v1/public/desk/{slug}/forum/vote {number, up?, stamp, nonce}` | `counter.sdk`: `{number, votes, voted}` |
+| `POST /v1/public/desk/{slug}/email` | signed mail in (Syrup, Butter): `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the body with the desk's email_secret>`, body `{from, name?, subject, body, token?}` |
+| `GET /desk/{slug}` | the desk's page; `?embed=1` for the widget's frame |
+| `GET /desk/{slug}/widget.js` | `counter.widget`: the widget |
+| `GET /desk/{slug}/sdk.js` | `counter.sdk`: a small JavaScript client |
+
+A **ticket token** goes in `X-Counter-Token` (or `token` in the query or
+body, as before); a **customer token** in `X-Counter-Customer`. A customer
+token is a stored id and an HMAC over the id, the desk and the address
+(40 lowercase letters and digits); it expires after 30 days. A wrong or
+expired ticket token answers 404; a wrong customer token 401. Every
+write needs a stamp: `GET …/stamp` gives `"<ms>.<hmac>"` and `bits`;
+find a `nonce` (a decimal string) such that SHA-256 of
+`"<stamp>:<nonce>"` starts with `bits` zero bits; a stamp is good for 10
+minutes, once. A vote counts once per customer token, or without one
+once per network address; voters are kept only as a keyed hash.
+
+The public routes under `/v1/public/desk/{slug}` answer CORS requests
+from the desk's `widget_origins` only (`Access-Control-Allow-Origin`
+that origin, methods `GET, POST`, headers `content-type, x-counter-token,
+x-counter-customer`, never credentials); a preflight from another origin
+is refused with 403.
+
+**The widget** (`counter.widget`). `GET /desk/{slug}/widget.js` answers
+404 unless the desk has `widget_origins`, and 403 when the request's
+`Origin` is not one of them. It is `text/javascript`, `nosniff`,
+`Cross-Origin-Resource-Policy: cross-origin`, cached five minutes. On a
+listed origin it adds a button (`data-label`, `data-position=left|right`,
+`data-button=none` on the script tag) and opens
+`/desk/{slug}?embed=1#o=<the site's origin>` in a sandboxed frame. The
+frame's page carries `Content-Security-Policy: … frame-ancestors <the
+desk's widget origins>` (`'none'` outside embed mode, or without origins)
+and a per-response script nonce. The two talk only by `postMessage`, with
+`{type: "blastfurnace-counter", …}`: the site posts `{cmd: "open", tab:
+ask|forum|mine, q?, prefill?: {name, email, subject, body, kind}}` to the
+desk's origin; the frame posts `{event: "ready" | "resize" (height) |
+"ticket" (number) | "close"}` to the one listed origin that framed it.
+Each side checks the message's source window and origin. A ticket's
+token never leaves the frame. `window.BlastfurnaceCounterWidget.open(...)`
+and `.close()` are there for the site's own buttons, and a
+`blastfurnace-counter:ticket` event fires on `window` when a ticket is
+opened.
+
+**Mail** (`counter.mail`). With project mail set up (a mail domain and
+the email channel), a desk's address is `<slug>+desk@<mail domain>`
+(`mail_address` in `counter_setup`, `email` in the public desk). Mail
+reaches it through `POST /v1/mail/inbound` like other project mail. Mail
+to that address, and mail to the space's own project address from
+anyone who isn't a member (or a stakeholder, or answering a reply address
+of a post), opens a ticket (`{"accepted": true, "action": "ticket",
+"ticket": 1042, "post", "space", "attachments", "skipped"}`), its
+attachments on the ticket's post. A message is a customer's reply on an
+existing ticket (`"action": "ticket_reply"`) when it is sent to the
+reply address the desk gave that customer for that ticket
+(`<slug>+desk+r_<token>@<mail domain>`; from another address it is refused
+with `bad_reply_address`), or answers (`In-Reply-To`, `References`) mail
+of that ticket from the ticket's own address, or has `[#<number>]` in the
+subject and comes, verified by SPF or DKIM, from the ticket's address.
+Only the new part of a reply is kept. A reply to a closed ticket opens a
+new one. New mail failing DMARC is refused (`dmarc`). Nobody outside is
+added to the ticket's thread, so comments never go out by mail. A staff
+reply goes out through the email channel's relay to the customer, from
+`<person> at <desk>`, subject `Re: [#1042] <subject>`, threaded under the
+customer's first mail, with the reply address above and the ticket's
+link. When the desk has a `notify_url`, that address gets the events
+instead (`reply`, `ticket_solved`, `ticket_waiting`, and
+`customer_link {to, link}`) and sends the mail.
 
 ## Intake forms (`forms`)
 

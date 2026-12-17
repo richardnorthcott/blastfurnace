@@ -320,7 +320,7 @@ pub fn router(srv: Shared) -> Router {
             get(memory_read).put(memory_write).delete(memory_delete),
         )
         .route("/hooks/{id}", post(webhook))
-        .merge(desk::routes())
+        .merge(desk::routes(srv.clone()))
         .merge(spend::routes())
         .merge(workflow::routes())
         .merge(forms::routes())
@@ -391,6 +391,11 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("comments", 1),
     ("counter", 1),
+    ("counter.mail", 1),
+    ("counter.reports", 1),
+    ("counter.sdk", 1),
+    ("counter.sla", 1),
+    ("counter.widget", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -417,7 +422,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
-    ("mail", 1),
+    ("mail", 2),
     ("mcp", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
@@ -1661,6 +1666,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     hub::spawn(srv.clone());
     weld::spawn(srv.clone());
     mail::spawn(srv.clone());
+    desk::sla::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {

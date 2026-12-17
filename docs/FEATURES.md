@@ -185,10 +185,33 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 
 - **The Counter** (support desk) and **The Forecourt** (user forum): a
   public page per space with proof-of-work stamps, rate limits and a
-  honeypot; tickets with number, status, priority, owner and SLA; customer
-  replies kept apart from internal talk; escalate a ticket to a work post
-  or put a suggestion on a list; mail in from Syrup or Butter (signed).
-  `counter_setup`, `ticket`, `ticket_reply`, `ticket_escalate`, `ticket_to_list`.
+  honeypot; tickets with number, status, priority, owner, tags and SLA;
+  customer replies kept apart from internal talk; escalate a ticket to a
+  work post or put a suggestion on a list; mail in from Syrup or Butter
+  (signed). `counter_setup`, `ticket`, `ticket_update`, `ticket_reply`,
+  `ticket_escalate`, `ticket_to_list`.
+  - **SLAs** (`counter.sla`): first-response and resolution targets per
+    priority, optional business hours with a time zone; the clock stops
+    while a ticket waits on the customer. Each ticket shows
+    `sla: {first_response_due, resolution_due, state}` (ok, warning,
+    breached, paused, met); warnings and misses are posted as a card in
+    the ticket's thread and nudge its owner through the Bellows and their
+    messaging apps.
+  - **Reports** (`counter.reports`): opened and closed, median
+    first-response and resolution times, SLA met %, by priority, owner and
+    tag, and the Forecourt's most-voted suggestions; CSV export for space
+    admins. `desk_report`.
+  - **Widget** (`counter.widget`): one script tag puts the desk on a
+    customer's site, in a frame, on the origins a space admin lists; no
+    cookies or third-party code.
+  - **Public API** (`counter.sdk`): open, read and answer tickets with the
+    ticket's token, list all of a customer's tickets with a link mailed to
+    them, start Forecourt topics and vote; a small JavaScript client. See
+    [COUNTER-SDK.md](COUNTER-SDK.md).
+  - **Mail** (`counter.mail`): with project mail, `<desk>+desk@` the mail
+    domain (and outsiders writing to the space's address) opens tickets;
+    customers' replies land on their ticket; staff replies go back by mail
+    with a reply address.
 
 - **Project mail**: each space can have its own address
   (`kiln-rebuild+k7d2x9qa@mail.example.com`, or an alias such as
@@ -196,16 +219,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   sent to `+task` or with a subject starting `task:`; replies become
   comments on the right post. Members are recognised by an address they
   linked and that passes SPF, DKIM and DMARC; others are refused by
-  default, or taken as guests, or held for a space admin. HTML mail is
-  turned into text and attachments become files. Stakeholders, people
-  without an account, get a daily digest and the answers on their
-  threads, and reply or approve by email (email approvals never count
-  for releases, merges to main, money or deletes). "Email this" and
-  "Reply by email" send a post or comment out with a reply address.
-  Mail comes from your relay or provider (or Syrup or Butter) and leaves
-  through the email channel; Blastfurnace runs no mail server.
-  `space_mail`, `space_mail_set`, `stakeholders`, `stakeholder_add`,
-  `email_post`, `email_approval`, `mail_settings`. Feature `mail`.
+  default, or taken as guests, or held for a space admin (with their
+  attachments, kept until the admin decides). HTML mail is turned into
+  text and attachments become files. Stakeholders, people without an
+  account, get a daily digest (at the hour and time zone the space, or
+  they, choose) and the answers on their threads, and reply or approve by
+  email (email approvals never count for releases, merges to main, money
+  or deletes). Digests and notifications have one-click unsubscribe;
+  members see who unsubscribed and whose address bounces, and the relay's
+  delivery reports show on each sent message. A Mail tab lists the
+  space's email threads with the people on them, unread and held mail.
+  "Email this" and "Reply by email" send a post or comment out with a
+  reply address. Mail comes from your relay or provider (or Syrup or
+  Butter) and leaves through the email channel; Blastfurnace runs no mail
+  server. `space_mail`, `space_mail_set`, `mail_threads`, `stakeholders`,
+  `stakeholder_add`, `email_post`, `email_approval`, `mail_outbox`,
+  `mail_settings`. Feature `mail` (version 2).
 
 ## Money
 
