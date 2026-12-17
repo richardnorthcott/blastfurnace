@@ -607,6 +607,32 @@ MLS state in it.
   threads); outgoing text is redacted by the firewall and passes through
   the mail relay, which can read it. Add stakeholders only to spaces whose
   content may go to them by email.
+- Held mail's files are uploaded and stored encrypted like any upload,
+  unattached, as @furnace; nobody can read them until a space admin
+  accepts the mail (then they are attached as a guest's files, under the
+  usual type checks). Rejecting deletes them, and held mail is dropped,
+  with its files, after 30 days.
+- Unsubscribe links carry a token signed with the reply-token key under
+  its own label (`blastfurnace-mail-unsubscribe-v1`) over the
+  stakeholder's id and address; it can't be made for another address and
+  stops working when the stakeholder is removed. Anyone holding a
+  forwarded digest can unsubscribe its recipient (as with any one-click
+  unsubscribe) but learns nothing else; the page shows the address and
+  the space's name. Opening the link changes nothing; the one-click POST
+  (RFC 8058) and the page's buttons do. The page has the same strict
+  Content-Security-Policy as the approval page.
+- Delivery reports (DSNs to the inbound webhook, JSON to
+  `/v1/mail/status`) are taken only when signed with the inbound secret,
+  so a sender can't mark someone else's address as bouncing by mailing a
+  forged bounce through an unsigned path. They change only delivery
+  marks: a hard bounce stops digests and notifications to the address, a
+  complaint unsubscribes it; neither is ever posted or answered.
+- Time zones by name are read from the system's zoneinfo; names with
+  `..`, a leading `/` or other characters are refused, so a zone name
+  can't read other files.
+- The Mail tab shows members the stakeholders and guests on each thread
+  with their addresses (as `stakeholders` does); a member's own linked
+  address shows only to them and to space admins.
 
 ## Federation
 

@@ -19,6 +19,18 @@ All notable changes are recorded here. The format follows
   meta table (no migration); replicas read the directory once more after
   upgrading.
 
+- **Project mail 2** (feature `mail` version 2). A Mail tab list
+  (`mail_threads`: each email thread's title, last message, people,
+  message count, unread and held mail); held mail keeps its attachments
+  until a space admin accepts it (then attached) or rejects it (then
+  deleted; held mail goes after 30 days); stakeholder digests and
+  notifications carry `List-Unsubscribe` (mailto and https) with RFC 8058
+  one-click `List-Unsubscribe-Post` and a footer link, and members see who
+  unsubscribed; digest hour and time zone per space (`space_mail_set
+  {digest_hour, time_zone}`) and per stakeholder, defaulting to the
+  server's; delivery status from the relay (DSNs posted to the inbound
+  webhook, or JSON to `/v1/mail/status`) shown per outbox item, with hard
+  bounces marking the address and stopping automatic mail to it.
 - **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
   `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
   are then sealed with MLS (RFC 9420) between its members' devices and the

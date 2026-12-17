@@ -196,16 +196,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   sent to `+task` or with a subject starting `task:`; replies become
   comments on the right post. Members are recognised by an address they
   linked and that passes SPF, DKIM and DMARC; others are refused by
-  default, or taken as guests, or held for a space admin. HTML mail is
-  turned into text and attachments become files. Stakeholders, people
-  without an account, get a daily digest and the answers on their
-  threads, and reply or approve by email (email approvals never count
-  for releases, merges to main, money or deletes). "Email this" and
-  "Reply by email" send a post or comment out with a reply address.
-  Mail comes from your relay or provider (or Syrup or Butter) and leaves
-  through the email channel; Blastfurnace runs no mail server.
-  `space_mail`, `space_mail_set`, `stakeholders`, `stakeholder_add`,
-  `email_post`, `email_approval`, `mail_settings`. Feature `mail`.
+  default, or taken as guests, or held for a space admin (with their
+  attachments, kept until the admin decides). HTML mail is turned into
+  text and attachments become files. Stakeholders, people without an
+  account, get a daily digest (at the hour and time zone the space, or
+  they, choose) and the answers on their threads, and reply or approve by
+  email (email approvals never count for releases, merges to main, money
+  or deletes). Digests and notifications have one-click unsubscribe;
+  members see who unsubscribed and whose address bounces, and the relay's
+  delivery reports show on each sent message. A Mail tab lists the
+  space's email threads with the people on them, unread and held mail.
+  "Email this" and "Reply by email" send a post or comment out with a
+  reply address. Mail comes from your relay or provider (or Syrup or
+  Butter) and leaves through the email channel; Blastfurnace runs no mail
+  server. `space_mail`, `space_mail_set`, `mail_threads`, `stakeholders`,
+  `stakeholder_add`, `email_post`, `email_approval`, `mail_outbox`,
+  `mail_settings`. Feature `mail` (version 2).
 
 ## Money
 

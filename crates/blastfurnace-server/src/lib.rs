@@ -417,7 +417,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
-    ("mail", 1),
+    ("mail", 2),
     ("mcp", 1),
     ("mcp.remote", 1),
     ("meetings", 1),

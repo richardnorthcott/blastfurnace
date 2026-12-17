@@ -32,6 +32,10 @@
 //!   Such approvals are recorded with assurance `email` and never satisfy
 //!   an action the space keeps for a native approval. Mail goes out
 //!   through the email channel's relay (`send_url`).
+//! - **Version 2**, in submodules: the Mail tab list (`threads`),
+//!   unsubscribe links and `List-Unsubscribe` (`unsubscribe`), delivery
+//!   reports from the relay (`delivery`) and time zones for digest hours
+//!   (`tz`). Held mail keeps its files (`hold`, `moderate`).
 
 use crate::tuyeres::email::{new_part, MailOut};
 use crate::tuyeres::{hmac256, same};
@@ -53,6 +57,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
+
+mod delivery;
+mod threads;
+pub mod tz;
+mod unsubscribe;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS srv_mail_spaces(
@@ -161,6 +170,52 @@ CREATE TABLE IF NOT EXISTS srv_mail_outbox(
 CREATE INDEX IF NOT EXISTS srv_mail_outbox_due ON srv_mail_outbox(status, not_before);
 "#;
 
+/// Added with `mail` 2: files kept with held mail.
+const SCHEMA_2: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_mail_held_files(
+    held TEXT NOT NULL,
+    file TEXT NOT NULL,
+    PRIMARY KEY(held, file)
+);
+CREATE INDEX IF NOT EXISTS srv_mail_held_files_file ON srv_mail_held_files(file);
+CREATE INDEX IF NOT EXISTS srv_mail_outbox_message ON srv_mail_outbox(message_id);
+"#;
+
+/// Brings an older mail schema up to date: the tables and columns added
+/// with `mail` 2 (digest times, unsubscribes, bounces, delivery status,
+/// held mail's thread and files).
+pub fn upgrade(s: &Store) -> Result<()> {
+    s.conn().execute_batch(SCHEMA_2)?;
+    for (table, col, ty) in [
+        ("srv_mail_spaces", "digest_hour", "INTEGER"),
+        ("srv_mail_spaces", "time_zone", "TEXT"),
+        ("srv_mail_stakeholders", "digest_hour", "INTEGER"),
+        ("srv_mail_stakeholders", "time_zone", "TEXT"),
+        ("srv_mail_stakeholders", "unsubscribed_at", "INTEGER"),
+        ("srv_mail_stakeholders", "unsubscribed_via", "TEXT"),
+        ("srv_mail_stakeholders", "bouncing_at", "INTEGER"),
+        ("srv_mail_stakeholders", "bounce_reason", "TEXT"),
+        ("srv_mail_held", "post", "TEXT"),
+        ("srv_mail_held", "skipped", "TEXT"),
+        ("srv_mail_outbox", "delivery", "TEXT"),
+        ("srv_mail_outbox", "delivery_code", "TEXT"),
+        ("srv_mail_outbox", "delivery_detail", "TEXT"),
+        ("srv_mail_outbox", "delivery_at", "INTEGER"),
+    ] {
+        let has = s
+            .conn()
+            .prepare(&format!(
+                "SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"
+            ))?
+            .exists([col])?;
+        if !has {
+            s.conn()
+                .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// How email approvals are marked.
 pub const EMAIL_ASSURANCE: &str = "email";
 /// Characters of a token's id; the rest is its signature.
@@ -210,8 +265,11 @@ pub struct Settings {
     /// The relay's authserv-id: only `Authentication-Results` headers it
     /// added count. Empty: the topmost one counts.
     pub authserv_id: String,
-    /// When stakeholder digests go out (UTC hour).
+    /// When stakeholder digests go out (hour, in `time_zone`), unless a
+    /// space or a stakeholder says otherwise.
     pub digest_hour: i64,
+    /// The zone `digest_hour` is in: `UTC`, an offset or an IANA name.
+    pub time_zone: String,
 }
 
 impl Default for Settings {
@@ -222,6 +280,7 @@ impl Default for Settings {
             max_bytes: 10 * 1024 * 1024,
             authserv_id: String::new(),
             digest_hour: 9,
+            time_zone: "UTC".into(),
         }
     }
 }
@@ -261,7 +320,7 @@ pub fn settings_json(srv: &Server, s: &Store) -> Result<Value> {
         .unwrap_or_default();
     Ok(json!({
         "domain": st.domain, "enabled": st.enabled, "max_bytes": st.max_bytes,
-        "authserv_id": st.authserv_id, "digest_hour": st.digest_hour,
+        "authserv_id": st.authserv_id, "digest_hour": st.digest_hour, "time_zone": st.time_zone,
         "inbound_url": format!("{}/v1/mail/inbound", srv.config.public_url.trim_end_matches('/')),
         "inbound_secret_set": secret,
         "outbound": {"ready": ready, "from": from},
@@ -306,6 +365,9 @@ pub fn set_settings(srv: &Server, s: &Store, actor: &str, b: &Value) -> Result<V
         ensure!((0..24).contains(&h), "invalid: digest_hour is 0 to 23");
         st.digest_hour = h;
     }
+    if let Some(z) = b["time_zone"].as_str() {
+        st.time_zone = zone(z)?.unwrap_or_else(|| "UTC".into());
+    }
     s.meta_set("mail_settings", &serde_json::to_string(&st)?)?;
     db::audit(
         s,
@@ -324,12 +386,15 @@ struct SpaceMail {
     tag: String,
     alias: Option<String>,
     guests: String,
+    /// The space's digest hour and zone; None: the server's.
+    digest_hour: Option<i64>,
+    time_zone: Option<String>,
 }
 
 fn space_row(s: &Store, space: &str) -> Result<Option<SpaceMail>> {
     Ok(s.conn()
         .query_row(
-            "SELECT enabled, local, tag, alias, guests FROM srv_mail_spaces WHERE space = ?1",
+            "SELECT enabled, local, tag, alias, guests, digest_hour, time_zone FROM srv_mail_spaces WHERE space = ?1",
             [space],
             |r| {
                 Ok(SpaceMail {
@@ -338,10 +403,36 @@ fn space_row(s: &Store, space: &str) -> Result<Option<SpaceMail>> {
                     tag: r.get(2)?,
                     alias: r.get(3)?,
                     guests: r.get(4)?,
+                    digest_hour: r.get(5)?,
+                    time_zone: r.get(6)?,
                 })
             },
         )
         .optional()?)
+}
+
+/// A time zone as given: None for empty (the default), an error for one
+/// this server can't read.
+fn zone(z: &str) -> Result<Option<String>> {
+    let z = z.trim();
+    if z.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        tz::valid(z),
+        "invalid: time_zone is UTC, an offset such as +09:00, or a zone name such as Asia/Tokyo that this server knows"
+    );
+    Ok(Some(z.to_string()))
+}
+
+/// A digest hour as given: None for null (the default).
+fn hour(v: &Value) -> Result<Option<i64>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let h = v.as_i64().context("invalid: digest_hour is 0 to 23")?;
+    ensure!((0..24).contains(&h), "invalid: digest_hour is 0 to 23");
+    Ok(Some(h))
 }
 
 impl SpaceMail {
@@ -405,6 +496,8 @@ struct Target {
     address: String,
     task: bool,
     token: Option<String>,
+    /// `+u_<token>`: the mailto form of an unsubscribe link.
+    unsub: Option<String>,
 }
 
 fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
@@ -417,12 +510,14 @@ fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
     }
     let mut parts = local.split('+');
     let base = parts.next().unwrap_or("");
-    let (mut task, mut token, mut tagged) = (false, None, None);
+    let (mut task, mut token, mut tagged, mut unsub) = (false, None, None, None);
     for t in parts {
         if t == "task" {
             task = true;
         } else if let Some(k) = t.strip_prefix("r_") {
             token = Some(k.to_string());
+        } else if let Some(k) = t.strip_prefix("u_") {
+            unsub = Some(k.to_string());
         } else if tagged.is_none() {
             tagged = Some(t.to_string());
         } else {
@@ -452,6 +547,7 @@ fn resolve(s: &Store, st: &Settings, addr: &str) -> Result<Option<Target>> {
         address: addr.clone(),
         task,
         token,
+        unsub,
     }))
 }
 
@@ -496,12 +592,16 @@ pub fn space_mail(srv: &Server, s: &Store, actor: &str, space: &str) -> Result<V
                 "alias": m.alias,
                 "alias_address": m.alias.as_ref().filter(|_| have).map(|a| format!("{a}@{d}")),
                 "guests": m.guests, "stakeholders": stakeholders, "held": held,
+                "digest_hour": m.digest_hour.unwrap_or(st.digest_hour),
+                "time_zone": m.time_zone.clone().unwrap_or_else(|| st.time_zone.clone()),
+                "digest_default": m.digest_hour.is_none() && m.time_zone.is_none(),
             })
         }
         None => json!({
             "space": space, "name": name, "enabled": false, "ready": ready,
             "address": null, "task_address": null, "alias": null, "alias_address": null,
             "guests": "off", "stakeholders": stakeholders, "held": held,
+            "digest_hour": st.digest_hour, "time_zone": st.time_zone, "digest_default": true,
         }),
     })
 }
@@ -576,12 +676,21 @@ pub fn set_space_mail(
         .as_ref()
         .map(|m| m.tag.clone())
         .unwrap_or_else(|| random_word(8));
+    let mut digest_hour = existing.as_ref().and_then(|m| m.digest_hour);
+    if let Some(h) = b.get("digest_hour") {
+        digest_hour = hour(h)?;
+    }
+    let mut time_zone = existing.as_ref().and_then(|m| m.time_zone.clone());
+    if let Some(z) = b.get("time_zone") {
+        time_zone = zone(z.as_str().unwrap_or(""))?;
+    }
     s.conn().execute(
-        "INSERT INTO srv_mail_spaces(space, enabled, local, tag, alias, guests, updated_by, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO srv_mail_spaces(space, enabled, local, tag, alias, guests, updated_by, updated_at, digest_hour, time_zone)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(space) DO UPDATE SET enabled = excluded.enabled, local = excluded.local,
-           alias = excluded.alias, guests = excluded.guests, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
-        params![space, enabled, slug(&name), tag, alias, guests, actor, now_ms()],
+           alias = excluded.alias, guests = excluded.guests, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
+           digest_hour = excluded.digest_hour, time_zone = excluded.time_zone",
+        params![space, enabled, slug(&name), tag, alias, guests, actor, now_ms(), digest_hour, time_zone],
     )?;
     db::audit(
         s,
@@ -589,6 +698,7 @@ pub fn set_space_mail(
         "space_mail_set",
         &format!("{space} enabled={enabled} guests={guests}"),
     )?;
+    wake();
     space_mail(srv, s, actor, space)
 }
 
@@ -600,12 +710,16 @@ pub fn stakeholders(s: &Store, actor: &str, space: &str) -> Result<Value> {
         "forbidden: not a member of that space"
     );
     let mut q = s.conn().prepare(
-        "SELECT id, email, name, added_by, added_at, digest_day FROM srv_mail_stakeholders WHERE space = ?1 ORDER BY added_at",
+        "SELECT id, email, name, added_by, added_at, digest_day, unsubscribed_at, unsubscribed_via, bouncing_at, bounce_reason,
+           digest_hour, time_zone FROM srv_mail_stakeholders WHERE space = ?1 ORDER BY added_at",
     )?;
     let v = q
         .query_map([space], |r| {
             Ok(json!({"id": r.get::<_, String>(0)?, "email": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
-                "added_by": r.get::<_, String>(3)?, "added_at": r.get::<_, i64>(4)?, "last_digest": r.get::<_, Option<String>>(5)?}))
+                "added_by": r.get::<_, String>(3)?, "added_at": r.get::<_, i64>(4)?, "last_digest": r.get::<_, Option<String>>(5)?,
+                "unsubscribed_at": r.get::<_, Option<i64>>(6)?, "unsubscribed_via": r.get::<_, Option<String>>(7)?,
+                "bouncing_at": r.get::<_, Option<i64>>(8)?, "bounce_reason": r.get::<_, Option<String>>(9)?,
+                "digest_hour": r.get::<_, Option<i64>>(10)?, "time_zone": r.get::<_, Option<String>>(11)?}))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::Array(v))
@@ -620,12 +734,17 @@ fn clean_email(e: &str) -> Result<String> {
     Ok(e)
 }
 
+/// Adds a stakeholder, or updates one (space admins). `extra` may give
+/// their own `digest_hour` and `time_zone` (null or "": the space's).
+/// Adding an address again clears its bouncing mark, never an
+/// unsubscribe.
 pub fn stakeholder_add(
     s: &Store,
     actor: &str,
     space: &str,
     email: &str,
     name: &str,
+    extra: &Value,
 ) -> Result<Value> {
     ensure!(
         is_space_admin(s, space, actor)?,
@@ -645,10 +764,25 @@ pub fn stakeholder_add(
     s.conn().execute(
         "INSERT INTO srv_mail_stakeholders(id, space, email, name, added_by, added_at, digest_seq)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(space, email) DO UPDATE SET name = CASE WHEN excluded.name = '' THEN name ELSE excluded.name END",
+         ON CONFLICT(space, email) DO UPDATE SET name = CASE WHEN excluded.name = '' THEN name ELSE excluded.name END,
+           bouncing_at = NULL, bounce_reason = NULL",
         params![new_id("sh"), space, email, name, actor, now_ms(), seq],
     )?;
+    if let Some(h) = extra.get("digest_hour") {
+        s.conn().execute(
+            "UPDATE srv_mail_stakeholders SET digest_hour = ?3 WHERE space = ?1 AND email = ?2",
+            params![space, email, hour(h)?],
+        )?;
+    }
+    if let Some(z) = extra.get("time_zone") {
+        s.conn().execute(
+            "UPDATE srv_mail_stakeholders SET time_zone = ?3 WHERE space = ?1 AND email = ?2",
+            params![space, email, zone(z.as_str().unwrap_or(""))?],
+        )?;
+    }
     db::audit(s, actor, "stakeholder_add", &format!("{space} {email}"))?;
+    // A new digest hour may be due now.
+    wake();
     let all = stakeholders(s, actor, space)?;
     Ok(all
         .as_array()
@@ -662,21 +796,38 @@ pub fn stakeholder_remove(s: &Store, actor: &str, space: &str, who: &str) -> Res
         "forbidden: space admins remove stakeholders"
     );
     let who = who.trim().to_ascii_lowercase();
-    let n = s.conn().execute(
-        "DELETE FROM srv_mail_stakeholders WHERE space = ?1 AND (id = ?2 OR email = ?2)",
-        params![space, who],
-    )?;
+    let n = drop_stakeholder(s, space, &who)?;
     ensure!(n > 0, "not found: no such stakeholder");
-    // Their reply addresses stop working, and their threads stop mailing them.
+    db::audit(s, actor, "stakeholder_remove", &format!("{space} {who}"))
+}
+
+/// Removes a stakeholder (by id or address): their reply addresses stop
+/// working, and their threads stop mailing them.
+fn drop_stakeholder(s: &Store, space: &str, who: &str) -> Result<usize> {
+    let email: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT email FROM srv_mail_stakeholders WHERE space = ?1 AND (id = ?2 OR email = ?2)",
+            params![space, who],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(email) = email else {
+        return Ok(0);
+    };
+    let n = s.conn().execute(
+        "DELETE FROM srv_mail_stakeholders WHERE space = ?1 AND email = ?2",
+        params![space, email],
+    )?;
     s.conn().execute(
         "DELETE FROM srv_mail_tokens WHERE space = ?1 AND email = ?2",
-        params![space, who],
+        params![space, email],
     )?;
     s.conn().execute(
         "DELETE FROM srv_mail_participants WHERE space = ?1 AND email = ?2 AND kind = 'stakeholder'",
-        params![space, who],
+        params![space, email],
     )?;
-    db::audit(s, actor, "stakeholder_remove", &format!("{space} {who}"))
+    Ok(n)
 }
 
 fn stakeholder_name(s: &Store, space: &str, email: &str) -> Result<Option<String>> {
@@ -702,12 +853,13 @@ fn mail_key(s: &Store) -> Result<Vec<u8>> {
     Ok(k.to_vec())
 }
 
+/// HMAC-SHA256 over `label ‖ 0 ‖ id ‖ 0 ‖ address`, in hex.
+fn label_mac(key: &[u8], label: &str, id: &str, email: &str) -> String {
+    hex::encode(hmac256(key, format!("{label}\0{id}\0{email}").as_bytes()))
+}
+
 fn token_mac(key: &[u8], id: &str, email: &str) -> String {
-    let m = hmac256(
-        key,
-        format!("blastfurnace-mail-token-v1\0{id}\0{email}").as_bytes(),
-    );
-    hex::encode(m)[..TOKEN_MAC].to_string()
+    label_mac(key, "blastfurnace-mail-token-v1", id, email)[..TOKEN_MAC].to_string()
 }
 
 /// A token for one address: an id, and a signature over the id and the
@@ -930,6 +1082,9 @@ struct InMail {
     auto: bool,
     #[serde(skip)]
     files: Vec<InFile>,
+    /// A delivery status notification (RFC 3464): what it reports.
+    #[serde(skip)]
+    dsn: Option<Vec<delivery::Report>>,
 }
 
 /// A Message-ID without its angle brackets.
@@ -981,6 +1136,13 @@ fn parse_raw(raw: &[u8], rcpt: &[String], authserv_id: &str) -> Result<InMail> {
     let msg = mail_parser::MessageParser::default()
         .parse(raw)
         .context("malformed: that isn't a mail message")?;
+    if let Some(reports) = delivery::read_dsn(&msg) {
+        return Ok(InMail {
+            auto: true,
+            dsn: Some(reports),
+            ..Default::default()
+        });
+    }
     let from_addr = msg.from().and_then(|a| a.first());
     let from = from_addr
         .and_then(|a| a.address.as_deref())
@@ -1049,6 +1211,7 @@ fn parse_raw(raw: &[u8], rcpt: &[String], authserv_id: &str) -> Result<InMail> {
         auth: pick_auth(&auth, authserv_id),
         auto,
         files,
+        dsn: None,
     })
 }
 
@@ -1135,6 +1298,7 @@ fn parse_json(body: &[u8], rcpt: &[String], authserv_id: &str) -> Result<InMail>
         auth: pick_auth(&auth_values, authserv_id),
         auto,
         files,
+        dsn: None,
     })
 }
 
@@ -1172,14 +1336,43 @@ struct Plan {
     approval: Option<(TokenRow, bool, String)>,
 }
 
+/// Mail to hold for a space admin, and the thread it answers.
+struct HoldPlan {
+    space: String,
+    address: String,
+    post: Option<String>,
+}
+
 enum Decision {
     Refuse {
         reason: &'static str,
         bounce: Option<String>,
     },
     Duplicate(Value),
-    Held(String),
+    /// Handled already (an unsubscribe): the webhook's answer.
+    Done(Value),
+    Hold(Box<HoldPlan>),
     Go(Box<Plan>),
+}
+
+/// The post (and comment) a message answers by `In-Reply-To` or
+/// `References`, among mail that came into or went out of the space.
+fn by_refs(s: &Store, space: &str, refs: &[String]) -> Result<Option<(String, Option<String>)>> {
+    for r in refs {
+        let hit: Option<(String, Option<String>)> = s
+            .conn()
+            .query_row(
+                "SELECT post, comment FROM srv_mail_messages WHERE message_id = ?1 AND space = ?2",
+                params![r, space],
+                |x| Ok((x.get(0)?, x.get(1)?)),
+            )
+            .optional()?;
+        if let Some((p, c)) = hit.filter(|(p, _)| live_post(s, space, p).unwrap_or(false)) {
+            let c = c.filter(|c| live_comment(s, &p, c).unwrap_or(false));
+            return Ok(Some((p, c)));
+        }
+    }
+    Ok(None)
 }
 
 fn refuse(reason: &'static str, bounce: impl Into<String>) -> Decision {
@@ -1276,6 +1469,9 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
             "There's no project at that address.",
         ));
     };
+    if let Some(k) = &t.unsub {
+        return Ok(Decision::Done(unsubscribe::by_mail(s, &t.space, k)?));
+    }
     let Some(row) = space_row(s, &t.space)?.filter(|r| r.enabled) else {
         return Ok(refuse("disabled", "That project doesn't take mail."));
     };
@@ -1329,12 +1525,12 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
                 name: m.from_name.clone(),
             },
             "moderate" => {
-                let id = new_id("mh");
-                s.conn().execute(
-                    "INSERT INTO srv_mail_held(id, space, sender, subject, mail, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![id, t.space, m.from, m.subject.chars().take(300).collect::<String>(), serde_json::to_string(&(m, &t.address))?, now_ms()],
-                )?;
-                return Ok(Decision::Held(id));
+                let post = by_refs(s, &t.space, &m.refs)?.map(|x| x.0);
+                return Ok(Decision::Hold(Box::new(HoldPlan {
+                    space: t.space,
+                    address: t.address,
+                    post,
+                })));
             }
             _ => {
                 return Ok(refuse(
@@ -1366,21 +1562,7 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
         }
     }
     if target_post.is_none() {
-        for r in &m.refs {
-            let hit: Option<(String, Option<String>)> = s
-                .conn()
-                .query_row(
-                    "SELECT post, comment FROM srv_mail_messages WHERE message_id = ?1 AND space = ?2",
-                    params![r, t.space],
-                    |x| Ok((x.get(0)?, x.get(1)?)),
-                )
-                .optional()?;
-            if let Some((p, c)) = hit.filter(|(p, _)| live_post(s, &t.space, p).unwrap_or(false)) {
-                let c = c.filter(|c| live_comment(s, &p, c).unwrap_or(false));
-                target_post = Some((p, c));
-                break;
-            }
-        }
+        target_post = by_refs(s, &t.space, &m.refs)?;
     }
     let task =
         t.task || (target_post.is_none() && m.subject.to_ascii_lowercase().starts_with("task:"));
@@ -1816,6 +1998,11 @@ fn receive(srv: &Shared, q: &InQ, h: &HeaderMap, body: &[u8]) -> Result<(StatusC
             ))
         }
     };
+    if let Some(reports) = &m.dsn {
+        // A bounce or delivery report for mail the server sent.
+        let v = srv.with_store(|s| delivery::record(s, reports))?;
+        return Ok((StatusCode::OK, v));
+    }
     if m.auto {
         // Never answer an auto-reply or a bounce: that's how mail loops start.
         return Ok((
@@ -1837,12 +2024,16 @@ fn receive(srv: &Shared, q: &InQ, h: &HeaderMap, body: &[u8]) -> Result<(StatusC
                 json!({"accepted": false, "reason": reason, "bounce": bounce}),
             ))
         }
-        Decision::Duplicate(v) => return Ok((StatusCode::OK, v)),
-        Decision::Held(id) => {
+        Decision::Duplicate(v) | Decision::Done(v) => return Ok((StatusCode::OK, v)),
+        Decision::Hold(h) => {
+            // Its files are kept (encrypted, as uploads) until a space admin answers.
+            let (files, skipped) = upload_files(srv, &m.files);
+            let id = srv.with_store(|s| hold(s, &h, &m, &files, &skipped))?;
             return Ok((
                 StatusCode::OK,
-                json!({"accepted": true, "action": "held", "held": id}),
-            ))
+                json!({"accepted": true, "action": "held", "held": id, "space": h.space,
+                    "attachments": files.len(), "skipped": skipped}),
+            ));
         }
         Decision::Go(p) => p,
     };
@@ -1879,28 +2070,133 @@ async fn inbound_route(
 
 // MARK: moderation
 
+/// How long held mail waits for a space admin.
+const HELD_TTL: i64 = 30 * 86_400_000;
+
+/// Keeps a message for a space admin, with the files already uploaded
+/// from it. Answers its id.
+fn hold(
+    s: &Store,
+    h: &HoldPlan,
+    m: &InMail,
+    files: &[FileRef],
+    skipped: &[String],
+) -> Result<String> {
+    let id = new_id("mh");
+    s.conn().execute(
+        "INSERT INTO srv_mail_held(id, space, sender, subject, mail, at, post, skipped) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![id, h.space, m.from, m.subject.chars().take(300).collect::<String>(),
+            serde_json::to_string(&(m, &h.address))?, now_ms(), h.post, serde_json::to_string(skipped)?],
+    )?;
+    for f in files {
+        s.conn().execute(
+            "INSERT OR IGNORE INTO srv_mail_held_files(held, file) VALUES (?1, ?2)",
+            params![id, f.id],
+        )?;
+    }
+    Ok(id)
+}
+
+/// Whether held mail keeps a file (the attachment sweep leaves it).
+pub fn holds_file(s: &Store, file: &str) -> Result<bool> {
+    Ok(s.conn()
+        .prepare("SELECT 1 FROM srv_mail_held_files WHERE file = ?1")?
+        .exists([file])?)
+}
+
+/// The files kept with held mail.
+fn held_files(s: &Store, id: &str) -> Result<Vec<FileRef>> {
+    let mut q = s.conn().prepare(
+        "SELECT f.id, f.name, f.mime, f.size, f.sha256, f.width, f.height FROM srv_mail_held_files h
+         JOIN srv_att_files f ON f.id = h.file WHERE h.held = ?1 ORDER BY f.created_at, f.id",
+    )?;
+    let v = q
+        .query_map([id], |r| {
+            Ok(FileRef {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                mime: r.get(2)?,
+                size: r.get::<_, i64>(3)? as u64,
+                sha256: r.get(4)?,
+                width: r.get(5)?,
+                height: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+/// Lets go of held mail's files; unless `keep`, they are deleted.
+fn release_files(s: &Store, id: &str, keep: bool) -> Result<()> {
+    let files: Vec<String> = s
+        .conn()
+        .prepare("SELECT file FROM srv_mail_held_files WHERE held = ?1")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    s.conn()
+        .execute("DELETE FROM srv_mail_held_files WHERE held = ?1", [id])?;
+    if !keep {
+        for f in files {
+            if !holds_file(s, &f)? {
+                crate::attachments::forget_unattached(s, &f)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Drops held mail nobody answered in time, and its files.
+fn expire_held(s: &Store, now: i64) -> Result<usize> {
+    let old: Vec<String> = s
+        .conn()
+        .prepare("SELECT id FROM srv_mail_held WHERE at < ?1")?
+        .query_map([now - HELD_TTL], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in &old {
+        release_files(s, id, false)?;
+        s.conn()
+            .execute("DELETE FROM srv_mail_held WHERE id = ?1", [id])?;
+    }
+    Ok(old.len())
+}
+
 pub fn held(s: &Store, actor: &str, space: &str) -> Result<Value> {
     ensure!(
         is_space_admin(s, space, actor)?,
         "forbidden: space admins see held mail"
     );
     let mut q = s.conn().prepare(
-        "SELECT id, sender, subject, mail, at FROM srv_mail_held WHERE space = ?1 ORDER BY at",
+        "SELECT id, sender, subject, mail, at, post, skipped FROM srv_mail_held WHERE space = ?1 ORDER BY at",
     )?;
-    let v = q
+    let rows = q
         .query_map([space], |r| {
             let mail: (InMail, String) =
                 serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+            let skipped: Value = r
+                .get::<_, Option<String>>(6)?
+                .and_then(|x| serde_json::from_str(&x).ok())
+                .unwrap_or_else(|| json!([]));
+            let at = r.get::<_, i64>(4)?;
             Ok(json!({"id": r.get::<_, String>(0)?, "from": r.get::<_, String>(1)?, "name": mail.0.from_name,
                 "subject": r.get::<_, String>(2)?, "excerpt": mail.0.text.chars().take(300).collect::<String>(),
-                "spf": mail.0.auth.spf, "dkim": mail.0.auth.dkim, "dmarc": mail.0.auth.dmarc, "at": r.get::<_, i64>(4)?}))
+                "spf": mail.0.auth.spf, "dkim": mail.0.auth.dkim, "dmarc": mail.0.auth.dmarc, "at": at,
+                "expires_at": at + HELD_TTL, "post": r.get::<_, Option<String>>(5)?, "skipped": skipped}))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Value::Array(v))
+    let mut out = vec![];
+    for mut v in rows {
+        let files = held_files(s, v["id"].as_str().unwrap_or(""))?;
+        v["files"] = json!(files
+            .iter()
+            .map(|f| json!({"name": f.name, "mime": f.mime, "size": f.size}))
+            .collect::<Vec<_>>());
+        out.push(v);
+    }
+    Ok(Value::Array(out))
 }
 
-/// Accepts held mail as a guest's, or drops it (space admins). Files in
-/// held mail aren't kept.
+/// Accepts held mail as a guest's, with the files kept from it, or drops
+/// it and its files (space admins).
 pub fn moderate(srv: &Server, s: &mut Store, actor: &str, id: &str, accept: bool) -> Result<Value> {
     let row: Option<(String, String)> = s
         .conn()
@@ -1915,28 +2211,25 @@ pub fn moderate(srv: &Server, s: &mut Store, actor: &str, id: &str, accept: bool
         is_space_admin(s, &space, actor)?,
         "forbidden: space admins moderate mail"
     );
+    let files = held_files(s, id)?;
+    let skipped: Vec<String> = s
+        .conn()
+        .query_row(
+            "SELECT skipped FROM srv_mail_held WHERE id = ?1",
+            [id],
+            |r| r.get::<_, Option<String>>(0),
+        )?
+        .and_then(|x| serde_json::from_str(&x).ok())
+        .unwrap_or_default();
+    release_files(s, id, accept)?;
     s.conn()
         .execute("DELETE FROM srv_mail_held WHERE id = ?1", [id])?;
     db::audit(s, actor, "mail_moderate", &format!("{id} accept={accept}"))?;
     if !accept {
-        return Ok(json!({"accepted": false}));
+        return Ok(json!({"accepted": false, "files_deleted": files.len()}));
     }
     let (m, address): (InMail, String) = serde_json::from_str(&mail)?;
-    let mut target = None;
-    for r in &m.refs {
-        let hit: Option<(String, Option<String>)> = s
-            .conn()
-            .query_row(
-                "SELECT post, comment FROM srv_mail_messages WHERE message_id = ?1 AND space = ?2",
-                params![r, space],
-                |x| Ok((x.get(0)?, x.get(1)?)),
-            )
-            .optional()?;
-        if let Some(h) = hit.filter(|(p, _)| live_post(s, &space, p).unwrap_or(false)) {
-            target = Some(h);
-            break;
-        }
-    }
+    let target = by_refs(s, &space, &m.refs)?;
     let plan = Plan {
         space,
         task: target.is_none()
@@ -1951,7 +2244,7 @@ pub fn moderate(srv: &Server, s: &mut Store, actor: &str, id: &str, accept: bool
     };
     let who = s.person(actor)?;
     let note = format!("held for moderation; accepted by @{}", who.handle);
-    land(srv, s, &plan, &m, &[], &[], Some(&note))
+    land(srv, s, &plan, &m, &files, &skipped, Some(&note))
 }
 
 // MARK: approvals
@@ -2416,14 +2709,20 @@ fn queue(
 }
 
 static WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+/// Counts wakes, so a loop that was busy when one came runs again. Every
+/// server in the process wakes (tests run several): a spare pass is cheap.
+static WAKES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Sends what's queued soon.
 pub fn wake() {
-    WAKE.notify_one();
+    WAKES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    WAKE.notify_waiters();
 }
 
 struct Due {
     id: String,
+    space: String,
+    purpose: String,
     to: String,
     from_name: String,
     subject: String,
@@ -2432,6 +2731,8 @@ struct Due {
     reply_to: String,
     in_reply_to: Option<String>,
     attempts: i64,
+    /// Header fields added on the way out (List-Unsubscribe).
+    extra: Vec<(String, String)>,
 }
 
 /// Sends what is due through the email channel. Answers how many went.
@@ -2439,10 +2740,10 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
     let now = now_ms();
     let (due, chan) = srv.with_store(|s| {
         let mut q = s.conn().prepare(
-            "SELECT id, to_addr, from_name, subject, text, message_id, reply_to, in_reply_to, attempts FROM srv_mail_outbox
+            "SELECT id, to_addr, from_name, subject, text, message_id, reply_to, in_reply_to, attempts, space, purpose FROM srv_mail_outbox
              WHERE status = 'queued' AND not_before <= ?1 ORDER BY created_at LIMIT 50",
         )?;
-        let due = q
+        let mut due = q
             .query_map([now], |r| {
                 Ok(Due {
                     id: r.get(0)?,
@@ -2454,9 +2755,16 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                     reply_to: r.get(6)?,
                     in_reply_to: r.get(7)?,
                     attempts: r.get(8)?,
+                    space: r.get(9)?,
+                    purpose: r.get(10)?,
+                    extra: vec![],
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        let st = settings(s);
+        for d in &mut due {
+            d.extra = unsubscribe::headers(s, &st, &srv.config.public_url, d)?;
+        }
         let chan = if due.is_empty() {
             None
         } else {
@@ -2481,7 +2789,7 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                     references: d.in_reply_to.iter().cloned().collect(),
                     in_reply_to: d.in_reply_to.clone(),
                 };
-                e.send_mail(&m).await
+                e.send_mail_with(&m, &d.extra).await
             }
         };
         srv.with_store(|s| {
@@ -2691,7 +2999,7 @@ pub fn email_post(s: &Store, actor: &str, req: &EmailPostReq) -> Result<Value> {
 
 /// Stakeholders hear about new comments on threads they wrote to (or
 /// were sent): one mail per thread, with a reply address.
-fn notify_stakeholders(s: &Store, st: &Settings) -> Result<usize> {
+fn notify_stakeholders(s: &Store, st: &Settings, base: &str) -> Result<usize> {
     if st.domain.is_empty() {
         return Ok(0);
     }
@@ -2699,7 +3007,7 @@ fn notify_stakeholders(s: &Store, st: &Settings) -> Result<usize> {
         "SELECT p.post, p.email, p.space, p.seq FROM srv_mail_participants p
          JOIN srv_mail_spaces m ON m.space = p.space AND m.enabled = 1
          JOIN srv_mail_stakeholders k ON k.space = p.space AND k.email = p.email
-         WHERE p.kind = 'stakeholder'",
+         WHERE p.kind = 'stakeholder' AND k.unsubscribed_at IS NULL AND k.bouncing_at IS NULL",
     )?;
     let rows = q
         .query_map([], |r| {
@@ -2765,6 +3073,7 @@ fn notify_stakeholders(s: &Store, st: &Settings) -> Result<usize> {
         text.push_str(&format!(
             "— on “{title}” in {name}. Reply to this email to answer; your reply is posted on the thread."
         ));
+        text.push_str(&unsubscribe::footer(s, base, &space, &email)?);
         queue(
             s,
             st,
@@ -2787,17 +3096,12 @@ fn notify_stakeholders(s: &Store, st: &Settings) -> Result<usize> {
     Ok(n)
 }
 
-fn day(now: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(now)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
-}
-
 /// A stakeholder's digest of what happened in the space since the last
 /// one, if anything did. Answers whether one was queued.
 fn digest_one(
     s: &Store,
     st: &Settings,
+    base: &str,
     space: &str,
     email: &str,
     since: i64,
@@ -2807,6 +3111,7 @@ fn digest_one(
         return Ok(false);
     };
     let name = space_name(s, space)?;
+    let today = digest_day(s, st, space, email, now)?.0;
     let mut q = s.conn().prepare(
         "SELECT id, title, body, post_type, activity_seq, seq > ?2 FROM posts
          WHERE space = ?1 AND deleted = 0 AND activity_seq > ?2 ORDER BY activity_seq DESC LIMIT 20",
@@ -2825,7 +3130,7 @@ fn digest_one(
     let top = max_activity(s, space)?;
     s.conn().execute(
         "UPDATE srv_mail_stakeholders SET digest_seq = ?3, digest_day = ?4 WHERE space = ?1 AND email = ?2",
-        params![space, email, top, day(now)],
+        params![space, email, top, today],
     )?;
     if posts.is_empty() {
         return Ok(false);
@@ -2870,6 +3175,7 @@ fn digest_one(
         "\nWrite to {} to start a new thread. You get this digest as a stakeholder of {name}.",
         row.address(&st.domain)
     ));
+    text.push_str(&unsubscribe::footer(s, base, space, email)?);
     queue(
         s,
         st,
@@ -2877,7 +3183,7 @@ fn digest_one(
         None,
         email,
         &name,
-        &format!("{name}: your digest for {}", day(now)),
+        &format!("{name}: your digest for {today}"),
         &text,
         &row.address(&st.domain),
         None,
@@ -2886,38 +3192,78 @@ fn digest_one(
     Ok(true)
 }
 
-/// Daily digests that are due: once a day per stakeholder, at the digest
-/// hour (UTC), when something happened.
-fn digests_due(s: &Store, st: &Settings, now: i64) -> Result<usize> {
-    if st.domain.is_empty() || (now / 3_600_000).rem_euclid(24) < st.digest_hour {
+/// A stakeholder's digest hour and zone: their own, else the space's,
+/// else the server's.
+fn digest_time(s: &Store, st: &Settings, space: &str, email: &str) -> Result<(i64, String)> {
+    let (h, z): (Option<i64>, Option<String>) = s
+        .conn()
+        .query_row(
+            "SELECT coalesce(k.digest_hour, m.digest_hour), coalesce(k.time_zone, m.time_zone)
+         FROM srv_mail_stakeholders k LEFT JOIN srv_mail_spaces m ON m.space = k.space
+         WHERE k.space = ?1 AND k.email = ?2",
+            params![space, email],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+    Ok((
+        h.unwrap_or(st.digest_hour),
+        z.unwrap_or_else(|| st.time_zone.clone()),
+    ))
+}
+
+/// The stakeholder's local date and whether their digest hour has come.
+fn digest_day(
+    s: &Store,
+    st: &Settings,
+    space: &str,
+    email: &str,
+    now: i64,
+) -> Result<(String, bool)> {
+    let (h, z) = digest_time(s, st, space, email)?;
+    let (date, local_hour) = tz::local(&z, now);
+    Ok((date, local_hour >= h))
+}
+
+/// Daily digests that are due: once a day per stakeholder, at their
+/// digest hour in their zone (or the space's, or the server's), when
+/// something happened. Not to stakeholders who unsubscribed or whose
+/// address bounces.
+fn digests_due(s: &Store, st: &Settings, base: &str, now: i64) -> Result<usize> {
+    if st.domain.is_empty() {
         return Ok(0);
     }
-    let today = day(now);
     let mut q = s.conn().prepare(
-        "SELECT k.space, k.email, k.digest_seq FROM srv_mail_stakeholders k
+        "SELECT k.space, k.email, k.digest_seq, k.digest_day FROM srv_mail_stakeholders k
          JOIN srv_mail_spaces m ON m.space = k.space AND m.enabled = 1
-         WHERE k.digest_day IS NULL OR k.digest_day != ?1",
+         WHERE k.unsubscribed_at IS NULL AND k.bouncing_at IS NULL",
     )?;
     let rows = q
-        .query_map([&today], |r| {
+        .query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut n = 0;
-    for (space, email, since) in rows {
-        if digest_one(s, st, &space, &email, since, now)? {
+    for (space, email, since, last) in rows {
+        let (today, time) = digest_day(s, st, &space, &email, now)?;
+        if !time || last.as_deref() == Some(today.as_str()) {
+            continue;
+        }
+        if digest_one(s, st, base, &space, &email, since, now)? {
             n += 1;
         }
     }
     Ok(n)
 }
 
-/// Sends the space's stakeholders their digest now (space admins).
-pub fn digest_now(s: &Store, actor: &str, space: &str) -> Result<Value> {
+/// Sends the space's stakeholders their digest now (space admins); not
+/// to those who unsubscribed or whose address bounces.
+pub fn digest_now(s: &Store, base: &str, actor: &str, space: &str) -> Result<Value> {
     ensure!(
         is_space_admin(s, space, actor)?,
         "forbidden: space admins send digests"
@@ -2929,7 +3275,7 @@ pub fn digest_now(s: &Store, actor: &str, space: &str) -> Result<Value> {
     );
     let mut q = s
         .conn()
-        .prepare("SELECT email, digest_seq FROM srv_mail_stakeholders WHERE space = ?1")?;
+        .prepare("SELECT email, digest_seq FROM srv_mail_stakeholders WHERE space = ?1 AND unsubscribed_at IS NULL AND bouncing_at IS NULL")?;
     let rows = q
         .query_map([space], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
@@ -2937,7 +3283,7 @@ pub fn digest_now(s: &Store, actor: &str, space: &str) -> Result<Value> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut n = 0;
     for (email, since) in rows {
-        if digest_one(s, &st, space, &email, since, now_ms())? {
+        if digest_one(s, &st, base, space, &email, since, now_ms())? {
             n += 1;
         }
     }
@@ -2952,15 +3298,20 @@ pub fn outbox(s: &Store, actor: &str, space: &str, limit: i64) -> Result<Value> 
         "forbidden: space admins see the space's outgoing mail"
     );
     let mut q = s.conn().prepare(
-        "SELECT id, post, to_addr, subject, purpose, status, reason, attempts, created_at, updated_at FROM srv_mail_outbox
+        "SELECT id, post, to_addr, subject, purpose, status, reason, attempts, created_at, updated_at,
+           delivery, delivery_code, delivery_detail, delivery_at FROM srv_mail_outbox
          WHERE space = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
     )?;
     let v = q
         .query_map(params![space, limit.clamp(1, 500)], |r| {
+            let delivery = r.get::<_, Option<String>>(10)?.map(|d| -> rusqlite::Result<Value> {
+                Ok(json!({"status": d, "code": r.get::<_, Option<String>>(11)?,
+                    "detail": r.get::<_, Option<String>>(12)?, "at": r.get::<_, Option<i64>>(13)?}))
+            }).transpose()?;
             Ok(json!({"id": r.get::<_, String>(0)?, "post": r.get::<_, Option<String>>(1)?, "to": r.get::<_, String>(2)?,
                 "subject": r.get::<_, String>(3)?, "purpose": r.get::<_, String>(4)?, "status": r.get::<_, String>(5)?,
                 "reason": r.get::<_, Option<String>>(6)?, "attempts": r.get::<_, i64>(7)?, "at": r.get::<_, i64>(8)?,
-                "updated_at": r.get::<_, i64>(9)?}))
+                "updated_at": r.get::<_, i64>(9)?, "delivery": delivery}))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Value::Array(v))
@@ -2972,12 +3323,15 @@ pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
         let mut rx = srv.seq.subscribe();
         loop {
+            let seen = WAKES.load(std::sync::atomic::Ordering::SeqCst);
             let s2 = srv.clone();
             let _ = tokio::task::spawn_blocking(move || {
+                let base = s2.config.public_url.clone();
                 if let Err(e) = s2.with_store(|s| {
                     let st = settings(s);
-                    notify_stakeholders(s, &st)?;
-                    digests_due(s, &st, now_ms())?;
+                    notify_stakeholders(s, &st, &base)?;
+                    digests_due(s, &st, &base, now_ms())?;
+                    expire_held(s, now_ms())?;
                     Ok(())
                 }) {
                     crate::report!("mail: {e:#}");
@@ -2987,10 +3341,15 @@ pub fn spawn(srv: Shared) {
             if let Err(e) = drain(&srv).await {
                 crate::report!("mail: sending: {e:#}");
             }
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
-                _ = WAKE.notified() => {}
-                _ = rx.changed() => {}
+            let woken = WAKE.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if WAKES.load(std::sync::atomic::Ordering::SeqCst) == seen {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                    _ = woken => {}
+                    _ = rx.changed() => {}
+                }
             }
             // Let a burst of events settle.
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -3020,6 +3379,9 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/mail/held/{id}", post(post_moderate))
         .route("/v1/mail/send", post(post_send))
         .route("/v1/mail/approvals", get(get_approvals).post(post_approval))
+        .merge(threads::routes())
+        .merge(unsubscribe::routes())
+        .merge(delivery::routes())
 }
 
 async fn get_settings(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
@@ -3083,23 +3445,20 @@ async fn get_stakeholders(
     ))
 }
 
-#[derive(Deserialize)]
-struct StakeholderB {
-    email: String,
-    #[serde(default)]
-    name: String,
-}
-
 async fn post_stakeholder(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(space): Path<String>,
-    Json(b): Json<StakeholderB>,
+    Json(b): Json<Value>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
-            srv.with_store(|s| stakeholder_add(s, &a.account, &space, &b.email, &b.name))
+            let email = b["email"]
+                .as_str()
+                .context("invalid: give an email address")?;
+            let name = b["name"].as_str().unwrap_or("");
+            srv.with_store(|s| stakeholder_add(s, &a.account, &space, email, name, &b))
         })
         .await?,
     ))
@@ -3122,7 +3481,11 @@ async fn post_digest(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| digest_now(s, &a.account, &space))).await?,
+        blocking(move || {
+            let base = srv.config.public_url.clone();
+            srv.with_store(|s| digest_now(s, &base, &a.account, &space))
+        })
+        .await?,
     ))
 }
 

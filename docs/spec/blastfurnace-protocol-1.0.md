@@ -280,6 +280,7 @@ received.
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
 | `blastfurnace-mail-token-v1` | the reference server's HMAC label for reply tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
+| `blastfurnace-mail-unsubscribe-v1` | the reference server's HMAC label for unsubscribe tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 
 ## 4. Events
 
@@ -1113,7 +1114,7 @@ Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
 PROTOCOL.md, for features this version doesn't specify) describes works.
 All features are at version 1 in this document, except `files.attachments`
-(version 2).
+and `mail` (version 2).
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1142,7 +1143,7 @@ the core ops whether or not it does.
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
 | `space_hooks` | Incoming hooks that post into a space | [§9.3](#93-space-hooks) |
-| `mail` | Project mail addresses and the email-reply mapping | [§9.4](#94-project-mail-and-email-replies) |
+| `mail` | Project mail addresses and the email-reply mapping; version 2 adds unsubscribing and delivery status | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
@@ -1575,8 +1576,8 @@ a value that identifies the space and never changes, `<slug>` decoration,
 and `<alias>` a name the server allots to one space. A server MUST find
 the space by `<tag>` when present, else by `<alias>`, comparing case-
 insensitively. Suffixes, each introduced by `+`: `task` (the message
-makes a task) and `r_<token>` (a reply address, below). Unknown suffixes
-MUST NOT match any space.
+makes a task), `r_<token>` (a reply address, below) and `u_<token>` (an
+unsubscribe address, below). Unknown suffixes MUST NOT match any space.
 
 **Inbound webhook.** A mail system delivers a message with
 **`POST /v1/mail/inbound`**: the raw RFC 5322 message, or JSON (`{raw}`
@@ -1622,6 +1623,27 @@ NOT satisfy an action the space keeps for a native approval
 (PROTOCOL.md, Flux, `native_only`). Opening an approval link MUST NOT
 record an answer; the answer is a separate POST, and each link answers
 once.
+
+**Unsubscribing** (`mail` version 2). Mail a server sends without a
+person asking for it each time (digests, notifications) MUST carry
+`List-Unsubscribe` with an https link and SHOULD add a mailto address
+(`+u_<token>`), with `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(RFC 2369, RFC 8058), and SHOULD say how in the text. The token MUST be
+bound to the recipient's address and unforgeable. A GET on the link MUST
+NOT change anything; a POST with the body `List-Unsubscribe=One-Click`,
+or mail to the mailto address, MUST stop that mail for that space. It
+need not stop mail a member sends on purpose.
+
+**Delivery status** (`mail` version 2). A mail system MAY report what
+became of outgoing mail by posting a delivery status notification (RFC
+3464, `multipart/report; report-type=delivery-status`) to the inbound
+webhook, or JSON to **`POST /v1/mail/status`** (`{status, message_id?,
+recipient?, bounce_type?, code?, diagnostic?}`, a list, or `{events}`),
+authenticated as the inbound webhook. A server MUST NOT post a
+notification as mail or answer it. It SHOULD match a report to the
+message by the original Message-ID, and after a permanent failure (status
+5.x.x) SHOULD stop automatic mail to that address until it is delivered
+to again or an admin adds it again.
 
 ## 10. Discovery
 
@@ -2961,8 +2983,8 @@ enumerations, the anchor payload's length) are recorded in
     server is told which `Authentication-Results` authserv-id to trust,
     a relay that doesn't strip a forged header lets a sender claim to
     pass. The management API (addresses, stakeholders, moderation,
-    approvals by email) is only in PROTOCOL.md, and files in held mail
-    aren't kept.
+    approvals by email, the Mail tab) is only in PROTOCOL.md. Time zones
+    by name depend on the server's system zoneinfo.
 12. **Integration tokens** (`integrations`) are specified only in
     PROTOCOL.md; [§8.9](#89-rest-writes) relies on them. Space hooks write
     as the admin who made them and stop when that person stops being an
