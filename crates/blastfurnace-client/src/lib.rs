@@ -92,6 +92,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("mail", 1),
     ("mcp", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
@@ -489,3 +490,5 @@ mod tests;
 mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
+#[cfg(test)]
+mod tests_mail;

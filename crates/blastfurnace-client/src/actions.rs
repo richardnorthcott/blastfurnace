@@ -127,6 +127,19 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delivery_prefs", "How Blastfurnace reaches you off the app: {channels: [kind…] in order, fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour} (quiet hours are your Bellows ones)"),
     ("set_delivery_prefs", "{channels?: [kind…], fallback?, kinds?: {nudges?, reminders?, digests?, mentions?}, quiet_start?: HH:MM, quiet_end?, tz_offset?, digest_hour?}"),
     ("delivery_receipts", "{limit?}: messages sent to your channels, newest first: [{id, kind, purpose: nudge|reminder|digest|mention|answer, status: queued|sending|sent|delivered|read|failed, reason, post, nudge, attempts, fallback_from, at, updated_at}]"),
+    ("mail_settings", "{domain?, enabled?, max_bytes?, authserv_id?, digest_hour?}: project mail for server admins; with any field, set it -> {domain, enabled, max_bytes, authserv_id, digest_hour (UTC), inbound_url, inbound_secret_set, outbound: {ready, from}, how}. Mail comes in from a relay posting to inbound_url, signed with the email channel's inbound secret, and goes out through its send_url"),
+    ("space_mail", "{space}: a space's mail address -> {space, name, enabled, ready, address (slug+tag@domain), task_address, alias, alias_address, guests: off|guest|moderate, stakeholders, held}"),
+    ("space_mail_set", "{space, enabled?, alias? (\"\" removes), guests?: off|guest|moderate}: turn a space's address on or off, give it an alias, and say what happens to mail from people who aren't members (space admins; @furnace must be in the space)"),
+    ("stakeholders", "{space}: people without an account who follow the space by email: [{id, email, name, added_by, added_at, last_digest}]"),
+    ("stakeholder_add", "{space, email, name?}: add a stakeholder (space admins); they get a daily digest and the comments on threads they write to, and can answer by email"),
+    ("stakeholder_remove", "{space, email or id}: remove a stakeholder; their reply addresses stop working"),
+    ("stakeholder_digest", "{space}: send the stakeholders their digest now (space admins) -> {queued}"),
+    ("email_post", "{post, comment?, to?: [email], note?}: Email this / Reply by email: send a post or comment to the space's stakeholders or people who wrote to the thread by email (default: the people on the thread), each with a reply address -> {queued, to}"),
+    ("email_approval", "{post, approval, summary?, to?: [email]}: ask stakeholders for an approval by email (reviewers and admins; default: every stakeholder); approval names the action (deploy, release, merge_main, money, delete, …); they answer with a one-time link or by replying approve or reject -> {request, action, native, to}"),
+    ("email_approvals", "{post?, request?}: approval requests sent by email and their answers: [{request, post, action, native, summary, to, asked_by, at, satisfied, answers: [{email, name, approve, assurance: email, satisfies, via: link|reply, reason, at}]}]; satisfies is never true for actions that need a native approval"),
+    ("mail_held", "{space}: mail held for moderation (space admins): [{id, from, name, subject, excerpt, spf, dkim, dmarc, at}]"),
+    ("mail_moderate", "{id, accept}: post held mail as a guest's (accept: true) or drop it"),
+    ("mail_outbox", "{space, limit?}: mail the space sent, newest first (space admins): [{id, post, to, subject, purpose: digest|notification|email_post|approval, status: queued|sent|failed, reason, attempts, at, updated_at}]"),
     ("slag", "{space?}: the Slag list: what was cut, and why"),
     ("slag_add", "{space or post, title, reason}"),
     ("slag_remove", "{id}"),
@@ -1778,6 +1791,108 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             let limit = r.get("limit").and_then(Value::as_i64).unwrap_or(50);
             c.get(&sess, &format!("/v1/channels/receipts?limit={limit}"), std::time::Duration::from_secs(20))
+        }
+        "mail_settings" => {
+            let sess = c.require_session()?;
+            let mut b = r.clone();
+            if let Some(o) = b.as_object_mut() {
+                o.remove("action");
+            }
+            if b.as_object().is_some_and(|o| !o.is_empty()) {
+                c.put(&sess, "/v1/admin/mail", &b)
+            } else {
+                c.get(&sess, "/v1/admin/mail", std::time::Duration::from_secs(20))
+            }
+        }
+        "space_mail" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/mail/spaces/{}", urlencoding(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "space_mail_set" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            for k in ["enabled", "alias", "guests"] {
+                if let Some(v) = r.get(k) {
+                    b[k] = v.clone();
+                }
+            }
+            c.put(&sess, &format!("/v1/mail/spaces/{}", urlencoding(s(r, "space")?)), &b)
+        }
+        "stakeholders" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/mail/spaces/{}/stakeholders", urlencoding(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "stakeholder_add" => {
+            let sess = c.require_session()?;
+            c.post(
+                &sess,
+                &format!("/v1/mail/spaces/{}/stakeholders", urlencoding(s(r, "space")?)),
+                &json!({"email": s(r, "email")?, "name": os(r, "name").unwrap_or_default()}),
+            )
+        }
+        "stakeholder_remove" => {
+            let sess = c.require_session()?;
+            let who = os(r, "email").or(os(r, "id")).ok_or_else(|| anyhow!("invalid: give email or id"))?;
+            c.delete(&sess, &format!("/v1/mail/spaces/{}/stakeholders/{}", urlencoding(s(r, "space")?), urlencoding(&who)))
+        }
+        "stakeholder_digest" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/mail/spaces/{}/digest", urlencoding(s(r, "space")?)), &json!({}))
+        }
+        "email_post" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"post": s(r, "post")?});
+            for k in ["comment", "note"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            if let Some(to) = r.get("to") {
+                b["to"] = match to {
+                    Value::String(x) => json!(x.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>()),
+                    v => v.clone(),
+                };
+            }
+            c.post(&sess, "/v1/mail/send", &b)
+        }
+        "email_approval" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"post": s(r, "post")?, "action": s(r, "approval")?});
+            if let Some(v) = os(r, "summary") {
+                b["summary"] = json!(v);
+            }
+            if let Some(to) = r.get("to") {
+                b["to"] = match to {
+                    Value::String(x) => json!(x.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>()),
+                    v => v.clone(),
+                };
+            }
+            c.post(&sess, "/v1/mail/approvals", &b)
+        }
+        "email_approvals" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            for k in ["request", "post"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            let q = if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) };
+            c.get(&sess, &format!("/v1/mail/approvals{q}"), std::time::Duration::from_secs(20))
+        }
+        "mail_held" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/mail/spaces/{}/held", urlencoding(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "mail_moderate" => {
+            let sess = c.require_session()?;
+            let accept = r.get("accept").and_then(Value::as_bool).ok_or_else(|| anyhow!("invalid: give accept: true or false"))?;
+            c.post(&sess, &format!("/v1/mail/held/{}", urlencoding(s(r, "id")?)), &json!({"accept": accept}))
+        }
+        "mail_outbox" => {
+            let sess = c.require_session()?;
+            let limit = r.get("limit").and_then(Value::as_i64).unwrap_or(50);
+            c.get(&sess, &format!("/v1/mail/spaces/{}/outbox?limit={limit}", urlencoding(s(r, "space")?)), std::time::Duration::from_secs(20))
         }
         "slag" => {
             let sess = c.require_session()?;
