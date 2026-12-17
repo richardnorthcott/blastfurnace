@@ -1560,6 +1560,99 @@ fn make_spaces(
     Ok(out)
 }
 
+/// The source's roles (Discord's) as custom roles (feature `roles`) in
+/// each space the import writes to where @furnace manages roles (the
+/// spaces it made): same name and colour, ranked in the same order, held by
+/// the people matched to accounts who are members. Discord's permission
+/// bits aren't in an export, so the roles start with no permissions; a
+/// space admin grants them. Doing it again updates them.
+fn make_roles(s: &mut Store, bot: &db::Bot, b: &Bundle, p: &Plan, spaces: &[String]) -> Result<()> {
+    use blastfurnace_proto::perms;
+    let mut ranked: Vec<&model::SourceRole> = b
+        .roles
+        .iter()
+        .filter(|r| r.name != "@everyone" && r.id != b.scope)
+        .collect();
+    ranked.sort_by_key(|r| (r.position, r.id.clone()));
+    if ranked.is_empty() {
+        return Ok(());
+    }
+    // A readable id from the name, with the source id's end to keep it unique.
+    let role_id = |r: &model::SourceRole| {
+        let slug: String = r
+            .name
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let tail: String =
+            r.id.chars()
+                .rev()
+                .take(6)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+        let slug: String = slug.chars().take(24).collect();
+        let id = format!(
+            "{}-{tail}",
+            if slug.is_empty() {
+                "role"
+            } else {
+                slug.trim_end_matches('-')
+            }
+        );
+        id.to_lowercase()
+    };
+    for space in spaces {
+        if !crate::perms::can(s, &bot.account, space, "manage.roles")? {
+            continue;
+        }
+        for (i, r) in ranked.iter().enumerate() {
+            let id = role_id(r);
+            if !perms::role_id_ok(&id) {
+                continue;
+            }
+            let color = r.color.to_lowercase();
+            apply(
+                s,
+                bot,
+                space,
+                Op::RoleSet {
+                    role: id.clone(),
+                    name: title_ok(&r.name, "Role").chars().take(100).collect(),
+                    color: perms::color_ok(&color).then_some(color),
+                    position: Some((i as u32 + 1).min(999)),
+                    mentionable: false,
+                    allow: vec![],
+                    deny: vec![],
+                    removed: false,
+                },
+            )?;
+            for m in &r.members {
+                let Some(a) = p.account(m) else { continue };
+                if s.role(space, &a.account)?.is_some() {
+                    apply(
+                        s,
+                        bot,
+                        space,
+                        Op::RoleAssign {
+                            account: a.account.clone(),
+                            role: id.clone(),
+                            on: true,
+                        },
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 // MARK: jobs
 
 fn cancels() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
@@ -1710,6 +1803,10 @@ fn write_all(
             }
             Ok(())
         })?;
+    }
+    if !b.roles.is_empty() {
+        let targets: Vec<String> = spaces.values().map(|(id, _)| id.clone()).collect();
+        srv.with_store(|s| make_roles(s, bot, b, &p, &targets))?;
     }
     srv.notify();
     let items: Vec<&Item> = b

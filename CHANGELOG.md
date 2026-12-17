@@ -9,6 +9,34 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Custom roles, moderation, auto-mod, custom emoji, polls and
+  community events** (features `roles`, `moderation`, `automod`, `emoji`,
+  `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
+  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema 12;
+  9 to 11 are placeholders). Permissions are dotted names (`post.create`,
+  `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
+  built-in role (its defaults keep the old rules, voice's and
+  communities' included), the space's override of it and custom roles by
+  position; `Store::can` (engine) and `perms::can` (server, which voice
+  and `community::can` now call) are the one place permission checks go.
+  Communities' mute, timeout, ban and slow mode now sign `moderate`
+  events through @furnace, so there is one moderation model. The Discord
+  import makes Discord's roles into custom roles (no permissions; an
+  admin grants them). Replicas check the new ops always
+  and the older ops' permissions once a space has roles. Hierarchy:
+  nobody manages roles or people at or above their own highest role.
+  Timeouts, kicks, bans with deletion of recent words, warnings, slow
+  mode and a moderation log. Per-space auto-mod (keywords and safe
+  regular expressions, links, invite links, mention floods, repeats, new
+  accounts, capitals) that blocks, holds for a moderator (an alert card
+  from @furnace with Approve and Reject), warns, times out or alerts,
+  with role exemptions. Space and server-wide custom emoji and stickers
+  usable in reactions. Polls (single or multiple choice, closing time,
+  results visibility, anonymous polls tallied by the server). Community
+  events with a voice room, link or place, basic repeats, going and
+  interested RSVPs, Bellows reminders and an event card. Card buttons may
+  now run `automod_review`, `event_rsvp` and `poll_vote`.
+
 - **Communities and bot apps** (features `community`,
   `community.directory`, `community.templates`, `apps`, `apps.commands`,
   `apps.queue`). Products can launch inside a Blastfurnace community the

@@ -455,6 +455,8 @@ Enumerations are written as lower-case strings:
 | review verdict | `accepted`, `sent_back` |
 | branch mode | `copy`, `move` |
 | list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
+| moderation action | `timeout`, `untimeout`, `kick`, `ban`, `unban`, `warn`, `slow_mode` (*feature `moderation`*) |
+| poll results | `always`, `after_vote`, `after_close` (*feature `polls`*) |
 
 ### 5.2 Spaces
 
@@ -613,7 +615,7 @@ list the same task twice, and MUST NOT have more than 50 dependencies.
 | Member | Type | Presence | Rules |
 | --- | --- | --- | --- |
 | `target` | id | always | a post or comment |
-| `emoji` | string | always | 1 to 16 Unicode scalar values |
+| `emoji` | string | always | 1 to 16 Unicode scalar values, or `:name:` naming a custom emoji (*feature `emoji`*, [§5.17](#517-custom-emoji)) |
 | `on` | boolean | always | |
 
 ### 5.10 Runs and nodes
@@ -741,10 +743,13 @@ first (below):
 | Action | What a press does | Asks first |
 | --- | --- | --- |
 | `app_action` | send the press back to the app that wrote the card, as a new interaction carrying the button's `custom_id` (*feature `apps`*, [§9.5](#95-app-webhooks-and-interaction-tokens)) | every press whose params carry `"confirm": true` |
+| `automod_review` | approve or reject a post or comment auto-mod holds (moderators; *feature `automod`*) | no |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
 | `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
+| `event_rsvp` | answer the community event the post announces: going, interested or none (*feature `events.rsvp`*) | no |
 | `form_submissions` | list a form's responses (space admins) | no |
 | `meeting_tasks` | make the meeting's action items to-dos on the post | no |
+| `poll_vote` | vote in the poll on the post (*feature `polls`*) | no |
 | `react` | react to the post or comment | no |
 | `resolve` | resolve the post | no |
 | `run_permission` | answer the permission request an ACP agent's run on the post waits on (*feature `acp`*) | every press whose `kind` param doesn't start with `reject` |
@@ -838,6 +843,124 @@ the host MUST check that it holds a file with that id whose `sha256`,
 author uploaded it or may already read it ([§12](#12-security-considerations));
 otherwise it refuses the event (`not found:` or `invalid:`).
 
+### 5.15 Roles and permissions
+
+*Feature: `roles`.*
+
+A **permission** is one of these names (a host MUST refuse any other in an
+op): `apps.manage`, `apps.use`, `attach`, `comment.create`,
+`community.manage`, `emoji.manage`, `events.create`, `invite.create`,
+`manage.members`, `manage.posts`, `manage.roles`, `manage.space`,
+`members.moderate`, `mention.everyone`, `moderate.automod`,
+`moderate.ban`, `moderate.kick`, `moderate.timeout`, `polls.create`,
+`polls.vote`, `post.create`, `react`, `stage.moderate`, `voice.connect`,
+`voice.manage`, `voice.moderate`, `voice.screen`, `voice.speak`,
+`voice.video`. `*` in an
+`allow` list means all of them. How they combine is
+[§6.12](#612-permissions-from-roles).
+
+A **role id** is 1 to 32 of `a-z`, `0-9`, `_`, `-`. The built-in role
+names (`guest` … `admin`) are role ids too: a `role_set` naming one
+**overrides** that built-in role in the space. `owner` has no override.
+
+**`role_set`**: make, change or remove a custom role, or set a built-in
+role's override.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `role` | string | always | a role id |
+| `name` | string | omit when empty | custom roles: 1 to 100 characters, not only white space; overrides: absent |
+| `color` | string | omit when absent | `#rrggbb`; overrides: absent |
+| `position` | integer | omit when absent | custom roles: 1 to 999 (higher outranks lower); overrides: absent |
+| `mentionable` | boolean | omit when false | overrides: false |
+| `allow` | array of permission | omit when empty | at most 64 |
+| `deny` | array of permission | omit when empty | at most 64; `*` not allowed |
+| `removed` | boolean | omit when false | custom roles only; removes the role and every holder's hold of it |
+
+**`role_assign`**: give an account a custom role (`on: true`) or take it away.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `account` | id | always | |
+| `role` | string | always | a role id that isn't a built-in role name (`member_set` changes those) |
+| `on` | boolean | always | |
+
+### 5.16 Moderation
+
+*Feature: `moderation`.*
+
+**`moderate`**: a moderator's act, kept on the space's moderation log.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `action` | string | always | `timeout`, `untimeout`, `kick`, `ban`, `unban`, `warn` or `slow_mode` |
+| `account` | id | omit when absent | present for every action but `slow_mode`, absent for it |
+| `until` | integer | omit when absent | `timeout` only, and always with it: when it ends, ms since 1970 |
+| `seconds` | integer | omit when absent | `slow_mode` only, and always with it: 0 (off) to 21600 |
+| `reason` | string | omit when absent | at most 1000 characters |
+| `delete_hours` | integer | omit when absent | `ban` only: 0 to 168 |
+
+`kick` and `ban` don't remove anyone by themselves: a `member_remove` by
+the same moderator follows (for `ban`, only if the account is a member),
+and for `ban` with `delete_hours`, `delete` events for the account's posts
+and comments of those hours. `warn` only goes on the log.
+
+### 5.17 Custom emoji
+
+*Feature: `emoji`.*
+
+**`emoji_set`**: add, replace or remove the space's custom emoji or
+sticker, written `:name:` in text and reactions.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `name` | string | always | 2 to 32 of `a-z`, `0-9`, `_` |
+| `file` | file | omit when absent | [§5.14](#514-attachments); present unless `removed`. `mime` is `image/png`, `image/gif` or `image/webp`; an emoji is at most 262144 bytes and, when `width` and `height` are given, 128 pixels each way; a sticker 524288 bytes and 320 pixels |
+| `sticker` | boolean | omit when false | |
+| `removed` | boolean | omit when false | |
+
+Before ordering an `emoji_set` with a file, the host MUST check the file
+as it checks an `attach` ([§5.14](#514-attachments)). A space holds at most
+500 emoji and stickers. A `react` whose `emoji` is `:name:` names a custom
+emoji ([§5.9](#59-reactions)); the host MUST refuse one that isn't the
+space's or the server's own (server-wide emoji are the host's, not the
+log's).
+
+### 5.18 Polls
+
+*Feature: `polls`.*
+
+**`poll_set`**: start a poll on a post, or close it.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `poll` | id | always | |
+| `post` | id | always | a post in the space, not deleted |
+| `question` | string | always | 1 to 300 characters, not only white space |
+| `options` | array of string | always | 2 to 10, each 1 to 100 characters |
+| `multi` | boolean | omit when false | more than one choice |
+| `anonymous` | boolean | omit when false | votes go to the host ([§6.12](#612-permissions-from-roles)) |
+| `closes_at` | integer | omit when absent | ms since 1970 |
+| `results` | string | always | `always`, `after_vote` or `after_close` |
+| `closed` | boolean | omit when false | |
+
+The first `poll_set` for a poll makes it: its author MUST be the post's
+author and `closed` false. A later one MUST repeat every member but
+`closed` unchanged and set `closed` (from false); its author is the
+poll's author or holds `manage.posts`.
+
+**`poll_vote`**: vote in a poll that isn't anonymous, replacing the
+author's earlier vote; no choices takes it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `poll` | id | always | a poll of the space |
+| `choices` | array of integer | always | distinct option indexes (0-based), at most one unless `multi` |
+
+A vote on an anonymous or closed poll is refused (`closed:` for a closed
+one). A *host* rule: a vote at or after `closes_at` by the host's clock is
+refused with `closed:`.
+
 ## 6. Applying events
 
 ### 6.1 Hosts and replicas
@@ -900,6 +1023,9 @@ starts `forbidden:`.
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
+
+With feature `roles`, these rules are stated in permissions, which a
+space's roles can change: see [§6.12](#612-permissions-from-roles).
 
 Every other refusal (a missing post, a bad reference, a broken shape) is
 checked by host and replica alike.
@@ -1050,6 +1176,104 @@ after `due`. Each dependency MUST be a task in the same space, and a
 `depends_on` that would make a loop (the task waiting, through any chain,
 for itself) MUST be refused. `depends_on: []` removes every dependency.
 
+### 6.12 Permissions from roles
+
+*Features: `roles`, `moderation`.*
+
+**Working out permissions.** An account that isn't a member of the space
+has no permission there. An `owner` has every permission. For anyone
+else, start from the defaults of their built-in role:
+
+| Built-in role | Default permissions | Position |
+| --- | --- | --- |
+| `guest` | `apps.use`, `comment.create`, `polls.vote`, `react` | 0 |
+| `agent` | the guest's, and `attach`, `mention.everyone`, `polls.create`, `post.create` | 0 |
+| `member` | the agent's, and `events.create`, `voice.connect`, `voice.screen`, `voice.speak`, `voice.video` | 0 |
+| `reviewer` | the member's, and `members.moderate` | 0 |
+| `admin` | all | 1000 |
+| `owner` | all, always | 1001 |
+
+then apply the space's override of that built-in role, if any, and then
+each custom role the account holds in rising `position` (ties by role
+id): each adds its `allow` (all, for `*`) and then takes away its `deny`.
+So the higher role wins. An account's **highest** position is the larger
+of its built-in role's position and its custom roles' highest. *A*
+**outranks** *B* when *A*'s highest is greater than *B*'s, and *A* isn't *B*.
+
+These defaults are the rules of [§6.4](#64-permissions) before roles:
+writers post and attach, every member comments and reacts, managers do
+everything. With roles, [§6.4](#64-permissions) reads: `space_update`
+needs `manage.space`; `member_set` and `member_remove` of others need
+`manage.members` (someone holding it through a custom role rather than
+being `admin` or `owner` MUST also outrank the account, and for
+`member_set` the new built-in role's position MUST be below their
+highest), and `member_remove` is also allowed to a holder of
+`moderate.kick` or `moderate.ban` who outranks the account; `post_create`
+and `branch` need `post.create`; `comment_create` needs `comment.create`;
+`react` with `on: true` needs `react`; `attach` with `on: true` needs
+`attach`; editing another's post, deleting another's post or comment, and
+taking a file off another's item need `manage.posts`, and deleting is
+also allowed to a holder of `moderate.ban` when the item's author is
+banned from the space; a post or comment whose words mention `@everyone`
+or `@here` needs `mention.everyone`. A `member_set` naming a banned
+account is refused.
+
+**Who checks.** Every input above is in the space's own log, so replicas
+can check these rules, and do:
+
+- `role_set`, `role_assign`, `moderate`, `emoji_set`, `poll_set` and
+  `poll_vote`: host and replica, always.
+- The rules of [§6.4](#64-permissions) as restated above: the host always;
+  a replica once the space has a role or an override (a `role_set`
+  applied). A space without either keeps the *host*-only rules of
+  [§6.4](#64-permissions), so logs written before roles replay unchanged.
+- Timeouts and slow mode: *host* only, by the host's clock (the author's
+  `ts` can't be trusted for them).
+
+**Role rules** (`role_set`, `role_assign`). The author MUST hold
+`manage.roles`. For a custom role, the role's current position and the
+new one MUST be below the author's highest; for an override, the
+built-in role's position MUST be (so only an `owner` overrides `admin`).
+Unless the author is an `owner`, every permission in `allow` and `deny`
+MUST be one the author holds (`*`: all of them). `role_assign` needs the
+role to exist, its position below the author's highest, and, with
+`on: true`, the account to be a member. `member_remove` also ends the
+account's custom roles in the space.
+
+**Moderation rules** (`moderate`). `timeout`, `untimeout` and `warn` need
+`moderate.timeout`; `kick` needs `moderate.kick`; `ban` and `unban` need
+`moderate.ban`; `slow_mode` needs `manage.space`. `timeout`, `warn` and
+`kick` need the account to be a member whom the author outranks; `ban` of
+a member too. A `timeout`'s `until` MUST be after the event's `ts` and at
+most 366 days after it.
+
+**Timeouts.** *Host.* Until a timeout's `until` (by the host's clock), the
+account lacks `attach`, `comment.create`, `events.create`,
+`invite.create`, `mention.everyone`, `polls.create`, `polls.vote`,
+`post.create`, `react`, `voice.screen`, `voice.speak` and `voice.video`
+(an owner excepted); the host refuses the ops that need them with an
+error starting `forbidden:`. `untimeout` ends it early.
+
+**Slow mode.** *Host.* With `slow_mode` above 0, the host refuses a
+`post_create`, `comment_create` or `branch` from an account that isn't an
+`agent` and lacks `manage.posts`, `moderate.timeout` and
+`members.moderate` that comes sooner than that many
+seconds after the host took the account's last one in the space since
+the latest `slow_mode` (earlier ones don't count).
+
+**Anonymous polls.** A signed vote names its voter to every replica, so an
+anonymous poll's votes aren't events: they go to the host
+(`POST /v1/polls/{poll}/vote`, PROTOCOL.md), which enforces one vote per
+account and the poll's close, and answers only the tally. The host knows
+who voted for what; members and other replicas don't. In an end-to-end
+encrypted space `poll_set` and `emoji_set` are refused (their words and
+images would reach the host readable).
+
+**Host-only policy.** A host MAY refuse or hold a member's event by local
+policy (the reference server's auto-mod, PROTOCOL.md); such refusals'
+messages carry `automod:` or `held:`, and a held event the host later takes is the
+event as its author signed it.
+
 ## 7. Versions and capabilities
 
 ### 7.1 The well-known document
@@ -1169,15 +1393,21 @@ the core ops whether or not it does.
 | `apps` | Bot apps, `app_action` buttons, app webhooks and interaction tokens | [§5.13](#513-cards), [§9.5](#95-app-webhooks-and-interaction-tokens) |
 | `apps.commands` | Apps' slash commands: `GET /v1/spaces/{space}/commands` and invoking | [§9.5](#95-app-webhooks-and-interaction-tokens) |
 
+| `roles` | Custom roles, overrides of built-in roles, and permissions: `role_set`, `role_assign` | [§5.15](#515-roles-and-permissions), [§6.12](#612-permissions-from-roles) |
+| `moderation` | `moderate`: timeouts, kicks, bans, warnings, slow mode, the moderation log | [§5.16](#516-moderation), [§6.12](#612-permissions-from-roles) |
+| `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
+| `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
+
+
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`,
-`apps.queue`, `basecamp`,
+`apps.queue`, `automod`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `channels`, `channels.inbound`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`,
 `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
-`files`, `forecourt`,
+`events.rsvp`, `files`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
 `integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,

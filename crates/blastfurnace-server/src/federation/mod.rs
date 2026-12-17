@@ -1096,7 +1096,22 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::NodeSet { .. }
         | Op::GoalSet { .. }
         | Op::ListSet { .. }
-        | Op::ListItemSet { .. } => true,
+        | Op::ListItemSet { .. }
+        | Op::RoleSet { .. }
+        | Op::RoleAssign { .. }
+        | Op::Moderate { .. }
+        | Op::EmojiSet { .. } => true,
+        Op::PollSet { post, .. } => post_visible(s, post, from, 0)?,
+        Op::PollVote { poll, .. } => {
+            let post: Option<String> = s
+                .conn()
+                .query_row("SELECT post FROM polls WHERE id = ?1", [poll], |r| r.get(0))
+                .ok();
+            match post {
+                Some(p) => post_visible(s, &p, from, 0)?,
+                None => false,
+            }
+        }
         Op::PostCreate { post, .. }
         | Op::PostEdit { post, .. }
         | Op::PostSetState { post, .. }

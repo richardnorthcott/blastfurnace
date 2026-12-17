@@ -630,6 +630,19 @@ fn a_discord_export_becomes_spaces_posts_and_pins_once() {
     assert_eq!(pins[0]["post"], launch["id"], "{pins}");
     let hf = ok(&aiko, json!({"action": "feed", "space": help}));
     assert_eq!(hf[0]["title"], "How do I export?");
+    // Discord's roles became custom roles, held by the people they match.
+    let roles = ok(&aiko, json!({"action": "roles", "space": general}));
+    let m = roles["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Moderator")
+        .unwrap_or_else(|| panic!("{roles}"))
+        .clone();
+    assert_eq!(m["id"], "moderator-000001", "{m}");
+    assert_eq!(m["color"], "#ff0000");
+    let who = ok(&aiko, json!({"action": "permissions", "space": general}));
+    assert_eq!(who["roles"], json!(["moderator-000001"]), "{who}");
 
     // Again: nothing doubles.
     let j = finish(&aiko, &ok(&aiko, im));

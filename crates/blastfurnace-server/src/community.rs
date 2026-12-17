@@ -20,10 +20,11 @@
 //!   limit. Member-only content lives in other spaces: a guest only sees
 //!   the spaces a link added them to.
 //! - **Moderation.** Mute, timeout (a mute that ends), ban (removed, and no
-//!   link lets them back), reports into a moderator queue, slow mode. These
-//!   are the host's rules for new events, like the Counter's limits; they
-//!   don't change how any replica applies an event, so older replicas
-//!   still verify everything.
+//!   link lets them back), reports into a moderator queue, slow mode.
+//!   Timeouts, bans and slow mode are the roles system's (feature
+//!   `moderation`): @furnace signs a `moderate` event for the moderator, so
+//!   there is one model, kept in the space's log. A mute is a timeout of
+//!   the longest length (366 days).
 //! - **Self-serve.** Anyone may make a community on a server whose policy
 //!   is `open` (the default with open registration), subject to a cap per
 //!   person; `approval` waits for a server admin; `off` leaves it to server
@@ -41,6 +42,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
+use blastfurnace_proto::perms::{self, ModAction};
 use blastfurnace_proto::{
     b64, canonical, new_id, now_ms, unb64, CommentKind, Op, PostType, PublicDeviceKey, Role,
     Signed, SpaceKind,
@@ -51,7 +53,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Mutex;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS srv_communities(
@@ -371,8 +372,9 @@ fn role(s: &Store, space: &str, account: &str) -> Result<Option<Role>> {
         .and_then(|r| serde_json::from_value::<Role>(json!(r)).ok()))
 }
 
-/// Permissions this module checks, as perm strings, so they map onto a
-/// general `can(account, space, perm)` with custom roles later:
+/// Permissions this module checks. They are the roles system's
+/// ([`crate::perms::can`]), so custom roles and overrides change them; the
+/// defaults are:
 ///
 /// - `community.manage`: settings, export, links' policy (space admins)
 /// - `invite.create`: join links (space admins)
@@ -389,19 +391,23 @@ pub const PERMS: &[&str] = &[
     "members.moderate",
 ];
 
-/// Whether `account` holds `perm` in `space`, from today's built-in roles.
+/// Whether `account` holds `perm` in `space`: [`crate::perms::can`], with
+/// the community's own settings on top (server admins moderate every
+/// community; guests run commands only when the community allows).
 pub fn can(s: &Store, space: &str, account: &str, perm: &str) -> Result<bool> {
-    let r = role(s, space, account)?;
-    Ok(match perm {
-        "community.manage" | "invite.create" | "apps.manage" => r.is_some_and(|r| r.can_manage()),
-        "members.moderate" => r.is_some_and(|r| r >= Role::Reviewer) || db::is_admin(s, account)?,
-        "apps.use" => match r {
-            Some(Role::Guest) => guest_commands(s, space)?,
-            Some(_) => true,
-            None => false,
-        },
-        _ => false,
-    })
+    if !PERMS.contains(&perm) {
+        return Ok(false);
+    }
+    if perm == "members.moderate" && db::is_admin(s, account)? {
+        return Ok(true);
+    }
+    if perm == "apps.use"
+        && role(s, space, account)? == Some(Role::Guest)
+        && !guest_commands(s, space)?
+    {
+        return Ok(false);
+    }
+    crate::perms::can(s, account, space, perm)
 }
 
 /// A community's settings, for templates.
@@ -492,7 +498,7 @@ fn audit(s: &Store, actor: &str, what: &str, detail: &str) -> Result<()> {
 /// action does both).
 pub fn enable(
     srv: &crate::Server,
-    s: &Store,
+    s: &mut Store,
     actor: &str,
     space: &str,
     b: &Value,
@@ -549,6 +555,7 @@ pub fn enable(
         params![space, serde_json::to_string(&settings)?, state, actor, db::random_token(), now_ms()],
     )?;
     audit(s, actor, "community_enabled", &format!("{space} {state}"))?;
+    sync_slow_mode(srv, s, space, settings.slow_mode_secs)?;
     let c = load(s, space)?.context("lost the community")?;
     let mut v = info(srv, s, &c, Some(actor))?;
     v["notify_secret"] = json!(c.notify_secret);
@@ -571,7 +578,7 @@ fn merge(settings: &mut Settings, b: &Value) -> Result<()> {
 /// `community_update {space, ...settings}` (space admins).
 pub fn update(
     srv: &crate::Server,
-    s: &Store,
+    s: &mut Store,
     actor: &str,
     space: &str,
     b: &Value,
@@ -594,8 +601,30 @@ pub fn update(
         "community_updated",
         &format!("{space} {}", serde_json::to_string(&settings)?),
     )?;
+    sync_slow_mode(srv, s, space, settings.slow_mode_secs)?;
     let c = load(s, space)?.context("lost the community")?;
     info(srv, s, &c, Some(actor))
+}
+
+/// The community's slow mode is the space's (`moderate {slow_mode}`, signed
+/// by @furnace), so the engine enforces it like any other space's.
+fn sync_slow_mode(srv: &crate::Server, s: &mut Store, space: &str, secs: u32) -> Result<()> {
+    if s.slow_mode(space)? != secs as i64 {
+        crate::desk::bot_apply(
+            srv,
+            s,
+            space,
+            Op::Moderate {
+                action: ModAction::SlowMode,
+                account: None,
+                until: None,
+                seconds: Some(secs),
+                reason: None,
+                delete_hours: None,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// A server admin lets a waiting community (or app) go live.
@@ -873,14 +902,7 @@ pub fn link_info(srv: &crate::Server, s: &Store, code: &str) -> Result<Value> {
 }
 
 fn banned(s: &Store, space: &str, account: &str) -> Result<bool> {
-    Ok(s.conn()
-        .query_row(
-            "SELECT 1 FROM srv_community_mod WHERE space = ?1 AND account = ?2 AND kind = 'ban' AND (until IS NULL OR until > ?3)",
-            params![space, account, now_ms()],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+    s.is_banned(space, account)
 }
 
 /// A mail the server should send (an email verification code).
@@ -1145,26 +1167,60 @@ pub fn moderate(srv: &crate::Server, s: &mut Store, actor: &str, b: &Value) -> R
         .take(500)
         .collect();
     let now = now_ms();
+    let minutes = match b["minutes"].as_i64() {
+        Some(m) => {
+            ensure!(
+                (1..=525_600).contains(&m),
+                "invalid: minutes is 1 to 525600"
+            );
+            Some(m)
+        }
+        None => None,
+    };
+    let reason = (!reason.trim().is_empty()).then_some(reason);
+    let sign = |s: &mut Store, action: ModAction, until: Option<i64>| {
+        crate::desk::bot_apply(
+            srv,
+            s,
+            space,
+            Op::Moderate {
+                action,
+                account: Some(account.clone()),
+                until,
+                seconds: None,
+                reason: reason.clone(),
+                delete_hours: None,
+            },
+        )
+    };
     match what {
-        "mute" | "timeout" | "ban" => {
-            let until = match (what, b["minutes"].as_i64()) {
-                ("timeout", None) => Some(now + 10 * 60_000),
-                (_, Some(m)) => {
-                    ensure!(
-                        (1..=525_600).contains(&m),
-                        "invalid: minutes is 1 to 525600"
-                    );
-                    Some(now + m * 60_000)
-                }
-                _ => None,
+        "mute" | "timeout" => {
+            // A mute is the longest timeout.
+            let until = match (what, minutes) {
+                (_, Some(m)) => now + m * 60_000,
+                ("timeout", None) => now + 10 * 60_000,
+                _ => now + perms::MAX_TIMEOUT_MS - 60_000,
             };
-            let kind = if what == "ban" { "ban" } else { "mute" };
-            s.conn().execute(
-                "INSERT INTO srv_community_mod(space, account, kind, until, reason, by, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(space, account, kind) DO UPDATE SET until = excluded.until, reason = excluded.reason, by = excluded.by, at = excluded.at",
-                params![space, account, kind, until, reason, actor, now],
+            ensure!(theirs.is_some(), "not found: they aren't in this community");
+            sign(s, ModAction::Timeout, Some(until))?;
+            audit(
+                s,
+                actor,
+                &format!("community_{what}"),
+                &format!(
+                    "{space} {account} until {until} {}",
+                    reason.as_deref().unwrap_or("")
+                ),
             )?;
-            if kind == "ban" && theirs.is_some() {
+            Ok(json!({"space": space, "account": account, "do": what, "until": until}))
+        }
+        "ban" => {
+            ensure!(
+                minutes.is_none(),
+                "invalid: a ban lasts until it is lifted; use timeout for a while"
+            );
+            sign(s, ModAction::Ban, None)?;
+            if theirs.is_some() {
                 crate::desk::bot_apply(
                     srv,
                     s,
@@ -1177,17 +1233,18 @@ pub fn moderate(srv: &crate::Server, s: &mut Store, actor: &str, b: &Value) -> R
             audit(
                 s,
                 actor,
-                &format!("community_{what}"),
-                &format!("{space} {account} until {until:?} {reason}"),
+                "community_ban",
+                &format!("{space} {account} {}", reason.as_deref().unwrap_or("")),
             )?;
-            Ok(json!({"space": space, "account": account, "do": what, "until": until}))
+            Ok(json!({"space": space, "account": account, "do": what, "until": null}))
         }
         "unmute" | "unban" => {
-            let kind = if what == "unban" { "ban" } else { "mute" };
-            s.conn().execute(
-                "DELETE FROM srv_community_mod WHERE space = ?1 AND account = ?2 AND kind = ?3",
-                params![space, account, kind],
-            )?;
+            let action = if what == "unban" {
+                ModAction::Unban
+            } else {
+                ModAction::Untimeout
+            };
+            sign(s, action, None)?;
             audit(
                 s,
                 actor,
@@ -1206,30 +1263,39 @@ pub fn moderation(s: &Store, actor: &str, space: &str) -> Result<Value> {
         is_moderator(s, space, actor)?,
         "forbidden: moderators see this"
     );
-    let mut q = s.conn().prepare(
-        "SELECT account, kind, until, reason, by, at FROM srv_community_mod WHERE space = ?1 AND (until IS NULL OR until > ?2) ORDER BY at",
-    )?;
-    let rows = q
-        .query_map(params![space, now_ms()], |r| {
-            Ok(
-                json!({"account": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?,
-                      "until": r.get::<_, Option<i64>>(2)?, "reason": r.get::<_, String>(3)?,
-                      "by": r.get::<_, String>(4)?, "at": r.get::<_, i64>(5)?}),
-            )
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"space": space, "moderation": rows}))
+    // From the space's signed moderation (`moderate` events): bans, and
+    // timeouts still running, with the latest reason given for each.
+    let st = s.mod_state(space)?;
+    let log = s.mod_log(space, 500)?;
+    let last = |account: &str, actions: &[&str]| {
+        log.iter()
+            .find(|e| e.account.as_deref() == Some(account) && actions.contains(&e.action.as_str()))
+            .map(|e| (e.reason.clone().unwrap_or_default(), e.actor.clone(), e.at))
+    };
+    let mut rows = vec![];
+    for (list, kind, actions) in [
+        ("timeouts", "mute", &["timeout"][..]),
+        ("bans", "ban", &["ban"][..]),
+    ] {
+        for t in st[list].as_array().into_iter().flatten() {
+            let account = t["account"].as_str().unwrap_or_default();
+            let (reason, by, at) = last(account, actions).unwrap_or_default();
+            rows.push(
+                json!({"account": account, "kind": kind, "until": t.get("until"),
+                             "reason": reason, "by": by, "at": at}),
+            );
+        }
+    }
+    Ok(json!({"space": space, "moderation": rows, "slow_mode": st["slow_mode"]}))
 }
 
 /// The end of a mute or timeout that stops `account` writing in `space`.
+/// From the roles system's moderation: a ban (no end) or a timeout.
 pub fn muted_until(s: &Store, space: &str, account: &str) -> Result<Option<Option<i64>>> {
-    Ok(s.conn()
-        .query_row(
-            "SELECT until FROM srv_community_mod WHERE space = ?1 AND account = ?2 AND kind IN ('mute', 'ban') AND (until IS NULL OR until > ?3) ORDER BY until IS NULL DESC LIMIT 1",
-            params![space, account, now_ms()],
-            |r| r.get::<_, Option<i64>>(0),
-        )
-        .optional()?)
+    if s.is_banned(space, account)? {
+        return Ok(Some(None));
+    }
+    Ok(s.timed_out_until(space, account)?.map(Some))
 }
 
 /// `community_report {target, reason}`: any member reports a post or comment.
@@ -1423,8 +1489,6 @@ pub fn check_may_write(s: &Store, space: &str, account: &str) -> Result<()> {
     Ok(())
 }
 
-static LAST_WRITE: Mutex<Option<HashMap<(String, String), i64>>> = Mutex::new(None);
-
 /// The host's community rules for a new event (lib.rs runs this with the
 /// other guards). Replicas don't apply these; they only decide whether the
 /// host takes the event.
@@ -1474,30 +1538,8 @@ pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
             _ => {}
         }
     }
-    let exempt = r.is_some_and(|r| r == Role::Agent || r >= Role::Reviewer);
-    if c.settings.slow_mode_secs > 0
-        && !exempt
-        && matches!(e.op, Op::PostCreate { .. } | Op::CommentCreate { .. })
-    {
-        let mut g = LAST_WRITE
-            .lock()
-            .map_err(|_| anyhow::anyhow!("slow mode"))?;
-        let m = g.get_or_insert_with(HashMap::new);
-        let now = now_ms();
-        let wait = c.settings.slow_mode_secs as i64 * 1000;
-        if m.len() > 100_000 {
-            m.retain(|_, t| now - *t < 6 * 3_600_000);
-        }
-        let key = (e.space.clone(), author.to_string());
-        if let Some(t) = m.get(&key) {
-            ensure!(
-                now - t >= wait,
-                "slow down: slow mode is on; you can write again in {} s",
-                (wait - (now - t) + 999) / 1000
-            );
-        }
-        m.insert(key, now);
-    }
+    // Slow mode is the space's own (`moderate {slow_mode}`); the engine
+    // holds writers to it.
     Ok(())
 }
 

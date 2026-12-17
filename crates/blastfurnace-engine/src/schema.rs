@@ -342,6 +342,98 @@ CREATE TABLE mls_roster(
     PRIMARY KEY(space, device)
 );
 "#,
+    // 9 to 11: numbers kept for other work (9: the Counter, unused; 10:
+    // community spaces; 11: voice). Whoever lands one of them replaces its
+    // placeholder here; a placeholder changes nothing.
+    "-- 9: reserved",
+    "-- 10: reserved",
+    "-- 11: reserved",
+    // 12: custom roles and permissions, moderation, custom emoji and
+    // polls (features `roles`, `moderation`, `emoji`, `polls`).
+    r#"
+ALTER TABLE spaces ADD COLUMN slow_mode INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE roles(
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    -- NULL for an override of a built-in role
+    position INTEGER,
+    mentionable INTEGER NOT NULL DEFAULT 0,
+    allow TEXT NOT NULL DEFAULT '[]',
+    deny TEXT NOT NULL DEFAULT '[]',
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, id)
+);
+CREATE TABLE role_members(
+    space TEXT NOT NULL,
+    role TEXT NOT NULL,
+    account TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, role, account)
+);
+CREATE INDEX role_members_account ON role_members(space, account);
+CREATE TABLE mod_timeouts(
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, account)
+);
+CREATE TABLE mod_bans(
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    by TEXT NOT NULL,
+    reason TEXT,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, account)
+);
+CREATE TABLE mod_log(
+    seq INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    account TEXT,
+    reason TEXT,
+    until INTEGER,
+    seconds INTEGER,
+    delete_hours INTEGER,
+    at INTEGER NOT NULL
+);
+CREATE INDEX mod_log_space ON mod_log(space, seq);
+CREATE TABLE emoji(
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    file TEXT NOT NULL,
+    sticker INTEGER NOT NULL DEFAULT 0,
+    by TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, name)
+);
+CREATE TABLE polls(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    post TEXT NOT NULL,
+    author TEXT NOT NULL,
+    question TEXT NOT NULL,
+    options TEXT NOT NULL,
+    multi INTEGER NOT NULL DEFAULT 0,
+    anonymous INTEGER NOT NULL DEFAULT 0,
+    closes_at INTEGER,
+    results TEXT NOT NULL DEFAULT 'always',
+    closed INTEGER NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX polls_post ON polls(post);
+CREATE TABLE poll_votes(
+    poll TEXT NOT NULL,
+    account TEXT NOT NULL,
+    choices TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(poll, account)
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

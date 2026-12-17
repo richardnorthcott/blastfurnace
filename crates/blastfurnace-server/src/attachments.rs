@@ -790,7 +790,9 @@ fn readable(srv: &crate::Server, s: &Store, account: &str, f: &FileRow) -> Resul
     if f.uploader == account && !s.file_ever_attached(&f.file.id)? {
         return Ok(true);
     }
-    if s.file_readable(account, &f.file.id)? {
+    if s.file_readable(account, &f.file.id)?
+        || crate::roles::emoji_file_readable(s, account, &f.file.id)?
+    {
         return Ok(true);
     }
     for p in library_paths(srv, s, &f.file.id)? {
@@ -810,6 +812,13 @@ fn readable_file(srv: &crate::Server, s: &Store, account: &str, id: &str) -> Res
 /// Checks an `attach` event against what was uploaded, before the host
 /// orders it (called from the guard, so every way in checks it).
 pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
+    // A custom emoji's image is checked like an attached file.
+    if let Op::EmojiSet {
+        file: Some(file), ..
+    } = &ev.event.op
+    {
+        return check_uploaded(srv_store, &ev.event.author, file);
+    }
     let Op::Attach { file, on, .. } = &ev.event.op else {
         return Ok(());
     };
@@ -819,7 +828,11 @@ pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
     if !*on {
         return Ok(());
     }
-    let s = srv_store;
+    check_uploaded(srv_store, &ev.event.author, file)
+}
+
+/// The file an event names is the one uploaded, and its author may use it.
+pub(crate) fn check_uploaded(s: &Store, author: &str, file: &FileRef) -> Result<()> {
     let row = file_row(s, &file.id)?
         .context("not found: no such file on this server; upload it first")?;
     let have = &row.file;
@@ -833,14 +846,14 @@ pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
     );
     // The uploader attaches; someone who can read a file already may put
     // it on something else of theirs.
-    let mine = row.uploader == ev.event.author;
+    let mine = row.uploader == author;
     if !mine {
-        let ok = s.file_readable(&ev.event.author, &file.id)?
+        let ok = s.file_readable(author, &file.id)?
             || s.conn()
                 .prepare("SELECT path FROM srv_att_library WHERE file = ?1")?
                 .query_map([&file.id], |r| r.get::<_, String>(0))?
                 .filter_map(|p| p.ok())
-                .any(|p| library::can_read(s, &ev.event.author, &p).unwrap_or(false));
+                .any(|p| library::can_read(s, author, &p).unwrap_or(false));
         ensure!(
             ok,
             "not found: no such file on this server; upload it first"
@@ -888,7 +901,11 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
                 params![id, serde_json::to_string(&lib)?],
             )?;
             // Files kept with mail held for moderation wait for its answer.
-            if live || !lib.is_empty() || crate::mail::holds_file(s, &id)? {
+            if live
+                || !lib.is_empty()
+                || crate::mail::holds_file(s, &id)?
+                || crate::roles::emoji_holds_file(s, &id)?
+            {
                 continue;
             }
             let held_before: bool = s.conn().query_row(

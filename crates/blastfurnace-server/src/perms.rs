@@ -1,16 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Named permissions in a space: the single place a roles system plugs in.
+//! Named permissions in a space: the one place the server asks whether
+//! someone may do something (features `roles`, `moderation`).
 //!
 //! Server features ask [`can`] with a permission string rather than
-//! matching role names themselves, so custom roles only need to change this
-//! function. Today it maps the built-in roles; a custom-roles system should
-//! look up the account's roles in the space here and answer from their
-//! grants, falling back to [`builtin`].
+//! matching role names themselves. The answer comes from the roles system:
+//! the engine's `Store::can` works it out from the space's signed log
+//! (the built-in role's defaults, the space's override of that role, then
+//! custom roles by position, and moderation timeouts), so every replica
+//! agrees; this function adds what only the host decides (auto-mod
+//! timeouts). PROTOCOL.md, "Roles, moderation, auto-mod…", has the model.
 //!
-//! Permission strings are `area.verb`. Unknown strings are refused, so a
-//! typo fails closed.
+//! Permission strings are `area.verb`, listed with what each allows in
+//! [`blastfurnace_proto::perms::PERMS`]. Unknown strings are refused, so a
+//! typo fails closed. Add a new one there (with its defaults) rather than
+//! checking role names by hand.
+//!
+//! The built-in roles' defaults for voice (before any override or custom
+//! role):
 //!
 //! | Permission | Owner, admin | Member, reviewer | Guest | Agent |
 //! | --- | --- | --- | --- | --- |
@@ -27,39 +35,27 @@
 
 use anyhow::Result;
 use blastfurnace_engine::Store;
+use blastfurnace_proto::perms as p;
+use blastfurnace_proto::Role;
 
-/// Every permission this server knows.
-pub const PERMISSIONS: &[&str] = &[
-    "stage.moderate",
-    "voice.connect",
-    "voice.manage",
-    "voice.moderate",
-    "voice.screen",
-    "voice.speak",
-    "voice.video",
-];
-
-/// Whether `account` holds `perm` in `space`.
+/// Whether `account` holds `perm` in `space` now.
 pub fn can(s: &Store, account: &str, space: &str, perm: &str) -> Result<bool> {
-    let Some(role) = s.role(space, account)? else {
+    if !p::is_perm(perm) || !s.can(account, space, perm)? {
         return Ok(false);
-    };
-    Ok(builtin(&role, perm))
+    }
+    if p::TIMEOUT_BLOCKS.contains(&perm) && crate::automod::timed_out(s, space, account)?.is_some()
+    {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
-/// What the built-in roles grant.
+/// What a built-in role grants by default (before a space's override or
+/// custom roles).
 pub fn builtin(role: &str, perm: &str) -> bool {
-    if !PERMISSIONS.contains(&perm) {
-        return false;
-    }
-    match role {
-        "owner" | "admin" => true,
-        "member" | "reviewer" => matches!(
-            perm,
-            "voice.connect" | "voice.speak" | "voice.video" | "voice.screen"
-        ),
-        _ => false,
-    }
+    p::is_perm(perm)
+        && serde_json::from_value::<Role>(serde_json::Value::String(role.into()))
+            .is_ok_and(|r| p::defaults(r).contains(&perm))
 }
 
 #[cfg(test)]
@@ -74,5 +70,7 @@ mod tests {
         assert!(!builtin("guest", "voice.connect"));
         assert!(!builtin("agent", "voice.connect"));
         assert!(!builtin("owner", "voice.typo"));
+        assert!(builtin("reviewer", "members.moderate"));
+        assert!(!builtin("member", "invite.create"));
     }
 }

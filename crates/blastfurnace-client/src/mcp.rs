@@ -211,7 +211,7 @@ pub fn tools_for(scope: Option<&str>) -> Vec<Value> {
                 "inputSchema": schema(about),
                 "annotations": {
                     "readOnlyHint": READ_ONLY.contains(a),
-                    "destructiveHint": matches!(*a, "delete" | "library_delete" | "memory_delete" | "calendar_delete" | "calendar_disconnect" | "remove_member" | "leave"),
+                    "destructiveHint": matches!(*a, "delete" | "library_delete" | "memory_delete" | "calendar_delete" | "calendar_disconnect" | "remove_member" | "leave" | "ban" | "kick"),
                     "openWorldHint": false
                 }
             })

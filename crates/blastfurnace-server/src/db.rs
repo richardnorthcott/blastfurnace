@@ -153,6 +153,9 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::t3code::SCHEMA)?;
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;
+    s.conn().execute_batch(crate::roles::SCHEMA)?;
+    s.conn().execute_batch(crate::automod::SCHEMA)?;
+    s.conn().execute_batch(crate::calendar::RSVP_SCHEMA)?;
     s.conn().execute_batch(crate::mail::SCHEMA)?;
     s.conn().execute_batch(crate::voice::SCHEMA)?;
     s.conn().execute_batch(crate::apps::SCHEMA)?;
