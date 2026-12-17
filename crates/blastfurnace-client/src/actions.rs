@@ -26,7 +26,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("joinable", "Open spaces you could join"),
     ("join", "{space}"),
     ("leave", "{space}"),
-    ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?}"),
+    ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?, e2ee?}: e2ee makes it end-to-end encrypted (MLS); fixed for the space's life"),
+    ("e2ee_status", "{space}: an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit"),
     ("update_space", "{space, name?, topic?, archived?}"),
     ("members", "{space}"),
     ("add_member", "{space, handle, role?: member|admin|guest|agent}"),
@@ -838,16 +839,37 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "create_space" => {
             let space = new_id("s");
+            let e2ee = r["e2ee"].as_bool().unwrap_or(false);
             let op = Op::SpaceCreate {
                 name: s(r, "name")?.to_string(),
                 topic: r["topic"].as_str().unwrap_or("").to_string(),
                 space_kind: enum_from(r, "kind")?.unwrap_or_default(),
                 project: r["project"].as_bool().unwrap_or(false),
+                e2ee,
             };
-            let mut out = c.submit_now(&space, op)?;
+            if e2ee {
+                // The group exists on this device before the space does, so
+                // nothing is ever sent in it unsealed.
+                c.e2ee_create_group(&space)?;
+                c.with_store(|st| st.meta_set(&format!("e2ee_space:{space}"), "1"))?;
+            }
+            let mut out = match c.submit_now(&space, op) {
+                Ok(v) => v,
+                Err(e) => {
+                    if e2ee {
+                        let _ = c.e2ee_forget(&space);
+                        let _ = c.with_store(|st| st.meta_delete(&format!("e2ee_space:{space}")));
+                    }
+                    return Err(e);
+                }
+            };
             out["space"] = json!(space);
+            if e2ee {
+                out["e2ee"] = json!(true);
+            }
             Ok(out)
         }
+        "e2ee_status" => c.e2ee_status(s(r, "space")?),
         "update_space" => c.submit_now(
             s(r, "space")?,
             Op::SpaceUpdate { name: os(r, "name"), topic: r["topic"].as_str().map(str::to_string), archived: r["archived"].as_bool() },

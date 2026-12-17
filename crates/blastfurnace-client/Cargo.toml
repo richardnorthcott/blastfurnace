@@ -25,6 +25,14 @@ blastfurnace-engine.workspace = true
 blastfurnace-search.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "http2"] }
 mdns-sd = "0.23"
+# End-to-end encrypted spaces (MLS, RFC 9420). MIT; the libcrux crypto
+# provider (MIT, with libcrux itself Apache-2.0) gives the X-Wing
+# (ML-KEM-768 + X25519) cipher suite.
+openmls = { version = "0.8.3", default-features = false }
+openmls_libcrux_crypto = "0.3.1"
+openmls_basic_credential = "0.5"
+openmls_memory_storage = "0.5"
+openmls_traits = "0.5"
 
 [dev-dependencies]
 base64.workspace = true

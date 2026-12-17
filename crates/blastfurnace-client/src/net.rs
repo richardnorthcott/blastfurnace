@@ -325,7 +325,7 @@ impl Client {
         Ok(sess)
     }
 
-    fn refresh_directory(&self, sess: &Session) -> Result<()> {
+    pub(crate) fn refresh_directory(&self, sess: &Session) -> Result<()> {
         let d = self.get(sess, "/v1/directory", Duration::from_secs(30))?;
         let accounts: Vec<AccountInfo> = serde_json::from_value(d["accounts"].clone())?;
         let devices: Vec<DeviceInfo> = serde_json::from_value(d["devices"].clone())?;
@@ -353,30 +353,101 @@ impl Client {
 
     /// Send queued events. Returns how many the host accepted.
     pub(crate) fn push(&self, sess: &Session) -> Result<usize> {
+        Ok(self.push_inner(sess)?.0)
+    }
+
+    /// [`Client::push`], also answering whether the host refused a sealed
+    /// event as stale (sealed in an epoch it has moved past): it waits in
+    /// the outbox and is sealed again after the next pull.
+    pub(crate) fn push_inner(&self, sess: &Session) -> Result<(usize, bool)> {
         let mut sent = 0;
-        loop {
-            let batch: Vec<(String, String)> = self.with_store(|s| {
-                let mut st = s.conn().prepare("SELECT id, json FROM outbox WHERE error IS NULL ORDER BY created_at, rowid LIMIT 100")?;
-                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-                Ok(rows)
-            })?;
-            if batch.is_empty() {
-                return Ok(sent);
-            }
-            let events: Vec<Value> = batch
-                .iter()
-                .map(|(_, j)| serde_json::from_str(j))
+        let mut stale = false;
+        type Row = (String, String, String, Option<String>);
+        let rows: Vec<Row> = self.with_store(|s| {
+            let mut st = s.conn().prepare(
+                "SELECT id, space, json, sealed FROM outbox WHERE error IS NULL ORDER BY created_at, rowid",
+            )?;
+            let rows = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                 .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })?;
+        let mut reconciled = std::collections::BTreeSet::new();
+        for chunk in rows.chunks(100) {
+            let mut events: Vec<Signed> = vec![];
+            // Sent event id -> outbox row.
+            let mut rows_of = std::collections::HashMap::new();
+            for (id, space, json, sealed) in chunk {
+                let ev: Signed = serde_json::from_str(json)?;
+                let out = if ev.event.e2ee.is_none()
+                    && ev.event.op.sealable()
+                    && self.seal_needed(space)?
+                {
+                    match sealed {
+                        Some(j) => serde_json::from_str(j)?,
+                        None => {
+                            // Remove whoever must go before sealing anything.
+                            if reconciled.insert(space.clone()) {
+                                if let Err(e) = self.e2ee_reconcile(sess, space) {
+                                    if e.to_string().starts_with("offline") {
+                                        return Err(e);
+                                    }
+                                }
+                            }
+                            match self.e2ee_seal(&ev) {
+                                Ok(s) => {
+                                    self.with_store(|st| {
+                                        st.conn().execute(
+                                            "UPDATE outbox SET sealed = ?2 WHERE id = ?1",
+                                            params![id, serde_json::to_string(&s)?],
+                                        )?;
+                                        Ok(())
+                                    })?;
+                                    s
+                                }
+                                // Not in the group yet: wait for a welcome.
+                                Err(e) if e.to_string().starts_with("e2ee_wait") => continue,
+                                Err(e) => {
+                                    self.with_store(|st| {
+                                        st.conn().execute(
+                                            "UPDATE outbox SET error = ?2, attempts = attempts + 1 WHERE id = ?1",
+                                            params![id, e.to_string()],
+                                        )?;
+                                        Ok(())
+                                    })?;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ev
+                };
+                rows_of.insert(out.id.clone(), id.clone());
+                events.push(out);
+            }
+            if events.is_empty() {
+                continue;
+            }
             let r = self.post(sess, "/v1/events", &json!({ "events": events }))?;
             let results = r["results"].as_array().cloned().unwrap_or_default();
             self.with_store(|s| {
                 for res in &results {
-                    let id = res["id"].as_str().unwrap_or("");
+                    let sid = res["id"].as_str().unwrap_or("");
+                    let Some(id) = rows_of.get(sid) else { continue };
                     if res["seq"].is_i64() {
                         s.conn().execute("DELETE FROM outbox WHERE id = ?1", [id])?;
                         sent += 1;
                     } else {
                         let err = res["error"].as_str().unwrap_or("refused");
+                        if err.starts_with("e2ee_stale") {
+                            stale = true;
+                            s.conn()
+                                .execute("UPDATE outbox SET sealed = NULL WHERE id = ?1", [id])?;
+                            s.conn()
+                                .execute("DELETE FROM e2ee_sent WHERE id = ?1", [sid])?;
+                            continue;
+                        }
                         s.conn().execute(
                             "UPDATE outbox SET error = ?2, attempts = attempts + 1 WHERE id = ?1",
                             params![id, err],
@@ -385,10 +456,8 @@ impl Client {
                 }
                 Ok(())
             })?;
-            if results.len() < batch.len() {
-                return Ok(sent);
-            }
         }
+        Ok((sent, stale))
     }
 
     fn apply_entries(
@@ -429,6 +498,7 @@ impl Client {
             if let Op::MemberRemove { account } = &e.event.event.op {
                 if account == &sess.account {
                     self.with_store(|s| s.forget_space(&e.event.event.space))?;
+                    let _ = self.e2ee_forget(&e.event.event.space);
                 }
             }
         }
@@ -464,17 +534,43 @@ impl Client {
     }
 
     fn apply_one(&self, sess: &Session, e: &LogEntry, notes: &mut Vec<Value>) -> Result<bool> {
-        let first = self.with_store(|s| s.replica_apply(e));
+        if self.with_store(|s| s.has_event(&e.event.id))? {
+            return Ok(false);
+        }
+        // A sealed event is opened once, in log order: MLS moves on.
+        let opened = if e.redacted { None } else { self.e2ee_open(e)? };
+        let first = self.with_store(|s| s.replica_apply_opened(e, opened.as_ref()));
         let res = match first {
             Err(err) if err.to_string().starts_with("unknown device") => {
                 self.refresh_directory(sess)?;
-                self.with_store(|s| s.replica_apply(e))?
+                self.with_store(|s| s.replica_apply_opened(e, opened.as_ref()))?
             }
             other => other?,
         };
         let Some(a) = res else { return Ok(false) };
+        if let Op::MlsCommit { .. } = &e.event.event.op {
+            if let Err(err) = self.e2ee_on_commit(sess, e) {
+                if err.to_string().starts_with("offline") {
+                    return Err(err);
+                }
+                self.with_store(|s| {
+                    s.meta_set(
+                        "last_e2ee_error",
+                        &format!("commit {} (seq {}): {err}", e.event.id, e.seq),
+                    )
+                })?;
+            }
+        }
         if e.event.event.author != sess.account && !e.redacted {
-            if let Some(n) = self.note_for(sess, &e.event, &a)? {
+            let shown = match &opened {
+                Some(op) => {
+                    let mut s = e.event.clone();
+                    s.event.op = op.clone();
+                    s
+                }
+                None => e.event.clone(),
+            };
+            if let Some(n) = self.note_for(sess, &shown, &a)? {
                 notes.push(n);
             }
         }
@@ -569,50 +665,74 @@ impl Client {
 
     fn sync_locked(&self, wait: u64) -> Result<Value> {
         let sess = self.require_session()?;
-        let pushed = self.push(&sess)?;
+        let (mut pushed, stale) = self.push_inner(&sess)?;
         let mut applied = 0;
         let mut notes = Vec::new();
         let mut caps_changed = false;
         let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
-        loop {
-            let (cursor, dirv) = self.with_store(|s| {
-                Ok((
-                    s.meta_get("cursor")?
-                        .and_then(|v| v.parse::<i64>().ok())
-                        .unwrap_or(0),
-                    s.meta_get("directory_version")?
-                        .and_then(|v| v.parse::<i64>().ok())
-                        .unwrap_or(-1),
-                ))
-            })?;
-            let r = self.get(
-                &sess,
-                &format!("/v1/events?since={cursor}&wait={wait}&limit=500"),
-                Duration::from_secs(wait + 20),
-            )?;
-            if r["directory_version"].as_i64().unwrap_or(0) != dirv {
-                self.refresh_directory(&sess)?;
-            }
-            if let Some(d) = r["capabilities"].as_str() {
-                let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;
-                if known.as_deref() != Some(d) {
-                    self.refresh_capabilities(&sess.server)?;
-                    caps_changed = true;
+        // A second round when an MLS commit or a stale refusal needs the
+        // outbox sent again and the space's state brought up to date.
+        for round in 0..2 {
+            loop {
+                let (cursor, dirv) = self.with_store(|s| {
+                    Ok((
+                        s.meta_get("cursor")?
+                            .and_then(|v| v.parse::<i64>().ok())
+                            .unwrap_or(0),
+                        s.meta_get("directory_version")?
+                            .and_then(|v| v.parse::<i64>().ok())
+                            .unwrap_or(-1),
+                    ))
+                })?;
+                let r = self.get(
+                    &sess,
+                    &format!("/v1/events?since={cursor}&wait={wait}&limit=500"),
+                    Duration::from_secs(wait + 20),
+                )?;
+                if r["directory_version"].as_i64().unwrap_or(0) != dirv {
+                    self.refresh_directory(&sess)?;
                 }
+                if let Some(d) = r["capabilities"].as_str() {
+                    let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;
+                    if known.as_deref() != Some(d) {
+                        self.refresh_capabilities(&sess.server)?;
+                        caps_changed = true;
+                    }
+                }
+                let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
+                applied += self.apply_entries(&sess, &entries, &mut notes)?;
+                let next = r["next"].as_i64().unwrap_or(cursor);
+                self.with_store(|s| {
+                    s.meta_set("cursor", &next.max(cursor).to_string())?;
+                    s.meta_set("last_sync", &blastfurnace_proto::now_ms().to_string())
+                })?;
+                if !r["more"].as_bool().unwrap_or(false) {
+                    break;
+                }
+                wait = 0;
             }
-            let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
-            applied += self.apply_entries(&sess, &entries, &mut notes)?;
-            let next = r["next"].as_i64().unwrap_or(cursor);
-            self.with_store(|s| {
-                s.meta_set("cursor", &next.max(cursor).to_string())?;
-                s.meta_set("last_sync", &blastfurnace_proto::now_ms().to_string())
-            })?;
-            if !r["more"].as_bool().unwrap_or(false) {
+
+            self.check_redactions()?;
+            if round == 1 {
                 break;
             }
+            // Encrypted spaces: key packages, and groups in step with
+            // members. Events refused as stale, or waiting for a commit, go
+            // again.
+            let committed = match self.e2ee_after_sync(&sess) {
+                Ok(c) => c,
+                Err(e) if e.to_string().starts_with("offline") => false,
+                Err(e) => {
+                    self.with_store(|s| s.meta_set("last_e2ee_error", &e.to_string()))?;
+                    false
+                }
+            };
+            if !(committed || stale) {
+                break;
+            }
+            pushed += self.push_inner(&sess)?.0;
             wait = 0;
         }
-        self.check_redactions()?;
         // Read, follow and snooze from other devices. A failure here
         // mustn't fail the sync of the events themselves.
         let read_marks = match self.sync_readstate(&sess) {
