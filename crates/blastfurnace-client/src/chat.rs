@@ -71,6 +71,15 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             if let Some(d) = r["done"].as_bool() {
                 b["done"] = json!(d);
             }
+            // A reminder about it then (a Bellows reminder), or none (null).
+            if let Some(m) = r["remind_in_minutes"].as_f64() {
+                b["remind_at"] = json!(now_ms() + (m * 60_000.0) as i64);
+            } else if let Some(v) = r.get("remind_at") {
+                b["remind_at"] = match v {
+                    Value::Null => Value::Null,
+                    v => json!(when_of(&json!({"at": v}))?),
+                };
+            }
             c.post(&sess, "/v1/saved", &b)
         }
         "saved" => {
@@ -159,11 +168,20 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "schedule" => schedule(c, r),
         "scheduled" => {
             let sess = c.require_session()?;
-            c.get(&sess, "/v1/scheduled", T)
+            let mut v = c.get(&sess, "/v1/scheduled", T)?;
+            if let Some(a) = v.as_array_mut() {
+                a.extend(crate::everyday::held_list(c)?);
+                a.sort_by_key(|x| x["at"].as_i64().unwrap_or(0));
+            }
+            Ok(v)
         }
         "schedule_cancel" => {
             let sess = c.require_session()?;
-            c.delete(&sess, &format!("/v1/scheduled/{}", enc(st(r, "id")?)))
+            let id = st(r, "id")?;
+            if crate::everyday::cancel_held(c, id)? {
+                return Ok(json!({"id": id, "cancelled": true}));
+            }
+            c.delete(&sess, &format!("/v1/scheduled/{}", enc(id)))
         }
         "unfurl" => unfurl(c, r),
         "dm" => dm(c, r),
@@ -242,6 +260,10 @@ fn schedule(c: &Client, r: &Value) -> Result<Value> {
             "invalid: give a space (and title) for a post, or a post (and body) for a comment"
         ),
     };
+    // An encrypted space's server can't hold it; this device does.
+    if c.seal_needed(&space)? {
+        return crate::everyday::hold(c, &space, op, at);
+    }
     let ev = c.sign_at(&space, op, at)?;
     c.post(&sess, "/v1/scheduled", &json!({"event": ev}))
 }

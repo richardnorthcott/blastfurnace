@@ -699,6 +699,11 @@ impl Client {
 
     fn sync_locked(&self, wait: u64) -> Result<Value> {
         let sess = self.require_session()?;
+        // Scheduled messages held on this device (encrypted spaces) whose
+        // time has come go out with this push.
+        if let Err(e) = crate::everyday::release_held(self) {
+            eprintln!("held messages: {e:#}");
+        }
         let (mut pushed, stale) = self.push_inner(&sess)?;
         let mut applied = 0;
         let mut notes = Vec::new();
@@ -789,6 +794,13 @@ impl Client {
                 0
             }
         };
+        // Mutes, folders and settings from other devices: as cheap as the
+        // read state when nothing changed.
+        if let Err(e) = crate::everyday::refresh_personal(self, false) {
+            if !e.to_string().starts_with("offline") {
+                eprintln!("personal sync: {e:#}");
+            }
+        }
         let (pending, failed) = self.pending_count()?;
         Ok(
             json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks }),

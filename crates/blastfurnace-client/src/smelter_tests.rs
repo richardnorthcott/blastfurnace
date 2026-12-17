@@ -76,11 +76,17 @@ fn a_slack_export_becomes_posts_once_and_unsafe_zips_are_refused() {
     register(&ken, &url, "ken", "Ken");
 
     let path = file(&dir, "slack.zip", &slack_export());
-    // Ken admins no space: he may not import.
-    err(
+    // Ken admins no space: he may upload (his own Discord data package
+    // is his to import) but not import a Slack workspace.
+    let his = ok(
         &ken,
         json!({"action": "smelter_upload", "local_file": path}),
     );
+    let e = err(
+        &ken,
+        json!({"action": "smelter_preview", "source": "slack", "file": his["upload"], "team_url": "https://acme.slack.com"}),
+    );
+    assert!(e.to_string().contains("forbidden"), "{e}");
     let up = ok(
         &aiko,
         json!({"action": "smelter_upload", "local_file": path}),
