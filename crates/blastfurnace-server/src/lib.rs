@@ -44,6 +44,7 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod perms;
 pub mod portfolios;
 pub mod radicle;
 pub mod readstate;
@@ -59,6 +60,7 @@ pub mod tls;
 pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
+pub mod voice;
 pub mod web;
 pub mod weld;
 pub mod workflow;
@@ -115,6 +117,8 @@ pub struct Server {
     /// A plain-HTTP address of this server on this machine, for clients the
     /// server runs itself (connectors).
     pub(crate) self_url: Mutex<Option<String>>,
+    /// Who is in which voice room, and their signalling.
+    pub(crate) voice: voice::Live,
 }
 
 pub type Shared = Arc<Server>;
@@ -138,6 +142,7 @@ impl Server {
             dht: Mutex::new(None),
             capabilities,
             self_url: Mutex::new(None),
+            voice: voice::Live::default(),
         }))
     }
 
@@ -354,6 +359,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(mail::routes())
+        .merge(voice::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -446,6 +452,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("voice", 1),
+    ("voice.sfu", 1),
+    ("voice.stage", 1),
     ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),

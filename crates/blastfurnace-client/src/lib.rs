@@ -28,6 +28,7 @@ mod readsync;
 pub mod search;
 pub mod skills;
 pub mod tools;
+mod voice;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
@@ -132,6 +133,9 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("voice", 1),
+    ("voice.sfu", 1),
+    ("voice.stage", 1),
     ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
@@ -569,3 +573,5 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_voice;

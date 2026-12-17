@@ -55,7 +55,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
@@ -299,6 +299,23 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("voice_rooms", "{space?}: voice and stage rooms and live huddles in your spaces, each with who is in it (live: participants, speakers, audience, queue) and what you may do there (you)"),
+    ("voice_room", "{room}: one room: settings, media (mesh or sfu), live state, recordings"),
+    ("voice_room_create", "{space, name, kind?: voice|stage, max?, locked?, allow_agents?, allow_guests?, recording_consent?}: a persistent voice or stage room (space admins)"),
+    ("voice_room_update", "{room, name?, max?, locked?, allow_agents?, allow_guests?, recording_consent?}: change a room; people no longer allowed are let go"),
+    ("voice_room_delete", "{room}: delete a voice or stage room; everyone in it is let go"),
+    ("huddle_start", "{space? | post?, name?}: start a huddle on a space or a post (or get the one already live); @furnace posts a card that is updated with duration and participants when it ends"),
+    ("huddle_end", "{room}: end a huddle (its starter or a space admin)"),
+    ("voice_join", "{room, consent?, muted?, as?: speaker}: join a room -> {session, participant, media, peers, ice, sfu?: {url, token}, room}; in a mesh, the joiner sends offers to peers"),
+    ("voice_leave", "{room}: leave a room; the last one out of a huddle ends it"),
+    ("voice_state", "{room, muted?, deafened?, video?, screen?, speaking?, hand?}: your flags, seen by everyone in the room"),
+    ("voice_signal", "{room, to, type: offer|answer|ice|bye|restart, data}: a WebRTC signalling message to one participant"),
+    ("voice_poll", "{room, after?, wait?}: wait up to 25 s for signalling messages and room changes -> {messages, next, reset, room}; remembers where it got to"),
+    ("voice_token", "{room}: a fresh SFU access token for a room on the SFU"),
+    ("voice_ice", "ICE servers with time-limited TURN credentials"),
+    ("voice_moderate", "{room, do: mute|unmute|kick|ban|unban|invite|audience, account}: moderators: server-mute, remove, ban, invite to speak or move to the audience"),
+    ("voice_stage", "{room, do: request|cancel|accept|decline|audience}: on a stage, ask to speak, take up an invitation or step down"),
+    ("voice_settings", "{mesh_max?, signal_rate?, sfu_url?, sfu_api_key?, sfu_api_secret?, stun?, turn?, turn_secret?, turn_ttl?, token_ttl?}: server admins: the SFU, STUN and TURN; no fields reads them"),
     ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day"),
     ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}"),
     ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}"),
@@ -687,7 +704,7 @@ impl Client {
             .unwrap_or_default())
     }
 
-    fn space_of_post(&self, post: &str) -> Result<String> {
+    pub(crate) fn space_of_post(&self, post: &str) -> Result<String> {
         self.with_store(|s| {
             s.conn()
                 .query_row("SELECT space FROM posts WHERE id = ?1", [post], |r| {
@@ -3421,6 +3438,11 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             // The server signed every device out, this one included.
             c.with_store(|st| st.meta_delete("session"))?;
             Ok(out)
+        }
+        "voice_rooms" | "voice_room" | "voice_room_create" | "voice_room_update" | "voice_room_delete"
+        | "huddle_start" | "huddle_end" | "voice_join" | "voice_leave" | "voice_state" | "voice_signal"
+        | "voice_poll" | "voice_token" | "voice_ice" | "voice_moderate" | "voice_stage" | "voice_settings" => {
+            crate::voice::action(c, action, r)
         }
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),

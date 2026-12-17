@@ -696,6 +696,54 @@ Retention and AI promises are recorded on the link, not enforced on the
 other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
 
+## Voice and video calls
+
+The server does signalling and room control, never media, so it can't
+listen to a call. What it does see, in every space including end-to-end
+encrypted ones: room names, who is in which room and when, their mute,
+video, screen, speaking and hand flags, stage queues, and the signalling
+messages it relays (SDP offers and answers and ICE candidates, which hold
+codecs, media fingerprints and network addresses). Signalling lives only
+in memory (the last 1,000 messages a room, gone when the room empties or
+the server restarts); room definitions, bans and recording links are kept
+in the encrypted database. Members of a space see who is in its rooms;
+people outside it get 404 for its rooms.
+
+**IP addresses.** In a mesh call the participants connect to each other
+directly, so **each sees the others' IP addresses** (host and
+server-reflexive candidates) and the server relays them. Someone who
+mustn't reveal theirs should use a room on the SFU, or have their app use
+TURN relay only (`iceTransportPolicy: "relay"`), which shows only the
+TURN server's address. On an SFU, participants see only the SFU's
+address, and the SFU (the admin's) sees everyone's.
+
+**Encryption.** Mesh media is DTLS-SRTP between the participants, end to
+end. An SFU terminates SRTP and could record or inspect media; in an
+encrypted space apps should add insertable-streams (SFrame) encryption
+with a key from the space's MLS group so the SFU forwards ciphertext
+only. Without it, an SFU call in an encrypted space is not end-to-end
+encrypted, and apps should say so.
+
+**Tokens and TURN.** SFU tokens are HS256 JWTs signed with the API
+secret, which, like the TURN shared secret, is kept in the encrypted
+database and never returned by the API. A token grants only what the
+participant may do in that room and lasts an hour by default; when a
+moderator changes someone's rights the server tells the SFU at once and
+issues a new token. TURN credentials (draft-uberti-behave-turn-rest)
+are per account and expire (a day by default); anyone signed in can get
+them, so a TURN server should allow only relaying to the SFU's and
+clients' public addresses (coturn: `denied-peer-ip` for private ranges,
+`no-multicast-peers`) and have quotas. The SFU's webhooks are refused
+unless signed with the API secret over the exact body.
+
+**Abuse limits.** Signalling messages are at most 32 KiB, requests 64 KiB,
+and each participant may send 200 messages or changes per 10 seconds by
+default. Rooms have a size limit, can be locked, and moderators can
+server-mute, kick and ban. Agents can't join unless the room allows them
+to, and then only to listen; guests only when the room allows them.
+Joining a room that may be recorded needs the person's explicit consent.
+A card's Join button joins only the huddle that card is about.
+
 ## Hub
 
 A hub (spec §16) is optional, off by default, and never trusted for
