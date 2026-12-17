@@ -19,7 +19,10 @@
 //! - five seconds in all, at most 512 KiB read, HTML (or oEmbed JSON) only;
 //! - no cookies or credentials are sent, and the page's script never runs;
 //! - answers (and failures) are cached, a day and an hour, so a link posted
-//!   many times is fetched once.
+//!   many times is fetched once;
+//! - each person may make the server fetch at most `unfurls_per_hour`
+//!   pages an hour (an admin setting, 120 unless changed); cached answers
+//!   don't count.
 //!
 //! An end-to-end encrypted space never asks the server: its apps unfurl on
 //! the device, or not at all, so the server never learns the link.
@@ -495,6 +498,11 @@ pub async fn unfurl(srv: &Shared, account: &str, link: &str, space: Option<&str>
             v["error"].as_str().unwrap_or("unreachable: no preview")
         );
     }
+    ensure!(
+        within_limit(account),
+        "slow down: link previews are {} fetches an hour each; ones already fetched don't count",
+        crate::admin::unfurls_per_hour()
+    );
     let r = unfurl_fresh(&key).await;
     let (stored, ok) = match &r {
         Ok(v) => (v.clone(), true),
@@ -516,6 +524,28 @@ pub async fn unfurl(srv: &Shared, account: &str, link: &str, space: Option<&str>
     let mut v = r?;
     v["cached"] = json!(false);
     Ok(v)
+}
+
+/// Fresh fetches per account in the last hour, within the admin's limit
+/// (`unfurls_per_hour`): one person can't make the server fetch pages
+/// without end. Cached answers don't count.
+fn within_limit(account: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
+    let now = now_ms();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    seen.retain(|_, t| t.last().is_some_and(|l| now - l < 3_600_000));
+    let times = seen.entry(account.to_string()).or_default();
+    times.retain(|t| now - t < 3_600_000);
+    if times.len() >= crate::admin::unfurls_per_hour() {
+        return false;
+    }
+    times.push(now);
+    true
 }
 
 #[derive(Deserialize)]

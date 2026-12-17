@@ -825,6 +825,10 @@ fn mentions(s: &Store, bot: &str) -> Result<usize> {
         if who.id == author || who.agent || s.role(&space, &who.id)?.is_none() {
             continue;
         }
+        // Muted with mentions off: nothing goes out.
+        if crate::everyday::personal::muted(s, &who.id, &space, &post)? == Some(false) {
+            continue;
+        }
         let is_comment = source != post;
         let body: String = if is_comment {
             s.conn()

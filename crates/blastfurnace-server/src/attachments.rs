@@ -739,6 +739,99 @@ pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Res
     Ok(json!({ "file": file }))
 }
 
+/// Keeps bytes the server already has (an import's media) as a file
+/// uploaded by `uploader`, like a finished upload, with the store already
+/// held. Answers its reference for an `attach` event.
+pub(crate) fn keep_bytes(
+    srv: &crate::Server,
+    s: &Store,
+    uploader: &str,
+    name: &str,
+    declared: Option<&str>,
+    bytes: &[u8],
+) -> Result<FileRef> {
+    let limit = crate::admin::upload_limit_bytes(s) as u64;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "too big: a file is at most {limit} bytes on this server"
+    );
+    let name = sanitize_name(name);
+    let head = &bytes[..bytes.len().min(CHUNK)];
+    let mime = choose_mime(declared, &name, head)?;
+    let sha = hex::encode(Sha256::digest(bytes));
+    let dims = dimensions(&mime, head);
+    let file = FileRef {
+        id: new_id("f"),
+        name,
+        mime,
+        size: bytes.len() as u64,
+        sha256: sha.clone(),
+        width: dims.map(|d| d.0),
+        height: dims.map(|d| d.1),
+    };
+    file.validate()?;
+    let blob = blob_name(s, &sha)?;
+    let dest = blob_path(srv, &blob)?;
+    let have: bool = s.conn().query_row(
+        "SELECT EXISTS(SELECT 1 FROM srv_att_blobs WHERE name = ?1)",
+        [&blob],
+        |r| r.get(0),
+    )?;
+    if !(have && dest.exists()) {
+        let blobs = dir(srv).join("blobs");
+        make_dir(&blobs)?;
+        let tmp = blobs.join(format!(".tmp-{}", new_id("t")));
+        let key = blastfurnace_proto::random_key();
+        let r = (|| -> Result<()> {
+            let mut w = BlobWriter::new(new_file(&tmp)?, &key[..], "blob")?;
+            w.write(bytes)?;
+            w.finish()?;
+            std::fs::rename(&tmp, &dest)?;
+            Ok(())
+        })();
+        if let Err(e) = r {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        s.conn().execute(
+            "INSERT OR REPLACE INTO srv_att_blobs(name, size, key, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![blob, file.size as i64, wrap(s, &blob, &key)?, now_ms()],
+        )?;
+    }
+    s.conn().execute(
+        "INSERT INTO srv_att_files(id, blob, sha256, size, mime, name, width, height, uploader, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            file.id, blob, file.sha256, file.size as i64, file.mime, file.name,
+            file.width, file.height, uploader, now_ms()
+        ],
+    )?;
+    Ok(file)
+}
+
+/// A stored file's bytes, whole (exports), if it is at most `max` bytes.
+pub(crate) fn read_bytes(
+    srv: &crate::Server,
+    s: &Store,
+    id: &str,
+    max: u64,
+) -> Result<Option<Vec<u8>>> {
+    let Some(f) = file_row(s, id)? else {
+        return Ok(None);
+    };
+    if f.file.size > max {
+        return Ok(None);
+    }
+    let mut r = BlobReader::open(srv, s, &f.blob)?;
+    let mut out = Vec::with_capacity(f.file.size as usize);
+    if f.file.size > 0 {
+        for i in 0..r.chunks() {
+            out.extend(r.chunk(i)?);
+        }
+    }
+    Ok(Some(out))
+}
+
 // MARK: files and access
 
 struct FileRow {

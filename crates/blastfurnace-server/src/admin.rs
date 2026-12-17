@@ -593,6 +593,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 static SIGN_IN_ATTEMPTS: AtomicI64 = AtomicI64::new(20);
 static AI_ASKS_PER_HOUR: AtomicI64 = AtomicI64::new(60);
+static UNFURLS_PER_HOUR: AtomicI64 = AtomicI64::new(120);
 static DIGEST_HOUR: AtomicI64 = AtomicI64::new(9);
 
 /// Sign-in attempts allowed per address per 5 minutes.
@@ -603,6 +604,11 @@ pub fn sign_in_attempts() -> u32 {
 /// `ai_complete` answers per account per hour.
 pub fn ai_asks_per_hour() -> usize {
     AI_ASKS_PER_HOUR.load(Ordering::Relaxed).clamp(1, 100_000) as usize
+}
+
+/// Link previews fetched (not from the cache) per account per hour.
+pub fn unfurls_per_hour() -> usize {
+    UNFURLS_PER_HOUR.load(Ordering::Relaxed).clamp(1, 100_000) as usize
 }
 
 /// The digest hour for people who haven't picked one.
@@ -632,6 +638,9 @@ pub fn load_limits(s: &Store) {
     }
     if let Some(v) = get("digest_hour") {
         DIGEST_HOUR.store(v, Ordering::Relaxed);
+    }
+    if let Some(v) = get("unfurls_per_hour") {
+        UNFURLS_PER_HOUR.store(v, Ordering::Relaxed);
     }
 }
 
@@ -672,6 +681,7 @@ const FIELDS: &[Field] = &[
     Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest file or request the server takes. 1 to 1024.", options: &[] },
     Field { key: "sign_in_attempts", label: "Sign-in attempts per address", group: "Limits", kind: "number", restart: false, help: "Allowed every 5 minutes from one address before it has to wait.", options: &[] },
     Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
+    Field { key: "unfurls_per_hour", label: "Link previews per person per hour", group: "Limits", kind: "number", restart: false, help: "Pages the server fetches for one person's link previews in an hour; previews already cached don't count.", options: &[] },
     Field { key: "digest_hour", label: "Digest hour", group: "Bellows", kind: "number", restart: false, help: "When the daily digest goes out (0 to 23, each person's own time) for people who haven't picked an hour.", options: &[] },
     Field { key: "link_schemes", label: "App links in cards", group: "Integrations", kind: "text", restart: false, help: "Schemes besides http and https that apps open from a card without asking, separated by commas. javascript, data, file and vbscript are never allowed.", options: &[] },
     Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
@@ -687,6 +697,7 @@ fn range(key: &str) -> (i64, i64) {
         "upload_limit_mb" => (1, 1024),
         "sign_in_attempts" => (1, 10_000),
         "ai_asks_per_hour" => (1, 100_000),
+        "unfurls_per_hour" => (1, 100_000),
         "digest_hour" => (0, 23),
         "log_retention_days" => (1, 3650),
         "anchor_every_minutes" => (1, 10_080),
@@ -724,6 +735,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "upload_limit_mb" => pick(key, json!(4)),
         "sign_in_attempts" => json!(sign_in_attempts()),
         "ai_asks_per_hour" => json!(ai_asks_per_hour()),
+        "unfurls_per_hour" => json!(unfurls_per_hour()),
         "digest_hour" => json!(digest_hour()),
         "anchor_chain" => json!(crate::anchor::config(s)?.chain),
         "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
@@ -855,11 +867,12 @@ pub fn set_settings(
                 let n = clean.as_i64().unwrap_or(4);
                 ensure!((1..=1024).contains(&n), "invalid: uploads are 1 to 1024 MB");
             }
-            "sign_in_attempts" | "ai_asks_per_hour" | "digest_hour" => {
+            "sign_in_attempts" | "ai_asks_per_hour" | "unfurls_per_hour" | "digest_hour" => {
                 let n = clean.as_i64().context("invalid: a number is needed")?;
                 let (lo, hi, cell) = match k.as_str() {
                     "sign_in_attempts" => (1, 10_000, &SIGN_IN_ATTEMPTS),
                     "ai_asks_per_hour" => (1, 100_000, &AI_ASKS_PER_HOUR),
+                    "unfurls_per_hour" => (1, 100_000, &UNFURLS_PER_HOUR),
                     _ => (0, 23, &DIGEST_HOUR),
                 };
                 ensure!((lo..=hi).contains(&n), "invalid: {k} is {lo} to {hi}");

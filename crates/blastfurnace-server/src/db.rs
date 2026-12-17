@@ -115,6 +115,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
     s.conn().execute_batch(crate::chat::SCHEMA)?;
+    s.conn().execute_batch(&crate::everyday::schema())?;
     s.conn().execute_batch(crate::scheduled::SCHEMA)?;
     s.conn().execute_batch(crate::unfurl::SCHEMA)?;
     s.conn().execute_batch(crate::dht::SCHEMA)?;

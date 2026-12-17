@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS srv_saved(
     at INTEGER NOT NULL,
     PRIMARY KEY(account, target)
 );
+CREATE TABLE IF NOT EXISTS srv_saved_reminders(
+    account TEXT NOT NULL,
+    target TEXT NOT NULL,
+    reminder TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(account, target)
+);
 CREATE TABLE IF NOT EXISTS srv_status(
     account TEXT PRIMARY KEY,
     emoji TEXT NOT NULL DEFAULT '',
@@ -235,6 +242,32 @@ pub fn pins(s: &Store, account: &str, space: &str) -> Result<Value> {
 
 // MARK: saved items
 
+/// The Bellows reminder a saved item has, if any: (id, at).
+fn saved_reminder(s: &Store, account: &str, target: &str) -> Result<Option<(String, i64)>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT r.reminder, r.at FROM srv_saved_reminders r JOIN srv_reminders b ON b.id = r.reminder
+             WHERE r.account = ?1 AND r.target = ?2 AND b.status = 'active'",
+            params![account, target],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+fn drop_saved_reminder(s: &Store, account: &str, target: &str) -> Result<()> {
+    if let Some((id, _)) = saved_reminder(s, account, target)? {
+        let _ = crate::bellows::cancel_reminder(s, account, &id);
+    }
+    s.conn().execute(
+        "DELETE FROM srv_saved_reminders WHERE account = ?1 AND target = ?2",
+        params![account, target],
+    )?;
+    Ok(())
+}
+
+/// Saves (or unsaves) a post or comment. `remind_at`: `Some(Some(ms))`
+/// sets a Bellows reminder about it then (replacing one it had),
+/// `Some(None)` takes the reminder away.
 pub fn save(
     s: &Store,
     account: &str,
@@ -242,8 +275,10 @@ pub fn save(
     on: bool,
     note: Option<&str>,
     done: Option<bool>,
+    remind_at: Option<Option<i64>>,
 ) -> Result<Value> {
     if !on {
+        drop_saved_reminder(s, account, target)?;
         s.conn().execute(
             "DELETE FROM srv_saved WHERE account = ?1 AND target = ?2",
             params![account, target],
@@ -271,7 +306,47 @@ pub fn save(
            done = CASE WHEN ?9 THEN excluded.done ELSE done END",
         params![account, target, post, space, note, done.unwrap_or(false), now_ms(), !note.is_empty(), done.is_some()],
     )?;
-    Ok(json!({"target": target, "saved": true}))
+    let mut out = json!({"target": target, "saved": true});
+    match remind_at {
+        Some(Some(at)) => {
+            ensure!(at > now_ms(), "invalid: remind_at is a time to come");
+            drop_saved_reminder(s, account, target)?;
+            let note: String = s.conn().query_row(
+                "SELECT note FROM srv_saved WHERE account = ?1 AND target = ?2",
+                params![account, target],
+                |r| r.get(0),
+            )?;
+            let g = glance(s, target)?;
+            let what = if note.is_empty() {
+                format!("Saved: {}", g["title"].as_str().unwrap_or(""))
+            } else {
+                format!("Saved: {note}")
+            };
+            let comment = (target != post).then_some(target);
+            let r = crate::bellows::remind(
+                s,
+                account,
+                Some(&post),
+                comment,
+                None,
+                "at",
+                at,
+                None,
+                &what.chars().take(400).collect::<String>(),
+                None,
+            )?;
+            let id = r["id"].as_str().unwrap_or("").to_string();
+            s.conn().execute(
+                "INSERT OR REPLACE INTO srv_saved_reminders(account, target, reminder, at) VALUES (?1, ?2, ?3, ?4)",
+                params![account, target, id, at],
+            )?;
+            out["reminder"] = json!(id);
+            out["remind_at"] = json!(at);
+        }
+        Some(None) => drop_saved_reminder(s, account, target)?,
+        None => {}
+    }
+    Ok(out)
 }
 
 /// Saved items, newest first; `done` ones only when asked.
@@ -299,6 +374,9 @@ pub fn saved(s: &Store, account: &str, include_done: bool) -> Result<Value> {
         v["note"] = json!(note);
         v["done"] = json!(done);
         v["saved_at"] = json!(at);
+        let r = saved_reminder(s, account, &target)?;
+        v["remind_at"] = json!(r.as_ref().map(|r| r.1));
+        v["reminder"] = json!(r.map(|r| r.0));
         out.push(v);
     }
     Ok(json!(out))
@@ -749,6 +827,14 @@ struct SaveReq {
     note: Option<String>,
     #[serde(default)]
     done: Option<bool>,
+    /// A time (ms) to be reminded, or null to take the reminder away.
+    #[serde(default, deserialize_with = "some")]
+    remind_at: Option<Option<i64>>,
+}
+
+/// Tells a field given as null (`Some(None)`) from one left out (`None`).
+fn some<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
+    Ok(Some(Option::<i64>::deserialize(d)?))
 }
 
 fn yes() -> bool {
@@ -794,7 +880,17 @@ async fn save_route(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<SaveR
     let a = auth(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
-            srv.with_store(|s| save(s, &a.account, &b.target, b.on, b.note.as_deref(), b.done))
+            srv.with_store(|s| {
+                save(
+                    s,
+                    &a.account,
+                    &b.target,
+                    b.on,
+                    b.note.as_deref(),
+                    b.done,
+                    b.remind_at,
+                )
+            })
         })
         .await?,
     ))

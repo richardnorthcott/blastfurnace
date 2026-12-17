@@ -29,6 +29,7 @@ pub mod dht;
 pub mod directory;
 pub mod e2ee;
 pub mod errors;
+pub mod everyday;
 pub mod federation;
 pub mod files;
 pub mod floor;
@@ -350,6 +351,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(forge_flow::routes())
         .merge(readstate::routes())
         .merge(chat::routes())
+        .merge(everyday::routes())
         .merge(scheduled::routes())
         .merge(unfurl::routes())
         .merge(changes::routes())
@@ -414,6 +416,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("calendar", 1),
     ("cards", 1),
     ("cards.links", 1),
+    ("categories", 1),
     ("changes", 1),
     ("channels", 1),
     ("channels.inbound", 1),
@@ -437,6 +440,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("files.attachments", 2),
     ("floor", 1),
     ("flux", 1),
+    ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.merge", 1),
@@ -462,22 +466,25 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("meetings", 1),
     ("memory", 1),
     ("moderation", 1),
+    ("mute", 1),
     ("nodes", 1),
     ("pins", 1),
     ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
+    ("receipts", 1),
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
     ("runs", 1),
-    ("saved", 1),
-    ("scheduled", 1),
-    ("search", 1),
+    ("saved", 2),
+    ("scheduled", 2),
+    ("search", 2),
     ("skills", 1),
     ("slack", 1),
-    ("smelter", 1),
+    ("smelter", 2),
+    ("space_export", 1),
     ("space_hooks", 1),
     ("spend", 1),
     ("status", 1),
@@ -486,6 +493,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
+    ("translate", 1),
     ("unfurl", 1),
     ("usergroups", 1),
     ("view", 1),
