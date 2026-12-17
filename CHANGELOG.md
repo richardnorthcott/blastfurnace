@@ -9,6 +9,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Team skills** (feature `skills`): a company skill library in the
+  `SKILL.md` folder format of Claude Code and Codex. Proposals
+  (`skill_propose`, `blastfurnace skills publish`) become content-addressed
+  draft versions with a review post (diff, files that run code, prompt
+  firewall warnings) and a `skill` card whose Approve / Send back buttons
+  run the new card action `skill_review`; approved versions are signed
+  with the company key (`blastfurnace-skill-v1`). Grants to the company,
+  spaces or named Apprentices (`skill_grant`, `skill_revoke`); agents get
+  approved, granted skills through `skills_list` / `skill_get` (MCP tools
+  too, and listed in worker prompts); `skill_versions`,
+  `skill_rollback`; usage, stale and duplicate reports and a tidy-up hook
+  for the Maester (`skill_usage`, `skill_curate`, merges with
+  `merge_of`). `blastfurnace skills sync|list|publish|pull` writes
+  approved skills into `~/.claude/skills` and `~/.agents/skills` with a
+  manifest, checking signatures and never touching skills it didn't
+  write. Routes under `/v1/skills`. See docs/PROTOCOL.md.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every

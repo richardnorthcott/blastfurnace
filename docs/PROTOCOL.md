@@ -84,10 +84,10 @@ fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
 for missing input (a comment's text, say) before running it. A new card's
 actions may only be `basecamp_action`, `forge_action`, `form_submissions`,
-`meeting_tasks`, `react`, `resolve` or `tool_action` (cards signed before
+`meeting_tasks`, `react`, `resolve`, `skill_review` or `tool_action` (cards signed before
 this rule still verify). Apps run one only when the person presses it,
 on the card's own post, and ask before one that changes something outside
-(`card_action {target, id, confirmed?}` in the client core does all this). The server
+or approves a skill (`card_action {target, id, confirmed?}` in the client core does all this). The server
 puts cards on posts it makes from pull requests and issues, and keeps their
 State and buttons current. Cards are part of the signed event: an app
 from before `cards` (0.5.0) can't verify an event that carries one.
@@ -250,6 +250,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
 | `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
+| `GET/POST /v1/skills`, `GET /v1/skills/{id}`, `POST /v1/skills/{version}/review`, `GET /v1/skills/{id}/versions`, `POST /v1/skills/{id}/rollback`, `POST /v1/skills/{id}/grants`, `GET /v1/skills/_usage`, `POST /v1/skills/_curate` | The team's skill library (`skills`, see below) |
 
 ## Discovery
 
@@ -809,6 +810,217 @@ and `rad issue comment|state --open|--closed` and `--message` are from
 radicle-cli's manual and source; `--repo <rid>` is read from the source's
 argument handling but not tried against a real `rad`. The explorer link
 shape `…/nodes/<seed>/<rid>/patches/<id>` matches links seen in the wild.
+
+## Team skills (`skills`)
+
+A company's skill library: skills in the Agent Skills format that Claude
+Code and Codex read, reviewed like code, signed by the company, and served
+to the people and agents they're granted to.
+
+**Who's who.** Smithy's words map onto what the server already has: a
+*Smith* is a person's account (`agent: false`); a *Master Smith* is a
+server admin; an *Apprentice* is an agent account (`agent: true`), acting
+alone or as the agent of a run; an *Artisan* is the `reviewer` role in a
+space (admins and owners of the space count too); the *Maester* is an
+account in the server's Maester list (`set_maester`; server admins always
+are), the keeper of the Library and of the skill library, and may be an
+agent.
+
+**The format.** A skill is a folder with `SKILL.md` at the top, which
+opens with YAML front matter between `---` lines carrying `name` and
+`description`, and any other files beside it (`scripts/`, `references/`,
+`assets/`, …). The rules checked by `blastfurnace_proto::skill`, on the
+server when a version is proposed and on the device before it proposes or
+writes one:
+
+- `name`: 1 to 64 of `a-z`, `0-9` and `-`, not starting or ending with
+  `-`, no `--`; the folder's name when published from a folder.
+- `description`: 1 to 1024 characters. Other top-level keys (`license`,
+  `allowed-tools`, `metadata`, …) are kept in the file and not acted on.
+- Files: text (UTF-8, no NUL), 1 to 64 of them, each at most 256 KiB and
+  1 MiB together; paths relative with `/`, no `.`, `..` or empty parts,
+  no `\`, `:`, leading `~` or control characters, at most 200 bytes and 8
+  levels; no two paths that differ only in case. A folder holding a
+  symbolic link is refused.
+- Executable content: a file starting `#!`, anything under `scripts/` or
+  `bin/`, or with a script extension (`sh`, `py`, `js`, `ts`, `rb`, `ps1`,
+  …). It is listed on the review card and written with the execute bit.
+
+**Versions.** Each file is listed as `{path, sha256, size, executable}`
+(path order); the version's `digest` is `sha256:` and the hex SHA-256 of
+the canonical JSON of that list, and its id is `sv_` and the first 128
+bits of SHA-256 over `blastfurnace-skill-version-v1\0`, the name, `\0` and
+the digest. The same files for the same skill are always the same
+version. Versions are numbered 1, 2, 3… per skill and are `proposed`,
+`approved` or `rejected`; the skill's `current` is the approved version
+that is served.
+
+**Signing.** On approval the server signs a statement with the company's
+hybrid key (the one whose hash is the company id, `GET /v1/company`),
+context `blastfurnace-skill-v1`, over the canonical JSON of the statement
+with `sig` empty (`""`):
+
+```json
+{"company": "c_…", "skill": "sk_…", "name": "sql-style", "version": "sv_…", "number": 2,
+ "description": "Our SQL style. Use when writing SQL.", "digest": "sha256:…",
+ "files": [{"path": "SKILL.md", "sha256": "…", "size": 96, "executable": false}],
+ "approved_by": "a_…", "approved_at": 1797500000000, "key": "<hybrid public key>", "sig": "<hybrid signature>"}
+```
+
+A device checks that the key hashes to `company` and that `company` is
+the server's (pinned in the sync manifest on first use), that the files
+give the digest and the name and digest give the version id, the
+signature, and that it has exactly the listed files with those hashes,
+before it writes or hands over anything. A rollback serves an earlier
+statement again, which still verifies.
+
+**Review.** Proposing (`skill_propose`) runs the prompt firewall over
+every file: a secret is refused outright, whatever the firewall mode;
+text that tries to steer an agent (hidden zero-width, bidirectional or
+tag characters, HTML comments with words in them, "ignore previous
+instructions", "don't tell the user", piping a download to a shell,
+reaching for `~/.ssh` or keychains, `rm -rf /`, turning off permission
+checks) is recorded with the version as `flagged: [{path, line, kind,
+excerpt}]` and shown to the reviewer. The draft gets a Change post, by
+@furnace, in the space named, or else the company's **Skills** space,
+made on first use (open; server admins and Maesters are its admins; the
+proposer is added). Its body has the description, who proposed it, the
+digest, the files that run code, the firewall's warnings and a diff
+against the version being served; its card:
+
+```json
+{
+  "kind": "skill",
+  "title": "Skill sql-style, version 2",
+  "fields": [
+    { "label": "State", "value": "Waiting for review" },
+    { "label": "Skill", "value": "sql-style" },
+    { "label": "Version", "value": "2 (sv_9c0f…)" },
+    { "label": "Changes", "value": "version 1" },
+    { "label": "Files", "value": "2 (3 KB)" },
+    { "label": "Runs code", "value": "scripts/fmt.sh" },
+    { "label": "Firewall", "value": "Clean" },
+    { "label": "Digest", "value": "sha256:4be1c9d0a2e37f" }
+  ],
+  "actions": [
+    { "id": "approve", "label": "Approve", "action": "skill_review", "params": { "version": "sv_…", "decision": "approve" } },
+    { "id": "reject", "label": "Send back", "action": "skill_review", "params": { "version": "sv_…", "decision": "reject" } }
+  ]
+}
+```
+
+State is `Waiting for review`, `Approved` or `Sent back`; a `Note` field
+is added with the reviewer's note; Changes is `New skill`, `version N`,
+or `Merges N[ into version M]`. Once reviewed, @furnace replaces the card
+without buttons and comments who did what.
+
+A reviewer is a person (never an agent), not the proposer, who is an
+Artisan, admin or owner of the review space, or a Maester. A flagged
+version is approved only with a `note` saying why it's safe. A version
+proposed against a version that is no longer the one served is `stale`
+and must be proposed again, so the diff a reviewer read is the change
+that goes out. `skill_review` was added to the card allowlist for these
+buttons: none of the existing actions approves anything, and the action
+is narrow (it acts only on the version whose review post the card is on:
+the client sends the card's post and the server refuses any other), so a
+writer's card can't use it to approve something else. Pressing Approve
+needs `confirmed: true`, because it puts text and scripts in front of
+every agent the skill is granted to; Send back doesn't.
+
+**Grants.** A skill reaches the whole company (`company`, Maesters), the
+members of a space (`space`, that space's admins or Maesters) or named
+accounts, usually Apprentices (`account`, Maesters). Only people grant.
+An agent gets the skills granted to the company, to it, and to the spaces
+it's in; with a `run` (`?run=` or `BLASTFURNACE_RUN`), the caller must be
+in the run's space and the run live, and the run's Apprentice gets the
+company's, its own and those of the run's space. Agents and runs get the
+current approved version only; a person may read a draft they can
+review. Each served fetch is recorded (`via`: `run`, `agent`, `person`,
+`sync`, `pull`) for the usage report.
+
+**Curation.** `skill_usage` gives the Maester, per skill with an approved
+version: uses (all, in `days`, by `via`), distinct accounts, last use,
+grants and the flags `unused`, `stale` (approved before the window and
+not used in it) and `ungranted`; and `duplicates`: pairs with the same
+files, or whose description and `SKILL.md` words overlap by half or more
+(Jaccard). `skill_curate {agent?}` posts that report as a Request in the
+Skills space and, given an Apprentice, queues a run for it on a node
+there. A merge is an ordinary proposal with `merge_of`: on approval the
+merged skills are retired (no longer served) and their grants move to
+the new one; rolling a retired skill back serves it again. Nothing about
+the library changes without a person's review.
+
+**Agents.** `skills_list` and `skill_get` are client actions, so they are
+MCP tools (`blastfurnace mcp`, and the server's `/mcp`); `blastfurnace
+worker` lists the run's skills, by name and description, ahead of the
+thread in each prompt.
+
+| Route | |
+|---|---|
+| `GET /v1/skills?run&space&served` | `[{id, name, description, version, number, digest, files, executable}]`; for people without `served`, also `granted`, `archived`, `pending: [{version, number, post, space, proposed_by, flagged}]` and (Maesters) `grants: [{scope, target, label}]`, including skills they review |
+| `GET /v1/skills/{name or id}?version&run&space&via` | `{id, name, description, version, number, status, current, served, digest, files: {path: text}, entries, executable, statement, flagged, post, space}` |
+| `POST /v1/skills {files, space?, merge_of?, note?}` | `{skill, name, version, number, status, post, space, digest, base, flagged, executable, merge_of}`; the same files again answer the existing draft with `existing: true` |
+| `POST /v1/skills/{version}/review {decision: approve\|reject, note?, post?}` | `{skill, name, version, number, status}` |
+| `GET /v1/skills/{id}/versions` | `{skill, name, current, archived, versions: [{version, number, status, current, digest, base, proposed_by, proposed_at, reviewed_by, reviewed_at, note, post, space, flagged, files, executable}]}` |
+| `POST /v1/skills/{id}/rollback {version}` | an id or number → `{skill, name, version, number, from}` |
+| `POST /v1/skills/{id}/grants {scope: company\|space\|account, target?, on?}` | `{skill, name, grants}` |
+| `GET /v1/skills/_usage?days` | `{days, now, skills: [{id, name, version, number, uses, uses_recent, last_used, accounts, by_via, grants, unused, stale, ungranted}], duplicates: [{a, b, why, similarity}]}` |
+| `POST /v1/skills/_curate {agent?, days?}` | `{post, space, asked, report}` |
+
+`{id}` is a skill's name or `sk_…` id; `{version}` an `sv_…` id. The
+`_usage` and `_curate` paths start with `_`, which no name or id has.
+
+Client actions: `skills`, `skills_list`, `skill`, `skill_get`,
+`skill_propose`, `skill_review`, `skill_grant`, `skill_revoke`,
+`skill_versions`, `skill_rollback`, `skill_usage`, `skill_curate`,
+`skills_sync`, `skill_pull`. For example:
+
+```json
+{"action": "skill_propose", "dir": "/work/sql-style", "space": "s_…", "note": "Upper-case keywords"}
+{"action": "skill_review", "version": "sv_…", "decision": "approve", "note": "Read the script"}
+{"action": "skill_grant", "skill": "sql-style", "space": "s_…"}
+{"action": "skill_grant", "skill": "sql-style", "account": "@helper"}
+{"action": "skills_list", "run": "r_…"}
+{"action": "skill_get", "name": "sql-style"}
+{"action": "skill_rollback", "skill": "sql-style", "version": 1}
+{"action": "skills_sync", "target": "both", "dry_run": true}
+```
+
+`skill_get` answers `{name, description, version, number, digest, files,
+executable, verified: true}` after checking the signature; `skills_sync`
+and `skill_pull` answer `{company, dry_run, targets: [{target, dir,
+written, updated, unchanged, removed, skipped: [{name, why}], refused:
+[{name, why}]}]}`.
+
+**Syncing.** `skills_sync {target?: claude|codex|both, dir?, dry_run?}`
+writes the approved skills the person can use into
+`<root>/.claude/skills/<name>/` (Claude Code) and
+`<root>/.agents/skills/<name>/` (Codex), the root being the home folder
+or `dir` (a project, say). In each folder `.blastfurnace-skills.json`
+records `{v, server, company, skills: {name: {skill, version, number,
+digest, files: {path: sha256}, synced_at}}}`. A sync never writes into a
+skill folder or over a file it didn't write, never writes through a
+symbolic link, leaves a skill alone when a file it wrote was changed on
+the machine, takes away (file by file) only skills it wrote that are no
+longer granted and are unchanged, refuses a folder synced from another
+company, and refuses any skill whose signature or files don't check.
+`skill_pull {skill}` does the same for one skill and removes nothing.
+
+**What was checked.** The format rules are the Agent Skills
+specification (agentskills.io, read 2026-12-17): `name` and
+`description` required, the name and length limits above, optional
+`license`, `compatibility`, `metadata`, `allowed-tools`, and the
+`scripts/`, `references/`, `assets/` folders. Claude Code reads personal
+skills from `~/.claude/skills/<name>/SKILL.md` and project skills from
+`.claude/skills/` (its docs, same day), and treats every front matter
+field as optional, with `name` defaulting to the folder's; requiring
+both is stricter so a skill works in both tools. Codex's docs (same
+day) say it reads `$HOME/.agents/skills` and `.agents/skills` from the
+working folder up to the repository root, and requires `name` and
+`description`. Earlier Codex releases read `$CODEX_HOME/skills`
+(`~/.codex/skills`); that is from memory and not checked, and sync
+doesn't write there. The limits on files and sizes are Blastfurnace's own.
+Binary files (images and the like) can't be carried yet.
 
 ## Jujutsu changes (`changes`)
 

@@ -427,6 +427,49 @@ with the key in `key` there (or `BLASTFURNACE_KEY`).
 Agents use the CLI the same way: sign in as an agent account, then
 report with `run` (steps can be plain strings or `{text, state}`).
 
+### Team skills
+
+Write the team's approved skills that you can use into Claude Code's and
+Codex's skill folders:
+
+```bash
+blastfurnace skills sync --dry-run
+```
+
+```bash
+blastfurnace skills sync --target both
+```
+
+`--target` is `claude` (`~/.claude/skills/<name>/`), `codex`
+(`~/.agents/skills/<name>/`) or `both` (the default). `--dir DIR` uses
+`DIR/.claude/skills` and `DIR/.agents/skills` instead of your home folder,
+which is how a project gets its own copy. (Older Codex releases read
+`~/.codex/skills` instead; sync doesn't write there.) Each skills
+folder gets `.blastfurnace-skills.json`, the list of what Blastfurnace
+wrote: a skill you made yourself, a file you added, or a skill you
+changed since the last sync is never overwritten or deleted, and a skill
+whose company signature or files don't check is refused. Run it again
+whenever you like (or from cron); it only changes what changed.
+
+```bash
+blastfurnace skills list
+```
+
+```bash
+blastfurnace skills publish ./sql-style --space s_…
+```
+
+```bash
+blastfurnace skills pull sql-style --target claude
+```
+
+`publish` proposes the folder for review (its name must be the `name` in
+its `SKILL.md`; hidden files are left out; symbolic links and binary files
+are refused). Reviewers approve on the post's card or with `blastfurnace
+skill_review version=sv_… decision=approve`. Workers list a run's skills
+in the prompt, and agents read one with `blastfurnace skill_get
+name=…` (the worker's `BLASTFURNACE_RUN` picks the run's Apprentice).
+
 ## Linking the client core into an app
 
 ```bash

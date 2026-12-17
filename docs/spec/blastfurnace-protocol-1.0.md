@@ -238,6 +238,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | --- | --- | --- |
 | `blastfurnace-event-v1` | the canonical bytes of an event | [§4.4](#44-signed-events) |
 | `blastfurnace-company-record-v1` | the canonical bytes of a company record | [§10.1](#101-company-ids-and-records) |
+| `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 
 Other contexts are used by parts of the reference implementation outside
 this specification (encrypted logs). A key MUST NOT sign data for one
@@ -681,6 +682,7 @@ or only reads:
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
 | `resolve` | resolve the post |
+| `skill_review` | approve or send back the skill version whose review post the card is on |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
 
 Clients MUST check this when they make an event and hosts when they take a
@@ -690,7 +692,11 @@ the buttons whose `action` it knows, and MAY ask for input the action
 needs before running it. It runs a button only when the person presses
 it, on the post the card is on (whatever the params say), and asks before
 one that changes something outside Blastfurnace or can't simply be undone
-(see [§12](#12-security-considerations)).
+(see [§12](#12-security-considerations)). A press of `skill_review` with
+`decision` other than `reject` is such a press: it approves text and
+scripts for every agent the skill is granted to. Clients MUST send the
+card's post with it, and servers MUST refuse it unless that post is the
+named version's review post.
 
 ## 6. Applying events
 
@@ -972,7 +978,7 @@ and are informative in this draft: `admin.health`, `admin.keys`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
-`search`, `spend`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
+`search`, `skills`, `spend`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
 `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
@@ -1192,6 +1198,24 @@ space the account isn't in is 404.
 The HTTP APIs of the remaining features are described in
 [PROTOCOL.md](../PROTOCOL.md). Each MUST be offered only when its feature is
 advertised, and MUST follow [§8.1](#81-general) to [§8.3](#83-rate-limits).
+
+*Feature `skills`* (PROTOCOL.md, Team skills): a skill version's id and
+digest are content addresses. Each file is `{path, sha256, size,
+executable}` with `sha256` the lower-case hex SHA-256 of its UTF-8 bytes;
+`digest` is `sha256:` and the hex SHA-256 of the canonical JSON
+([§2.2](#22-canonical-json)) of the list of files in path order; the
+version id is `sv_` and the hex of the first 16 bytes of SHA-256 over
+`blastfurnace-skill-version-v1` ‖ 0x00 ‖ name ‖ 0x00 ‖ digest. An
+approved version's statement `{company, skill, name, version, number,
+description, digest, files, approved_by, approved_at, key, sig}` is
+signed ([§3.3](#33-signing)) with the company key ([§10.1](#101-company-ids-and-records))
+and context `blastfurnace-skill-v1` over the canonical JSON of the
+statement with `sig` set to `""`. A client MUST, before it writes a
+skill's files or hands them to an agent, check that `key` hashes to
+`company` and `company` is the server's, that `files` gives `digest` and
+`name` and `digest` give `version`, the signature, and that it has
+exactly the listed files with those hashes and sizes. A server MUST NOT
+serve a version that isn't approved to an agent account or for a run.
 
 *Feature `readstate`*: `PUT /v1/readstate` `{marks: [{post, seen?, followed?, snoozed?}]}`,
 each part `{value, at}`; for each part the change with the latest `at`

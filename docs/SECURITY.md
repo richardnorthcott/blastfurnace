@@ -136,6 +136,50 @@ redact or warn for what people post; anything sent to an AI, an agent's
 command, the Library or memory always has secrets taken out. Tools made
 with "Make me a tool" are refused outright if their files hold one.
 
+## Team skills
+
+A skill's text goes into agents' prompts and its scripts may be run by
+them, so it is treated like code:
+
+- **Review.** Nothing is served until a person who didn't propose it, an
+  Artisan of the review space or a Maester, approves it on its review
+  post, which shows the full diff against what's served and lists every
+  file that runs code. Agents can propose (the Maester's tidying) but
+  never approve or grant. A version proposed against something that is no
+  longer served must be proposed again (`stale`), so the reviewed diff is
+  what goes out. The Approve button asks first (`confirmed: true`) and
+  works only on the version whose post the card is on.
+- **The firewall.** A file with what looks like a secret is refused
+  whatever the firewall's mode. Text that looks like prompt injection
+  (hidden Unicode, HTML comments with words in them, "ignore previous
+  instructions", "don't tell the user", downloads piped to a shell,
+  reaching for SSH keys or keychains, `rm -rf /`, turning off permission
+  checks) is recorded with the version and shown to the reviewer, and
+  such a version is approved only with a note. The patterns are
+  heuristics: they catch the careless and the obvious, not a determined
+  author, which is why a person reviews every version.
+- **Paths.** Relative paths only, no `..`, no absolute or home paths, no
+  backslashes or control characters, limited length and depth, no two
+  paths differing only in case; per-file (256 KiB), per-skill (1 MiB) and
+  file-count (64) limits; text only. Publishing refuses symbolic links.
+- **Signatures.** An approved version is signed with the company's hybrid
+  key (Ed25519 + ML-DSA-65, context `blastfurnace-skill-v1`) over its
+  content address. `skill_get` and `skills_sync` check the key against the
+  server's company id (pinned in the sync manifest), the signature, and
+  every file's hash before handing anything to an agent or writing it to
+  disk. A server taken over could sign a new version, but it would show
+  in the version history with no review post behind it; a network
+  attacker or a damaged database can't.
+- **Writing to disk.** Sync writes only below the chosen skills folder,
+  never through a symbolic link, never over a skill or file it didn't
+  write or one changed on the machine since, and deletes only files it
+  wrote. Scripts get the execute bit; nothing is run.
+- **Reach.** Agents and runs get approved, granted versions only; a run
+  counts only if the caller can see its space and it is live. Each served
+  fetch is recorded for the usage report. `skills_sync` and `skill_pull`
+  aren't offered over MCP, since they write to the machine the client
+  runs on.
+
 ## Logs (PLE1)
 
 Project tools' tokens (Linear, Jira, Asana, Trello, monday.com, ClickUp)
@@ -260,4 +304,8 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   The page runs under a strict Content-Security-Policy and only ever sets
   text from the server as text. Signing out forgets the key; the device
   stays listed on your account until removed.
+- Skill proposals and `tool_submit` take a `dir` to read files from.
+  Through the server's own `/mcp` connector that folder would be on the
+  server's machine; it is limited to what the server's user can read, but
+  should be refused there. To do.
 - There is no third-party audit yet. Do one before a public launch.
