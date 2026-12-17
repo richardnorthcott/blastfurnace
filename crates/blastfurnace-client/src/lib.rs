@@ -473,11 +473,11 @@ pub fn normalize_server(url: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod smelter_tests;
-#[cfg(test)]
 mod local_paths_tests;
 #[cfg(test)]
 mod skills_tests;
+#[cfg(test)]
+mod smelter_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
