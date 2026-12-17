@@ -98,17 +98,16 @@ pub struct Rules {
     /// How the space is moderated, in words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub moderation: String,
-    /// End-to-end encryption (MLS). Reserved: must be false in 1.0.
+    /// The space is end-to-end encrypted (MLS, feature `e2ee`): partners
+    /// replicate only sealed words, and their people's devices join the
+    /// space's group. Always the space's own setting, which is fixed when
+    /// it is made.
     #[serde(default)]
     pub e2ee: bool,
 }
 
 impl Rules {
     pub fn check(&self) -> Result<()> {
-        ensure!(
-            !self.e2ee,
-            "invalid: end-to-end encrypted shared spaces (MLS) aren't built yet"
-        );
         ensure!(
             self.moderation.len() <= 2000,
             "invalid: moderation is too long"
@@ -389,11 +388,11 @@ mod tests {
         t.expires_at = now + 90 * DAY_MS;
         let t = t.sign(&k);
         assert!(t.check("beta.example", now).is_err());
-        // E2EE is reserved.
+        // An encrypted space can be shared (feature `e2ee`).
         let mut t = invite(&k, now);
         t.rules.e2ee = true;
         let t = t.sign(&k);
-        assert!(t.check("beta.example", now).is_err());
+        assert!(t.check("beta.example", now).is_ok());
     }
 
     #[test]

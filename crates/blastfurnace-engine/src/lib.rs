@@ -314,7 +314,7 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM fts WHERE space = ?1", [space])?;
-        for t in ["posts", "tasks", "members", "events"] {
+        for t in ["posts", "tasks", "members", "events", "mls_roster"] {
             tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
         }
         tx.execute("DELETE FROM spaces WHERE id = ?1", [space])?;
@@ -372,3 +372,48 @@ pub fn valid_handle(h: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// An end-to-end encrypted space's MLS state as the log has it (feature
+/// `e2ee`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MlsRoster {
+    /// The group's epoch: the number of commits the host has taken.
+    pub epoch: u64,
+    /// `(device, account)` of every leaf in the group.
+    pub devices: Vec<(String, String)>,
+    /// Devices in the group whose account left or that were revoked: the
+    /// next sealed event waits for a commit that removes them.
+    pub leftovers: Vec<String>,
+}
+
+impl Store {
+    /// Whether a space is end-to-end encrypted (`None`: no such space here).
+    pub fn space_e2ee(&self, space: &str) -> Result<Option<bool>> {
+        Ok(self
+            .conn
+            .query_row("SELECT e2ee FROM spaces WHERE id = ?1", [space], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// The MLS roster of an encrypted space.
+    pub fn mls_roster(&self, space: &str) -> Result<MlsRoster> {
+        let epoch: i64 = self.conn.query_row(
+            "SELECT mls_epoch FROM spaces WHERE id = ?1 AND e2ee = 1",
+            [space],
+            |r| r.get(0),
+        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT device, account FROM mls_roster WHERE space = ?1 ORDER BY device")?;
+        let devices = st
+            .query_map([space], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(MlsRoster {
+            epoch: epoch as u64,
+            devices,
+            leftovers: apply::roster_leftovers(&self.conn, space)?,
+        })
+    }
+}

@@ -42,6 +42,7 @@ one for what it covers.
 14. [Federation](#14-federation)
 15. [Weld](#15-weld)
 16. [Hub](#16-hub)
+17. [End-to-end encrypted spaces](#17-end-to-end-encrypted-spaces)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -244,6 +245,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-federation-http-v1` | the RFC 9421 signature base of a server-to-server request | [§14.3](#143-signed-requests) |
 | `blastfurnace-federation-invite-v1` | the canonical bytes of an invite | [§14.5](#145-invites) |
 | `blastfurnace-federation-rotation-v1` | the canonical bytes of a federation key rotation | [§14.4](#144-keys-and-pinning) |
+| `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 
 Other contexts are used by parts of the reference implementation outside
@@ -273,6 +275,7 @@ context with another context's string.
 | `device` | id | The device that signed it. Its key MUST belong to `author`. |
 | `ts` | integer | The author's clock ([§2.5](#25-time)). |
 | `op` | object | The operation: a `kind` member naming it, and that kind's members ([§5](#5-operations)). |
+| `e2ee` | object | Omit when absent. Feature `e2ee`: the sealed words of an event in an end-to-end encrypted space ([§17.2](#172-sealed-events)). |
 
 ### 4.2 Field presence
 
@@ -433,6 +436,7 @@ Enumerations are written as lower-case strings:
 | `topic` | string | always | a body |
 | `space_kind` | space kind | always | |
 | `project` | boolean | always | |
+| `e2ee` | boolean | omit when false | feature `e2ee`: the space is end-to-end encrypted ([§17](#17-end-to-end-encrypted-spaces)) |
 
 **`space_update`**: change the space.
 
@@ -1091,6 +1095,7 @@ the core ops whether or not it does.
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
 | `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
 | `hub` | The client side of the optional hub protocol | [§16](#16-hub) |
+| `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§17](#17-end-to-end-encrypted-spaces) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
@@ -1889,8 +1894,9 @@ expired it can't be accepted again.
 The **rules** are `{outside_agents, min_retention_days,
 max_retention_days, moderation, e2ee}`: whether the partner may add its
 agents, the retention range the partner must promise, a moderation note
-shown before accepting, and `e2ee`, which MUST be `false` in this version
-(it is reserved for end-to-end encrypted spaces).
+shown before accepting, and `e2ee`, which the host MUST set to whether
+the space is end-to-end encrypted ([§17](#17-end-to-end-encrypted-spaces));
+a partner without feature `e2ee` MUST decline an invite with `e2ee` true.
 
 Both admins see a **verification code** and MAY compare it out of band:
 the SHA-256 of `blastfurnace-federation-code-v1`, the invite id, the
@@ -2246,7 +2252,6 @@ bearer token:
 | `POST /v1/admin/weld/gateway/installs` `{bot_token}` | server admins: add an install by hand |
 | `GET /v1/weld/slack/install`, `GET /v1/weld/slack/oauth` | Slack's OAuth install |
 | `POST /v1/weld/slack/events`, `POST /v1/weld/slack/commands` | Slack's Events API and `/weld`, signed with the app's signing secret |
-
 ## 16. Hub
 
 *Feature: `hub` (the server's client side).* A **hub** is an optional
@@ -2531,6 +2536,132 @@ hand-over — is planned. It needs the hand-over of hosting that
 [§14](#14-federation) doesn't have yet, and will be specified with it.
 Until then a hub that keeps relayed mail for 7 days is the only
 availability a hub adds.
+
+## 17. End-to-end encrypted spaces
+
+*Feature: `e2ee`.* In an end-to-end encrypted space the words of posts,
+comments, tasks, goals, runs and lists are readable only by the devices of
+its members. Hosts and replicas store, order and relay ciphertext. The
+encryption is MLS ([RFC 9420]); every rule of §4 to §6 still holds for the
+outer, signed events.
+
+[RFC 9420]: https://www.rfc-editor.org/rfc/rfc9420
+
+### 17.1 Cipher suite and credentials
+
+Groups MUST use the cipher suite `0x004D`,
+`MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`: the X-Wing hybrid KEM
+(ML-KEM-768 with X25519), HKDF-SHA-256, ChaCha20-Poly1305 and Ed25519 MLS
+signatures. Its code point is not yet registered with IANA; a later
+version will move to the registered post-quantum suite through a new
+group.
+
+The group id is the UTF-8 bytes of the space id. Groups MUST use the
+`ratchet_tree` extension in welcomes and SHOULD keep two past epochs of
+secrets so that events sealed just before a commit can be opened.
+
+Each leaf is one device. Its credential is a `basic` credential whose
+identity is the device id, one zero byte, then the device's hybrid
+signature ([§3.3](#33-signing)), with context
+`blastfurnace-mls-credential-v1`, over the device id ‖ 0x00 ‖ the leaf's
+MLS signature public key. A client
+MUST check, for every leaf it adds or learns of, that the device is in
+the directory, belongs to a member and isn't revoked, and that the
+signature verifies with that device's key. This binds the classical MLS
+signature key to the post-quantum device key.
+
+### 17.2 Sealed events
+
+An event in an encrypted space whose op is sealable — `post_create`,
+`post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
+`goal_set`, `run_set`, `run_review`, `run_artifacts`, `list_set` or
+`list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
+refuse `attach` in an encrypted space in this version.
+
+A sealed event's object has one more member, `e2ee`, omitted on every
+other event:
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `epoch` | integer | the MLS epoch the message was sent in |
+| `ct` | string | base64url of the TLS-encoded MLSMessage, a PrivateMessage, at most 768 KiB |
+
+Its `op` is the **sealed view** of the real op: every string member
+whose rules are *a title* or *a body*, and every label, column name and
+list value, is the empty string; `card` and `anchor` are omitted; a run
+artifact's `url`, when present, is `https://sealed.invalid/`. Ids,
+kinds, states, owners, dates, numbers and links are kept. The MLS
+application message's `authenticated_data` is
+`blastfurnace-e2ee-v1` ‖ 0x00 ‖ the space id ‖ 0x00 ‖ the canonical bytes
+of the sealed view; its plaintext is the canonical JSON of
+`{"attachment_keys": {}, "op": <the real op>}`, where `attachment_keys`
+maps a file's id to the key that encrypts it.
+
+The event's id and signature cover the outer event, `e2ee` included.
+After opening, a reader MUST check that the real op's sealed view equals
+the outer op, and then apply the real op. A replica that can't open a
+sealed event (it wasn't in the group at that epoch) applies the outer op
+with every text set to `[encrypted]`. A host MUST NOT apply the real op;
+it checks the outer op.
+
+### 17.3 Commits and key packages
+
+**`mls_commit`** (*Feature: `e2ee`*): change the group.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `epoch` | integer | always | the epoch the commit was made in |
+| `commit` | string | always | base64url MLSMessage, a PublicMessage commit, at most 1 MiB |
+| `welcome` | string | omit when absent | base64url MLSMessage, a Welcome; present exactly when `add` is not empty; at most 3 MiB |
+| `add` | array of ids | omit when empty | devices the commit adds |
+| `remove` | array of ids | omit when empty | devices the commit removes |
+
+On `space_create` with `e2ee` true, the space is at epoch 0 and its
+**roster** — the devices that are leaves — holds the author's device.
+
+In an encrypted space a host MUST, in addition to [§6](#6-applying-events):
+
+- take an `mls_commit` only when its `epoch` is the space's epoch and its
+  author's device is on the roster, then advance the epoch by one;
+- refuse an `mls_commit` whose `add` names a device not of a member, a
+  revoked device, or one on the roster, or whose `remove` names a device
+  not on the roster, or a device of a member that isn't revoked, or the
+  author's own device;
+- refuse a sealed event whose `epoch` isn't the space's epoch, or whose
+  device isn't on the roster, with an error starting `e2ee_stale:`;
+- refuse sealed events while the roster holds a device that should have
+  been removed (its account left the space, or it was revoked), with an
+  error starting `e2ee_stale:`, so words are never sealed to a removed
+  device;
+- refuse an unsealed sealable op, and refuse `e2ee` on any other.
+
+Replicas apply the roster from `mls_commit` the same way but don't check
+epochs. Clients process commits in seq order; a client MUST check that a
+commit's adds and removes are those its `add` and `remove` name.
+
+Each device keeps **key packages** on its home server: one-time ones
+and one last-resort one (with the `last_resort` extension). A member's
+device claims a package for each device to add; the server hands out
+each one-time package once, and the last-resort one when none is left.
+A partner company's packages are claimed from its server with the
+signed request of [§14.3](#143-signed-requests).
+
+### 17.4 What servers refuse
+
+A server MUST NOT offer features that need the words of an encrypted
+space: server search returns nothing from it, and the reference server
+refuses its AI, forge webhooks, and its bot account joining. An agent
+reads an encrypted space only as a member, with its own device.
+
+### 17.5 What servers see
+
+Servers still see: the space's name and topic, members, their devices
+and roles, who posted what kind of event when, post types and comment
+kinds, the structure (which comment answers which, task owners, due
+dates, statuses, priorities, goal links), reactions and their emoji, the
+sizes of sealed messages, and the timing of commits. They don't see
+titles, bodies, comments, task and goal titles, labels, card values or
+list values.
 
 ## Appendix A. Test vectors
 

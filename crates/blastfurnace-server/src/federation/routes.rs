@@ -885,6 +885,7 @@ async fn space_invite(
     let target = b["domain"].as_str().unwrap_or("").to_string();
     let rules: Rules = serde_json::from_value(b.get("rules").cloned().unwrap_or(json!({})))
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("invalid: rules: {e}")))?;
+    let mut rules = rules;
     rules.check().map_err(api)?;
     let backfill = match b["backfill"].as_str().unwrap_or("full") {
         "full" => Backfill::Full,
@@ -898,7 +899,7 @@ async fn space_invite(
     };
     let days = b["days"].as_i64().unwrap_or(fed::INVITE_DAYS);
     let (sp, acct) = (space.clone(), a.account.clone());
-    store(&srv, move |s| {
+    let e2ee = store(&srv, move |s| {
         let st = settings(s);
         ensure!(st.enabled, "forbidden: this server's admin hasn't turned on federation");
         ensure!(
@@ -924,9 +925,11 @@ async fn space_invite(
             !bot,
             "invalid: @furnace (the server's bot) has been in this space; spaces with the server's integrations can't be shared in 1.0"
         );
-        Ok(())
+        // The e2ee rule is the space's own setting, not a choice.
+        Ok(s.space_e2ee(&sp)?.unwrap_or(false))
     })
     .await?;
+    rules.e2ee = e2ee;
     let peer = discover(&srv, &target).await.map_err(api)?;
     let (sp, acct, p2) = (space.clone(), a.account.clone(), peer.clone());
     let (inv, code) = store(&srv, move |s| {

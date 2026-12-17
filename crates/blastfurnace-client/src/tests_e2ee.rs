@@ -1,0 +1,401 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! End-to-end encrypted spaces (feature `e2ee`), end to end: real servers
+//! on loopback ports, several people and devices.
+
+use super::tests::{client, err, ok, start_server};
+use super::*;
+use blastfurnace_engine::LogEntry;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const SECRET: &str = "launch codes tango-foxtrot";
+
+/// Every text value in every table of a server's database, decrypted with
+/// its key: what the server could read.
+fn server_text(dir: &std::path::Path) -> String {
+    let s = blastfurnace_engine::Store::open(&dir.join("server.db"), &[9u8; 32]).unwrap();
+    let tables: Vec<String> = s
+        .conn()
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut out = String::new();
+    for t in tables {
+        let Ok(mut st) = s.conn().prepare(&format!("SELECT * FROM \"{t}\"")) else {
+            continue;
+        };
+        let n = st.column_count();
+        let mut rows = st.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            for i in 0..n {
+                if let Ok(v) = r.get::<_, String>(i) {
+                    out.push_str(&v);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
+}
+
+fn titles(c: &Client, space: &str) -> Vec<String> {
+    let f = ok(c, json!({"action": "feed", "space": space, "limit": 100}));
+    f.as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["title"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+fn post_body(c: &Client, post: &str) -> String {
+    c.with_store(|s| {
+        Ok(s.conn()
+            .query_row("SELECT body FROM posts WHERE id = ?1", [post], |r| r.get(0))?)
+    })
+    .unwrap()
+}
+
+fn wait(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn sees(c: &Client, space: &str, title: &str) -> bool {
+    let _ = c.sync(0);
+    titles(c, space).iter().any(|t| t == title)
+}
+
+/// The host's log entry for a post's creation, as a replica would get it.
+fn entry_of(url: &str, token: &str, space: &str, post: &str) -> LogEntry {
+    let v: serde_json::Value = reqwest::blocking::Client::new()
+        .get(format!("{url}/v1/spaces/{space}/events?since=0&limit=5000"))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let entries: Vec<LogEntry> = serde_json::from_value(v["entries"].clone()).unwrap();
+    entries
+        .into_iter()
+        .find(|e| matches!(&e.event.event.op, Op::PostCreate { post: p, .. } if p == post))
+        .unwrap()
+}
+
+#[test]
+fn encrypted_space_end_to_end() {
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let aiko2 = client(&dir, "aiko-ipad");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &aiko2,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    // Both sides advertise the feature.
+    let caps = ok(&aiko, json!({"action": "capabilities"}));
+    assert!(caps["agreement"].to_string().contains("e2ee"), "{caps}");
+
+    // An encrypted space; Ken joins it. Aiko's sync commits the group:
+    // her iPad and Ken's device come in.
+    let sp = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+    );
+    assert_eq!(sp["e2ee"], true);
+    let space = sp["space"].as_str().unwrap().to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["e2ee"], true);
+    assert_eq!(st["joined"], true);
+    assert_eq!(st["devices"], 3, "{st}");
+    assert_eq!(
+        st["ciphersuite"],
+        "MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519"
+    );
+    assert!(st["waiting"].as_array().unwrap().is_empty(), "{st}");
+
+    // A post and a comment: every device reads them.
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Q3 plan", "body": SECRET}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for c in [&aiko2, &ken] {
+        ok(c, json!({"action": "sync"}));
+        assert_eq!(titles(c, &space), vec!["Q3 plan"]);
+        assert_eq!(post_body(c, &post), SECRET);
+        let st = ok(c, json!({"action": "e2ee_status", "space": space}));
+        assert_eq!(st["joined"], true, "{st}");
+    }
+    assert_eq!(post_body(&aiko, &post), SECRET);
+    ok(
+        &ken,
+        json!({"action": "comment", "post": post, "body": "Agreed, tango it is"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["comments"][0]["body"], "Agreed, tango it is");
+    // Local search runs over the decrypted words.
+    let hits = ok(&aiko2, json!({"action": "search", "query": "foxtrot"}));
+    assert!(hits.to_string().contains(&post), "{hits}");
+
+    // The server holds no words: titles, bodies and comments are sealed.
+    let text = server_text(sd.path());
+    assert!(!text.contains("tango"), "the server can read the space");
+    assert!(!text.contains("Q3 plan"));
+    assert!(text.contains("Board"), "space names stay visible");
+
+    // The server can't be asked to read it, and its bot can't join.
+    let e = err(
+        &aiko,
+        json!({"action": "ai_complete", "prompt": "summarise", "space": space}),
+    );
+    assert!(e.to_string().contains("end-to-end encrypted"), "{e}");
+    let e = err(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea"}),
+    );
+    assert!(e.to_string().contains("end-to-end encrypted"), "{e}");
+    let e = err(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    assert!(e.to_string().contains("end-to-end encrypted"), "{e}");
+    // Words sent unsealed are refused by the host.
+    let sess = aiko.require_session().unwrap();
+    let plain = Event::new(
+        &space,
+        &sess.account,
+        &sess.device,
+        Op::PostCreate {
+            post: blastfurnace_proto::new_id("p"),
+            title: "Plain".into(),
+            body: "words".into(),
+            post_type: Default::default(),
+            no_bump: false,
+            card: None,
+        },
+    )
+    .sign(&aiko.device_key().unwrap());
+    let r = aiko
+        .post(&sess, "/v1/events", &json!({"events": [plain]}))
+        .unwrap();
+    assert!(
+        r["results"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("sealed"),
+        "{r}"
+    );
+
+    // Keep a copy of Ken's MLS state as it is now: a removed device that
+    // kept its keys must still not read what comes after.
+    let ken_keys: Vec<(Vec<u8>, Vec<u8>)> = ken
+        .with_store(|s| {
+            let mut st = s.conn().prepare("SELECT k, v FROM mls_kv")?;
+            let rows = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+
+    // Ken is removed. Aiko's next post first commits his device's removal.
+    ok(
+        &aiko,
+        json!({"action": "remove_member", "space": space, "handle": "ken"}),
+    );
+    let after = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "After Ken", "body": "tango is off"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["devices"], 2, "{st}");
+    assert!(st["pending_removals"].as_array().unwrap().is_empty());
+    // Earlier words stay readable on the members' devices.
+    assert_eq!(post_body(&aiko, &post), SECRET);
+    ok(&aiko2, json!({"action": "sync"}));
+    assert_eq!(post_body(&aiko2, &post), SECRET);
+    assert_eq!(post_body(&aiko2, &after), "tango is off");
+    // Ken's copy, with his old group, can't open the new post.
+    let stolen = client(&dir, "ken-copy");
+    stolen
+        .with_store(|s| {
+            for (k, v) in &ken_keys {
+                s.conn().execute(
+                    "INSERT INTO mls_kv(k, v) VALUES (?1, ?2)",
+                    rusqlite::params![k, v],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let e = entry_of(&url, &sess.token, &space, &after);
+    let opened = stolen.e2ee_open(&e).unwrap().unwrap();
+    match opened {
+        Op::PostCreate { title, body, .. } => {
+            assert_eq!(title, blastfurnace_proto::e2ee::UNREADABLE);
+            assert_eq!(body, blastfurnace_proto::e2ee::UNREADABLE);
+        }
+        other => panic!("{other:?}"),
+    }
+    // And Ken's own device forgets the space.
+    ok(&ken, json!({"action": "sync"}));
+    assert!(err(&ken, json!({"action": "e2ee_status", "space": space}))
+        .to_string()
+        .contains("not found"));
+
+    // A device added later reads from the point it joined.
+    let aiko3 = client(&dir, "aiko-phone");
+    ok(
+        &aiko3,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
+    );
+    let st = ok(&aiko3, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["joined"], false);
+    assert_eq!(
+        post_body(&aiko3, &post),
+        blastfurnace_proto::e2ee::UNREADABLE
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&aiko3, json!({"action": "sync"}));
+    let st = ok(&aiko3, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["joined"], true, "{st}");
+    ok(
+        &aiko2,
+        json!({"action": "post", "space": space, "title": "Welcome, phone", "body": "hello"}),
+    );
+    wait("the phone reads the new post", || {
+        sees(&aiko3, &space, "Welcome, phone")
+    });
+    // Status shows who can read.
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["devices"], 3, "{st}");
+    let text = server_text(sd.path());
+    assert!(!text.contains("tango"));
+    assert!(!text.contains("Welcome, phone"));
+}
+
+#[test]
+fn encrypted_space_shared_between_companies() {
+    let (ua, sa) = start_server();
+    let (ub, sb) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": ua, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": ub, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "federation_settings", "enabled": true, "domain": "alpha.test", "url": ua, "hosts": {"beta.test": ub}}),
+    );
+    ok(
+        &ken,
+        json!({"action": "federation_settings", "enabled": true, "domain": "beta.test", "url": ub, "hosts": {"alpha.test": ua}}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Joint board", "kind": "closed", "e2ee": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Before the link", "body": "tango one"}),
+    );
+    let inv = ok(
+        &aiko,
+        json!({"action": "federation_invite", "space": space, "domain": "beta.test"}),
+    );
+    let link = inv["link"].as_str().unwrap().to_string();
+    let reqs = ok(&ken, json!({"action": "federation_requests"}));
+    assert_eq!(reqs["requests"][0]["rules"]["e2ee"], true, "{reqs}");
+    ok(
+        &ken,
+        json!({"action": "federation_accept", "request": link}),
+    );
+    // Ken's server copies the (sealed) space; Aiko's device adds Ken's,
+    // claiming its key package from Beta.
+    wait("the copy at Beta", || {
+        let _ = ken.sync(0);
+        ken.with_store(|s| Ok(s.space_e2ee(&space)?.is_some()))
+            .unwrap()
+    });
+    wait("Ken's device in the group", || {
+        let _ = aiko.sync(0);
+        let _ = ken.sync(0);
+        ok(&ken, json!({"action": "e2ee_status", "space": space}))["joined"] == true
+    });
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Shared plan", "body": "tango two"}),
+    );
+    wait("Ken reads Aiko's post", || {
+        sees(&ken, &space, "Shared plan")
+    });
+    ok(
+        &ken,
+        json!({"action": "post", "space": space, "title": "From Beta", "body": "tango three"}),
+    );
+    wait("Aiko reads Ken's post", || sees(&aiko, &space, "From Beta"));
+    // What Ken couldn't have read is marked, not shown.
+    assert!(titles(&ken, &space).contains(&blastfurnace_proto::e2ee::UNREADABLE.to_string()));
+    // Neither server holds the words.
+    for d in [sa.path(), sb.path()] {
+        let t = server_text(d);
+        assert!(!t.contains("tango"));
+        assert!(!t.contains("Shared plan"));
+    }
+    // Removing Beta takes Ken's device out of the group.
+    ok(
+        &aiko,
+        json!({"action": "federation_disconnect", "link": link}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Alpha only", "body": "tango four"}),
+    );
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["devices"], 1, "{st}");
+    assert!(
+        st["pending_removals"].as_array().unwrap().is_empty(),
+        "{st}"
+    );
+}

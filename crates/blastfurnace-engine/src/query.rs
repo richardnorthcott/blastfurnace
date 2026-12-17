@@ -34,6 +34,9 @@ pub struct SpaceSummary {
     pub members: i64,
     pub unread_posts: i64,
     pub open_tasks: i64,
+    /// End-to-end encrypted (feature `e2ee`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub e2ee: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -551,7 +554,8 @@ impl Store {
                     (SELECT count(*) FROM posts p LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
                       WHERE p.space = s.id AND p.deleted = 0 AND p.activity_seq > coalesce(r.seen_seq, 0)
                         AND NOT (p.author = ?1 AND p.activity_seq = p.seq)),
-                    (SELECT count(*) FROM tasks WHERE space = s.id AND status IN ('todo', 'doing'))
+                    (SELECT count(*) FROM tasks WHERE space = s.id AND status IN ('todo', 'doing')),
+                    s.e2ee
              FROM spaces s JOIN members m ON m.space = s.id AND m.account = ?1
              ORDER BY s.archived, s.kind = 'dm', lower(s.name)",
         )?;
@@ -567,6 +571,7 @@ impl Store {
                 members: r.get(7)?,
                 unread_posts: r.get(8)?,
                 open_tasks: r.get(9)?,
+                e2ee: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -575,7 +580,7 @@ impl Store {
     /// Open spaces the viewer could join (host only knows these).
     pub fn joinable_spaces(&self, viewer: &str) -> Result<Vec<SpaceSummary>> {
         let mut st = self.conn.prepare(
-            "SELECT s.id, s.name, s.topic, s.kind, s.project, s.archived, (SELECT count(*) FROM members WHERE space = s.id)
+            "SELECT s.id, s.name, s.topic, s.kind, s.project, s.archived, (SELECT count(*) FROM members WHERE space = s.id), s.e2ee
              FROM spaces s WHERE s.kind = 'open' AND s.archived = 0
                AND NOT EXISTS (SELECT 1 FROM members WHERE space = s.id AND account = ?1)
              ORDER BY lower(s.name)",
@@ -592,6 +597,7 @@ impl Store {
                 members: r.get(6)?,
                 unread_posts: 0,
                 open_tasks: 0,
+                e2ee: r.get(7)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

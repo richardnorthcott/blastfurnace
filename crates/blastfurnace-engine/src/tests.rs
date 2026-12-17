@@ -70,6 +70,7 @@ fn space(s: &mut Store, owner: &User, id: &str) {
             topic: String::new(),
             space_kind: SpaceKind::Closed,
             project: true,
+            e2ee: false,
         },
     ))
     .unwrap();
@@ -1484,7 +1485,10 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP INDEX runs_seq;
+            "DROP TABLE mls_roster;
+             ALTER TABLE spaces DROP COLUMN e2ee;
+             ALTER TABLE spaces DROP COLUMN mls_epoch;
+             DROP INDEX runs_seq;
              DROP INDEX runs_requested_by;
              ALTER TABLE runs DROP COLUMN review;
              ALTER TABLE runs DROP COLUMN review_by;
@@ -1511,6 +1515,141 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     for e in &log {
         replica.replica_apply(e).unwrap();
     }
+}
+
+fn sealed(u: &User, space: &str, op: Op, epoch: u64) -> Signed {
+    let mut e = Event::new(space, &u.id, &u.key.public().id(), op.seal_view());
+    e.e2ee = Some(blastfurnace_proto::e2ee::Sealed {
+        epoch,
+        ct: b64(b"not really an MLS message"),
+    });
+    e.sign(&u.key)
+}
+
+fn commit(u: &User, space: &str, epoch: u64, add: &[&User], remove: &[&User]) -> Signed {
+    let ids = |v: &[&User]| v.iter().map(|w| w.key.public().id()).collect::<Vec<_>>();
+    u.ev(
+        space,
+        Op::MlsCommit {
+            epoch,
+            commit: b64(b"commit"),
+            welcome: (!add.is_empty()).then(|| b64(b"welcome")),
+            add: ids(add),
+            remove: ids(remove),
+        },
+    )
+}
+
+#[test]
+fn encrypted_spaces_take_sealed_words_and_one_commit_per_epoch() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    let ken = User::new(&s, "ken");
+    let mika = User::new(&s, "mika");
+    s.host_apply(&aiko.ev(
+        "s_board",
+        Op::SpaceCreate {
+            name: "Board".into(),
+            topic: String::new(),
+            space_kind: SpaceKind::Closed,
+            project: false,
+            e2ee: true,
+        },
+    ))
+    .unwrap();
+    assert_eq!(s.space_e2ee("s_board").unwrap(), Some(true));
+    let r = s.mls_roster("s_board").unwrap();
+    assert_eq!((r.epoch, r.devices.len()), (0, 1));
+    add(&mut s, &aiko, "s_board", &ken);
+
+    // Words must be sealed; a sealed op carries none.
+    let e = s
+        .host_apply(&aiko.ev("s_board", post("p_1", "Plain")))
+        .unwrap_err();
+    assert!(e.to_string().contains("sealed"), "{e}");
+    s.host_apply(&sealed(&aiko, "s_board", post("p_1", "Plan"), 0))
+        .unwrap();
+    // Not in an ordinary space.
+    space(&mut s, &aiko, "s_open");
+    assert!(s
+        .host_apply(&sealed(&aiko, "s_open", post("p_2", "x"), 0))
+        .is_err());
+    // Ken's device isn't in the group yet.
+    let e = s
+        .host_apply(&sealed(&ken, "s_board", post("p_3", "x"), 0))
+        .unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("isn't in the space's encrypted group"),
+        "{e}"
+    );
+
+    // Only members' devices are added; one commit per epoch.
+    assert!(s
+        .host_apply(&commit(&aiko, "s_board", 0, &[&mika], &[]))
+        .is_err());
+    s.host_apply(&commit(&aiko, "s_board", 0, &[&ken], &[]))
+        .unwrap();
+    let e = s
+        .host_apply(&commit(&ken, "s_board", 0, &[], &[]))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("e2ee_stale"), "{e}");
+    assert_eq!(s.mls_roster("s_board").unwrap().epoch, 1);
+    // Sealed for the old epoch: stale.
+    let e = s
+        .host_apply(&sealed(&aiko, "s_board", post("p_4", "x"), 0))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("e2ee_stale"), "{e}");
+    s.host_apply(&sealed(&ken, "s_board", post("p_4", "x"), 1))
+        .unwrap();
+
+    // A member still in the space can't be removed, and no one removes
+    // themselves.
+    assert!(s
+        .host_apply(&commit(&aiko, "s_board", 1, &[], &[&ken]))
+        .is_err());
+    // Ken leaves: nothing is sealed until his device is out.
+    s.host_apply(&aiko.ev(
+        "s_board",
+        Op::MemberRemove {
+            account: ken.id.clone(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(s.mls_roster("s_board").unwrap().leftovers.len(), 1);
+    let e = s
+        .host_apply(&sealed(&aiko, "s_board", post("p_5", "x"), 1))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("e2ee_stale"), "{e}");
+    assert!(s
+        .host_apply(&commit(&aiko, "s_board", 1, &[], &[&aiko]))
+        .is_err());
+    s.host_apply(&commit(&aiko, "s_board", 1, &[], &[&ken]))
+        .unwrap();
+    s.host_apply(&sealed(&aiko, "s_board", post("p_5", "x"), 2))
+        .unwrap();
+    let r = s.mls_roster("s_board").unwrap();
+    assert_eq!((r.epoch, r.devices.len(), r.leftovers.len()), (2, 1, 0));
+    // Files aren't encrypted yet, so they can't be attached.
+    let e = s
+        .host_apply(&aiko.ev(
+            "s_board",
+            Op::Attach {
+                target: "p_5".into(),
+                file: FileRef {
+                    id: "f_1".into(),
+                    name: "plan.pdf".into(),
+                    mime: "application/pdf".into(),
+                    size: 10,
+                    sha256: "0".repeat(64),
+                    width: None,
+                    height: None,
+                },
+                on: true,
+            },
+        ))
+        .unwrap_err();
+    assert!(e.to_string().contains("can't be attached"), "{e}");
 }
 
 #[test]

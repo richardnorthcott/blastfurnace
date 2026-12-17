@@ -69,6 +69,7 @@ pub fn call(req: &Value) -> Result<Value> {
                 device: k.public().id(),
                 ts: e["ts"].as_i64().ok_or_else(|| anyhow!("ts missing"))?,
                 op,
+                e2ee: None,
             };
             Ok(serde_json::to_value(event.sign(&k))?)
         }

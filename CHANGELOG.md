@@ -9,6 +9,29 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
+  `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
+  are then sealed with MLS (RFC 9420) between its members' devices and the
+  server stores only ciphertext. Cipher suite
+  `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (X-Wing: ML-KEM-768 with
+  X25519); each MLS leaf is bound to its device's hybrid key. Sealed events
+  keep their signed outer form with the words taken out and an `e2ee`
+  field (`{epoch, ct}`); other spaces' events, ids and vectors are
+  unchanged. New op `mls_commit`, ordered one per epoch by the host.
+  Clients keep key packages stocked (`/v1/e2ee/key_packages`) and add or
+  remove devices as members change, on sync; `e2ee_status` shows who can
+  read. The server's AI, forge hooks and bot are refused in such spaces,
+  and connectors never hold keys. Federation: an encrypted space can be
+  shared (`rules.e2ee`), the partner's devices join the group with key
+  packages claimed from their server, and removing a company removes its
+  devices. Run reviews and artifacts are sealed too; files can't be
+  attached in an encrypted space yet. New dependencies, client only: `openmls` 0.8,
+  `openmls_libcrux_crypto` 0.3, `openmls_basic_credential`,
+  `openmls_memory_storage` and `openmls_traits` 0.5 (all MIT), with
+  the `libcrux` crates (Apache-2.0, formally verified) for X-Wing, ML-KEM
+  and ChaCha20-Poly1305, `hpke-rs` (MPL-2.0), `tls_codec`, `x25519-dalek`
+  and a few RustCrypto crates (MIT/Apache-2.0/BSD-3-Clause); `cargo deny`
+  passes.
 - **Hub** (feature `hub`, spec §16): the open protocol for an optional hub
   between companies' servers, and the server's client for it. A hub is one
   more peer, never an authority or a requirement: servers still find each

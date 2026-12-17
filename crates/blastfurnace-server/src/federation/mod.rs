@@ -848,6 +848,14 @@ pub fn directory_for(
             Op::MemberSet { account, .. } | Op::MemberRemove { account } => {
                 ids.insert(account.clone());
             }
+            // The devices an MLS commit adds (feature `e2ee`).
+            Op::MlsCommit { add, .. } => {
+                for d in add {
+                    if let Some(dev) = s.device(d)? {
+                        ids.insert(dev.account);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1105,6 +1113,9 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
             Some(r) => post_visible(s, &r.post, from, 0)?,
             None => false,
         },
+        // The encrypted group's history is structure: every copy needs
+        // every commit to follow the epochs.
+        Op::MlsCommit { .. } => true,
     })
 }
 

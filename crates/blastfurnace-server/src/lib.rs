@@ -22,6 +22,7 @@ pub mod connect;
 pub mod db;
 pub mod desk;
 pub mod dht;
+pub mod e2ee;
 pub mod errors;
 pub mod federation;
 pub mod files;
@@ -345,6 +346,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(tuyeres::routes())
         .merge(radicle::routes())
         .merge(federation::routes::routes())
+        .merge(e2ee::routes())
         .merge(hub::routes::routes())
         .merge(t3code::routes())
         .merge(weld::routes::routes())
@@ -383,6 +385,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("counter", 1),
     ("dht", 1),
     ("discovery.names", 1),
+    ("e2ee", 1),
     ("federation", 1),
     ("files", 1),
     ("files.attachments", 1),
@@ -758,7 +761,9 @@ async fn post_events(
                     shared.push((out.len(), ev.clone()));
                     Value::Null
                 } else if let Err(e) =
-                    guard::check_event(s, ev).and_then(|_| federation::host_guard(s, ev))
+                    guard::check_event(s, ev)
+                        .and_then(|_| federation::host_guard(s, ev))
+                        .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })
                 } else {
@@ -907,6 +912,7 @@ async fn create_hook(
         s2.with_store(|s| {
             let role = s.role(&space, &a.account)?.context("not found")?;
             anyhow::ensure!(role == "owner" || role == "admin", "forbidden: only space admins can connect a forge");
+            e2ee::refuse(s, &space, "connecting a forge")?;
             anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo" | "gitlab"), "forge is gitea, forgejo, github or gitlab");
             anyhow::ensure!(
                 s.role(&space, &s2.bot.account)?.is_some(),

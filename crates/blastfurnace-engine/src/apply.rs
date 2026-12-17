@@ -11,8 +11,8 @@
 use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    derived_id, text, BranchMode, CommentKind, Op, PostState, PostType, ReviewVerdict, Role,
-    RunArtifact, RunState, Signed, SpaceKind, TaskDep,
+    derived_id, e2ee::Sealed, text, BranchMode, CommentKind, Event, Op, PostState, PostType,
+    ReviewVerdict, Role, RunArtifact, RunState, Signed, SpaceKind, TaskDep,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -249,7 +249,7 @@ impl Store {
             "event is dated in the future"
         );
         let seq = self.last_seq()? + 1;
-        self.apply_at(seq, s, Mode::Host, None)
+        self.apply_at(seq, s, Mode::Host, None, None)
     }
 
     /// Apply a log entry received from the host, at the host's sequence
@@ -260,6 +260,19 @@ impl Store {
     /// is checked instead ([`Store::check_redacted`]); the delete itself
     /// arrives later in the log and is checked again then.
     pub fn replica_apply(&mut self, e: &LogEntry) -> Result<Option<Applied>> {
+        self.replica_apply_opened(e, None)
+    }
+
+    /// [`Store::replica_apply`] for a device of an end-to-end encrypted
+    /// space: `opened` is the sealed event's op as decrypted (or, when it
+    /// can't be, with its words set to [`blastfurnace_proto::e2ee::UNREADABLE`]).
+    /// Its words are applied; the log keeps the event as sealed. With its
+    /// words taken out it must equal the event's op.
+    pub fn replica_apply_opened(
+        &mut self,
+        e: &LogEntry,
+        opened: Option<&Op>,
+    ) -> Result<Option<Applied>> {
         let s = &e.event;
         if self.has_event(&s.id)? {
             return Ok(None);
@@ -270,7 +283,7 @@ impl Store {
             self.verify(s)?;
             None
         };
-        let applied = self.apply_at(e.seq, s, Mode::Replica, by.as_deref())?;
+        let applied = self.apply_at(e.seq, s, Mode::Replica, by.as_deref(), opened)?;
         Ok(Some(applied))
     }
 
@@ -290,7 +303,7 @@ impl Store {
             None
         };
         let seq = self.last_seq()? + 1;
-        let applied = self.apply_at(seq, s, Mode::Replica, by.as_deref())?;
+        let applied = self.apply_at(seq, s, Mode::Replica, by.as_deref(), None)?;
         Ok(Some(applied))
     }
 
@@ -325,6 +338,11 @@ impl Store {
         ensure!(
             d.event.space == s.event.space && d.id != s.id,
             "unverified: the delete backing {} is of another space",
+            s.id
+        );
+        ensure!(
+            s.event.e2ee.is_none(),
+            "unverified: redacted entry {} still has sealed words",
             s.id
         );
         let deleted = |t: &Option<String>| t.as_deref().is_none_or(|t| t == REDACTED);
@@ -446,9 +464,32 @@ impl Store {
         s: &Signed,
         mode: Mode,
         redacted_by: Option<&str>,
+        opened: Option<&Op>,
     ) -> Result<Applied> {
         let tx = self.conn.transaction()?;
-        let applied = apply(&tx, seq, s, mode)?;
+        let sealed = s.event.e2ee.as_ref();
+        let inner;
+        let effective = match opened {
+            Some(op) => {
+                ensure!(sealed.is_some(), "only a sealed event can be opened");
+                ensure!(
+                    op.seal_view() == s.event.op,
+                    "e2ee: the decrypted words don't belong to this event"
+                );
+                inner = Signed {
+                    id: s.id.clone(),
+                    sig: s.sig.clone(),
+                    event: Event {
+                        op: op.clone(),
+                        e2ee: None,
+                        ..s.event.clone()
+                    },
+                };
+                &inner
+            }
+            None => s,
+        };
+        let applied = apply(&tx, seq, effective, mode, sealed)?;
         tx.execute(
             "INSERT INTO events(seq, id, space, author, kind, json, received, redacted, redacted_by)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -485,7 +526,38 @@ type CopiedComment = (
     i64,
 );
 
-fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
+fn in_roster(c: &Connection, space: &str, device: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mls_roster WHERE space = ?1 AND device = ?2)",
+        params![space, device],
+        |r| r.get(0),
+    )?)
+}
+
+/// Devices still in an encrypted space's group that shouldn't be: their
+/// account left the space, or the device was revoked.
+pub(crate) fn roster_leftovers(c: &Connection, space: &str) -> Result<Vec<String>> {
+    let mut st = c.prepare(
+        "SELECT r.device FROM mls_roster r LEFT JOIN devices d ON d.id = r.device
+         WHERE r.space = ?1 AND (coalesce(d.revoked, 0) = 1 OR NOT EXISTS
+             (SELECT 1 FROM members m WHERE m.space = r.space AND m.account = r.account))
+         ORDER BY r.device",
+    )?;
+    let rows = st
+        .query_map([space], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// `sealed` is the event's sealed words, when it has them; `s` is then the
+/// event as opened (or still sealed, on a server).
+fn apply(
+    c: &Connection,
+    seq: i64,
+    s: &Signed,
+    mode: Mode,
+    sealed: Option<&Sealed>,
+) -> Result<Applied> {
     let ev = &s.event;
     let host = mode == Mode::Host;
     let me = ev.author.as_str();
@@ -497,7 +569,11 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
         space: space.to_string(),
         ..Default::default()
     };
-    ev.op.validate()?;
+    if ev.e2ee.is_some() {
+        ev.op.validate_sealed()?;
+    } else {
+        ev.op.validate()?;
+    }
 
     let space_exists: bool =
         c.query_row("SELECT count(*) FROM spaces WHERE id = ?1", [space], |r| {
@@ -519,6 +595,45 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
     let can_write = matches!(my_role, Some(r) if r >= Role::Agent);
     let can_manage = matches!(my_role, Some(r) if r.can_manage());
     let can_check = matches!(my_role, Some(r) if r.can_check());
+    let (e2ee, epoch): (bool, i64) = if space_exists {
+        c.query_row(
+            "SELECT e2ee, mls_epoch FROM spaces WHERE id = ?1",
+            [space],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+    } else {
+        (false, 0)
+    };
+    // End-to-end encrypted spaces (spec §17): words travel sealed, in the
+    // group's current epoch, from a device in the group.
+    if ev.op.sealable() {
+        match sealed {
+            Some(sd) => {
+                ensure!(e2ee, "e2ee: this space isn't end-to-end encrypted");
+                ensure!(
+                    sd.epoch as i64 == epoch,
+                    "e2ee_stale: sealed in epoch {}, but the space's group is at epoch {epoch}",
+                    sd.epoch
+                );
+                ensure!(
+                    in_roster(c, space, &ev.device)?,
+                    "e2ee: this device isn't in the space's encrypted group yet"
+                );
+                if host {
+                    let left = roster_leftovers(c, space)?;
+                    ensure!(
+                        left.is_empty(),
+                        "e2ee_stale: {} device(s) must be removed from the encrypted group first",
+                        left.len()
+                    );
+                }
+            }
+            None => ensure!(
+                !e2ee,
+                "e2ee: this space is end-to-end encrypted; its words must be sealed on a member's device (the server, bridges and connectors can't write here)"
+            ),
+        }
+    }
 
     match &ev.op {
         Op::SpaceCreate {
@@ -526,11 +641,12 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             topic,
             space_kind,
             project,
+            e2ee: encrypted,
         } => {
             ensure!(!space_exists, "space already exists");
             c.execute(
-                "INSERT INTO spaces(id, name, topic, kind, project, created_by, created_at, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO spaces(id, name, topic, kind, project, created_by, created_at, seq, e2ee)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     space,
                     name,
@@ -539,9 +655,17 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     project,
                     me,
                     ts,
-                    seq
+                    seq,
+                    encrypted
                 ],
             )?;
+            if *encrypted {
+                // The creating device makes the group, at epoch 0.
+                c.execute(
+                    "INSERT INTO mls_roster(space, device, account, seq) VALUES (?1, ?2, ?3, ?4)",
+                    params![space, ev.device, me, seq],
+                )?;
+            }
             c.execute(
                 "INSERT INTO members(space, account, role, seq) VALUES (?1, ?2, 'owner', ?3)",
                 params![space, me, seq],
@@ -1467,7 +1591,81 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                 bail!("nothing to delete");
             }
         }
+        Op::MlsCommit {
+            epoch: at,
+            add,
+            remove,
+            ..
+        } => {
+            ensure!(e2ee, "e2ee: this space isn't end-to-end encrypted");
+            ensure!(
+                *at as i64 == epoch,
+                "e2ee_stale: the commit is for epoch {at}, but the space's group is at epoch {epoch}"
+            );
+            need(member, "you're not a member of this space")?;
+            ensure!(
+                in_roster(c, space, &ev.device)?,
+                "e2ee: only a device in the encrypted group can change it"
+            );
+            let leftovers = if host {
+                roster_leftovers(c, space)?
+            } else {
+                vec![]
+            };
+            for d in remove {
+                ensure!(
+                    in_roster(c, space, d)?,
+                    "e2ee: {d} isn't in the encrypted group"
+                );
+                ensure!(d != &ev.device, "e2ee: a device can't remove itself");
+                need(
+                    leftovers.contains(d),
+                    "e2ee: only the devices of people who left, and revoked devices, can be removed",
+                )?;
+                c.execute(
+                    "DELETE FROM mls_roster WHERE space = ?1 AND device = ?2",
+                    params![space, d],
+                )?;
+            }
+            for d in add {
+                ensure!(
+                    !in_roster(c, space, d)?,
+                    "e2ee: {d} is already in the encrypted group"
+                );
+                let dev: Option<(String, bool)> = c
+                    .query_row(
+                        "SELECT account, revoked FROM devices WHERE id = ?1",
+                        [d],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if host {
+                    let ok = match &dev {
+                        Some((a, revoked)) => !revoked && role_of(c, space, a)?.is_some(),
+                        None => false,
+                    };
+                    need(
+                        ok,
+                        "e2ee: only devices of the space's members can join its encrypted group",
+                    )?;
+                }
+                c.execute(
+                    "INSERT INTO mls_roster(space, device, account, seq) VALUES (?1, ?2, ?3, ?4)",
+                    params![space, d, dev.map(|x| x.0).unwrap_or_default(), seq],
+                )?;
+            }
+            c.execute(
+                "UPDATE spaces SET mls_epoch = mls_epoch + 1 WHERE id = ?1",
+                [space],
+            )?;
+        }
         Op::Attach { target, on, .. } => {
+            // Files would reach the server readable: encrypted files (their
+            // keys in the sealed `attachment_keys`) aren't built yet.
+            ensure!(
+                !e2ee,
+                "e2ee: files can't be attached in an end-to-end encrypted space yet (the server would hold them readable)"
+            );
             // The target's author attaches; the author or a space admin
             // takes a file off. Whether the file exists is the host
             // server's check, before this (it holds the bytes).
@@ -1612,7 +1810,7 @@ fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
         "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
              json = json_remove(
                  json_replace(json, '$.event.op.body', ?3, '$.event.op.title', ?3),
-                 '$.event.op.card')
+                 '$.event.op.card', '$.event.e2ee')
          WHERE (kind IN ('post_create', 'post_edit') AND json_extract(json, '$.event.op.post') = ?1)
             OR (kind IN ('comment_create', 'comment_edit') AND json_extract(json, '$.event.op.comment') = ?1)",
         params![id, by, REDACTED],

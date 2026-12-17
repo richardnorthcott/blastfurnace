@@ -329,6 +329,19 @@ ALTER TABLE runs ADD COLUMN artifacts TEXT NOT NULL DEFAULT '[]';
 CREATE INDEX runs_seq ON runs(seq);
 CREATE INDEX runs_requested_by ON runs(requested_by, state);
 "#,
+    // 8: end-to-end encrypted spaces (`e2ee`): the MLS epoch the host is
+    // at, and the devices whose leaves are in each space's group.
+    r#"
+ALTER TABLE spaces ADD COLUMN e2ee INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE spaces ADD COLUMN mls_epoch INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE mls_roster(
+    space TEXT NOT NULL,
+    device TEXT NOT NULL,
+    account TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, device)
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -869,6 +869,7 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
         match &space {
             Some(sp) => {
                 anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space");
+                crate::e2ee::refuse(s, sp, "the server's AI")?;
                 crate::guard::ai_allowed(s, sp, get(s)?.local())?;
             }
             None => {

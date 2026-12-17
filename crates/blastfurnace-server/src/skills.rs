@@ -620,6 +620,7 @@ impl Server {
                             .into(),
                         space_kind: blastfurnace_proto::SpaceKind::Open,
                         project: false,
+                        e2ee: false,
                     },
                 )?;
                 let mut keepers: Vec<String> = {

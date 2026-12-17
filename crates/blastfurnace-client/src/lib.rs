@@ -18,6 +18,7 @@ pub mod actions;
 mod attach;
 mod cards;
 pub mod discover;
+mod e2ee;
 pub mod jj;
 pub mod locks;
 pub mod logs;
@@ -77,6 +78,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter", 1),
     ("dht", 1),
     ("discovery.names", 1),
+    ("e2ee", 1),
     ("federation", 1),
     ("files", 1),
     ("files.attachments", 1),
@@ -148,6 +150,8 @@ pub struct Client {
     pub(crate) allow_secrets: Mutex<bool>,
     /// When the second lock was last opened (or used), if it's open.
     pub(crate) unlocked_at: Mutex<Option<std::time::Instant>>,
+    /// MLS state for end-to-end encrypted spaces, loaded on first use.
+    pub(crate) mls: Mutex<Option<e2ee::Mls>>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
     /// [`actions::LOCAL_ONLY`]).
@@ -176,6 +180,19 @@ impl Client {
         let store = Store::open(&dir.join("library.db"), key)?;
         store.conn().execute_batch(OUTBOX)?;
         store.conn().execute_batch(readsync::SCHEMA)?;
+        store.conn().execute_batch(e2ee::SCHEMA)?;
+        // An event of an encrypted space waits in the outbox as written;
+        // `sealed` is the copy sealed for sending (feature `e2ee`).
+        let has_sealed: bool = store.conn().query_row(
+            "SELECT count(*) FROM pragma_table_info('outbox') WHERE name = 'sealed'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_sealed {
+            store
+                .conn()
+                .execute_batch("ALTER TABLE outbox ADD COLUMN sealed TEXT;")?;
+        }
         let http = reqwest::blocking::Client::builder()
             .user_agent(concat!("Blastfurnace/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(10))
@@ -191,6 +208,7 @@ impl Client {
             http,
             allow_secrets: Mutex::new(false),
             unlocked_at: Mutex::new(None),
+            mls: Mutex::new(None),
             server_side: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -252,6 +270,12 @@ impl Client {
         let sess = self.require_session()?;
         self.firewall(space, &mut op)?;
         op.validate()?;
+        if op.sealable() && self.seal_needed(space)? {
+            ensure!(
+                self.e2ee_allowed(),
+                "e2ee: this space is end-to-end encrypted and this library can't hold its keys"
+            );
+        }
         let key = self.device_key()?;
         let ev: Signed = Event::new(space, &sess.account, &sess.device, op).sign(&key);
         let id = ev.id.clone();
@@ -349,6 +373,15 @@ impl Client {
         }
     }
 
+    /// Whether events with words in `space` must be sealed: it is an
+    /// encrypted space, or one this device just made encrypted.
+    pub(crate) fn seal_needed(&self, space: &str) -> Result<bool> {
+        self.with_store(|s| {
+            Ok(s.space_e2ee(space)?.unwrap_or(false)
+                || s.meta_get(&format!("e2ee_space:{space}"))?.is_some())
+        })
+    }
+
     /// Run one JSON action. See `actions.rs` for the list.
     /// Marks this client as running inside a server, on its behalf
     /// (connectors). From then on every action or parameter that reads or
@@ -416,17 +449,35 @@ impl Client {
                     "participants",
                     "readstate",
                     "fts",
+                    "mls_kv",
+                    "e2ee_sent",
                 ];
                 for t in tables {
                     s.conn().execute(&format!("DELETE FROM {t}"), [])?;
                 }
-                for k in ["cursor", "directory_version", "last_sync"] {
+                for k in [
+                    "cursor",
+                    "directory_version",
+                    "last_sync",
+                    "mls_sig_pub",
+                    "e2ee_upkeep_at",
+                ] {
                     s.meta_delete(k)?;
                 }
+                s.conn().execute(
+                    "DELETE FROM meta WHERE k LIKE 'e2ee\\_%' ESCAPE '\\' AND k != 'e2ee_off'",
+                    [],
+                )?;
                 s.conn().execute_batch("VACUUM;").ok();
             }
             Ok(())
-        })
+        })?;
+        if wipe {
+            if let Ok(mut m) = self.mls.lock() {
+                *m = None;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -496,6 +547,8 @@ mod smelter_tests;
 mod tests;
 #[cfg(test)]
 mod tests_acp;
+#[cfg(test)]
+mod tests_e2ee;
 #[cfg(test)]
 mod tests_floor;
 #[cfg(test)]

@@ -422,6 +422,7 @@ fn space_op(kind: SpaceKind) -> Op {
         topic: "Made by blastfurnace-conformance".into(),
         space_kind: kind,
         project: false,
+        e2ee: false,
     }
 }
 
