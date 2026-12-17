@@ -639,6 +639,93 @@ fn by_name(dns: &dyn Txt, name: &str, seeds: &[String]) -> Vec<Found> {
 /// Finds servers for `query` (a domain, an address or a company name).
 /// `via` and `known` are servers to start a name search from.
 pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec<Found> {
+    find_with_hub(dns, query, via, known, None)
+}
+
+/// Asks an optional hub's directory (spec §16.3) for a domain or a name:
+/// `hub` is its address and the key the caller pinned for it. The answer
+/// must be signed by that key, and every profile by its own server's
+/// federation key; a hub's word is still only a hint, so these are listed
+/// after everything DNS, well-known documents and the discovery table
+/// found, and called verified only when the domain's DNS names the company.
+pub fn by_hub(dns: &dyn Txt, hub: (&str, &str), query: &str) -> Vec<Found> {
+    use blastfurnace_proto::hub as wire;
+    let Ok(key) = blastfurnace_proto::PublicDeviceKey::from_b64(hub.1) else {
+        return vec![];
+    };
+    let q = query.trim().trim_end_matches('.').to_ascii_lowercase();
+    let is_domain = blastfurnace_proto::federation::valid_domain(&q);
+    let nonce = hex::encode(rand::random::<[u8; 16]>());
+    let enc: String = query
+        .trim()
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let url = format!(
+        "{}{}/directory?{}={}&nonce={nonce}",
+        hub.0.trim_end_matches('/'),
+        wire::PREFIX,
+        if is_domain { "domain" } else { "name" },
+        if is_domain { q.clone() } else { enc }
+    );
+    let Some(v) = http()
+        .get(url)
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())
+        .and_then(|r| r.json::<Value>().ok())
+    else {
+        return vec![];
+    };
+    let Ok(body) = wire::open_answer(&key, &nonce, &v, blastfurnace_proto::now_ms()) else {
+        return vec![];
+    };
+    let want = dht::normalize_name(query);
+    let mut out = vec![];
+    for hit in body["results"].as_array().cloned().unwrap_or_default() {
+        let Ok(p) = serde_json::from_value::<wire::Profile>(hit["profile"].clone()) else {
+            continue;
+        };
+        if p.verify(blastfurnace_proto::now_ms()).is_err()
+            || (is_domain && p.domain != q)
+            || (!is_domain && dht::normalize_name(&p.name) != want)
+        {
+            continue;
+        }
+        let company = p.company();
+        let vouched = company
+            .as_ref()
+            .is_some_and(|c| dns_ids(dns, &p.domain).iter().any(|(id, _)| id == c));
+        let hub_verified = hit["verified"].as_bool().unwrap_or(false);
+        out.push(Found {
+            name: p.name.clone(),
+            url: p.base_url(),
+            company,
+            software: None,
+            how: "hub",
+            verified: vouched,
+            note: Some(if hub_verified {
+                format!("found through the hub, which checked {}'s DNS", p.domain)
+            } else {
+                "found through the hub; anyone can list a name: check the address with your team"
+                    .into()
+            }),
+        });
+    }
+    out
+}
+
+/// [`find`], then an optional hub's directory last.
+pub fn find_with_hub(
+    dns: &dyn Txt,
+    query: &str,
+    via: &[String],
+    known: &[String],
+    hub: Option<(&str, &str)>,
+) -> Vec<Found> {
     let q = query.trim();
     if q.is_empty() {
         return nearby();
@@ -717,7 +804,14 @@ pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec
         }
         found
     };
-    // Verified first, then DNS, well-known, name.
+    if let Some(h) = hub.filter(|_| !q.is_empty()) {
+        for f in by_hub(dns, h, q) {
+            if !out.iter().any(|x| x.url == f.url) {
+                out.push(f);
+            }
+        }
+    }
+    // Verified first, then DNS, well-known, name, and the hub last.
     out.sort_by_key(|f| {
         (
             !f.verified,
@@ -726,6 +820,7 @@ pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec
                 "well_known" => 1,
                 "tailnet" => 2,
                 "local" => 3,
+                "hub" => 5,
                 _ => 4,
             },
         )
@@ -744,7 +839,12 @@ pub fn action(r: &Value, known: &[String]) -> Result<Value> {
                 .collect()
         })
         .unwrap_or_default();
-    Ok(json!(find(&SystemDns, q, &via, known)))
+    let hub = match (r["hub"]["url"].as_str(), r["hub"]["key"].as_str()) {
+        (Some(u), Some(k)) => Some((u, k)),
+        (None, None) => None,
+        _ => anyhow::bail!("invalid: hub is {{url, key}}"),
+    };
+    Ok(json!(find_with_hub(&SystemDns, q, &via, known, hub)))
 }
 
 #[cfg(test)]

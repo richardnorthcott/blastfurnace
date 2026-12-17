@@ -9,6 +9,29 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Hub** (feature `hub`, spec §16): the open protocol for an optional hub
+  between companies' servers, and the server's client for it. A hub is one
+  more peer, never an authority or a requirement: servers still find each
+  other through DNS, well-known documents and the discovery table and
+  federate directly. An admin points the server at any hub, pins its key
+  (every hub answer is signed and bound to its request) and turns each
+  service on separately; all are off by default (`hub_settings`,
+  `hub_status`, `hub_sync`). **Directory**: a profile signed by the
+  federation key and countersigned by the company key (`hub_publish`),
+  lookups by name or domain (`hub_lookup`, and the last step of
+  federation discovery; `find_server` takes an optional `hub`), and a
+  verified badge after a DNS TXT proof (`hub_verify_domain`). **Invite
+  links** that resolve to the invited company's server or say it has none
+  (`hub_invite_link`, `hub_invite_resolve`). **Relay**: a server behind
+  NAT or offline still federates; requests keep their RFC 9421 signature
+  (tag `blastfurnace-federation-relay-v1`, up to 7 days), are sealed with
+  HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key and
+  answered with signed, sealed replies, so the hub can neither read nor
+  forge them; links show `via_hub`. **Push**: content-free wake-ups by
+  opaque handle (`hub_push_register`). **Blocklist** (signed, opt-in,
+  added to federation's blocks) and **abuse reports** to the reported
+  server's admin (`hub_report`). The uptime and backup host is specified
+  as future work. A minimal reference hub is a test fixture only.
 - **Stacks, merge queue, swarms and releases** for forge posts (features
   `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
   docs/PROTOCOL.md). Stacked pull requests (by base branch, jj change

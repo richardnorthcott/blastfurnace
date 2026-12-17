@@ -36,6 +36,7 @@ pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
+pub mod hub;
 pub mod library;
 pub mod logs;
 pub mod mcp;
@@ -344,6 +345,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(tuyeres::routes())
         .merge(radicle::routes())
         .merge(federation::routes::routes())
+        .merge(hub::routes::routes())
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(web::routes())
@@ -398,6 +400,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
+    ("hub", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
@@ -1632,6 +1635,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     ai::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
     federation::spawn(srv.clone());
+    hub::spawn(srv.clone());
     weld::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {

@@ -497,6 +497,42 @@ Retention and AI promises are recorded on the link, not enforced on the
 other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
 
+## Hub
+
+A hub (spec §16) is optional, off by default, and never trusted for
+anything it could lie about. Each service is a separate switch. The admin
+pins the hub's key (or the key the hub first shows, with a fingerprint to
+compare); every answer is signed with it and bound to the request's
+nonce, so a changed or replayed answer is refused. Profiles in the
+directory are signed by each server's federation key and countersigned
+by its company key; a lookup refuses a profile whose key isn't the one
+already pinned for that domain. A hub can still withhold profiles, list
+a look-alike name, or answer for a domain nobody has pinned yet: a first
+contact through a hub trusts it as much as a well-known document, and
+the federation verification code is the out-of-band check. The verified
+badge is the hub's word that someone controlled the domain's DNS when it
+looked.
+
+Relayed requests are signed by the sender exactly as direct ones (RFC
+9421, the pinned federation key, the receiver's address) and sealed with
+HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key, with the
+addressing as associated data; answers come back signed by the receiver.
+So the hub can't read, change, redirect, forge or replay them. The relay
+tag allows a lifetime of 7 days and is accepted only on requests taken
+from the relay, never directly.
+
+**What a hub sees.** Even with everything sealed, a hub sees metadata:
+which servers use it and which services; the profile (domain, name,
+keys, server address, all public anyway); for the relay, **who sends to
+whom, when, how often and how much**, and when each server is online
+(its polls); for invite links, who invited which domain and when, and
+the space's name; for push, device tokens and when a server wakes them
+(never why); for reports, the reports and the domains named in them; and
+for lookups, who looked up whom. Privacy-sensitive companies can skip the
+hub and federate directly, which always works. A hub keeps relayed mail
+until it is acknowledged and at most 7 days. The blocklist applies only
+when the admin subscribed, and a report is an accusation, not a finding.
+
 
 - **The server can read content.** It must, to enforce rules and search.
   End-to-end encrypted spaces (MLS, with a post-quantum cipher suite) are

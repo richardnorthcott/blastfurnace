@@ -144,6 +144,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::radicle::SCHEMA)?;
     s.conn().execute_batch(crate::smelter::SCHEMA)?;
     s.conn().execute_batch(crate::federation::SCHEMA)?;
+    s.conn().execute_batch(crate::hub::SCHEMA)?;
     s.conn().execute_batch(crate::t3code::SCHEMA)?;
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;

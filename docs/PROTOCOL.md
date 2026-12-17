@@ -618,7 +618,8 @@ sign-in: a domain is looked up in DNS (the system's own resolvers) and at
 `https://DOMAIN`, `https://blastfurnace.DOMAIN` and `https://smithy.DOMAIN`;
 a company name through the table, starting from `via`, servers the device
 already knows and `BLASTFURNACE_SEEDS`. Domains are also tried on port
-8640, the server's default.
+8640, the server's default. With `hub: {url, key}`, a hub the app trusts is
+asked last (see [Hub](#hub-hub)).
 
 ### Nearby servers
 
@@ -2581,3 +2582,155 @@ the exact comment on "replying to" lines, Socket Mode for a gateway
 without a public address, a relay through a hub when the company's server
 can't be reached, finding a company by its id in the discovery table,
 weld conformance checks, and Enterprise Grid org-wide installs.
+
+## Hub (`hub`)
+
+An optional peer that makes cross-company spaces easier without taking
+self-hosting away. The normative rules, including the hub's own API, are
+in [§16 of the spec](spec/blastfurnace-protocol-1.0.md#16-hub): anyone can
+run a hub, and a server can point at any hub. This is the server's client
+side. A hub is never required and never an authority: servers still find
+each other through DNS, well-known documents and the discovery table, and
+federate directly; the hub is asked last.
+
+**Turning it on.** Every service is off by default. A server admin points
+the server at a hub and turns services on one by one; federation must be
+on (the hub knows the server by its federation domain and key):
+
+```json
+{"action": "hub_settings", "url": "https://hub.example.net",
+ "services": {"directory": true, "invites": true, "relay": true,
+              "push": false, "blocklist": true, "reports": true}}
+```
+
+Without `key`, the key the hub shows is pinned, and the answer's
+`fingerprint` is for the admin to compare with the hub's published one;
+with `key` (base64url), a hub showing another key is refused. Every hub
+answer is signed by that key and bound to the request, so an answer
+changed on the way is refused (`forbidden: the hub's answer isn't signed
+with its pinned key`). `url: ""` leaves the hub; turning every service
+off unregisters the server there.
+
+`hub_status` (`GET /v1/hub`; server admins get everything):
+
+```json
+{"url": "https://hub.example.net", "name": "Example hub", "key_id": "fk_…",
+ "fingerprint": "61788 84750 …",
+ "services": {"directory": true, "invites": true, "relay": true, "push": false,
+              "blocklist": true, "reports": true},
+ "registered": true, "listed": true, "verified": true, "verified_at": 1797465600000,
+ "published_at": 1797465600000,
+ "relay": {"sent": 12, "received": 3, "refused": 0, "last_error": null, "peers": ["beta.example"]},
+ "blocklist": {"seq": 12, "entries": 40, "at": 1797465600000, "fetched_at": 1797465600000},
+ "reports": [{"id": "hr_…", "direction": "received", "peer": "alpha.example",
+              "about": "beta.example", "reason": "spam", "details": "…", "at": 1797465600000}],
+ "push_devices": 0, "last_error": null}
+```
+
+**Directory.** With a registering service on, the server publishes its
+**profile** (domain, name, federation endpoint and key, rotations, relay
+key, services, `listed`, and its company record), signed by the
+federation key and countersigned by the company key, and republishes it
+every 30 minutes (`hub_publish` does it now). `listed` follows the
+directory switch: a listed server can be found by name. Lookups check
+every profile's signatures and refuse one whose key isn't the one
+pinned for that domain:
+
+```json
+{"action": "hub_lookup", "name": "Beta Corp"}
+→ {"hub": "https://hub.example.net", "results": [{"domain": "beta.example",
+   "name": "Beta Corp", "url": "https://chat.beta.example",
+   "endpoint": "https://chat.beta.example/v1/federation", "company": "c_…",
+   "key_id": "fk_…", "services": ["directory", "relay"], "relay": true,
+   "verified": true, "verified_at": 1797465600000, "how": "hub"}]}
+```
+
+`hub_lookup {domain}` works the same way. Federation's discovery uses the
+hub last, after the pinned hosts, SRV, TXT and `https://domain`, when the
+directory or the relay is on. Before sign-in, `find_server {query, hub:
+{url, key}}` asks a hub the app trusts after everything else
+(`how: "hub"`; `verified` still means the domain's own DNS names the
+company).
+
+**Verified badge.** `hub_verify_domain` answers the record to add:
+
+```json
+{"domain": "beta.example", "record": {"name": "_blastfurnace-hub.beta.example",
+ "type": "TXT", "value": "blastfurnace-hub-verify=7c1f…"}, "verified": false}
+```
+
+and `hub_verify_domain {check: true}` asks the hub to look:
+`{"verified": true, "verified_at": …}`.
+
+**Invite links.** `hub_invite_link {space, domain, days?}` (the space's
+admins) answers `{code, url, expires_at}`; the link resolves to the
+invited company's server, or says it has none:
+
+```json
+{"action": "hub_invite_resolve", "url": "https://hub.example.net/i/hi-3f9c0a1b2c3d"}
+→ {"code": "hi-3f9c0a1b2c3d", "from": {"domain": "alpha.example", "name": "Alpha Inc.",
+   "verified": true}, "to": "beta.example", "space_name": "Launch", "link": "fl_…",
+   "created_at": …, "expires_at": …, "has_server": true,
+   "server": {"domain": "beta.example", "name": "Beta Corp", "url": "https://chat.beta.example",
+              "relay": true, "verified": true, …}}
+```
+
+The federation invite itself, and its verification code, are still what
+the other admin accepts.
+
+**Relay.** For a server behind NAT, on a laptop or offline for days. Its
+profile carries an X-Wing relay key, and it long-polls the hub
+(`wait=20`). When a server can't reach a peer directly and both use the
+relay, the request is signed exactly as a direct one (RFC 9421, the
+pinned federation key, the peer's endpoint as target) with the tag
+`blastfurnace-federation-relay-v1` and a lifetime of up to 7 days, sealed
+with HPKE (X-Wing: ML-KEM-768 + X25519, HKDF-SHA-256, AES-256-GCM) to the
+peer's relay key, and deposited. The peer opens it, handles it as if it
+had come directly (with the same checks, and the relay tag accepted only
+here), and sends back an answer signed by its federation key and sealed
+to the sender. The sender waits up to 30 seconds; after that the peer is
+`offline` as usual (a forwarded event stays `queued`), and the request
+waits at the relay. After a failed direct attempt a peer is tried through
+the relay first for 10 minutes. `federation_links` shows `via_hub: true`
+on each link whose peer was reached, or reached this server, through the
+relay in the last day.
+
+**Blocklist.** With `blocklist` on, the server fetches the hub's signed
+list hourly (and on `hub_sync`), refuses an older one, and refuses every
+domain and key on it as if blocked with `federation_block`. Turning it
+off drops the list.
+
+**Reports.** `hub_report {domain | key, reason, details?}` (server
+admins; `reason`: `spam`, `harassment`, `abuse`, `illegal`, `security`,
+`other`) → `{id, delivered}`; `delivered` says whether the hub knows the
+reported server. Servers fetch reports about themselves every 5 minutes
+(and on `hub_sync`); they appear in `hub_status.reports`, the audit log
+and the admin log.
+
+**Push.** `hub_push_register {platform: apns|fcm|webpush, token}` sends
+the device's token to the hub once and keeps only the opaque handle.
+After new events the server wakes the devices of the spaces' other
+members (at most once per device every 15 seconds) with
+`{"handles": […]}` and nothing else; the app then syncs.
+
+| Route | |
+|---|---|
+| `GET /v1/hub` | anyone: `{url, name, services}`; server admins: the full status |
+| `GET`, `PUT /v1/admin/hub` | server admins: status; `{url?, key?, services?}` |
+| `POST /v1/admin/hub/publish` | server admins: publish the profile now |
+| `POST /v1/admin/hub/verify {check?}` | server admins: the TXT record, or check it |
+| `POST /v1/admin/hub/report {domain \| key, reason, details?}` | server admins |
+| `POST /v1/admin/hub/sync` | server admins: publish, blocklist, reports, relay now |
+| `GET /v1/hub/lookup?name= \| domain=` | anyone, when the directory is on |
+| `POST /v1/hub/invites {space, domain, days?}` | the space's admins |
+| `GET /v1/hub/invites/{code}` | anyone, when invites or the directory are on |
+| `POST /v1/hub/push {platform, token}` | the signed-in device |
+
+A minimal reference hub for tests is in
+`crates/blastfurnace-client/tests/reference_hub/`; it is a test fixture,
+not a service.
+
+**Not built yet:** the uptime and backup host (spec §16.9), relaying
+Weld's gateway traffic, mirroring a hub's blocklist to other servers, a
+web page for invite links (a hub's own), sending wake-ups for a space's
+mentions only, and per-space choice of whether to use the relay.

@@ -22,6 +22,7 @@ pub mod federation;
 pub mod files;
 pub mod firewall;
 pub mod httpsig;
+pub mod hub;
 pub mod keys;
 pub mod seclog;
 pub mod skill;

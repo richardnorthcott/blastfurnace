@@ -572,6 +572,47 @@ free Slack workspace (`slack_plan=free|paid` on `weld_accept` or
 becomes `local_only`: only a model on this server answers there.
 `weld_disconnect link=wl_…` ends it; so does `/weld disconnect` in Slack.
 
+### Using a hub
+
+A hub is an optional helper between companies' servers (see
+[PROTOCOL.md](PROTOCOL.md#hub-hub)); you never need one, and you can use
+any hub that speaks the open protocol. Federation must be on first
+(`federation_settings`). Point the server at the hub, compare the
+fingerprint it shows with the one the hub's operator publishes, and turn
+on only the services you want:
+
+```bash
+blastfurnace hub_settings url=https://hub.example.net
+blastfurnace hub_settings services='{"directory":true,"invites":true,"relay":true,"blocklist":true,"reports":true}'
+blastfurnace hub_status
+```
+
+Give `key=<base64url>` the first time instead if the operator published
+the hub's key; the server then refuses a hub showing another.
+
+- **Behind NAT, on a laptop, or offline at night:** turn on `relay`.
+  Keep `federation_settings url=` the address your people use; partners
+  that can't reach it send through the hub, sealed to this server, and
+  the server collects it by polling the hub (outgoing HTTPS only, no
+  open port). Partners must use the relay too. Mail waits at the hub for
+  up to 7 days.
+- **Be found by name:** turn on `directory`, then get the verified badge:
+  `blastfurnace hub_verify_domain` prints a TXT record
+  (`_blastfurnace-hub.<domain>`); add it to your DNS, then run
+  `blastfurnace hub_verify_domain check=true`.
+- **Blocklist:** with `blocklist` on, the hub's signed list is fetched
+  every hour and its domains and keys are refused like your own
+  `federation_block`s. Turn it off to drop it.
+- **Reports** about your server show in `hub_status` and the audit log;
+  send one with `blastfurnace hub_report domain=… reason=spam details="…"`.
+- **Push** (`push`): apps register with `hub_push_register`; the hub gets
+  only device tokens and content-free wake-ups.
+
+`blastfurnace hub_sync` does the background work now. To leave, turn every
+service off (the hub forgets the server) or `hub_settings url=""`. The
+hub sees who talks to whom and when, even though it can't read relayed
+requests; see [SECURITY.md](SECURITY.md#hub).
+
 ### Messaging channels (Tuyeres)
 
 A server admin sets up each channel with `set_channel_adapter kind=…`
