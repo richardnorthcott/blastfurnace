@@ -29,3 +29,13 @@ compatible. Before it:
 Small apps for macOS and iOS (SwiftUI), Windows, Linux and the web
 (Tauri), and Android, that show every protocol function plainly, as a
 starting point for anyone writing a client.
+
+### A server admin app
+
+A separate demo app for whoever runs a server, built after Smithy 1.0:
+the server's health (uptime, database and log size, listeners and
+certificates, federation and DHT peers, agent runs, connectors such as
+forges, Basecamp and MCP servers, recent audit entries) and every server
+setting (name, registration and invites, the server's AI, the secret
+firewall, log retention and escrow, signposts). It uses only the public
+admin API, so it also shows how to build one.
