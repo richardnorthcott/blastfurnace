@@ -197,6 +197,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("ticket", "{ticket}: one ticket, its SLA, and what the customer has seen"),
     ("ticket_update", "{ticket, status?, priority?, assignee?, kind?, public?, tags?}: status new/open/waiting/solved/closed (waiting, solved and closed stop the SLA clock); public puts it on The Forecourt"),
     ("desk_report", "{space, from?, to?}: The Counter's report for a period (ms or YYYY-MM-DD; the last 30 days by default): opened, closed, median first-response and resolution times, SLA met %, by priority, owner and tag, and the Forecourt's top suggestions by votes"),
+    ("desk_report_csv", "{space, from?, to?, to_file?}: the Counter's report for a period as a CSV, one row per ticket, no customer names or addresses; space admins. With to_file (a path on this device) it is saved there -> {path, bytes, rows}; else -> {csv, rows}"),
     ("ticket_reply", "{ticket, body}: answer the customer (also posted in the ticket's thread); other comments stay internal"),
     ("ticket_escalate", "{ticket, space, title?, note?, type?}: turn a report into a work post in a team space, linked both ways"),
     ("ticket_to_list", "{ticket, list, values?}: add a suggestion to a list, linked back to the ticket"),
@@ -841,6 +842,7 @@ impl Client {
 /// connector's `/mcp`) refuses them, so no one reaches the server's disk.
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("acp_agents", Some("local")),
+    ("desk_report_csv", Some("to_file")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -2242,9 +2244,10 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(s(r, "ticket")?)), std::time::Duration::from_secs(20))
         }
-        "desk_report" => {
+        "desk_report" | "desk_report_csv" => {
             let sess = c.require_session()?;
-            let mut q = format!("/v1/desk/report?space={}", pct(s(r, "space")?));
+            let path = if action == "desk_report" { "/v1/desk/report" } else { "/v1/desk/report.csv" };
+            let mut q = format!("{path}?space={}", pct(s(r, "space")?));
             for k in ["from", "to"] {
                 match r.get(k) {
                     Some(Value::Number(n)) => q += &format!("&{k}={n}"),
@@ -2252,7 +2255,18 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     _ => {}
                 }
             }
-            c.get(&sess, &q, std::time::Duration::from_secs(30))
+            if action == "desk_report" {
+                return c.get(&sess, &q, std::time::Duration::from_secs(30));
+            }
+            let csv = c.get_text(&sess, &q, std::time::Duration::from_secs(60))?;
+            let rows = csv.lines().count().saturating_sub(1);
+            match r.get("to_file").and_then(Value::as_str) {
+                Some(p) => {
+                    std::fs::write(p, csv.as_bytes()).with_context(|| format!("can't write {p}"))?;
+                    Ok(json!({"path": p, "bytes": csv.len(), "rows": rows}))
+                }
+                None => Ok(json!({"csv": csv, "rows": rows})),
+            }
         }
         "ticket_update" => {
             let sess = c.require_session()?;

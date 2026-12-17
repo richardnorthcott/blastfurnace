@@ -192,6 +192,10 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ("log_retention", json!({"days": 0})),
         ("logs", json!({})),
         ("logs_wipe", json!({"keep_days": 0})),
+        (
+            "desk_report_csv",
+            json!({"space": studio, "to_file": p(&landing)}),
+        ),
         ("memory_folder", json!({"folder": p(&vault)})),
         ("share", json!({"file": p(&secret), "space": studio})),
         ("skill_propose", json!({"dir": p(&skill)})),
