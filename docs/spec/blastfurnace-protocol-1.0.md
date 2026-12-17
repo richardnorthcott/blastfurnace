@@ -1269,7 +1269,10 @@ from: nothing between the company and the reader is trusted.
 
 *Feature `dht`*: **`GET /v1/company`** (no token) answers
 `{"id": "c_…", "record": record | null, "signpost_key": hex | null}`.
-`record` is null when the server has no public URL.
+`record` is null when the server has no public URL. Reading it SHOULD NOT
+change anything: a server serves the record it last signed while its name
+and endpoints are unchanged and it has more than half its lifetime left,
+and only then signs a new one with the next `seq`.
 
 ### 10.2 The discovery table
 
@@ -1568,8 +1571,10 @@ they can be fixed in the code or in this document before 1.0.
    `slow down`). *Resolved:* every limit answers 429 with `Retry-After`
    ([§8.3](#83-rate-limits)), and `POST /v1/password` now counts toward
    the sign-in limit.
-7. **`GET /v1/company`** needs no token but signs a fresh record with a new
-   `seq`, and writes to the database, on every call.
+7. **`GET /v1/company`** needs no token but signed a fresh record with a
+   new `seq`, and wrote to the database, on every call. *Resolved:* the
+   last record is served again until it changes or passes half its
+   lifetime ([§10.1](#101-company-ids-and-records)).
 8. **`closed` spaces.** *Resolved:* the code called them "listed", but only
    `open` spaces are joinable or listed to non-members, which this document
    specifies ([§6.3](#63-space-kinds-and-visibility)); the comment now says so.

@@ -2047,6 +2047,13 @@ fn features(c: &mut Ctx) {
             let r: CompanyRecord = serde_json::from_value(v["record"].clone())?;
             r.verify(now_ms())?;
             ensure!(r.id == id, "the record is the company's");
+            let again = c.http.get("/v1/company", None)?.ok()?;
+            if again["record"] != v["record"] {
+                return Ok(Verdict::Warn(
+                    "a second read gave a newly signed record; reading it SHOULD NOT change it"
+                        .into(),
+                ));
+            }
             pass()
         },
     );
