@@ -258,6 +258,18 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("forges", "The forges on this Mac, the repositories connected to your spaces, and their settings pages"),
     ("add_forge", "{kind: gitea|forgejo|github, url?, name?}"),
     ("remove_forge", "{forge}: forget a forge on this device (connections stay)"),
+    ("federation_status", "Cross-company federation on this server: {enabled, domain, url, key_id, fingerprint, agent, admin, pending_requests}; agent is the federation agent's account, which a space admin makes an admin of a space before inviting"),
+    ("federation_settings", "{enabled?, domain?, url?, hosts?: {domain: url}, rate_per_5min?}: turn federation on or off and set this server's domain and public address (server admins); hosts pins addresses for domains, tried before DNS. Federation is off until turned on, and then accepts only invites and peers it has a link with -> the settings, key id, fingerprint, pinned peers and blocks"),
+    ("federation_invite", "{space, domain, backfill?: full|from_now, rules?: {outside_agents?, min_retention_days?, max_retention_days?, moderation?}, days?}: share a space you host with another company (space admins): finds its server from the domain (DNS SRV _blastfurnace._tcp, then https://domain/.well-known/blastfurnace) or a company id, pins its key and sends a signed invite bound to that domain (single use, expires in days, default 7). Makes the federation agent a space admin first. -> {link, state, domain, code}: read code to the other admin to check"),
+    ("federation_requests", "Invites from other companies waiting for this server's admin: [{id, space, space_name, topic, host, rules, backfill, code, expires_at, peer_key_id}] (server admins)"),
+    ("federation_accept", "{request, policy?: {agents?, retention_days?, ai?: allowed|local_only|not_allowed, legal_hold?}}: accept an invite (server admins): you become your company's delegate in the space (you add and remove your own people), both servers pin each other's keys and this server copies the space -> the link"),
+    ("federation_decline", "{request}: decline an invite (server admins)"),
+    ("federation_links", "{space?}: shared-space links: with space, that space's host, companies and links; without, every link on the server (server admins). Each {id, space, role: host|partner, peer, state: invited|pending|active|declined|disconnected|removed|cancelled|expired, muted, rules, policy, backfill, code, cursor, queued, partner_members, error}"),
+    ("federation_disconnect", "{link}: end a link. The host removes the partner company's people and stops sending; a partner keeps its copy as it is and receives nothing new (host: space admins or server admins; partner: server admins)"),
+    ("federation_mute", "{link, on?}: mute a partner company in a space you host (its people read but can't post), or unmute (on false)"),
+    ("federation_block", "{domain | key, on?}: refuse a domain or a federation key (key id fk_… or public key) for every request and link; on false unblocks (server admins)"),
+    ("federation_rotate_key", "Replace this server's federation key; the change is signed by the old key and announced to every pinned peer (server admins)"),
+    ("federation_sync", "Push, forward and pull shared spaces now instead of waiting (server admins) -> {pushed, forwarded, pulled, errors}"),
     ("invite", "Make a one-time invite code (server admins)"),
     ("devices", "Your devices"),
     ("revoke_device", "{device}"),
@@ -2759,9 +2771,174 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             c.with_store(|st| st.meta_delete("session"))?;
             Ok(out)
         }
+        a if a.starts_with("federation_") => federation(c, a, r),
         other => {
             let _ = normalize_server;
             bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
         }
+    }
+}
+
+/// Cross-company federation (spec §14): the server does the work; these
+/// call its routes.
+fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let t = Duration::from_secs(60);
+    match action {
+        "federation_status" => c.get(&sess, "/v1/federation/status", t),
+        "federation_settings" => {
+            let mut b = json!({});
+            for k in ["enabled", "domain", "url", "hosts", "rate_per_5min"] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    b[k] = v.clone();
+                }
+            }
+            c.put(&sess, "/v1/admin/federation", &b)
+        }
+        "federation_invite" => {
+            let space = s(r, "space")?;
+            let st = c.get(&sess, "/v1/federation/status", t)?;
+            let agent = st["agent"]
+                .as_str()
+                .context("forbidden: this server's admin hasn't turned on federation")?
+                .to_string();
+            let role = c.with_store(|st| st.role(space, &agent))?;
+            if !matches!(role.as_deref(), Some("admin" | "owner")) {
+                c.submit_now(
+                    space,
+                    Op::MemberSet {
+                        account: agent,
+                        role: Role::Admin,
+                    },
+                )?;
+            }
+            let mut b = json!({"domain": s(r, "domain")?});
+            for k in ["backfill", "rules", "days"] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    b[k] = v.clone();
+                }
+            }
+            c.post_long(
+                &sess,
+                &format!("/v1/spaces/{}/federation/invites", urlencoding(space)),
+                &b,
+                t,
+            )
+        }
+        "federation_requests" => c.get(&sess, "/v1/admin/federation/requests", t),
+        "federation_accept" => {
+            let id = urlencoding(s(r, "request")?);
+            let policy = r.get("policy").cloned().unwrap_or(json!({}));
+            let out = c.post_long(
+                &sess,
+                &format!("/v1/admin/federation/requests/{id}/accept"),
+                &json!({"policy": policy}),
+                Duration::from_secs(200),
+            )?;
+            let _ = c.sync(0);
+            Ok(out)
+        }
+        "federation_decline" => {
+            let id = urlencoding(s(r, "request")?);
+            c.post(
+                &sess,
+                &format!("/v1/admin/federation/requests/{id}/decline"),
+                &json!({}),
+            )
+        }
+        "federation_links" => match os(r, "space") {
+            Some(sp) => c.get(
+                &sess,
+                &format!("/v1/spaces/{}/federation", urlencoding(&sp)),
+                t,
+            ),
+            None => c.get(&sess, "/v1/admin/federation/links", t),
+        },
+        "federation_disconnect" | "federation_mute" => {
+            let link = s(r, "link")?;
+            let what = if action == "federation_disconnect" {
+                "disconnect"
+            } else if r["on"].as_bool().unwrap_or(true) {
+                "mute"
+            } else {
+                "unmute"
+            };
+            // A space admin acts through the space; a server admin can also
+            // act through the admin route, which reaches every link.
+            let body = json!({"do": what});
+            let by_space = |sp: &str| {
+                c.post_long(
+                    &sess,
+                    &format!(
+                        "/v1/spaces/{}/federation/links/{}",
+                        urlencoding(sp),
+                        urlencoding(link)
+                    ),
+                    &body,
+                    t,
+                )
+            };
+            let out = match os(r, "space") {
+                Some(sp) => by_space(&sp)?,
+                None => match c.post_long(
+                    &sess,
+                    &format!("/v1/admin/federation/links/{}", urlencoding(link)),
+                    &body,
+                    t,
+                ) {
+                    Err(e) if e.to_string().starts_with("forbidden") => {
+                        let spaces: Vec<String> = c.with_store(|st| {
+                            let mut q = st
+                                .conn()
+                                .prepare("SELECT DISTINCT space FROM members WHERE account = ?1")?;
+                            let v = q
+                                .query_map([&sess.account], |x| x.get(0))?
+                                .collect::<rusqlite::Result<Vec<String>>>()?;
+                            Ok(v)
+                        })?;
+                        let sp = spaces
+                            .into_iter()
+                            .find(|sp| {
+                                c.get(
+                                    &sess,
+                                    &format!("/v1/spaces/{}/federation", urlencoding(sp)),
+                                    t,
+                                )
+                                .is_ok_and(|v| {
+                                    v["links"]
+                                        .as_array()
+                                        .is_some_and(|ls| ls.iter().any(|l| l["id"] == link))
+                                })
+                            })
+                            .ok_or(e)?;
+                        by_space(&sp)?
+                    }
+                    other => other?,
+                },
+            };
+            let _ = c.sync(0);
+            Ok(out)
+        }
+        "federation_block" => {
+            let mut b = json!({"on": r["on"].as_bool().unwrap_or(true)});
+            match (os(r, "domain"), os(r, "key")) {
+                (Some(d), None) => b["domain"] = json!(d),
+                (None, Some(k)) => b["key"] = json!(k),
+                _ => bail!("invalid: give domain or key"),
+            }
+            c.post(&sess, "/v1/admin/federation/blocks", &b)
+        }
+        "federation_rotate_key" => c.post_long(&sess, "/v1/admin/federation/rotate", &json!({}), t),
+        "federation_sync" => {
+            let out = c.post_long(
+                &sess,
+                "/v1/admin/federation/sync",
+                &json!({}),
+                Duration::from_secs(200),
+            )?;
+            let _ = c.sync(0);
+            Ok(out)
+        }
+        other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
     }
 }

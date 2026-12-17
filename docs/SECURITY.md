@@ -263,7 +263,32 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   on some networks; the per-person limits and the narrow commands keep
   that to nuisance.
 
-## Threat model and known gaps
+## Federation
+
+Federation is off until a server admin turns it on, and then a server
+answers only signed invites and requests from servers it has an active
+link with. Every request between servers carries an RFC 9421 signature
+with the server's federation key over the method, the full URL, the
+body's digest and the sender's domain, valid for at most five minutes
+and with a nonce the receiver keeps, so a request can't be changed,
+replayed or sent from elsewhere. Keys are pinned on first contact and
+change only through rotations signed by the old key; both admins can
+compare a verification code before accepting. Peers are rate-limited
+(3000 requests per 5 minutes each) and bodies capped (4 MiB), and an
+admin can block a domain or key. Plain http is refused except to
+loopback in debug builds.
+
+What a partner can do is limited by the host: it can forward only its
+own people's events, signed by their own devices, and only change its
+own people's membership; it can't change the space or another company's
+posts. Its people's ids can't take over a local account or another
+domain's. The host can read everything in the spaces it hosts,
+partners' words included, and a partner's copy holds whatever the host
+sends: choose whom to share with as you would choose whom to email.
+Retention and AI promises are recorded on the link, not enforced on the
+other side. A revoked device of a remote person is known to other
+servers only from that person's next event.
+
 
 - **The server can read content.** It must, to enforce rules and search.
   End-to-end encrypted spaces (MLS, with a post-quantum cipher suite) are

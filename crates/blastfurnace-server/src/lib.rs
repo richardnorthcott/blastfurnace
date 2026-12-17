@@ -22,6 +22,7 @@ pub mod db;
 pub mod desk;
 pub mod dht;
 pub mod errors;
+pub mod federation;
 pub mod files;
 pub mod forge;
 pub mod forge_write;
@@ -325,6 +326,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(portfolios::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
+        .merge(federation::routes::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -359,6 +361,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("counter", 1),
     ("dht", 1),
     ("discovery.names", 1),
+    ("federation", 1),
     ("files", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
@@ -421,6 +424,9 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     });
     v["bot"] = json!(srv.bot.account);
     v["signatures"] = json!("ed25519+ml-dsa-65");
+    if let Ok(Some(f)) = srv.with_store(|s| Ok(federation::well_known(s))) {
+        v["federation"] = f;
+    }
     Json(v)
 }
 
@@ -695,9 +701,11 @@ async fn post_events(
         })
         .collect();
     let s2 = srv.clone();
-    let results = blocking(move || {
+    let (mut results, shared) = blocking(move || {
         s2.with_store(|s| {
             let mut out = Vec::new();
+            // Events of spaces another server hosts go to that host.
+            let mut shared = Vec::new();
             for ev in &events {
                 let ev = match ev {
                     Ok(ev) => ev,
@@ -708,7 +716,12 @@ async fn post_events(
                 };
                 let r = if ev.event.author != a.account || ev.event.device != a.device {
                     json!({ "id": ev.id, "error": "forbidden: a device can only send its own account's events" })
-                } else if let Err(e) = guard::check_event(s, ev) {
+                } else if federation::replica_link(s, &ev.event.space)?.is_some() {
+                    shared.push((out.len(), ev.clone()));
+                    Value::Null
+                } else if let Err(e) =
+                    guard::check_event(s, ev).and_then(|_| federation::host_guard(s, ev))
+                {
                     json!({ "id": ev.id, "error": e.to_string() })
                 } else {
                     match s.host_apply(ev) {
@@ -724,10 +737,15 @@ async fn post_events(
                 };
                 out.push(r);
             }
-            Ok(out)
+            Ok((out, shared))
         })
     })
     .await?;
+    if !shared.is_empty() {
+        for (i, r) in federation::from_clients(&srv, shared).await {
+            results[i] = r;
+        }
+    }
     srv.notify();
     Ok(Json(json!({ "results": results })))
 }
@@ -1571,6 +1589,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
+    federation::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {

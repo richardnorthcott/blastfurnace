@@ -12,7 +12,7 @@ const USAGE: &str = "\
 blastfurnace-conformance: check a Blastfurnace server against the protocol spec
 
 Usage:
-  blastfurnace-conformance --server <url> [--invite <code>]... [--json] [--timeout <seconds>] [--rate-limits]
+  blastfurnace-conformance --server <url> [--invite <code>]... [--peer <url>] [--json] [--timeout <seconds>] [--rate-limits]
   blastfurnace-conformance --vectors
   blastfurnace-conformance --check-vectors <file>
 
@@ -20,6 +20,10 @@ Usage:
                         It makes accounts, spaces and posts: use a test server.
   --invite <code>       An invite code, for a server without open registration.
                         Give two for the checks that need a second account.
+  --peer <url>          A second server, for the federation checks. They run
+                        when both advertise federation; the suite shares a
+                        space between them (it turns federation on with .test
+                        domains when it is off and it is the admin of both).
   --json                Print the report as JSON.
   --timeout <seconds>   How long one request may take; at least 30, the
                         default, for the long-poll checks.
@@ -37,6 +41,7 @@ fn main() -> ExitCode {
     let mut invites = Vec::new();
     let mut json = false;
     let mut rate_limits = false;
+    let mut peer = None;
     let mut timeout = 30u64;
     let mut i = 0;
     let value = |i: usize| args.get(i + 1).cloned();
@@ -64,6 +69,7 @@ fn main() -> ExitCode {
                 Some(v) => invites.push(v),
                 None => return usage("--invite needs a code"),
             },
+            "--peer" => peer = take(),
             "--json" => json = true,
             "--rate-limits" => rate_limits = true,
             "--timeout" => match take().and_then(|v| v.parse().ok()) {
@@ -106,6 +112,7 @@ fn main() -> ExitCode {
     let mut opts = Options::new(&server);
     opts.invites = invites;
     opts.rate_limits = rate_limits;
+    opts.peer = peer.filter(|p| !p.is_empty());
     opts.timeout = Duration::from_secs(timeout.max(1));
     let report = run(&opts);
     if json {

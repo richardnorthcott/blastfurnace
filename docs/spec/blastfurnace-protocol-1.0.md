@@ -39,6 +39,7 @@ one for what it covers.
 11. [Anchoring](#11-anchoring)
 12. [Security considerations](#12-security-considerations)
 13. [Conformance](#13-conformance)
+14. [Federation](#14-federation)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -238,6 +239,9 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | --- | --- | --- |
 | `blastfurnace-event-v1` | the canonical bytes of an event | [§4.4](#44-signed-events) |
 | `blastfurnace-company-record-v1` | the canonical bytes of a company record | [§10.1](#101-company-ids-and-records) |
+| `blastfurnace-federation-http-v1` | the RFC 9421 signature base of a server-to-server request | [§14.3](#143-signed-requests) |
+| `blastfurnace-federation-invite-v1` | the canonical bytes of an invite | [§14.5](#145-invites) |
+| `blastfurnace-federation-rotation-v1` | the canonical bytes of a federation key rotation | [§14.4](#144-keys-and-pinning) |
 
 Other contexts are used by parts of the reference implementation outside
 this specification (encrypted logs). A key MUST NOT sign data for one
@@ -902,6 +906,7 @@ authentication, with its capability document:
 | `registration` | REQUIRED | `"open"` (anyone may register) or `"invite"` (the first account, or with an invite) |
 | `bot` | OPTIONAL | the account id of the server's own agent, which signs what integrations bring in |
 | `signatures` | OPTIONAL | when present, `"ed25519+ml-dsa-65"` |
+| `federation` | OPTIONAL | present when federation is on ([§14.2](#142-discovery)) |
 
 Clients MUST ignore members they don't know. A client reading a document
 without `min_version` MUST take it to equal `version`, and one without
@@ -963,6 +968,7 @@ the core ops whether or not it does.
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
+| `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 
@@ -1431,6 +1437,12 @@ output).
 - **Discovery is untrusted.** Every record, name match, DNS answer,
   signpost and announcement is a hint until the company record verifies
   ([§10](#10-discovery)).
+- **Federation.** A partner's copy is only as complete as the host lets
+  it be, and the host can read everything in the spaces it hosts,
+  partners' words included. A host can't forge a partner's people's
+  events (they're signed by their devices), but it vouches for the
+  partner's directory to other partners; keys are pinned on first contact
+  and compared with the verification code ([§14](#14-federation)).
 - **Sign-in.** Servers SHOULD rate-limit sign-in ([§8.3](#83-rate-limits)),
   SHOULD take the same time whether or not a handle exists, and MUST store
   passwords only with a slow, salted hash (the reference server uses
@@ -1494,6 +1506,252 @@ cargo run -p blastfurnace-conformance -- --check-vectors docs/spec/vectors.json
 ```
 
 A test in the conformance crate fails if the file and the code disagree.
+
+## 14. Federation
+
+*Feature: `federation`.* Two companies, each with its own server, can share
+a space. One server — the **host** — owns the space and orders its events
+([§6.1](#61-hosts-and-replicas)); the other — the **partner** — keeps a
+replica of it and serves it to its own people, whose events it forwards to
+the host. Each company keeps its own accounts, devices and admins; events
+stay signed by their authors' device keys, so every copy verifies them.
+
+Federation is **closed by default**: a server answers the routes of
+§14.3 only once its admin has turned federation on, and then accepts only
+invites, and other requests only from servers it has an active link with.
+
+### 14.1 Terms
+
+- A **domain** is a company's federation name: lower-case, letters,
+  digits and hyphens, at least two labels (`example.com`).
+- The **federation key** is a hybrid key ([§3.1](#31-device-keys)) that
+  signs a server's requests to other servers. Its **key id** is `fk_`
+  followed by the lower-case hex of the first 16 bytes of the SHA-256 of
+  the public key's bytes ([§3.1](#31-device-keys)). It is not a device key and not the
+  company key of [§10.1](#101-company-ids-and-records).
+- A **link** joins one space on one host to one partner. Its id is `fl_`
+  followed by 24 hex digits. Its **state** is one of `invited` (the host
+  sent the invite), `pending` (the partner received it), `active`,
+  `declined`, `disconnected`, `removed`, `cancelled` or `expired`.
+- A **remote account** is one homed on another server. A server stores it
+  under its original account id, with handle `<handle>@<home domain>`,
+  so its events verify unchanged.
+
+### 14.2 Discovery
+
+The well-known document ([§7.1](#71-the-well-known-document)) of a server
+with federation on has a `federation` member:
+
+```json
+"federation": {
+  "endpoint": "https://chat.example.com/v1/federation",
+  "domain": "example.com",
+  "key": "<base64 public key>",
+  "key_id": "fk_3a…",
+  "company": "c_…",
+  "rotations": [ { "…": "§14.4" } ]
+}
+```
+
+To find the server of a domain `D`, a server tries, in order, and stops at
+the first that gives a well-known document whose `federation.domain` is
+`D`:
+
+1. an address its admin configured for `D` (MAY be supported);
+2. DNS SRV `_blastfurnace._tcp.D`, in order of priority then weight,
+   `https://<target>:<port>`;
+3. the DNS TXT record of [§10.4](#104-dns), when it names a URL;
+4. `https://D`.
+
+A company id (`c_…`) MAY be given instead of a domain; it is resolved
+through the discovery table ([§10.2](#102-the-discovery-table)) and the
+server it names is used.
+
+Federation requests MUST use HTTPS. A server MAY allow plain HTTP to a
+loopback address for tests; the reference server does so only in debug
+builds. Names under the special-use domains `.test`, `.localhost`,
+`.invalid`, `.example` and `.local` MUST NOT be looked up in public DNS.
+
+### 14.3 Signed requests
+
+Every request between servers, except fetching the well-known document,
+is signed with HTTP Message Signatures (RFC 9421), with these rules:
+
+- The request carries `Content-Digest: sha-256=:<base64>:` of the body
+  (RFC 9530; the digest of an empty body for GET) and
+  `Blastfurnace-From: <domain>`.
+- `Signature-Input` and `Signature` have one member, labelled `bf`. The
+  covered components are, in this order, `"@method"`, `"@target-uri"`,
+  `"content-digest"` and `"blastfurnace-from"`. The parameters are
+  `created`, `expires`, `nonce`, `keyid` (the key id of §14.1) and
+  `tag="blastfurnace-federation-v1"`.
+- The signature base is built as in RFC 9421 §2.5; the signature is the
+  hybrid signature ([§3.3](#33-signing)) of that base under the context
+  `blastfurnace-federation-http-v1`, base64 in the `Signature`
+  byte sequence.
+- `@target-uri` is the full URL as the sender addressed it: the
+  receiver's well-known `endpoint` origin and the path and query.
+
+A receiver MUST refuse with 401 a request that is unsigned, malformed,
+whose digest doesn't match the body, whose `created` is more than 300
+seconds from its clock, whose `expires` has passed or is more than 300
+seconds after `created`, or whose `(keyid, nonce)` it has seen before
+(a **replay**; receivers keep nonces until they expire). It MUST refuse
+with 403 a request from a blocked domain or key, signed with a key other
+than the one pinned for the sender's domain (§14.4), or — except an
+invite — from a domain it has no link with. It MAY answer 429 when a peer
+sends too many requests (the reference server allows 3000 per 5 minutes
+per peer) and SHOULD cap bodies (4 MiB in the reference server).
+
+### 14.4 Keys and pinning
+
+A server pins a peer's federation key on first contact: when it sends an
+invite to the peer, or when it receives one and finds the sender's server
+by discovery. A pinned key changes only through a **rotation**:
+
+```json
+{"v": 1, "domain": "example.com", "old": "fk_…", "new": "fk_…",
+ "key": "<new public key>", "at": 1760000000000, "sig": "<base64>"}
+```
+
+signed by the old key, over the canonical JSON of the rotation with
+`sig` set to `""`, under the context `blastfurnace-federation-rotation-v1`.
+A server publishes its rotations in its well-known document and SHOULD
+send each to its peers (`POST /v1/federation/key {rotation}`). A receiver
+that sees an unknown key id for a pinned domain MUST accept it only if a
+chain of rotations leads to it from the pinned key, and then pins it. A
+different key without such a chain MUST be refused; people resolve it out
+of band.
+
+### 14.5 Invites
+
+A space admin on the host invites a domain. The host server MUST check
+that the space is one it hosts (not a replica) and that the person may
+manage it, discover the domain (§14.2), pin its key, and send it a signed
+**invite** (`POST /v1/federation/invites`):
+
+| Member | Meaning |
+| --- | --- |
+| `v` | `1` |
+| `id` | the link id |
+| `space`, `space_name`, `topic` | the space |
+| `host`, `host_key` | the host's domain and federation public key |
+| `to` | the invited domain |
+| `rules` | the space-wide rules (below) |
+| `backfill` | `"full"` or `"from_now"` |
+| `created_at`, `expires_at` | ms; at most 30 days apart (default 7) |
+| `sig` | the host key's signature over the canonical JSON with `sig` `""`, context `blastfurnace-federation-invite-v1` |
+
+The receiver MUST check that the invite is signed by the sender's key,
+that `host` is the sender, that `to` is its own domain, that it hasn't
+expired and that its id is new; it keeps it as a `pending` request for
+its server admin. An invite is single-use: once accepted, declined or
+expired it can't be accepted again.
+
+The **rules** are `{outside_agents, min_retention_days,
+max_retention_days, moderation, e2ee}`: whether the partner may add its
+agents, the retention range the partner must promise, a moderation note
+shown before accepting, and `e2ee`, which MUST be `false` in this version
+(it is reserved for end-to-end encrypted spaces).
+
+Both admins see a **verification code** and MAY compare it out of band:
+the SHA-256 of `blastfurnace-federation-code-v1`, the invite id, the
+host's and the partner's federation public keys (base64), each followed
+by a zero byte; bytes 0–2, 3–5 and 6–8 each read as a big-endian
+number modulo 10000, written as four digits joined by `-` (`0421-9310-0077`).
+
+The partner's admin accepts (`POST /v1/federation/accept {link, policy,
+delegate, accounts, devices}`) or declines (`POST /v1/federation/decline
+{link}`). The **policy** is the partner's promise, recorded on the link
+by both sides: `{agents, retention_days, ai, legal_hold}`, with `ai` one
+of `allowed`, `local_only`, `not_allowed`. The host MUST refuse a policy
+outside the rules. On accept the host:
+
+1. adds the partner's directory entries (`accounts`, `devices`: the
+   delegate and their devices) as remote accounts;
+2. adds the **delegate** — the partner's accepting admin — to the space as
+   an admin, signed by the host's **federation agent** (an agent account
+   the inviter's client made a space admin before inviting);
+3. marks the link `active`.
+
+The partner then pulls the space (§14.6).
+
+### 14.6 Replication
+
+The host orders every event of a shared space with its seq as usual. A
+partner stores the host's entries in order, verifying each as a replica
+does ([§4.5](#45-verifying-an-event), [§6](#6-applying-events)); it keeps
+the host's seq as the link's **cursor**.
+
+- **Pull.** `GET /v1/federation/spaces/{space}/events?since=<seq>` answers
+  `{link, entries, next, more, accounts, devices}`: log entries after
+  `since` (at most 1000), and the directory entries needed to verify them.
+- **Push.** After new entries the host sends `POST /v1/federation/push
+  {link, after, next, entries, accounts, devices}`. A partner whose
+  cursor isn't `after` answers `{"pulling": true}` and pulls instead.
+  The host retries failed pushes with backoff; the partner also pulls
+  periodically, so either side catching up after an outage needs nothing
+  more.
+- **Backfill.** With `full`, the partner gets every entry. With
+  `from_now`, the host sends every entry except posts and their comments,
+  reactions and tasks made before the link (and their edits); those
+  entries are not sent at all.
+- **Forwarding.** A partner checks its own members' events as a host
+  would, then sends them to the host: `POST /v1/federation/events
+  {link, events, accounts, devices}` (at most 200). The host checks that
+  each author is homed at the sender, verifies, applies (§14.7) and
+  answers one result per event, `{id, seq}` or `{id, error}`, as in
+  [§8.5](#85-sync). The partner answers its client with the host's
+  result. When the host can't be reached the partner queues the event,
+  answers `{"seq": 0, "queued": true}`, and resends it for up to 7 days.
+
+`accounts` entries are `{id, handle, name, agent, home}` with `handle`
+the local part. A receiver MUST refuse an account whose id is already one
+of its own local accounts or homed at another domain, and MUST NOT accept
+from a peer devices of accounts not homed there.
+
+### 14.7 Membership and policy
+
+On a shared space the host enforces, in addition to [§6.4](#64-permissions):
+
+- **Each company manages its own people.** A `member_set` or
+  `member_remove` naming an account homed elsewhere than its author is
+  refused, except by the host's federation agent. A remote account may be
+  added only while its company's link is active and not muted.
+- **Outside agents** may be added only when the rules and the partner's
+  policy both allow them.
+- **The host's rules.** A partner's people may not `space_update`, nor
+  delete or edit content of another company.
+- **Mute.** The host may mute a partner company: its people's events are
+  refused until unmuted.
+- **Remove and disconnect.** The host may remove a partner company, and
+  either side may disconnect (`POST /v1/federation/link {link, state}`).
+  The host's federation agent removes the company's members, and the host
+  stops sending. The partner keeps its copy, read-only, and receives
+  nothing new.
+- **Server bots.** An account that every server has under the same id
+  (the reference server's `a_furnace`) MUST NOT be a member of a shared
+  space; a host MUST NOT invite for a space it was ever a member of.
+
+### 14.8 Admin API
+
+Not needed for interoperation; the reference server's routes, all with a
+server admin's bearer token unless noted:
+
+| Route | Meaning |
+| --- | --- |
+| `GET /v1/federation/status` | any account: `{enabled, domain, url, key_id, fingerprint, agent, admin, pending_requests}` |
+| `GET`, `PUT /v1/admin/federation` | settings `{enabled, domain, url, hosts, rate_per_5min}`, pinned peers, blocks |
+| `GET /v1/admin/federation/requests` | pending invites |
+| `POST /v1/admin/federation/requests/{id}/accept` `{policy}`, `…/decline` | answer one |
+| `GET /v1/admin/federation/links` | every link |
+| `POST /v1/admin/federation/links/{id}` `{do}` | `mute`, `unmute`, `remove`, `disconnect`, `cancel` |
+| `POST /v1/admin/federation/blocks` `{domain \| key, on}` | block or unblock |
+| `POST /v1/admin/federation/rotate` | rotate the federation key |
+| `POST /v1/admin/federation/sync` | push, forward and pull now |
+| `GET /v1/spaces/{id}/federation` | members of the space: its host, links and companies |
+| `POST /v1/spaces/{id}/federation/invites` `{domain, backfill, rules, days}` | space admins: invite |
+| `POST /v1/spaces/{id}/federation/links/{link}` `{do}` | space admins of the host: as above |
 
 ## Appendix A. Test vectors
 

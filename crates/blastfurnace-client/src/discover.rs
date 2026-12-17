@@ -70,6 +70,10 @@ impl Txt for SystemDns {
 }
 
 fn dns_query(name: &str, id: u16) -> Result<Vec<u8>> {
+    dns_query_type(name, id, 16)
+}
+
+fn dns_query_type(name: &str, id: u16, qtype: u16) -> Result<Vec<u8>> {
     let mut q = Vec::with_capacity(32 + name.len());
     q.extend_from_slice(&id.to_be_bytes());
     q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]); // RD, 1 question
@@ -78,8 +82,123 @@ fn dns_query(name: &str, id: u16) -> Result<Vec<u8>> {
         q.push(label.len() as u8);
         q.extend_from_slice(label.as_bytes());
     }
-    q.extend_from_slice(&[0, 0, 16, 0, 1]); // TXT, IN
+    q.push(0);
+    q.extend_from_slice(&qtype.to_be_bytes());
+    q.extend_from_slice(&[0, 1]); // IN
     Ok(q)
+}
+
+/// One SRV record (RFC 2782).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Srv {
+    pub priority: u16,
+    pub weight: u16,
+    pub port: u16,
+    pub target: String,
+}
+
+/// A domain name at `i`, following compression pointers; and the index
+/// after it.
+fn read_name(b: &[u8], mut i: usize) -> Result<(String, usize)> {
+    let (mut labels, mut end, mut jumps) = (Vec::new(), None, 0);
+    loop {
+        let l = *b.get(i).context("short answer")? as usize;
+        if l == 0 {
+            return Ok((labels.join("."), end.unwrap_or(i + 1)));
+        }
+        if l & 0xc0 == 0xc0 {
+            let p = ((l & 0x3f) << 8) | *b.get(i + 1).context("short answer")? as usize;
+            end.get_or_insert(i + 2);
+            jumps += 1;
+            anyhow::ensure!(jumps < 32, "bad name");
+            i = p;
+            continue;
+        }
+        let label = b.get(i + 1..i + 1 + l).context("short answer")?;
+        labels.push(String::from_utf8_lossy(label).to_ascii_lowercase());
+        i += 1 + l;
+    }
+}
+
+/// The SRV records in a DNS answer with the given id, best first
+/// (lowest priority, then highest weight).
+pub fn parse_srv_answer(b: &[u8], id: u16) -> Result<Vec<Srv>> {
+    anyhow::ensure!(
+        b.len() >= 12 && b[0..2] == id.to_be_bytes(),
+        "not our answer"
+    );
+    let (qd, an) = (
+        u16::from_be_bytes([b[4], b[5]]) as usize,
+        u16::from_be_bytes([b[6], b[7]]) as usize,
+    );
+    let mut i = 12;
+    for _ in 0..qd {
+        i = skip_name(b, i)? + 4;
+    }
+    let mut out = vec![];
+    for _ in 0..an {
+        i = skip_name(b, i)?;
+        let h = b.get(i..i + 10).context("short answer")?;
+        let (ty, len) = (
+            u16::from_be_bytes([h[0], h[1]]),
+            u16::from_be_bytes([h[8], h[9]]) as usize,
+        );
+        i += 10;
+        let rd = b.get(i..i + len).context("short answer")?;
+        if ty == 33 && rd.len() >= 7 {
+            let (target, _) = read_name(b, i + 6)?;
+            if !target.is_empty() {
+                out.push(Srv {
+                    priority: u16::from_be_bytes([rd[0], rd[1]]),
+                    weight: u16::from_be_bytes([rd[2], rd[3]]),
+                    port: u16::from_be_bytes([rd[4], rd[5]]),
+                    target,
+                });
+            }
+        }
+        i += len;
+    }
+    out.sort_by(|a, b| a.priority.cmp(&b.priority).then(b.weight.cmp(&a.weight)));
+    Ok(out)
+}
+
+/// SRV records for `name` (such as `_blastfurnace._tcp.example.com`) from
+/// the system's DNS servers, best first; none on any failure.
+pub fn srv_lookup(name: &str) -> Vec<Srv> {
+    for s in system_dns_servers().iter().take(3) {
+        let id: u16 = rand::random();
+        let Ok(q) = dns_query_type(name, id, 33) else {
+            return vec![];
+        };
+        let Ok(sock) = UdpSocket::bind(if s.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }) else {
+            continue;
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+        if sock.send_to(&q, s).is_err() {
+            continue;
+        }
+        let mut buf = [0u8; 4096];
+        while let Ok((n, from)) = sock.recv_from(&mut buf) {
+            if from != *s {
+                continue;
+            }
+            if let Ok(v) = parse_srv_answer(&buf[..n], id) {
+                return v;
+            }
+            break;
+        }
+    }
+    vec![]
+}
+
+fn system_dns_servers() -> Vec<SocketAddr> {
+    std::fs::read_to_string("/etc/resolv.conf")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("nameserver"))
+        .filter_map(|a| a.trim().split('%').next()?.parse::<std::net::IpAddr>().ok())
+        .map(|ip| SocketAddr::new(ip, 53))
+        .collect()
 }
 
 fn skip_name(b: &[u8], mut i: usize) -> Result<usize> {
@@ -631,6 +750,43 @@ pub fn action(r: &Value, known: &[String]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_srv_answers() {
+        let q = dns_query_type("_blastfurnace._tcp.example.com", 0x4242, 33).unwrap();
+        assert_eq!(&q[q.len() - 4..], &[0, 33, 0, 1]);
+        let mut a = q.clone();
+        a[2] |= 0x80;
+        a[7] = 2; // two answers
+        let rr = |prio: u16, weight: u16, port: u16, target: &[u8]| {
+            let mut r = vec![0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60];
+            let mut rd = vec![];
+            rd.extend_from_slice(&prio.to_be_bytes());
+            rd.extend_from_slice(&weight.to_be_bytes());
+            rd.extend_from_slice(&port.to_be_bytes());
+            rd.extend_from_slice(target);
+            r.extend_from_slice(&(rd.len() as u16).to_be_bytes());
+            r.extend_from_slice(&rd);
+            r
+        };
+        a.extend(rr(20, 0, 8640, b"\x06backup\x07example\x03com\x00"));
+        // The second target ends in a pointer to "example.com" in the question.
+        let off = 12 + 1 + "_blastfurnace".len() + 1 + "_tcp".len();
+        a.extend(rr(
+            10,
+            5,
+            443,
+            &[4, b'f', b'u', b'r', b'n', 0xc0, off as u8],
+        ));
+        let v = parse_srv_answer(&a, 0x4242).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].target.as_str(), v[0].port), ("furn.example.com", 443));
+        assert_eq!(
+            (v[1].target.as_str(), v[1].port),
+            ("backup.example.com", 8640)
+        );
+        assert!(parse_srv_answer(&a, 0x1111).is_err());
+    }
 
     #[test]
     fn reads_txt_answers() {

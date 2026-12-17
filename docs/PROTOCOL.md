@@ -975,10 +975,90 @@ Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed
 `BLASTFURNACE1`, is written to a chain by the host's own command. Proofs are kept,
 so any device can recheck a thread against the root on chain.
 
-## Federation (planned)
+## Federation (`federation`)
 
-Events are already self-certifying (signed by device keys that the
-directory binds to accounts), so a space can be hosted by one server
-and replicated by others. What remains is server-to-server
-authentication, account addressing across servers (`@ken@example.com`)
-and the rules for which server orders a shared space.
+Two companies' servers can share a space. The normative rules are in
+[§14 of the spec](spec/blastfurnace-protocol-1.0.md#14-federation); this
+is how the reference server does it, and the choices it makes.
+
+**Turning it on.** Off by default. A server admin sets
+`federation_settings {enabled: true, domain, url}` (`PUT
+/v1/admin/federation`); `url` is the https address other servers reach.
+`hosts {domain: url}` pins addresses for domains, like `/etc/hosts`,
+tried before DNS. The server
+then publishes `federation {endpoint, domain, key, key_id, company,
+rotations}` in its well-known document. Other servers find it from the
+domain by SRV `_blastfurnace._tcp.<domain>`, then the TXT record, then
+`https://<domain>`; or from a company id through the discovery table.
+
+**The federation key** is its own hybrid key (`fk_…`), separate from
+the company key so it can be rotated (`federation_rotate_key`): the
+rotation is signed by the old key, published in the well-known document
+and sent to every pinned peer. Peers pin a key on first contact and
+follow only signed rotations; any other key change is refused.
+
+**Requests between servers** are RFC 9421 signatures over `@method`,
+`@target-uri`, `content-digest` and `blastfurnace-from`, with `created`,
+`expires` (5 minutes at most), a `nonce` (kept to refuse replays), the
+key id and the tag `blastfurnace-federation-v1`. Unsigned, stale,
+tampered and replayed requests are 401; wrong keys, blocked domains or
+keys and servers without a link are 403. Each peer may send 3000
+requests per 5 minutes; bodies are capped at 4 MiB, a forward at 200
+events and a pull at 1000 entries. Plain http is allowed only to
+loopback addresses, and only in debug builds.
+
+**Inviting.** A space admin runs `federation_invite {space, domain,
+backfill?, rules?, days?}`. The client first makes the server's
+**federation agent** (an agent account, handle `federation`) an admin of
+the space; the agent signs what the host does on a company's behalf
+(adding a partner's delegate, removing a company's people). The server
+finds the domain's server, pins its key and sends a signed invite: single
+use, bound to that domain, expiring after `days` (7; at most 30). The
+answer has a verification code both admins can read to each other.
+`rules` are the space-wide rules shown before accepting:
+`outside_agents`, `min_retention_days`, `max_retention_days`,
+`moderation` and `e2ee` (reserved for MLS; must be false). A space where
+the server's own bot (`a_furnace`, the same id on every server) was ever
+a member can't be shared.
+
+**Accepting.** The partner's server admin sees `federation_requests` and
+answers `federation_accept {request, policy}` or `federation_decline`.
+The policy — `{agents, retention_days, ai: allowed|local_only|
+not_allowed, legal_hold}` — is the partner's promise and must fit the
+rules; both sides record it, with the rules, on the link. The accepting
+admin becomes the company's **delegate**: the host's agent adds them to
+the space as an admin, and they add and remove their own people. The
+partner then copies the space: everything (`full`), or (`from_now`) the
+space's structure and members with only posts from the link on.
+
+**Replication.** The host keeps ordering the space. Partners store its
+entries at their own seqs and track the host's seq as the link's cursor.
+The host pushes new entries (with backoff when a partner is down); a
+partner pulls on a gap, every 30 seconds, and on `federation_sync`. A
+partner's members post to their own server, which checks the event as a
+host would and forwards it at once: the client gets the host's seq or its
+refusal. If the host can't be reached, the event is queued and sent when
+it is back (for 7 days); the client gets `seq: 0, queued: true` and sees
+it once the host has ordered it.
+
+**Remote people.** Accounts keep their ids everywhere; on other servers
+their handle is `handle@domain` and the directory records their home.
+Their device keys travel with their events, so signatures verify on
+every copy. An id that clashes with a local account, or that another
+domain already owns, is refused.
+
+**Each company manages its own people.** The host refuses a member change
+for another company's people, except by its agent; a partner can't
+change the space, nor delete or edit another company's posts. The host
+can mute a partner company (`federation_mute`): its people's events are
+refused. Either side can `federation_disconnect`: the host's agent
+removes the partner company's people and nothing more is sent; the
+partner keeps its copy, read-only. `federation_links` lists links with
+their state, policy, cursor, queue and last error. `federation_block
+{domain | key}` refuses a domain or key for everything.
+
+**Not built yet:** handing a space's hosting to another company,
+abuse reports reaching both admins, DNSSEC checks of the SRV and TXT
+answers, invites by email to domains without a server, telling partners
+about a revoked device before that person's next event, and end-to-end
+encrypted shared spaces (the `e2ee` rule is the hook for MLS).

@@ -111,7 +111,10 @@ impl Store {
 
     pub fn upsert_account(&self, a: &AccountInfo) -> Result<()> {
         blastfurnace_proto::check_id(&a.id)?;
-        ensure!(valid_handle(&a.handle), "bad handle");
+        ensure!(
+            valid_handle(&a.handle) || valid_remote_handle(&a.handle),
+            "bad handle"
+        );
         self.conn.execute(
             "INSERT INTO accounts(id, handle, name, agent) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET handle = excluded.handle, name = excluded.name, agent = excluded.agent",
@@ -346,6 +349,14 @@ fn collect_log(mut rows: rusqlite::Rows<'_>) -> Result<Vec<LogEntry>> {
         });
     }
     Ok(out)
+}
+
+/// The handle of an account that lives on another server (federation,
+/// spec §14.7): its handle there, `@`, and that server's domain.
+pub fn valid_remote_handle(h: &str) -> bool {
+    h.split_once('@').is_some_and(|(local, domain)| {
+        valid_handle(local) && blastfurnace_proto::federation::valid_domain(domain)
+    })
 }
 
 pub fn valid_handle(h: &str) -> bool {
