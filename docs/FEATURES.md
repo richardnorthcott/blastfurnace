@@ -184,6 +184,17 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   People link their Slack identity with a one-time code; recent history
   can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
   `slack_link_me`). Feature `slack`.
+- **Buzz (Flux).** Link spaces with Buzz channels over Nostr: a Master
+  Smith links a space, the channel's admin adds the furnace's key. Forum
+  posts and replies become posts and nested comments, a stream channel a
+  post per day; edits, deletes, reactions, mentions and file links go
+  both ways, and every bridged item keeps its Nostr event id and
+  signature on a `flux_message` card. The furnace announces itself with
+  an ML-DSA attestation of its key; people link their Nostr keys with a
+  two-way proof. Approvals from Buzz are recorded as classical-signed and
+  never satisfy actions kept for native approvals. A server can also run
+  as a Flux node beside a Buzz relay (`flux_link`, `flux_identity_start`,
+  `flux_policy`, `--flux-node`). Feature `flux`.
 - **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
   server, once per space and sign in with OAuth; grant each to the
   Apprentices that may use it. Calls go through the server, which holds

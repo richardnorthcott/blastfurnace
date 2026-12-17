@@ -1,0 +1,21 @@
+[package]
+name = "blastfurnace-flux"
+description = "Flux: the Nostr side of linking Blastfurnace servers with Buzz communities (events, BIP-340 keys, relay messages, Flux event kinds)"
+version.workspace = true
+edition.workspace = true
+# Server-side plugin code, like blastfurnace-server.
+license = "AGPL-3.0-or-later"
+publish.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+blastfurnace-proto.workspace = true
+k256 = { version = "0.13", default-features = false, features = ["schnorr", "std"] }

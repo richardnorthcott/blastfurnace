@@ -26,6 +26,8 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+// Parsed once at start; Serve's size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 enum Cmd {
     /// Run the server.
     Serve {
@@ -85,6 +87,11 @@ enum Cmd {
         /// Don't announce the server on the local network (Bonjour, mDNS).
         #[arg(long)]
         no_bonjour: bool,
+        /// Run as a Flux node beside this Buzz relay (wss://…, or ws:// on
+        /// this machine): channels whose admins add the furnace's key
+        /// become spaces. "off" stops a node set earlier.
+        #[arg(long, env = "BLASTFURNACE_FLUX_NODE")]
+        flux_node: Option<String>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
     /// The command gets BLASTFURNACE_ANCHOR_HEX (the 39 bytes to write) and prints a
@@ -286,6 +293,7 @@ fn main() -> Result<()> {
             tailscale,
             tailscale_port,
             no_bonjour,
+            flux_node,
         } => {
             // Settings an admin saved from an app; a flag given here wins.
             let saved = {
@@ -465,6 +473,12 @@ fn main() -> Result<()> {
                     signpost_keys: signpost_key,
                 },
             )?;
+            if let Some(r) = flux_node {
+                let r = Some(r.as_str()).filter(|r| *r != "off");
+                if let Some(n) = blastfurnace_server::flux::set_node(&srv, r)? {
+                    blastfurnace_server::report!("Flux node beside {n}");
+                }
+            }
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()

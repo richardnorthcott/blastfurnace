@@ -294,6 +294,53 @@ messages to show as them (and Slack mentions to reach them) runs
 `slack_link_me` and sends the code to the app in Slack. A server admin
 can match people instead: `slack_people` lists who has been seen with
 their email, and `slack_confirm user=U… account=@aiko` links one.
+### Linking Buzz (Flux)
+
+Flux links spaces with Buzz channels over Nostr. The server makes its own
+Nostr key the first time Flux is used (`blastfurnace flux_status` shows
+its npub). To link a channel:
+
+1. A Master Smith (server admin) links a space:
+
+   ```bash
+   blastfurnace flux_link space=s_… relays=wss://relay.buzz.example.com group=<channel id> mode=forum name=design
+   ```
+
+   `group` is the channel's id: its UUID in Buzz, the `h` tag on its
+   events. `mode` is
+   `forum` for a forum channel (posts and replies) or `stream` for a
+   chat (one post per day, messages as comments). The answer names the
+   furnace's npub and the link waits (`pending`).
+2. An admin of the Buzz channel adds that npub to the channel as a bot
+   member. The link turns `active` within seconds (`flux_links`), and
+   anything written in the space meanwhile is sent.
+
+People link their Nostr key with `flux_identity_start`: they sign the
+claim it gives with their key (in Buzz, or any Nostr signer) and send it
+back with `flux_identity_finish event=…`, or publish it to the relay.
+`flux_rotate` gives the furnace a new key; each channel then adds the new
+npub. `flux_policy space=s_… native_only=release,merge_main,money,delete`
+sets which actions a Buzz approval can never satisfy (that is the
+default).
+
+#### Running a Flux node
+
+A Flux node is a server that runs beside a Buzz relay and shares
+whichever channels the channels' admins choose: when an admin adds the
+furnace's npub to a channel, the node makes a Closed space for it (the
+server's admins are its owners) and links it; removing the npub stops
+sharing. It uses only the relay's WebSocket and NIP-11 document, as a
+bot member.
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace serve --flux-node wss://relay.buzz.example.com …
+```
+
+or `BLASTFURNACE_FLUX_NODE=…`; `--flux-node off` stops. On the same
+machine as the relay, plain `ws://127.0.0.1:<port>` works (`ws://` is
+refused for any other host). `packaging/flux-node/` has a Dockerfile and a
+compose file that runs the node in the relay's network namespace.
+
 ### Messaging channels (Tuyeres)
 
 A server admin sets up each channel with `set_channel_adapter kind=…`
