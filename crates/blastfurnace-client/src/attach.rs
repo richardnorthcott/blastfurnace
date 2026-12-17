@@ -99,7 +99,7 @@ impl Client {
 
     /// A file's reference from an object, an id (asked of the server) or a
     /// path on this device (uploaded first).
-    fn file_ref(&self, sess: &Session, v: &Value) -> Result<FileRef> {
+    pub(crate) fn file_ref(&self, sess: &Session, v: &Value) -> Result<FileRef> {
         match v {
             Value::Object(_) => {
                 let f: FileRef = serde_json::from_value(v.get("file").unwrap_or(v).clone())

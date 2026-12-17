@@ -23,6 +23,7 @@ pub mod jj;
 pub mod locks;
 pub mod logs;
 pub mod mcp;
+mod moderation;
 mod net;
 mod readsync;
 pub mod search;
@@ -64,6 +65,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("ai.providers", 1),
     ("anchoring", 1),
     ("audit", 1),
+    ("automod", 1),
     ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
@@ -85,6 +87,8 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
+    ("emoji", 1),
+    ("events.rsvp", 1),
     ("federation", 1),
     ("files", 1),
     ("files.attachments", 2),
@@ -113,12 +117,15 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
+    ("moderation", 1),
     ("nodes", 1),
+    ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
     ("rest.writes", 1),
+    ("roles", 1),
     ("runs", 1),
     ("search", 1),
     ("skills", 1),
@@ -569,3 +576,5 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_roles;

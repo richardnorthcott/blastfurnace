@@ -372,6 +372,36 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("change_password", "{old, new}"),
     ("needs_you_count", "Number of posts that need you"),
     ("help", "This list"),
+    // Roles, moderation, auto-mod, custom emoji, polls and community events (moderation.rs).
+    ("automod", "{space}: the space's auto-mod rules (moderators)"),
+    ("automod_held", "{space}: what auto-mod is holding for a moderator"),
+    ("automod_review", "{hold, decision: approve|reject}: let a held post or comment in, as its author signed it, or drop it"),
+    ("ban", "{space, handle, reason?, delete_hours?}: bar someone below your highest role from the space, remove them, and delete their posts and comments from the last delete_hours (at most 168)"),
+    ("can", "{space, permission, handle?}: whether you (or someone) may do it there now, from this device's copy"),
+    ("emoji", "{space?}: custom emoji and stickers (the space's and the server's), each with :code: and the url of its image"),
+    ("emoji_add", "{space, name, file, sticker?}: add a custom emoji :name: (PNG, GIF or WebP; emoji up to 256 KiB and 128 px, stickers 512 KiB and 320 px); file as for post"),
+    ("emoji_remove", "{space, name}"),
+    ("event", "{id}: a community event: when, where, who's going or interested, your answer and reminders, and its card"),
+    ("event_create", "{space, title, start, end?, location_kind: voice|url|place, location?, notes?, recur?: daily|weekly|monthly, recur_count?, remind_minutes?, announce?}: times in ms; announce posts it with an RSVP card"),
+    ("event_rsvp", "{event, status: going|interested|none}: answer; reminders come before each of the next occurrences"),
+    ("events", "{space?}: upcoming community events"),
+    ("kick", "{space, handle, reason?}: remove someone below your highest role, on the moderation log"),
+    ("mod_log", "{space, limit?}: who moderated what, when and why, auto-mod included, and who is banned or timed out now"),
+    ("permissions", "{space, handle?}: everything you (or someone) may do in the space, their roles and place in the hierarchy, from this device's copy"),
+    ("poll", "{poll}: a poll and its results, when you may see them"),
+    ("poll_close", "{poll}: close a poll and post its results card"),
+    ("poll_create", "{space, question, options, multi?, anonymous?, closes_in_minutes?, results?: always|after_vote|after_close, post?}: a poll on your post, or on a new one with voting buttons; anonymous votes go to the server, which never says who voted for what"),
+    ("poll_vote", "{poll, choices?: [0, 2] | choice?: 1}: vote, or change your vote; no choices takes it back"),
+    ("role_assign", "{space, role, handle, on?}: give someone a custom role below your highest, or take it away"),
+    ("role_set", "{space, role, name?, color?, position?, mentionable?, allow?, deny?, removed?}: make or change a custom role (position 1 to 999), or override a built-in role's permissions with allow and deny"),
+    ("roles", "{space}: the space's roles, overrides and who holds them, and every permission name"),
+    ("server_emoji_add", "{name, file, sticker?, removed?}: a server-wide custom emoji (server admins)"),
+    ("set_automod", "{space, config: {enabled, rules: [{id, kind: keyword|links|invites|mentions|repeat|new_account|caps, action: block|hold|warn|timeout|alert, words?, regex?, domains?, all_links?, allow_domains?, max?, count?, window_secs?, min_age_hours?, min_len?, ratio?, timeout_secs?, exempt_roles?, alert?}], exempt_roles?}}"),
+    ("slow_mode", "{space, seconds}: each person may post or comment once every so many seconds (0: off)"),
+    ("timeout", "{space, handle, minutes, reason?}: mute someone below your highest role (at most 28 days)"),
+    ("unban", "{space, handle, reason?}"),
+    ("untimeout", "{space, handle, reason?}"),
+    ("warn", "{space, handle, reason}: a warning on the moderation log"),
 ];
 
 fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
@@ -687,7 +717,7 @@ impl Client {
             .unwrap_or_default())
     }
 
-    fn space_of_post(&self, post: &str) -> Result<String> {
+    pub(crate) fn space_of_post(&self, post: &str) -> Result<String> {
         self.with_store(|s| {
             s.conn()
                 .query_row("SELECT space FROM posts WHERE id = ?1", [post], |r| {
@@ -718,7 +748,7 @@ impl Client {
         })
     }
 
-    fn account_id(&self, who: &str) -> Result<String> {
+    pub(crate) fn account_id(&self, who: &str) -> Result<String> {
         let who = who.trim();
         if who.starts_with("a_") {
             return Ok(who.to_string());
@@ -1515,6 +1545,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(json!({ "added": added }))
         }
         "card_action" => dispatch_inner(c, &crate::cards::press(c, r)?),
+        "automod" | "automod_held" | "automod_review" | "ban" | "can" | "emoji" | "emoji_add" | "emoji_remove" | "event" | "event_create" | "event_rsvp" | "events" | "kick" | "mod_log" | "permissions" | "poll" | "poll_close" | "poll_create" | "poll_vote" | "role_assign" | "role_set" | "roles" | "server_emoji_add" | "set_automod" | "slow_mode" | "timeout" | "unban" | "untimeout" | "warn" => crate::moderation::run(c, action, r),
         "react" => {
             let target = s(r, "target")?;
             let space = c.space_of_target(target)?;
