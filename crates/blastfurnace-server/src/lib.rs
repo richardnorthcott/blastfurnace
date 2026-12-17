@@ -40,6 +40,7 @@ pub mod tailscale;
 pub mod tls;
 pub mod tongs;
 pub mod tools;
+pub mod tuyeres;
 pub mod web;
 pub mod workflow;
 
@@ -307,6 +308,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(tuyeres::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
@@ -333,6 +335,8 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("calendar", 1),
     ("cards", 1),
     ("changes", 1),
+    ("channels", 1),
+    ("channels.inbound", 1),
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),
@@ -1518,6 +1522,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
+    tuyeres::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {

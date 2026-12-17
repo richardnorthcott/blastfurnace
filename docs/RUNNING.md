@@ -294,6 +294,60 @@ messages to show as them (and Slack mentions to reach them) runs
 `slack_link_me` and sends the code to the app in Slack. A server admin
 can match people instead: `slack_people` lists who has been seen with
 their email, and `slack_confirm user=U… account=@aiko` links one.
+### Messaging channels (Tuyeres)
+
+A server admin sets up each channel with `set_channel_adapter kind=…`
+and its settings; the server checks them with the platform and answers
+the `webhook_url` to give the platform (if it can't register it itself).
+The webhook URL is built from `--public-url`, which must be the HTTPS
+address the platforms reach. `channel_adapters` shows what is set up,
+never the secrets; `set_channel_adapter kind=… enabled=false` switches a
+channel off at once, `inbound=false` stops reading what comes in.
+
+- **Telegram**: talk to @BotFather, `/newbot`, and copy the token.
+  `set_channel_adapter kind=telegram token=…`. The server calls `getMe` and
+  `setWebhook` with a secret token of its own; nothing else to do.
+- **Discord**: discord.com/developers/applications, New Application. From
+  General Information copy the Application ID and Public Key; under Bot,
+  reset and copy the token. `set_channel_adapter kind=discord
+  application_id=… public_key=… bot_token=…` registers the `/link`,
+  `/reply`, `/done` and `/snooze` commands. Then paste the answered
+  `webhook_url` as the Interactions Endpoint URL (Discord checks it at
+  once). Under Installation, allow User Install so people can use the
+  commands in DMs without a shared server.
+- **Matrix**: make an account for the bot on your homeserver and get an
+  access token (log in with `POST /_matrix/client/v3/login`, or copy it
+  from a client's settings). `set_channel_adapter kind=matrix
+  homeserver=https://matrix.example.org access_token=…`. People start a
+  direct chat with the bot (it accepts invites) and send their code.
+- **WhatsApp**: in a Meta app with the WhatsApp product, note the phone
+  number's id (WhatsApp, API Setup); make a system user in Business
+  Settings with `whatsapp_business_messaging` and generate its token; copy
+  the app secret from App settings, Basic. `set_channel_adapter
+  kind=whatsapp phone_number_id=… access_token=… app_secret=…` answers a
+  `verify_token` (once). In WhatsApp, Configuration, set the callback URL
+  and that verify token and subscribe to `messages`. To reach people who
+  haven't written in 24 hours, have a Utility template approved whose body
+  is one parameter (such as `{{1}}`) and give `template=… template_language=en`.
+- **LINE**: in the LINE Developers Console make a Messaging API channel.
+  Copy the channel secret (Basic settings) and issue a long-lived channel
+  access token (Messaging API). `set_channel_adapter kind=line
+  channel_secret=… channel_access_token=…`, then set the webhook URL on the
+  Messaging API tab, turn on Use webhook and turn off auto-reply messages.
+- **SMS (Twilio)**: from the Twilio Console copy the Account SID and Auth
+  Token, and buy or pick a number. `set_channel_adapter kind=sms
+  account_sid=AC… auth_token=… from=+15550001111`. On the number, set "A
+  message comes in" to the webhook URL (HTTP POST). Twilio signs with the
+  exact URL it calls, so `--public-url` must match it.
+- **Email**: point it at a mail relay's HTTP sending endpoint that takes
+  JSON (`send_url`, with `send_token` as a bearer token if it needs one)
+  and say what the mail is `from`. `inbound_address` is where people send
+  mail to; have the relay post mail arriving there to the webhook URL,
+  signed with the answered `inbound_secret`, and only after it passed
+  SPF/DKIM/DMARC. Plain SMTP is not built in.
+
+People then run `channel_link_code kind=…` and follow the `how` it
+answers.
 
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 

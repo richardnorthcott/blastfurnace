@@ -25,6 +25,20 @@ All notable changes are recorded here. The format follows
   error shapes, and each optional feature the server advertises. Every
   check cites its spec section. The reference server passes it in CI.
 
+- **Tuyeres: Blastfurnace on your messaging apps.** Nudges, reminders,
+  digests and @mentions also go out on Telegram, Discord, Matrix,
+  WhatsApp (Business Cloud API, with the 24-hour window and approved
+  templates), LINE, SMS through Twilio, and email through a relay. Server
+  admins set channels up (`channel_adapters`, `set_channel_adapter`, with
+  a kill switch each); people link their account with a one-time code
+  (`channel_link_code`, `channel_identities`, `channel_unlink`), order
+  their channels with fallback and pick what's sent (`delivery_prefs`,
+  `set_delivery_prefs`, using their Bellows quiet hours), and see what was
+  sent, delivered, read or failed (`delivery_receipts`). Replying to a
+  message comments on its thread with a `channel_message` card, and
+  `done`, `snooze 2h` and `not me` answer a nudge. Webhook signatures are
+  checked, inbound text passes the secret firewall and is rate-limited.
+  Features `channels`, `channels.inbound`.
 - Gantt data: tasks can have a start date, be a milestone and depend on
   other tasks in their space (finish-to-start, optional lag in days;
   loops are refused). `gantt {space}` answers with everything a chart

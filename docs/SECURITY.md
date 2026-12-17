@@ -193,6 +193,38 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   database and never reach devices. OAuth sign-in uses a signed state that
   expires in 15 minutes.
 
+## Messaging channels
+
+- Bot tokens, access tokens, app and channel secrets stay in the server's
+  encrypted database; they're never answered (admins see only which are
+  set) and never written to logs. Errors from the platforms are reported
+  without the request URL, which can hold a token.
+- Webhooks live behind a random 32-character key in the path, compared in
+  constant time, and are refused (401) unless the platform's signature
+  checks out: Telegram's secret token, Discord's Ed25519 signature (with a
+  10-minute timestamp window), LINE's and WhatsApp's HMAC-SHA256, Twilio's
+  HMAC-SHA1, and an HMAC-SHA256 from the email relay. Matrix is polled
+  over TLS with the bot's token instead.
+- Everything that comes in is untrusted: control characters are removed,
+  it is cut at 4,000 characters, repeats are dropped by message id, the
+  secret firewall runs over it before anything is posted, and it is
+  rate-limited per channel and per person. Messages from people who
+  haven't linked are ignored (only a valid code is acted on), so a bot
+  can't be used to reach the team. Link codes are random, kept only as a
+  hash, used once and expire in 15 minutes.
+- What a channel can approve is deliberately small: done, snooze and "not
+  me" on the person's own nudges. Comments are signed by @furnace with a
+  card naming the person and channel, since the server holds no key of
+  theirs; the person must still be a member of the space.
+- Outgoing text is redacted by the firewall, and leaves the server for the
+  platform (Telegram, Meta, LINE, Twilio, Discord, a Matrix homeserver or
+  a mail relay), which can read it. Don't link channels for spaces whose
+  content must not leave the server.
+- Email inbound trusts the From address the relay gives, so the relay
+  must check SPF, DKIM and DMARC first. SMS sender numbers can be spoofed
+  on some networks; the per-person limits and the narrow commands keep
+  that to nuisance.
+
 ## Threat model and known gaps
 
 - **The server can read content.** It must, to enforce rules and search.

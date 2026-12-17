@@ -113,6 +113,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("remind_cancel", "{id}"),
     ("nudge", "{id, snooze_hours?, not_me?, done?}: answer a nudge"),
     ("bellows_tick", "Run the Bellows now (server admins)"),
+    ("channel_adapters", "Messaging channels (Tuyeres) for server admins: [{kind: discord|email|line|matrix|sms|telegram|whatsapp, name, configured, enabled?, inbound?, config?, secrets_set?, webhook_url?, error?, linked, capabilities: {inbound, verified_by, threaded_replies, buttons, receipts, max_len, window_hours}}]; never the secrets"),
+    ("set_channel_adapter", "{kind, enabled?, inbound?, ...config}: set up a messaging channel (server admins). Telegram {token}; Discord {application_id, public_key, bot_token}; Matrix {homeserver, access_token}; WhatsApp {phone_number_id, access_token, app_secret, template?, template_language?, api_version?}; LINE {channel_access_token, channel_secret}; SMS (Twilio) {account_sid, auth_token, from or messaging_service_sid}; Email {send_url, from, send_token?, inbound_address?}. Checks the credentials and registers the webhook where the platform allows; enabled: false is the kill switch, inbound: false stops what comes in. Secrets the server makes are in show_once"),
+    ("channel_link_code", "{kind}: a one-time code (15 minutes) to send to the channel's bot, which links your account there -> {kind, code, expires_at, how}"),
+    ("channel_identities", "Your linked messaging accounts, and the channels you can link: {identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]}"),
+    ("channel_unlink", "{id or kind}: unlink a messaging account"),
+    ("delivery_prefs", "How Blastfurnace reaches you off the app: {channels: [kind…] in order, fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour} (quiet hours are your Bellows ones)"),
+    ("set_delivery_prefs", "{channels?: [kind…], fallback?, kinds?: {nudges?, reminders?, digests?, mentions?}, quiet_start?: HH:MM, quiet_end?, tz_offset?, digest_hour?}"),
+    ("delivery_receipts", "{limit?}: messages sent to your channels, newest first: [{id, kind, purpose: nudge|reminder|digest|mention|answer, status: queued|sending|sent|delivered|read|failed, reason, post, nudge, attempts, fallback_from, at, updated_at}]"),
     ("slag", "{space?}: the Slag list: what was cut, and why"),
     ("slag_add", "{space or post, title, reason}"),
     ("slag_remove", "{id}"),
@@ -1516,6 +1524,49 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "bellows_tick" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/bellows/tick", &json!({}))
+        }
+        "channel_adapters" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/admin/channels", std::time::Duration::from_secs(20))
+        }
+        "set_channel_adapter" => {
+            let sess = c.require_session()?;
+            let kind = s(r, "kind")?;
+            let mut b = r.clone();
+            if let Some(o) = b.as_object_mut() {
+                o.remove("action");
+            }
+            c.put(&sess, &format!("/v1/admin/channels/{}", urlencoding(kind)), &b)
+        }
+        "channel_link_code" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/channels/link", &json!({"kind": s(r, "kind")?}))
+        }
+        "channel_identities" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/channels/identities", std::time::Duration::from_secs(20))
+        }
+        "channel_unlink" => {
+            let sess = c.require_session()?;
+            let id = os(r, "id").or(os(r, "kind")).ok_or_else(|| anyhow!("invalid: give id or kind"))?;
+            c.delete(&sess, &format!("/v1/channels/identities/{}", urlencoding(&id)))
+        }
+        "delivery_prefs" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/channels/prefs", std::time::Duration::from_secs(20))
+        }
+        "set_delivery_prefs" => {
+            let sess = c.require_session()?;
+            let mut b = r.clone();
+            if let Some(o) = b.as_object_mut() {
+                o.remove("action");
+            }
+            c.put(&sess, "/v1/channels/prefs", &b)
+        }
+        "delivery_receipts" => {
+            let sess = c.require_session()?;
+            let limit = r.get("limit").and_then(Value::as_i64).unwrap_or(50);
+            c.get(&sess, &format!("/v1/channels/receipts?limit={limit}"), std::time::Duration::from_secs(20))
         }
         "slag" => {
             let sess = c.require_session()?;

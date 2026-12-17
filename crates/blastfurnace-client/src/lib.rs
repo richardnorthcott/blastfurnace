@@ -66,6 +66,8 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("calendar", 1),
     ("cards", 1),
     ("changes", 1),
+    ("channels", 1),
+    ("channels.inbound", 1),
     ("comments", 1),
     ("counter", 1),
     ("dht", 1),

@@ -482,6 +482,7 @@ dependencies = [
  "blastfurnace-search",
  "chrono",
  "clap",
+ "ed25519-dalek 2.2.0",
  "hex",
  "hmac 0.12.1",
  "hyper",
@@ -497,6 +498,8 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
+ "sha1",
  "sha2 0.10.9",
  "subtle",
  "tempfile",
@@ -3043,6 +3046,17 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
 ]
 
 [[package]]

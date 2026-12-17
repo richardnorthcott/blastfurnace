@@ -445,6 +445,106 @@ same way, and `disconnect` or a dropped socket reconnects.
 **Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
 its `Retry-After` and tries again, up to three times (a wait over 60
 seconds fails the call and is recorded on the connection).
+## Messaging channels (`channels`, `channels.inbound`)
+
+Tuyeres send Bellows nudges, reminders, digests and @mentions to the
+messaging apps people already use, and take their answers back:
+Telegram, Discord, Matrix, WhatsApp (Business Cloud API), LINE, SMS
+(Twilio) and email (through a relay's HTTP endpoint). In-app delivery is
+unchanged; channels come on top.
+
+| Route | |
+|---|---|
+| `GET /v1/admin/channels` | server admins; every channel: `[{kind, name, configured, enabled?, inbound?, config?, secrets_set?, webhook_url?, error?, linked, capabilities}]`. Secrets are never answered, only named in `secrets_set` |
+| `PUT /v1/admin/channels/{kind} {enabled?, inbound?, …config}` | server admins; saves settings (fields flat or under `config`; an empty string removes one), checks the credentials with the platform and registers the webhook or commands where it can (`skip_check: true` to skip). Secrets the server generates are answered once, in `show_once` |
+| `POST /v1/channels/link {kind}` | `{kind, code, expires_at, how}`: a one-time code (15 minutes, the last one asked for) to send to the channel's bot |
+| `GET /v1/channels/identities` | `{identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]}` |
+| `DELETE /v1/channels/identities/{id or kind}` | unlink |
+| `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
+| `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
+| `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
+
+`kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms` or
+`email`. Their settings (secrets marked *):
+
+| kind | settings | learnt on save |
+|---|---|---|
+| `telegram` | `token`*, `webhook_secret`* (generated) | `bot_username` |
+| `discord` | `application_id`, `public_key`, `bot_token`* | `bot_username` |
+| `matrix` | `homeserver` (https), `access_token`* | `user_id` |
+| `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
+| `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid` | |
+| `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
+
+Every channel also takes `enabled` (the kill switch: off, its webhook
+answers 404 and messages fail over to the next channel), `inbound` (off:
+nothing that comes in is read, receipts still count) and
+`inbound_per_minute` (default 300). `capabilities` is `{inbound: webhook |
+interactions | poll, verified_by, threaded_replies, buttons, receipts:
+[delivered, read…], max_len, window_hours}`.
+
+**Delivery.** When the Bellows nudges someone in a thread or fires a
+reminder (outside their quiet hours), and when it sends the daily digest,
+it also queues a message for the person's channels. So does an @mention
+by anyone but @furnace. The person's `channels` list sets the order
+(otherwise the order they linked); with `fallback` (the default) a
+message that fails, after three tries for passing errors, goes to the
+next linked channel (`fallback_from` names the failed one). Anything
+queued in quiet hours waits until they end. A receipt's `purpose` is
+`nudge`, `reminder`, `digest`, `mention` or `answer` (the bot answering
+the person); `status` is `queued`, `sending`, `sent`, `delivered` and
+`read` (where the channel reports it) or `failed` with a `reason`.
+Outgoing text passes the secret firewall (redacted). On WhatsApp, a
+message to someone who hasn't written in 24 hours goes as the configured
+approved template with the text as its one body parameter, or fails over
+if none is set.
+
+**Inbound.** A message to a bot is, in order: dropped if seen before (by
+the platform's message id), dropped over the per-person limit (12 a
+minute), a link code (`BF` and eight letters or digits, anywhere in the
+text) which links the sender, ignored from anyone not linked, or, from a
+linked person:
+
+- `stop` (or `unlink`): unlinks;
+- `done`, `not me`, `snooze` (a day), `snooze 2h` / `90m` / `3d` / `1w`,
+  or a Done / Snooze button: answers the person's own nudge or reminder
+  the message replies to (other approvals are refused: "approve" gets
+  "open Blastfurnace to approve");
+- anything else: a comment on the post of the message it replies to (the
+  quoted message, or the last one sent to them in three days), under the
+  nudge comment when there is one. It passes the secret firewall (refused
+  in block mode) and is signed by @furnace, who must be in the space;
+  the person must still be a member. Its card:
+
+```json
+{"kind": "channel_message", "title": "Aiko via Telegram",
+ "fields": [{"label": "Source", "value": "Telegram"}, {"label": "From", "value": "@aiko"}]}
+```
+
+The bot answers on the same channel ("Posted to “Glaze test plan”.",
+"Snoozed for 2 hours.", "Marked done.").
+
+**Webhooks** are refused unless the path's key matches and, where the
+platform signs, the signature does (401 otherwise): Telegram's
+`X-Telegram-Bot-Api-Secret-Token`; Discord's `X-Signature-Ed25519` over
+`X-Signature-Timestamp` + body with the application's public key (and a
+timestamp within 10 minutes); LINE's `x-line-signature`
+(Base64 HMAC-SHA256, channel secret); WhatsApp's `X-Hub-Signature-256`
+(`sha256=` hex HMAC-SHA256, app secret) and, for Meta's GET check,
+`hub.verify_token`; Twilio's `X-Twilio-Signature` (Base64 HMAC-SHA1 of the
+public URL and sorted form fields, auth token); email's
+`X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256, inbound secret>`.
+Each channel is rate-limited (`inbound_per_minute`, then 429). Matrix
+isn't called: the server polls `/sync` every 20 seconds.
+
+An email relay posts `{from, text, subject?, to?, in_reply_to?,
+message_id?}`; the server posts `{from, to, subject, text, message_id,
+reply_to?, headers}` to `send_url`, with `Authorization: Bearer
+send_token` when set. Message ids are `<ob_…@blastfurnace>`.
+
+Delivery goes through one engine (`DeliveryEngine` in the server); when
+Syrup is present it can take that over.
 
 ## Intake forms (`forms`)
 

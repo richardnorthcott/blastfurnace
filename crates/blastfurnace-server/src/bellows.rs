@@ -766,6 +766,7 @@ impl Server {
             let to_thread =
                 p.post.is_some() && in_space && !quiet(&me, now) && (level >= 2 || p.explicit);
             let id = new_id("ng");
+            let mut thread_comment = None;
             if to_thread {
                 let handle = s.person(&p.account).map(|x| x.handle).unwrap_or_default();
                 let tag = if p.explicit {
@@ -783,11 +784,13 @@ impl Server {
                     "@{handle} {tag}: {why}{stop} Snooze it or say \"not me\" in the Bellows."
                 );
                 let body = crate::guard::outbound(s, &body);
+                let cid = new_id("c");
+                thread_comment = Some(cid.clone());
                 self.wf_apply(
                     s,
                     &p.space,
                     Op::CommentCreate {
-                        comment: new_id("c"),
+                        comment: cid,
                         post: p.post.clone().unwrap_or_default(),
                         parent: None,
                         body,
@@ -804,6 +807,21 @@ impl Server {
                 "INSERT INTO srv_nudges(id, account, space, post, task, reminder, why, level, delivered, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![id, p.account, p.space, p.post, p.task, p.reminder, p.why, level, if to_thread { "thread" } else { "digest" }, now],
             )?;
+            // Out on the person's messaging apps too (Tuyeres), outside their quiet hours.
+            if !quiet(&me, now) && (level >= 2 || p.explicit) {
+                if let Err(e) = crate::tuyeres::nudge(
+                    s,
+                    &p.account,
+                    &id,
+                    &p.why,
+                    &p.space,
+                    p.post.as_deref(),
+                    thread_comment.as_deref(),
+                    p.explicit,
+                ) {
+                    crate::report!("tuyeres: {e:#}");
+                }
+            }
             // Workflows can act on it too (triggers bellows_nudge and reminder_due).
             let who = s.person(&p.account)?;
             crate::workflow::enqueue(
@@ -824,6 +842,7 @@ impl Server {
             )?;
         }
         let digests = self.send_digests(s, now)?;
+        crate::tuyeres::wake();
         Ok(
             json!({ "in_thread": sent, "in_digest": digest, "held_by_daily_cap": held, "digests_sent": digests }),
         )
@@ -906,18 +925,22 @@ impl Server {
                     .map(|d| d.format("%A %-d %B").to_string())
                     .unwrap_or_default();
                 let body = crate::guard::outbound(s, &body);
+                let (post, title) = (new_id("p"), format!("Your Bellows digest for {date}"));
                 self.wf_apply(
                     s,
                     &space,
                     Op::PostCreate {
-                        post: new_id("p"),
-                        title: format!("Your Bellows digest for {date}"),
-                        body,
+                        post: post.clone(),
+                        title: title.clone(),
+                        body: body.clone(),
                         post_type: blastfurnace_proto::PostType::Discussion,
                         no_bump: false,
                         card: None,
                     },
                 )?;
+                if let Err(e) = crate::tuyeres::digest(s, &account, &space, &post, &title, &body) {
+                    crate::report!("tuyeres: {e:#}");
+                }
                 sent += 1;
             }
             s.conn().execute(
