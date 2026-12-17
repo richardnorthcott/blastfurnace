@@ -687,6 +687,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "skill_review",
     "t3_action",
     "tool_action",
+    "voice_join",
 ];
 
 impl Card {

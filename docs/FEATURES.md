@@ -438,6 +438,38 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   commands from posts open there on the clipboard; never run for you).
 - Tool palette, Open in… buttons and Control-click menus everywhere.
 
+## Calls: voice, video and stages
+
+- **Voice rooms.** Persistent voice channels in a space, like Discord's:
+  join, leave, mute, deafen, camera, screen share, speaking lights and a
+  raised hand, all seen by everyone in the room. Who is in which room
+  shows in the space's sidebar and feed. `voice_room_create`,
+  `voice_rooms`, `voice_join`, `voice_state`, `voice_leave`. Feature
+  `voice`.
+- **Huddles.** A quick call on a space or on a post, like Slack's:
+  `huddle_start`. @furnace posts a card with a Join button, and when it
+  ends updates it with how long it lasted and who was there, so it can be
+  found later. A Scribe agent may listen in (if the room allows agents)
+  and post the notes through meeting notes.
+- **Stages.** Talks and town halls, like Discord's Stage channels:
+  speakers and an audience, a request-to-speak queue, moderators who
+  invite people up, move them back to the audience and mute them, and an
+  optional recording notice everyone agrees to before joining.
+  `voice_stage`, `voice_moderate`. Feature `voice.stage`.
+- **Moderation.** Server mute, kick, ban, lock a room, a size limit, and
+  rooms that let guests talk or agents listen only when asked to. Who may
+  connect, speak, share video or the screen, and moderate comes from the
+  space's roles through one permissions function.
+- **Bring your own media.** Small calls (up to 6 people) are a direct
+  WebRTC mesh the server only introduces. For larger rooms and stages the
+  server admin runs an SFU (LiveKit), and Blastfurnace hands out its room
+  tokens and keeps its recording links; STUN and TURN servers (coturn)
+  with short-lived credentials help people behind strict networks.
+  `voice_settings`, `voice_ice`, `voice_token`. Feature `voice.sfu`.
+- **For app makers.** `voice_join` then a `voice_poll` loop (or the
+  server's event stream) carries the offers, answers and ICE candidates;
+  `voice_signal` sends them. The apps do the audio and video.
+
 ## The Bellows
 
 Blastfurnace drives a project ahead for you, as hard as you set it. Each project

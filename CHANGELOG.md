@@ -37,6 +37,31 @@ All notable changes are recorded here. The format follows
   card, pins, and attachments as links (never downloaded); roles are
   listed in the preview and kept for mapping later
   (`smelter_preview {source: "discord", …}`).
+- **Voice, video, screen sharing and stages** (features `voice`,
+  `voice.sfu`, `voice.stage`). Persistent voice and stage rooms in a space
+  and huddles on a space or a post, with signalling and room control in
+  the server and media in the apps: a WebRTC mesh for up to 6 people
+  (offers, answers and ICE relayed over a long-poll or SSE channel per
+  room), and for larger rooms and stages an SFU the admin runs, with
+  LiveKit-compatible room tokens (HS256 JWT) minted by the server and
+  recording links taken from its signed webhooks. ICE servers with
+  time-limited TURN credentials (draft-uberti-behave-turn-rest, for
+  coturn). Mute, deafen, video, screen, speaking and hand flags;
+  stages with speakers, audience counts, a request-to-speak queue,
+  invitations and a recording-consent notice; moderators server-mute,
+  kick, ban and lock. Who is in which room shows in `/v1/view/spaces`
+  and `/v1/view/feed`. A huddle gets an @furnace card with a Join button,
+  updated with its duration and participants when it ends. Agents may
+  only listen, and only where the room allows them. Permissions come from
+  one function, `perms::can(account, space, perm)` (`voice.connect`,
+  `voice.speak`, `voice.video`, `voice.screen`, `voice.manage`,
+  `voice.moderate`, `stage.moderate`), where custom roles plug in. New
+  card action `voice_join`. Client actions `voice_rooms`, `voice_room`,
+  `voice_room_create`, `voice_room_update`, `voice_room_delete`,
+  `huddle_start`, `huddle_end`, `voice_join`, `voice_leave`,
+  `voice_state`, `voice_signal`, `voice_poll`, `voice_token`,
+  `voice_ice`, `voice_moderate`, `voice_stage`, `voice_settings`. Server
+  tables only; no engine migration.
 
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry

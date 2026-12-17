@@ -750,6 +750,7 @@ first (below):
 | `skill_review` | approve or send back the skill version whose review post the card is on (*feature `skills`*) | every press whose `decision` isn't `reject` |
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
+| `voice_join` | join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*) | no; the app starts sending audio only once the person is in the call |
 
 Clients MUST check this when they make an event and hosts when they take a
 new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
@@ -1153,6 +1154,9 @@ the core ops whether or not it does.
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
+| `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials | [§8.8](#88-other-feature-apis) |
+| `voice.sfu` | SFU room access tokens and SFU webhooks | [§8.8](#88-other-feature-apis) |
+| `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
@@ -1428,6 +1432,45 @@ the whole file in one request and finishes it at once, answering `{file,
 url}` (`sha256` is checked when given; without it the server hashes what
 it received). The upload routes also take an integration token with the
 `upload` scope and a connector's access token ([§8.9](#89-rest-writes)).
+
+*Feature `voice`* (PROTOCOL.md, Voice, video and stages): the server
+carries no media. `POST /v1/voice/rooms/{id}/join` answers a `session`;
+every later call of that participant MUST name it, and a server MUST
+answer 410 to a session that was replaced or let go. Signalling messages
+are `{session, to, type, data}` with `type` one of `offer`, `answer`,
+`ice`, `restart`, `bye`, `to` a participant's account and `data` opaque
+JSON of at most 32 KiB; a server MUST deliver each only to `to`, MUST
+refuse other types, and MUST limit how many each participant sends (429).
+`GET /v1/voice/rooms/{id}/signal?session&after&wait` answers `{messages:
+[{seq, from, to?, type, data, at}], next, reset, room}` with the messages
+after `after` that are broadcasts or addressed to the caller, waiting at
+most 25 seconds; `reset` is true when messages after `after` were
+dropped. The joiner of a mesh room sends the offers. A participant who
+neither polls nor holds the event stream for 60 seconds MAY be dropped.
+`GET /v1/voice/ice` answers `{ice_servers: [{urls, username?,
+credential?}], …}` in the shape of WebRTC's `RTCIceServer`; TURN
+credentials MUST be those of draft-uberti-behave-turn-rest-00 §2.2:
+`username` is the expiry as Unix seconds, `:` and the account id, and
+`password` is the base64 HMAC-SHA1 of `username` under the TURN secret.
+A server MUST check permissions `voice.connect`, `voice.speak`,
+`voice.video` and `voice.screen` before a join or a state change that
+needs them, and refuse agents unless the room allows them to listen.
+
+*Feature `voice.sfu`*: a join answer's `sfu` is `{kind, url, room, token,
+expires_at}`. For `kind` `livekit` the token is a JWT (RFC 7519) signed
+with HS256 under the SFU's API secret, with `iss` the API key, `sub` the
+account, `nbf`, `exp`, `name`, `metadata` and a `video` grant
+(`room`, `roomJoin`, `roomAdmin`, `canSubscribe`, `canPublish`,
+`canPublishData`, `canPublishSources` from `microphone`, `camera`,
+`screen_share`, `screen_share_audio`) that grants no more than the
+participant's permissions in the room. `POST /v1/voice/sfu/webhook` MUST
+refuse a delivery whose `Authorization` JWT doesn't verify under the
+same secret or whose `sha256` claim isn't the base64 SHA-256 of the body.
+
+*Feature `voice.stage`*: on a room of kind `stage` participants join as
+`audience` and MUST NOT be let unmute, share video or share the screen
+until a moderator (`stage.moderate`) makes them a `speaker`, directly
+when they asked to speak or when they accept an invitation.
 
 ### 8.9 REST writes
 

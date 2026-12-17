@@ -111,7 +111,9 @@ async fn spaces(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
-                Ok(json!({ "spaces": s.spaces(&a.account)?, "me": s.person(&a.account)? }))
+                // Who is in which voice room (`voice`), for the sidebar.
+                let voice = crate::voice::presence(&srv, s, &a.account, None)?;
+                Ok(json!({ "spaces": s.spaces(&a.account)?, "me": s.person(&a.account)?, "voice": voice }))
             })
         })
         .await?,
@@ -137,7 +139,11 @@ async fn feed(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<FeedQ>) -
         blocking(move || {
             srv.with_store(|s| {
                 crate::integrations::sync_via(s)?;
-                Ok(json!({ "posts": s.feed(&a.account, &fq)? }))
+                let voice = match &fq.space {
+                    Some(sp) => crate::voice::presence(&srv, s, &a.account, Some(sp))?,
+                    None => json!([]),
+                };
+                Ok(json!({ "posts": s.feed(&a.account, &fq)?, "voice": voice }))
             })
         })
         .await?,

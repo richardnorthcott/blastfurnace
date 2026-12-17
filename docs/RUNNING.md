@@ -230,6 +230,72 @@ Business plans) or Fireflies (Integrations, Fireflies API):
 minutes come in with `meeting_import`. With the server's AI set, it also
 finds action items in minutes that don't list them.
 
+### Voice, video and stages
+
+Calls of up to 6 people work with nothing more: the apps connect to each
+other directly and the server only introduces them. Two more pieces make
+calls work everywhere and let them grow; both are separate programs you
+run, and Blastfurnace never sends media through itself.
+
+**STUN and TURN (coturn).** Most networks need a STUN server to find a
+public address; strict ones (corporate firewalls, mobile carriers) need
+a TURN relay. Run [coturn](https://github.com/coturn/coturn) with a
+shared secret, so Blastfurnace can hand out short-lived credentials
+(draft-uberti-behave-turn-rest):
+
+```
+# /etc/turnserver.conf
+listening-port=3478
+tls-listening-port=5349
+realm=turn.example.com
+use-auth-secret
+static-auth-secret=<a long random string>
+cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+total-quota=200
+```
+
+Then, as a server admin:
+
+```
+blastfurnace voice_settings stun='["stun:turn.example.com:3478"]' \
+  turn='["turn:turn.example.com:3478?transport=udp","turns:turn.example.com:5349?transport=tcp"]' \
+  turn_secret='<the same string>'
+```
+
+Open UDP and TCP 3478, TCP 5349 and coturn's relay ports (49152–65535
+UDP by default) in the firewall.
+
+**An SFU (LiveKit) for larger rooms and stages.** Run
+[LiveKit](https://docs.livekit.io/home/self-hosting/deployment/) with an
+API key and secret (`keys:` in `livekit.yaml`), and point its webhooks at
+Blastfurnace so recordings are linked:
+
+```
+# livekit.yaml
+keys:
+  <API key>: <API secret>
+webhook:
+  api_key: <API key>
+  urls:
+    - https://blastfurnace.example.com/v1/voice/sfu/webhook
+```
+
+```
+blastfurnace voice_settings sfu_url=wss://sfu.example.com sfu_api_key=<API key> sfu_api_secret=<API secret>
+```
+
+From then on stages and rooms with a `max` above 6 use the SFU, and
+joining gives the apps its address and a token. Recording is LiveKit's
+Egress (its own service); when a recording finishes, the link shows on
+the room and, for a huddle, on its card. `voice_settings` with no fields
+shows the settings (secrets only as set or not) and the webhook address;
+`mesh_max`, `signal_rate`, `turn_ttl` and `token_ttl` tune the limits.
+
 ### Claude and ChatGPT projects
 
 In Claude (Settings, Connectors, Add custom connector) or ChatGPT (a

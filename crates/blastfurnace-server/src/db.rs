@@ -154,6 +154,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;
     s.conn().execute_batch(crate::mail::SCHEMA)?;
+    s.conn().execute_batch(crate::voice::SCHEMA)?;
     crate::mail::upgrade(s)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
