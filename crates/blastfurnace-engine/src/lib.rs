@@ -11,6 +11,7 @@
 
 mod activity;
 mod apply;
+mod floor;
 pub mod ical;
 pub mod memory;
 mod plan;
@@ -24,6 +25,7 @@ use std::path::Path;
 
 pub use activity::*;
 pub use apply::{Applied, Mode};
+pub use floor::*;
 pub use plan::*;
 pub use query::*;
 

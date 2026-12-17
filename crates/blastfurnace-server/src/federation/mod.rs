@@ -1029,6 +1029,10 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         Op::React { target, .. } | Op::Delete { target } | Op::GoalLink { target, .. } => {
             on(target)?
         }
+        Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } => match s.run(run)? {
+            Some(r) => post_visible(s, &r.post, from, 0)?,
+            None => false,
+        },
     })
 }
 

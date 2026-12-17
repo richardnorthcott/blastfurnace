@@ -9,6 +9,26 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
+  agent run in the spaces you're in, newest activity first, filtered by
+  space, state (`active`, `queued`, `running`, `paused`, `waiting`,
+  `done`, `failed`, `cancelled`, `review`), agent, node or `mine`, paged
+  by `before`, each with its post, space, agent, who asked, steps, node,
+  runner, review and artifacts. `agent_start` asks several agents at once
+  (a Request post, one comment mentioning them all, a queued run each).
+  `run_control` pauses, resumes, stops or retries a run (who asked, space
+  admins or the node's owner). `run_review` accepts a finished run or
+  sends it back with a note, which queues it again; `review_inbox` lists
+  what waits for your review. New: the run state `paused`, and the signed
+  ops `run_review` and `run_artifacts` (what a run made: plans,
+  screenshots, walkthroughs, diffs, Change posts, files). Nodes see pause
+  and stop on their next poll of `node_runs`, which now lists paused runs
+  too; `blastfurnace worker` suspends a paused command's process group and
+  kills a stopped one; the server's AI drops an answer for a run paused or
+  stopped meanwhile. Over HTTP: `GET /v1/runs`, `GET /v1/reviews/inbox`,
+  and `POST /v1/runs/{id}/control`, `/v1/runs/{id}/review` and
+  `/v1/agents/start`, which answer the ops for the caller to sign. Apps
+  from before this can't read events with the new state or ops.
 - **The Smelter: importing history** (feature `smelter`). A Slack
   workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
   Basecamp projects (through their API with the live connectors' clients,

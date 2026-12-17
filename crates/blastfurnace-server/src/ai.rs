@@ -705,6 +705,16 @@ impl crate::Server {
                 self.with_store(|s| Ok(crate::guard::outbound(s, &a)))
                     .unwrap_or_default()
             });
+            // Paused, stopped or handed on while it was thinking (`floor`):
+            // drop the answer. A resumed run comes back queued, and is
+            // answered afresh.
+            let now = self.with_store(|s| s.run(&run.id))?;
+            if now.as_ref().map(|r| (r.state.as_str(), r.node.as_deref()))
+                != Some(("running", Some(device.as_str())))
+            {
+                let _ = self.apply_as_bot(&space, react("👀", false));
+                continue;
+            }
             match answer {
                 Ok(answer) => {
                     let comment = new_id("c");

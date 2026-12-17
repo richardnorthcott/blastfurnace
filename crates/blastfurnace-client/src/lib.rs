@@ -75,6 +75,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
@@ -453,5 +454,7 @@ pub fn normalize_server(url: &str) -> Result<String> {
 mod smelter_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_floor;
 #[cfg(test)]
 mod tests_flux;

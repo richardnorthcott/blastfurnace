@@ -59,8 +59,10 @@ encodings, the rules every replica applies, and test vectors, is
 | `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
 | `goal_link` | goal, target (a task or post), on |
 | `react` | target, emoji, on |
-| `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped), steps, summary?, request_comment?, result_comment?, node? |
+| `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped, paused), steps, summary?, request_comment?, result_comment?, node? |
 | `node_set` | name, runners, accepting: this device offers to run agents in the space |
+| `run_review` | run, verdict (accepted, sent_back), note?, request_comment? (with sent_back only): see [Forge Floor](#forge-floor-floor) |
+| `run_artifacts` | run, artifacts: [{kind, title, url?, post?, comment?}]: what a run made (see [Forge Floor](#forge-floor-floor)) |
 | `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
 | `list_item_set` | item, list, values, position?, removed |
 | `delete` | target (post or comment) |
@@ -157,6 +159,136 @@ task due within a week waits for unfinished work, or nothing has happened
 for a week with tasks open; else `on_track`. `reasons` says which, worst
 first.
 
+## Forge Floor (`floor`)
+
+Mission control for agents: every run in every space you're in, in one
+place; one ask to several agents at once; pause, resume, stop and retry;
+and a review inbox for finished work.
+
+Runs stay signed events. Pausing, resuming, stopping and retrying are
+`run_set` events; a review is a `run_review` event; what a run made is a
+`run_artifacts` event. So every change reaches every member's devices on
+the ordinary long-poll (`GET /v1/events`), and the activity list says
+what happened ("paused work on …", "sent back the work on …").
+
+**States.** Forge Floor shows a run's state as one of `queued`, `running`,
+`paused`, `waiting` (stored `needs_approval`), `done`, `failed`,
+`cancelled` (stored `stopped`) or `review` (`done`, with a result comment,
+not yet reviewed). The filter `active` is queued, running, paused and
+waiting. `paused` is a new stored state: an app from before `floor` can't
+read an event that carries it.
+
+**Control** (`run_control {run, do, node?}`): who asked for the run, a
+space admin, or the account that offered the run's node may:
+
+| do | from | to |
+| --- | --- | --- |
+| `pause` | queued, running, waiting | paused |
+| `resume` | paused | queued (the node holding the work carries on; another starts afresh) |
+| `stop` | queued, running, waiting, paused | stopped (cancelled) |
+| `retry` | done, failed, stopped | queued, with no steps, on the same node, on `node` (a device id), or on `"any"` node taking work (the least busy) |
+
+Every replica enforces, besides the run rules below: the account that
+offered a node may update runs on it from any of its devices; and a
+paused or stopped run changes state only by who asked, a reviewer, or the
+node's owner from a device other than the node itself. A node can't carry
+on with a run it was told to drop.
+
+**Nodes and pause or stop.** A node polls `node_runs` (runs placed on it)
+after each sync. That list now has `queued`, `running` and `paused` runs.
+A node:
+
+- starts a `queued` run it isn't working on, and signs `running`;
+- holds a `paused` run: doesn't start it, and suspends work under way
+  (`blastfurnace worker` suspends the command's process group);
+- carries on with a run it holds that comes back `queued` (resumed), and
+  signs `running` again;
+- drops a run that has left the list (stopped, finished elsewhere or
+  handed on): `blastfurnace worker` kills the command and reports nothing;
+- before reporting a result, looks once more; a result for a paused run
+  waits until it's resumed. The server's own node drops an answer if the
+  run was paused or stopped while it thought, and answers afresh on resume.
+
+**Starting agents** (`agent_start {space, ask, agents, node?, title?,
+post?}`): signs a Request post (title: `title`, else the ask's first
+line; body: the ask) unless `post` names one in the space, one comment
+`@a @b … ask` mentioning every agent, and one `queued` run each, all with
+that comment as `request_comment`. Agents are ids or handles of agent
+accounts in the space (1 to 10). `node` is a device id, `"here"`, or
+`"any"`; left out, the least busy node taking work, or no node when there
+is none (the agent's own account takes it). Answers `{post, comment, runs:
+[r_…], node, events, pending}`.
+
+**Reviews** (`run_review {run, verdict: accept|send_back, note?}`): a
+finished run with a result comment waits for review by who asked for it
+(or a space admin). `accept` signs `run_review {verdict: accepted, note}`.
+`send_back` signs a comment `@agent note` (a reply to the result) and
+`run_review {verdict: sent_back, note, request_comment}`, which every
+replica applies by queueing the run again with that comment as its ask.
+When the run is next `done` (or retried), the review starts over.
+`review_inbox` lists runs waiting for the caller's review.
+
+**Artifacts.** A node or agent adds what a run made with `run_artifacts`
+(or `artifacts` on the `run` action, sent with a step update):
+`{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url?,
+post?, comment?}`, at least one of url (http or https), post or comment
+(in the space); up to 20 at a time and 100 a run, duplicates ignored.
+Forge Floor adds the result comment (`{kind: "result", title: "Result",
+comment}`) and Change posts made since the run started that name the run
+id, or that the agent made and that name the run's post. Attached files
+will be listed as `file` artifacts once a store for them exists.
+
+**Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
+the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
+are `apprentice`; any other name is passed through.
+
+Client actions and their answers:
+
+| Action | Answer |
+| --- | --- |
+| `runs {space?, state?, agent?, mine?, node?, limit?, before?}` | `[run]`, newest activity first. `agent`: id or handle; `mine`: runs you asked for; `node`: a device id or `"here"`; `limit` 1 to 200 (50); `before`: the last run's `seq`, for the next page |
+| `run_control {run, do, node?}` | `{run, state, events, pending}` |
+| `agent_start {space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, events, pending}` |
+| `run_review {run, verdict, note?}` | `{run, state, review, request_comment, events, pending}` |
+| `review_inbox` | `[run]` |
+
+A run:
+
+```json
+{
+  "id": "r_…", "post": "p_…", "post_title": "Fix the flaky login test",
+  "space": "s_…", "space_name": "Osaka app",
+  "agent": { "id": "a_…", "handle": "builder", "name": "Builder", "agent": true },
+  "requested_by": { "id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false },
+  "state": "review",
+  "steps": [{ "text": "Reproduce", "state": "done" }, { "text": "Fix", "state": "done" }],
+  "summary": "Done", "request_comment": "c_…", "result_comment": "c_…",
+  "node": "d_…", "node_name": "Build Mac", "runner": "claude-code",
+  "started_at": 1797241166378, "updated_at": 1797241266378, "seq": 4182,
+  "review": { "state": "pending", "by": null, "note": null, "at": null },
+  "artifacts": [
+    { "kind": "plan", "title": "Plan", "url": "https://example.com/plan.md" },
+    { "kind": "result", "title": "Result", "comment": "c_…" }
+  ]
+}
+```
+
+`review` is there once a run has a result (`pending`, `accepted` or
+`sent_back`, with who, the note and when); `artifacts` when there are
+any.
+
+Over HTTP, for clients with no replica (the same rules; the server never
+signs for anyone, so the routes that change something answer `sign`, the
+ops to sign with your own device in order and send to `POST /v1/events`):
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/runs` | `?space&state&agent&mine&node&limit&before` | `{runs, next_before}` (`next_before` is null on the last page) |
+| `GET /v1/reviews/inbox` | | `{runs}` |
+| `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
+| `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
+| `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
 ## Versions and capabilities
 
 Servers, apps and other servers of different ages must work together,
@@ -250,6 +382,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
 | `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
+| `GET /v1/runs`, `GET /v1/reviews/inbox`, `POST /v1/runs/{id}/control`, `POST /v1/runs/{id}/review`, `POST /v1/agents/start` | Forge Floor (`floor`); see below |
 
 ## Discovery
 
