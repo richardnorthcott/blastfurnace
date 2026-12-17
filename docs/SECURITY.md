@@ -297,6 +297,57 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   on some networks; the per-person limits and the narrow commands keep
   that to nuisance.
 
+## End-to-end encrypted spaces
+
+A space made with `e2ee` is encrypted with MLS (RFC 9420) between its
+members' devices; the server stores and orders ciphertext and never holds
+a key. Libraries the server keeps itself (connectors) are barred from
+MLS, its AI, forge hooks and bot are refused in such spaces, and server
+search finds nothing there.
+
+**Post-quantum status.** The words are protected by the hybrid KEM X-Wing
+(ML-KEM-768 with X25519), so traffic recorded today stays safe against a
+future quantum computer as long as either half holds. MLS's own
+signatures are Ed25519 only (classical). Two things cover that gap: every
+leaf's credential carries the device's hybrid (Ed25519 + ML-DSA-65)
+signature over its MLS key, and every MLS message travels inside an event
+signed with the hybrid device key, which the server and every replica
+check. Someone with a quantum computer could forge an MLS signature but
+not the device signature around it. The cipher suite's code point
+(`0x004D`) isn't registered with IANA yet; when the IETF settles the
+post-quantum suites, new spaces will move to the registered one.
+
+**Forward secrecy and removal.** Each commit moves the group to a new
+epoch with fresh keys. A removed device (its person left, its company was
+disconnected, or it was revoked) is taken out by the next member's sync,
+and until then the server refuses new sealed events in the space, so
+nothing written after the removal is sealed to it. It keeps what it had
+already read. Devices keep two past epochs' keys, then forget them. A
+device added later reads only from when it joined; older posts show as
+`[encrypted]`.
+
+**What the server still sees.** The space's name and topic; who is a
+member, their devices and roles; who posted, commented, reacted or
+changed what and when; post types, comment kinds and whether a comment
+answers another; task owners, dates, statuses and priorities; goal and
+dependency links; reactions and their emoji; message sizes; and when
+devices joined or left. It doesn't see titles, bodies, comments, task or
+goal titles and labels, cards, list values or code anchors.
+
+**Trusting the directory.** A device's MLS leaf is tied to its device
+key, and clients check that each added device belongs to a member and
+isn't revoked. But the directory of devices comes from the server: a
+server that was taken over could list a device of its own under a
+member's account. `e2ee_status` lists every device that can read the
+space, so members can check, and every member's device can see the
+commit that added it. Comparing device fingerprints is the way to be
+sure.
+
+**Not covered.** Files' keys have a place in the sealed message
+(`attachment_keys`), but file encryption itself comes with attachments.
+The local library on a device is encrypted at rest as before, with the
+MLS state in it.
+
 ## Federation
 
 Federation is off until a server admin turns it on, and then a server
@@ -324,9 +375,9 @@ other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
 
 
-- **The server can read content.** It must, to enforce rules and search.
-  End-to-end encrypted spaces (MLS, with a post-quantum cipher suite) are
-  planned for secret spaces and DMs.
+- **The server can read content** of ordinary spaces. It must, to enforce
+  rules and search. Use an end-to-end encrypted space (below) when it
+  mustn't.
 - The server orders events and could withhold some; it can't forge them
   without a device key.
 - Behind a reverse proxy, every sign-in comes from the proxy's address,

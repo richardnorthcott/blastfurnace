@@ -124,7 +124,6 @@ logs, the second lock, anchoring and discovery.
 
 - Reference apps (a basic web client is at `/web`)
 - Federation beyond sharing spaces: handing a space's hosting to another company, cross-company abuse reports, DNSSEC (shared spaces between two companies' servers are built; see PROTOCOL.md)
-- End-to-end encrypted spaces (MLS); today the server can read content
 - Push notifications (APNs, FCM, Web Push)
 - Hardware keys (FIDO2) for the second lock
 - Calls and meetings themselves (the calendar and meeting kinds are built)
