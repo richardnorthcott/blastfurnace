@@ -2549,9 +2549,22 @@ async fn r_listed(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let listed = b["listed"].as_bool().unwrap_or(true);
-    Ok(Json(
-        blocking(move || srv.with_store(|s| set_listed(s, &a.account, &id, listed))).await?,
-    ))
+    let hub = b["hub"].as_bool();
+    let s2 = srv.clone();
+    let out = blocking(move || {
+        s2.with_store(|s| {
+            let mut v = set_listed(s, &a.account, &id, listed)?;
+            // The hub's directory too (spec §16.9): only a listed app, and
+            // only when its owner asks.
+            let want = listed && hub.unwrap_or(crate::hub::listings::app_wanted(s, &id)?);
+            crate::hub::listings::want_app(s, &id, want)?;
+            v["hub"] = json!(want);
+            Ok(v)
+        })
+    })
+    .await?;
+    crate::hub::listings::sync_soon(&srv);
+    Ok(Json(out))
 }
 
 async fn r_public_apps(

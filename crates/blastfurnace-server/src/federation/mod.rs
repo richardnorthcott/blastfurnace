@@ -20,7 +20,10 @@
 //! remove a whole partner company; either side can disconnect and keep its
 //! copy.
 
+pub mod files;
+pub mod forks;
 pub mod routes;
+pub mod voice;
 
 use crate::{db, guard, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -99,6 +102,43 @@ CREATE TABLE IF NOT EXISTS fed_blocks(
     created_at INTEGER NOT NULL,
     PRIMARY KEY(kind, value)
 );
+CREATE TABLE IF NOT EXISTS fed_files_sent(
+    link TEXT NOT NULL,
+    file TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(link, file)
+);
+CREATE TABLE IF NOT EXISTS fed_voice_rooms(
+    room TEXT PRIMARY KEY,
+    link TEXT NOT NULL,
+    space TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fed_forks(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    role TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    remote_space TEXT NOT NULL,
+    remote_name TEXT NOT NULL DEFAULT '',
+    remote_url TEXT NOT NULL DEFAULT '',
+    mirror TEXT NOT NULL,
+    state TEXT NOT NULL,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fed_forks_space ON fed_forks(space);
+CREATE TABLE IF NOT EXISTS fed_fork_posts(
+    link TEXT NOT NULL,
+    remote TEXT NOT NULL,
+    local TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(link, remote)
+);
+CREATE INDEX IF NOT EXISTS fed_fork_posts_local ON fed_fork_posts(local);
 "#;
 
 /// The largest server-to-server request body.
@@ -742,9 +782,31 @@ pub async fn verify(
     body: &[u8],
     first_contact: bool,
 ) -> Result<Sender> {
+    verify_max(
+        srv,
+        method,
+        path_and_query,
+        h,
+        body,
+        first_contact,
+        MAX_BODY,
+    )
+    .await
+}
+
+/// [`verify`], for a route that takes bodies up to `max` bytes (files).
+pub async fn verify_max(
+    srv: &Shared,
+    method: &str,
+    path_and_query: &str,
+    h: &axum::http::HeaderMap,
+    body: &[u8],
+    first_contact: bool,
+    max: usize,
+) -> Result<Sender> {
     let st = srv.with_store(|s| Ok(settings(s)))?;
     ensure!(st.enabled, "not found");
-    ensure!(body.len() <= MAX_BODY, "invalid: request too large");
+    ensure!(body.len() <= max, "invalid: request too large");
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
     let target = format!("{}{path_and_query}", st.url.trim_end_matches('/'));
     // A request taken from a hub's relay may have waited there: it carries
@@ -1356,9 +1418,34 @@ pub async fn forward(srv: &Shared, link_id: &str) -> Result<HashMap<String, Outc
         let url = srv
             .with_store(|s| Ok(pinned(s, &l.peer)?.map(|p| p.url)))?
             .context("no peer")?;
-        let body =
-            json!({"link": l.id, "events": events, "accounts": accounts, "devices": devices});
-        match send(srv, &url, "POST", "/v1/federation/events", Some(&body)).await {
+        // Files go to the host before the events that attach them (§14.9).
+        // A host that is away keeps the batch queued; a file it refuses
+        // leaves the event to be refused with the reason.
+        let mut pushed = Ok(());
+        for ev in &events {
+            if let Op::Attach { file, on: true, .. } = &ev.event.op {
+                if let Err(e) = files::push(srv, &l, &ev.event.author, file).await {
+                    let m = e.to_string();
+                    if m.starts_with("offline:") || m.starts_with("slow down") {
+                        pushed = Err(e);
+                        break;
+                    }
+                    crate::admin::log(
+                        "warning",
+                        format!("federation: the host refused file {}: {m}", file.id),
+                    );
+                }
+            }
+        }
+        let sent = match pushed {
+            Ok(()) => {
+                let body = json!({"link": l.id, "events": events, "accounts": accounts,
+                                  "devices": devices});
+                send(srv, &url, "POST", "/v1/federation/events", Some(&body)).await
+            }
+            Err(e) => Err(e),
+        };
+        match sent {
             Ok(r) => {
                 let results = r["results"].as_array().cloned().unwrap_or_default();
                 srv.with_store(|s| {
@@ -1574,7 +1661,9 @@ pub async fn round(srv: &Shared, all: bool) -> Value {
             }
         }
     }
-    json!({"pushed": pushed, "forwarded": forwarded, "pulled": pulled, "errors": errors})
+    let mirrored = forks::mirror_all(srv, all).await;
+    json!({"pushed": pushed, "forwarded": forwarded, "pulled": pulled, "mirrored": mirrored,
+           "errors": errors})
 }
 
 /// Replication in the background: woken by every new event, and every few

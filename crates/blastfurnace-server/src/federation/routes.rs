@@ -45,6 +45,9 @@ pub fn routes() -> Router<Shared> {
             "/v1/spaces/{id}/federation/links/{link}",
             post(space_link_action),
         )
+        .merge(super::files::routes())
+        .merge(super::voice::routes())
+        .merge(super::forks::routes())
 }
 
 /// Errors of a federation route: `unsigned:` is 401, `offline:` 502.
@@ -615,7 +618,8 @@ async fn admin_links(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
         for l in links_where(s, "1 = 1", &[])? {
             v.push(link_json(s, &l)?);
         }
-        Ok(json!({"links": v}))
+        let forks = super::forks::forks_where(s, "1 = 1", &[])?;
+        Ok(json!({"links": v, "forks": forks}))
     })
     .await?;
     Ok(Json(out))
