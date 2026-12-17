@@ -2551,6 +2551,27 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
         &aiko,
         json!({"action": "set_admin_settings", "values": {"bogus": 1}}),
     );
+    // Limits.
+    assert_eq!(field(&st, "upload_limit_mb")["value"], 4);
+    assert_eq!(field(&st, "digest_hour")["group"], "Bellows");
+    let r = ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"sign_in_attempts": 25, "ai_asks_per_hour": 100, "upload_limit_mb": 8}}),
+    );
+    assert_eq!(r["restart_needed"], true);
+    let st = ok(&aiko, json!({"action": "admin_settings"}));
+    assert_eq!(field(&st, "sign_in_attempts")["value"], 25);
+    assert_eq!(field(&st, "ai_asks_per_hour")["value"], 100);
+    assert_eq!(field(&st, "upload_limit_mb")["value"], 8);
+    assert!(field(&st, "name").get("flag").is_none());
+    err(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"digest_hour": 30}}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"upload_limit_mb": 0}}),
+    );
     err(
         &aiko,
         json!({"action": "set_admin_settings", "values": {"https_listen": "not an address"}}),
@@ -2593,6 +2614,8 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
     };
     assert_eq!(get("/v1/admin/health").status(), 200);
     assert_eq!(get("/v1/admin/settings").status(), 200);
+    assert_eq!(get("/v1/admin/firewall").status(), 200);
+    assert_eq!(get("/v1/admin/ai/providers").status(), 200);
     assert_eq!(get("/v1/me").status(), 403);
     assert_eq!(get("/v1/connectors").status(), 403);
     // It can't make more keys.

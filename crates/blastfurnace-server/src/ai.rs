@@ -776,9 +776,6 @@ pub fn spawn(srv: Shared) {
     });
 }
 
-/// How many `ai_complete` answers one account gets an hour.
-const ASKS_PER_HOUR: usize = 60;
-
 fn within_limit(account: &str) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -790,7 +787,7 @@ fn within_limit(account: &str) -> bool {
         .unwrap_or_else(|e| e.into_inner());
     let times = seen.entry(account.to_string()).or_default();
     times.retain(|t| now - t < 3_600_000);
-    if times.len() >= ASKS_PER_HOUR {
+    if times.len() >= crate::admin::ai_asks_per_hour() {
         return false;
     }
     times.push(now);
@@ -851,7 +848,8 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
     })?;
     anyhow::ensure!(
         within_limit(account),
-        "slow down: {ASKS_PER_HOUR} answers an hour each"
+        "slow down: {} answers an hour each",
+        crate::admin::ai_asks_per_hour()
     );
     let system = if system.trim().is_empty() {
         "You are a helpful assistant. Answer briefly, in Markdown.".to_string()

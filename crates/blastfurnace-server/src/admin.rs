@@ -588,6 +588,58 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
 // MARK: settings
 
 /// Settings saved for the next start, as the server read them at start.
+// MARK: limits an admin can change
+use std::sync::atomic::{AtomicI64, Ordering};
+
+static SIGN_IN_ATTEMPTS: AtomicI64 = AtomicI64::new(20);
+static AI_ASKS_PER_HOUR: AtomicI64 = AtomicI64::new(60);
+static DIGEST_HOUR: AtomicI64 = AtomicI64::new(9);
+
+/// Sign-in attempts allowed per address per 5 minutes.
+pub fn sign_in_attempts() -> u32 {
+    SIGN_IN_ATTEMPTS.load(Ordering::Relaxed).clamp(1, 10_000) as u32
+}
+
+/// `ai_complete` answers per account per hour.
+pub fn ai_asks_per_hour() -> usize {
+    AI_ASKS_PER_HOUR.load(Ordering::Relaxed).clamp(1, 100_000) as usize
+}
+
+/// The digest hour for people who haven't picked one.
+pub fn digest_hour() -> i64 {
+    DIGEST_HOUR.load(Ordering::Relaxed).clamp(0, 23)
+}
+
+/// The largest request body, in bytes (read when the server starts).
+pub fn upload_limit_bytes(s: &Store) -> usize {
+    let mb = saved(s)
+        .get("upload_limit_mb")
+        .and_then(Value::as_i64)
+        .unwrap_or(4)
+        .clamp(1, 1024);
+    mb as usize * 1024 * 1024
+}
+
+/// Loads the saved limits; called when the server starts.
+pub fn load_limits(s: &Store) {
+    let saved = saved(s);
+    let get = |k: &str| saved.get(k).and_then(Value::as_i64);
+    if let Some(v) = get("sign_in_attempts") {
+        SIGN_IN_ATTEMPTS.store(v, Ordering::Relaxed);
+    }
+    if let Some(v) = get("ai_asks_per_hour") {
+        AI_ASKS_PER_HOUR.store(v, Ordering::Relaxed);
+    }
+    if let Some(v) = get("digest_hour") {
+        DIGEST_HOUR.store(v, Ordering::Relaxed);
+    }
+}
+
+/// Settings a command-line flag set at start, overriding what's saved.
+pub fn set_flags(keys: &[&str]) {
+    set_status("flags", json!(keys));
+}
+
 pub fn saved(s: &Store) -> Map<String, Value> {
     s.meta_get("admin_settings")
         .ok()
@@ -617,6 +669,10 @@ const FIELDS: &[Field] = &[
     Field { key: "pq_only", label: "Post-quantum TLS only", group: "Network", kind: "bool", restart: true, help: "Refuse TLS clients that don't use post-quantum key exchange.", options: &[] },
     Field { key: "dht_peers", label: "Discovery peers", group: "Discovery", kind: "text", restart: true, help: "Blastfurnace nodes to join the discovery table through, separated by commas.", options: &[] },
     Field { key: "signpost", label: "Publish a DHT signpost", group: "Discovery", kind: "bool", restart: true, help: "Makes this server's address public on BitTorrent's DHT. Off unless you mean it.", options: &[] },
+    Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest file or request the server takes. 1 to 1024.", options: &[] },
+    Field { key: "sign_in_attempts", label: "Sign-in attempts per address", group: "Limits", kind: "number", restart: false, help: "Allowed every 5 minutes from one address before it has to wait.", options: &[] },
+    Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
+    Field { key: "digest_hour", label: "Digest hour", group: "Bellows", kind: "number", restart: false, help: "When the daily digest goes out (0 to 23, each person's own time) for people who haven't picked an hour.", options: &[] },
     Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
     Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
@@ -649,6 +705,10 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "dht_peers" => pick(key, json!(srv.config.dht_peers.join(", "))),
         "signpost" => pick(key, json!(srv.config.signpost)),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
+        "upload_limit_mb" => pick(key, json!(4)),
+        "sign_in_attempts" => json!(sign_in_attempts()),
+        "ai_asks_per_hour" => json!(ai_asks_per_hour()),
+        "digest_hour" => json!(digest_hour()),
         "anchor_chain" => json!(crate::anchor::config(s)?.chain),
         "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
         "anchor_explorer" => json!(crate::anchor::config(s)?.explorer),
@@ -657,12 +717,16 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
 }
 
 pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
+    let flags: Vec<String> = serde_json::from_value(status_of("flags")).unwrap_or_default();
     let mut out = vec![];
     for f in FIELDS {
         let mut v = json!({
             "key": f.key, "label": f.label, "group": f.group, "kind": f.kind,
             "value": current(srv, s, f.key)?, "restart": f.restart,
         });
+        if flags.iter().any(|k| k == f.key) {
+            v["flag"] = json!(true);
+        }
         if !f.help.is_empty() {
             v["help"] = json!(f.help);
         }
@@ -759,6 +823,21 @@ pub fn set_settings(
                 let n = clean.as_i64().unwrap_or(90);
                 ensure!((1..=3650).contains(&n), "invalid: keep logs 1 to 3650 days");
                 s.meta_set("log_retention_days", &n.to_string())?;
+            }
+            "upload_limit_mb" => {
+                let n = clean.as_i64().unwrap_or(4);
+                ensure!((1..=1024).contains(&n), "invalid: uploads are 1 to 1024 MB");
+            }
+            "sign_in_attempts" | "ai_asks_per_hour" | "digest_hour" => {
+                let n = clean.as_i64().context("invalid: a number is needed")?;
+                let (lo, hi, cell) = match k.as_str() {
+                    "sign_in_attempts" => (1, 10_000, &SIGN_IN_ATTEMPTS),
+                    "ai_asks_per_hour" => (1, 100_000, &AI_ASKS_PER_HOUR),
+                    _ => (0, 23, &DIGEST_HOUR),
+                };
+                ensure!((lo..=hi).contains(&n), "invalid: {k} is {lo} to {hi}");
+                cell.store(n, Ordering::Relaxed);
+                saved.insert(k.clone(), json!(n));
             }
             "anchor_chain" => {
                 anchor.chain = clean.as_str().unwrap_or("bch").to_string();

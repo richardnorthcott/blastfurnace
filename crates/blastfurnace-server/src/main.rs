@@ -300,6 +300,25 @@ fn main() -> Result<()> {
                     .filter(|v| !v.is_empty())
             };
             let flag = |k: &str| saved.get(k).and_then(|v| v.as_bool());
+            // Which saved settings a flag given here overrides.
+            let mut flagged: Vec<&str> = vec![];
+            for (on, k) in [
+                (name != "Blastfurnace", "name"),
+                (public_url.is_some(), "public_url"),
+                (open_registration, "registration"),
+                (tailscale != "auto", "tailscale"),
+                (tailscale_port.is_some(), "tailscale_port"),
+                (no_bonjour, "bonjour"),
+                (https_listen.is_some(), "https_listen"),
+                (pq_only, "pq_only"),
+                (signpost, "signpost"),
+                (!dht_peer.is_empty(), "dht_peers"),
+            ] {
+                if on {
+                    flagged.push(k);
+                }
+            }
+            blastfurnace_server::admin::set_flags(&flagged);
             let name = if name == "Blastfurnace" {
                 text("name").unwrap_or(name)
             } else {
@@ -466,19 +485,19 @@ fn main() -> Result<()> {
             }
             rt.block_on(async move {
                 let mut listeners = vec![(tokio::net::TcpListener::bind(addr).await?, tls.clone())];
-                eprintln!(
+                blastfurnace_server::report!(
                     "Blastfurnace server on {scheme}://{addr} (public URL {public_url}){}",
                     if tls.is_some() { pq } else { "" }
                 );
                 if let (Some(a), Some(cfg)) = (https_addr, cert_tls) {
                     listeners.push((tokio::net::TcpListener::bind(a).await?, Some(cfg)));
-                    eprintln!("Also on https://{a}{pq}");
+                    blastfurnace_server::report!("Also on https://{a}{pq}");
                 }
                 if let Some((a, dns, cfg, ts_cli, live)) = ts {
                     match tokio::net::TcpListener::bind(a).await {
                         Ok(l) => {
                             listeners.push((l, Some(cfg)));
-                            eprintln!("Also on your tailnet at https://{dns}:{}{pq}", a.port());
+                            blastfurnace_server::report!("Also on your tailnet at https://{dns}:{}{pq}", a.port());
                             shown.push(format!("https://{dns}:{}", a.port()));
                             blastfurnace_server::admin::set_status("tailscale", serde_json::json!({"on": true, "detail": format!("https://{dns}:{}", a.port())}));
                             blastfurnace_server::tailscale::spawn_renewal(
@@ -516,7 +535,7 @@ fn main() -> Result<()> {
                     ) {
                         Ok(d) => {
                             blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": true, "detail": blastfurnace_server::bonjour::SERVICE}));
-                            eprintln!(
+                            blastfurnace_server::report!(
                                 "Announced on the local network as {}",
                                 blastfurnace_server::bonjour::SERVICE
                             );

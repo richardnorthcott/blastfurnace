@@ -42,6 +42,11 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Admin settings: `flag: true` marks a setting a command-line flag
+  overrides; new settings for the largest upload, sign-in attempts, AI
+  answers per hour and the default digest hour; `GET /v1/admin/firewall`
+  and `GET /v1/admin/ai/providers` work with an admin key; the startup
+  lines are in the admin log.
 - `log_retention` without `days` answers the current setting; `log_escrow
   remove=<fingerprint>` removes an escrow holder (new segments only).
 - Meeting notes (`meetings`): `connect_meetings` reads Granola or

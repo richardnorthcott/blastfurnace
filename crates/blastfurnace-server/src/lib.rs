@@ -100,6 +100,7 @@ impl Server {
         db::migrate(&store)?;
         let bot = db::bot(&store)?;
         admin::mark_start();
+        admin::load_limits(&store);
         let last = store.last_seq()?;
         let _ = &mut store;
         let (seq, _) = watch::channel(last);
@@ -134,14 +135,14 @@ impl Server {
         }
     }
 
-    /// At most 20 sign-in attempts per address per 5 minutes.
+    /// Sign-in attempts per address per 5 minutes (20 unless an admin changed it).
     fn rate_ok(&self, ip: IpAddr) -> bool {
         let mut m = self.limiter.lock().expect("limiter lock");
         let now = Instant::now();
         m.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(300));
         let e = m.entry(ip).or_insert((now, 0));
         e.1 += 1;
-        e.1 <= 20
+        e.1 <= admin::sign_in_attempts()
     }
 }
 
@@ -228,6 +229,9 @@ pub(crate) async fn auth(srv: &Shared, h: &HeaderMap) -> Result<Authed, ApiError
 // ---- Router ----
 
 pub fn router(srv: Shared) -> Router {
+    let upload_limit = srv
+        .with_store(|s| Ok(admin::upload_limit_bytes(s)))
+        .unwrap_or(4 * 1024 * 1024);
     Router::new()
         .route("/.well-known/blastfurnace", get(well_known))
         .route("/v1/register", post(register))
@@ -261,7 +265,8 @@ pub fn router(srv: Shared) -> Router {
             "/v1/admin/anchor",
             get(get_anchor_config).put(put_anchor_config),
         )
-        .route("/v1/admin/firewall", axum::routing::put(put_firewall))
+        .route("/v1/admin/firewall", get(get_firewall).put(put_firewall))
+        .route("/v1/admin/ai/providers", get(ai_providers))
         .route("/v1/calendar", get(cal_list))
         .route("/v1/calendar/events", post(cal_add).delete(cal_delete))
         .route(
@@ -295,7 +300,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(web::routes())
-        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
         .with_state(srv)
 }

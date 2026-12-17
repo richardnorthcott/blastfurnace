@@ -211,7 +211,7 @@ pub fn person(s: &Store, account: &str) -> Result<Person> {
             Ok(Person { level: r.get(0)?, quiet_start: r.get(1)?, quiet_end: r.get(2)?, tz_offset: r.get(3)?, digest_hour: r.get(4)? })
         })
         .optional()?
-        .unwrap_or(Person { level: 2, quiet_start: 22 * 60, quiet_end: 7 * 60, tz_offset: 0, digest_hour: 9 }))
+        .unwrap_or(Person { level: 2, quiet_start: 22 * 60, quiet_end: 7 * 60, tz_offset: 0, digest_hour: crate::admin::digest_hour() }))
 }
 
 /// Whether it's the person's quiet time now (minutes of their local day).
