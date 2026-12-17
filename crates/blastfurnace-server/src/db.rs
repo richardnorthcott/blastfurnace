@@ -125,6 +125,10 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_flow::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_queue::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_releases::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_stacks::SCHEMA)?;
     s.conn().execute_batch(crate::readstate::SCHEMA)?;
     s.conn().execute_batch(crate::changes::SCHEMA)?;
     s.conn().execute_batch(crate::mcp::SCHEMA)?;

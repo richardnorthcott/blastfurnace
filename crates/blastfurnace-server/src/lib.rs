@@ -28,7 +28,11 @@ pub mod files;
 pub mod floor;
 pub mod flux;
 pub mod forge;
+pub mod forge_flow;
 pub mod forge_prs;
+pub mod forge_queue;
+pub mod forge_releases;
+pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
@@ -323,6 +327,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(forge_prs::routes())
+        .merge(forge_flow::routes())
         .merge(readstate::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
@@ -383,8 +388,12 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.merge", 1),
+    ("forge.queue", 1),
     ("forge.radicle", 1),
+    ("forge.releases", 1),
     ("forge.review", 1),
+    ("forge.stacks", 1),
+    ("forge.swarms", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -960,6 +969,7 @@ async fn webhook(
         .or(hv("x-hub-signature-256"))
         .or(hv("x-gitlab-token"));
     let s2 = srv.clone();
+    let hook_id = id.clone();
     let n = blocking(move || {
         let bot = &s2.bot;
         s2.with_store(|s| {
@@ -987,6 +997,8 @@ async fn webhook(
     })
     .await?;
     srv.notify();
+    // A check finishing (say) can let the merge queue move.
+    forge_queue::kick(&srv, &hook_id);
     Ok(Json(json!({ "ok": true, "events": n })))
 }
 
@@ -1607,6 +1619,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     attachments::spawn(srv.clone());
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
+    forge_queue::spawn(srv.clone());
     tongs::spawn(srv.clone());
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());

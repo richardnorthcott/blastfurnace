@@ -359,8 +359,12 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/admin/audit` | The audit log (server admins) |
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
-| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests |
+| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests; `merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`, `swarm_queue` (with `confirmed`): see Stacks, the merge queue, swarms and releases |
 | `GET /v1/forge/pulls?space=&state=&limit=` | Pull requests in your spaces (`forge.merge`): see Settling pull requests |
+| `GET /v1/forge/stacks?space=&repo=`, `GET /v1/forge/swarms?space=` | Stacked changes (`forge.stacks`) and agent change swarms (`forge.swarms`): see Stacks, the merge queue, swarms and releases |
+| `GET /v1/forge/queue?space=&repo=` | The merge queues (`forge.queue`); `forge_action` `queue_add`/`queue_remove` change them |
+| `GET/POST /v1/forge/releases` | Releases in your spaces; POST `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` makes one on the forge (`forge.releases`) |
+| `GET/PUT /v1/forge/settings?space=` | `{space, fixer?, scribe?, anchor_releases?}`: the space's fixer and Scribe agents and whether releases are anchored |
 | `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
@@ -1392,6 +1396,350 @@ statuses, check runs and suites, GitLab pipelines; `mergeable` and GitLab's
 made here; each is `null` until known, and checks go back to `null` when
 new commits arrive.
 
+## Stacks, the merge queue, swarms and releases (`forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`)
+
+Built on pull request posts. All four are server features: an app shows
+the cards and calls the actions; nothing here is a new event or
+operation. New `forge_action` values (`POST /v1/forge/{post}/action`,
+same roles, tokens, audit log and secret firewall as merging) are
+`merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`
+and `swarm_queue`; no new card action was needed. `merge_stack` and the
+`swarm_` ones change several pull requests at once, so the server itself
+refuses them without `confirmed: true` in the request (`confirm: …`, 400),
+as well as the card's button carrying `confirm: true`; `card_action`
+passes the person's `confirmed: true` on. `release_create` asks the same
+way.
+
+### Stacked changes (`forge.stacks`)
+
+Among a connection's **open** changes, one is stacked on another when
+
+- its base branch is the other's head branch (GitHub, Gitea, Forgejo,
+  GitLab: how stacking tools that push a branch per change, and jj
+  stacks pushed with a bookmark per change, usually look). The
+  branches come from the card's Branch field, which the server now keeps
+  current when a pull request's base changes (GitHub and Gitea `edited`
+  with `changes.base`, GitLab updates with `changes.target_branch`; a note
+  says "Its base is now `main`");
+- its jj change's parent is the other's jj change: `jj_publish` now sends
+  each change's first parent (`{change, commit, title, parent}`; `parent:
+  ""` at a root, left out by older clients, which keeps what's known), so
+  pull requests that all target `main` but carry a jj stack are found;
+- (Radicle) its base commit is the other's head commit (the patch card's
+  Base/Head).
+
+Sapling's own pull requests (each against `main`, the stack described only
+in a footer of the description) aren't recognised yet.
+
+A stack is a bottom change and everything stacked on it, in order (a
+change with two changes on it gives a tree, listed depth first). The
+**bottom change's post is the stack's post**: its card becomes a `stack`
+card, which is the pull request's own card (State, Repository, Author,
+Branch, Link and the usual buttons) with a Stack field, a numbered line per
+change and a Merge stack button. Every other change keeps its own post
+and `pull_request` card, still reviewed and merged piece by piece with
+the existing buttons, plus a Stack field saying where it sits. When the
+bottom merges, the next change's post becomes the stack's post; a change
+left alone loses the stack fields. Cards are refreshed after every forge
+delivery, every merge, review, queue change or stack merge from here.
+
+```json
+{
+  "kind": "stack",
+  "title": "enfour/butter#1",
+  "fields": [
+    { "label": "State", "value": "Open" },
+    { "label": "Repository", "value": "enfour/butter" },
+    { "label": "Author", "value": "ken" },
+    { "label": "Branch", "value": "stack/a → main" },
+    { "label": "Link", "value": "https://git.example/enfour/butter/pulls/1" },
+    { "label": "Stack", "value": "3 changes, bottom first" },
+    { "label": "1. #1", "value": "Parse the header · open · checks passed" },
+    { "label": "2. #2", "value": "Use it in search · open · approved · queued #1" },
+    { "label": "3. #3", "value": "Show it · open · can't be merged" }
+  ],
+  "actions": [
+    { "id": "comment", "label": "Comment", "action": "forge_action", "params": { "do": "comment", "post": "p_…" } },
+    { "id": "approve", "label": "Approve", "action": "forge_action", "params": { "do": "review", "event": "approve", "confirm": true, "post": "p_…" } },
+    { "id": "request_changes", "label": "Request changes", "action": "forge_action", "params": { "do": "review", "event": "request_changes", "confirm": true, "post": "p_…" } },
+    { "id": "merge", "label": "Merge", "action": "forge_action", "params": { "do": "merge", "confirm": true, "post": "p_…" } },
+    { "id": "merge_stack", "label": "Merge stack", "action": "forge_action", "params": { "do": "merge_stack", "confirm": true, "post": "p_…" } },
+    { "id": "label", "label": "Label", "action": "forge_action", "params": { "do": "label", "post": "p_…" } },
+    { "id": "close", "label": "Close", "action": "forge_action", "params": { "do": "close", "post": "p_…" } }
+  ]
+}
+```
+
+A line is the title, then the state, `checks <pending|passed|failed>`,
+`approved` or `changes requested`, `can't be merged` and `queued #n` when
+known. A field label is `<n>. <#number | !iid | patch id>`; with more
+changes than fit in 20 fields the last line says how many more. Another
+change's Stack field reads `2 of 3 in the stack on #1 (p_…)`.
+
+`stacks {space?, repo?}` (`GET /v1/forge/stacks?space=&repo=`) lists them
+in the caller's spaces:
+
+```json
+[{
+  "post": "p_…", "space": "s_…", "space_name": "Butter", "hook": "h_…",
+  "forge": "gitea", "repo": "enfour/butter", "via": "branch", "title": "Parse the header",
+  "changes": [
+    { "post": "p_…", "number": 1, "label": "#1", "title": "Parse the header", "state": "open",
+      "checks": "passed", "mergeable": true, "review": null, "head": "stack/a", "base": "main",
+      "on": null, "queued": null, "url": "https://git.example/enfour/butter/pulls/1" },
+    { "post": "p_…", "number": 2, "label": "#2", "title": "Use it in search", "state": "open",
+      "checks": null, "mergeable": null, "review": "approved", "head": "stack/b", "base": "stack/a",
+      "on": "p_…", "queued": 1, "url": "…" }
+  ]
+}]
+```
+
+`via` is `branch`, `change` (jj) or `patch` (Radicle); `on` is the post of
+the change it sits on.
+
+**Merging a stack.** `forge_action {post, do: "merge_stack", method?,
+delete_branch?, confirmed: true}` on any change of the stack merges all
+its open changes bottom first, each exactly as `do: "merge"` would (the
+forge read first, refused if closed or unmergeable, the post marked
+merged at once). Before merging a change whose base branch was the head
+of a change just merged, the server moves its base to where that change
+went (GitHub and Gitea `PATCH /repos/{o}/{r}/pulls/{n}` `{base}`, GitLab
+`PUT …/merge_requests/{iid}` `{target_branch}`), so it doesn't merge into
+a branch that's done. `delete_branch` is honoured only for changes nothing
+else sits on, so no branch is deleted from under the next change. It stops
+at the first failure:
+
+```json
+{ "ok": false, "stack": "p_…", "method": "squash",
+  "merged": [{ "post": "p_…", "number": 1, "label": "#1", "sha": null }, { "post": "p_…", "number": 2, "label": "#2", "sha": null }],
+  "failed": { "post": "p_…", "number": 3, "label": "#3", "error": "the forge refused that (409 Conflict): Required status check \"ci\" is expected" },
+  "skipped": [] }
+```
+
+and a note in the stack's post says what happened ("Aiko merged the stack
+from Blastfurnace (squash); merged #1, #2; stopped at #3: …"). Radicle
+stacks are listed but can't be merged (`rad` has no merge command).
+
+### The merge queue (`forge.queue`)
+
+One queue per forge connection (repository), kept by the server.
+`queue_add {post, method?: merge|squash|rebase}` (or `forge_action do:
+"queue_add"`) puts an open pull request in it; `queue_remove {post}` takes
+it out (not while it is being merged). Members, reviewers and admins may;
+the merge happens later as the person who queued it (their own token, else
+the connection's).
+
+- **GitHub's own queue.** If the base branch's rules include a merge
+  queue (`GET /repos/{o}/{r}/rules/branches/{branch}` has a rule of type
+  `merge_queue`), the pull request is put in GitHub's queue with GraphQL
+  `enqueuePullRequest(input: {pullRequestId})` (its `node_id`; GraphQL at
+  `https://api.github.com/graphql`, or `<host>/api/graphql` for GitHub
+  Enterprise) and taken out with `dequeuePullRequest(input: {id})`. The item
+  is in state `forge`; GitHub merges it, and the server marks it merged when
+  the `pull_request` `closed` (merged) delivery comes. A `pull_request`
+  `dequeued` delivery drops it with GitHub's `reason`.
+- **The server's queue** everywhere else (and on GitHub without a queue
+  rule). The first waiting item is merged when its checks have passed,
+  or the forge says it has none; checks come from webhooks as they arrive
+  (`checks` in the pull request list) and, when none have arrived, from the
+  forge (Gitea and GitHub `GET /repos/{o}/{r}/commits/{sha}/status`, GitHub
+  also `…/check-runs`; GitLab the merge request's `head_pipeline.status`).
+  While they are pending it waits. Then it merges with `do: "merge"`'s
+  path, which reads the pull request from the forge first, so one that the
+  previous merge put in conflict is refused, not merged. Then the next.
+  An item is **dropped** when its checks fail, the forge says it can't be
+  merged, the merge is refused, or the person who queued it can no longer
+  act on it; one closed or merged elsewhere leaves the queue too.
+
+A drop posts a note in the change's post, "Dropped from the merge queue:
+<reason>." If the space has a **fixer** agent (`forge_settings {space,
+fixer}`), the server also asks it for a run: a comment `@fixer the merge
+queue dropped this pull request (<reason>). Please fix it, …` and a queued
+run request (`run_set`, state `queued`, on the node most recently offering
+work in the space if any) answering it. Without one, the note ends "No
+fixer agent is set for this space (forge_settings fixer), so nobody was
+asked to fix it; fix it and queue it again." Every change in or out of the
+queue is a note in the change's post ("Aiko added this to the merge queue
+(squash); 2 of 3", "Merged by the merge queue", "Aiko took this out of the
+merge queue"), and stack and swarm card lines say `queued #n`.
+
+The queue moves when an item is added, after every delivery from that
+forge (a check finishing), and once a minute; one connection's queue is
+only ever moved by one task at a time, and an item left `merging` by a
+restart waits again.
+
+`merge_queue {space?, repo?}` (`GET /v1/forge/queue?space=&repo=`) answers
+the queues with anything in them lately (or that repository's):
+
+```json
+[{
+  "hook": "h_…", "space": "s_…", "space_name": "Butter", "forge": "gitea", "repo": "enfour/butter",
+  "mode": "server",
+  "items": [{ "post": "p_…", "number": 3, "label": "#3", "title": "Show it", "state": "queued",
+              "position": 1, "checks": "pending", "mergeable": true, "review": null, "method": "squash",
+              "added_by": "aiko", "added_at": 1797000000000, "updated_at": 1797000000000, "reason": null,
+              "url": "…" }],
+  "recent": [{ "post": "p_…", "number": 2, "state": "dropped", "position": null,
+               "reason": "it conflicts with the target branch (the forge says it can't be merged)", "…": "…" }]
+}]
+```
+
+Item states: `queued`, `merging`, `forge` (in GitHub's queue) while in the
+queue; `merged`, `dropped`, `removed` after (the last ten are `recent`).
+`queue_add` answers `{ok, post, mode: "server" | "github", position,
+queue}`, `queue_remove` `{ok, post, queue}`. Radicle patches can't be
+queued.
+
+### Agent change swarms (`forge.swarms`)
+
+When one task produces many changes, they are grouped. A change belongs
+to the swarm of a post when its title, description or head branch names
+that post's id (`p_` and 24 hex digits) or the id of a task on it (`t_…`),
+the post is in the same space and isn't itself a forge post. Agents
+working for a task should put the id in the pull request's description
+(`Blastfurnace: p_…`) or branch (`agent/p_…-retry`). Whether the author is
+a person or an agent isn't checked: forges don't reliably say.
+
+With two or more changes, the server makes a post of its own, "Swarm:
+<task title>" (type `change`), and a note in the task's post pointing to
+it. (Only a post's author or a space admin may change its card, so the
+card can't live on the person's task post itself.) Its `swarm` card:
+
+```json
+{
+  "kind": "swarm",
+  "title": "Swarm: Retry failed sends",
+  "fields": [
+    { "label": "Task", "value": "Retry failed sends (p_…)" },
+    { "label": "Changes", "value": "3: 2 open, 1 merged, 0 closed" },
+    { "label": "Checks", "value": "0 passed, 1 failed, 0 pending" },
+    { "label": "Reviews", "value": "0 approved, 0 changes requested" },
+    { "label": "Queued", "value": "0" },
+    { "label": "Summary", "value": "3 agent changes for “Retry failed sends”: 1 merged, 2 open (1 failing checks), 0 closed" },
+    { "label": "enfour/butter#10", "value": "Add the retry loop · open · checks failed" },
+    { "label": "enfour/butter#11", "value": "Back off · open" },
+    { "label": "enfour/butter#12", "value": "Docs · merged" }
+  ],
+  "actions": [
+    { "id": "approve_all", "label": "Approve all", "action": "forge_action", "params": { "do": "swarm_approve", "confirm": true, "post": "p_…" } },
+    { "id": "queue_all", "label": "Queue all", "action": "forge_action", "params": { "do": "swarm_queue", "confirm": true, "post": "p_…" } },
+    { "id": "close_all", "label": "Close all", "action": "forge_action", "params": { "do": "swarm_close", "confirm": true, "post": "p_…" } }
+  ]
+}
+```
+
+Checks and reviews count open changes only; the buttons go when nothing
+is open. `swarms {space?}` (`GET /v1/forge/swarms?space=`) lists them:
+`[{task_post, task_title, space, swarm_post, summary, counts: {total,
+open, merged, closed, checks: {passed, failed, pending}, approved,
+changes_requested, queued}, changes: [{post, forge, repo, number, label,
+title, state, checks, mergeable, review, queued, url}]}]`.
+
+`swarm_action {post, do: approve|close|queue, method?, confirmed: true}`
+(or `forge_action do: swarm_approve|swarm_close|swarm_queue`), on the
+swarm's post or the task's, does it to every open change, each as its own
+action would (a review approving, a close, `queue_add`), skipping ones
+already approved or queued and carrying on past failures; a note in the
+swarm's post says how it went:
+
+```json
+{ "ok": true, "swarm": "p_…", "task_post": "p_…", "do": "approve",
+  "done": [{ "post": "p_…", "repo": "enfour/butter", "number": 10, "label": "#10" }],
+  "skipped": [{ "post": "p_…", "repo": "enfour/butter", "number": 11, "label": "#11", "why": "already approved" }],
+  "failed": [] }
+```
+
+### Releases (`forge.releases`)
+
+A release published on the forge (GitHub and Gitea `release` deliveries
+with action `published`; GitLab Release Hook `create`) or made here
+becomes a Release post, titled `<repo> <tag>` (`: <name>` when it has
+one), with a `release` card:
+
+```json
+{
+  "kind": "release",
+  "title": "enfour/butter v1.1",
+  "fields": [
+    { "label": "State", "value": "Published" },
+    { "label": "Version", "value": "v1.1" },
+    { "label": "Repository", "value": "enfour/butter" },
+    { "label": "Notes", "value": "Faster search" },
+    { "label": "Changes", "value": "2 since v1.0" },
+    { "label": "Change #3", "value": "Parse the header (p_…)" },
+    { "label": "Change #4", "value": "Use it in search (p_…)" },
+    { "label": "Asset: Butter.dmg", "value": "https://git.example/attachments/…/Butter.dmg" },
+    { "label": "Link", "value": "https://git.example/enfour/butter/releases/tag/v1.1" }
+  ]
+}
+```
+
+State is Published or Draft. Notes is the first paragraph of the release
+notes as one line (heading marks dropped, 300 bytes at most). The changes
+are the connection's pull requests first seen merged after its previous
+published release (all merged ones for the first: "2 (first release
+here)"), each with its post; the post's body lists them all under
+"**Changes since v1.0**". Assets (up to five) are links: GitHub and Gitea
+`assets[].browser_download_url`, GitLab `assets.links[].url`. The card has
+no buttons.
+
+Then, once published:
+
+- **Anchoring.** If the space anchors, the release's thread is marked for
+  the next anchoring batch (as `anchor` would, marked by the server) and a
+  note says so. The space anchors when `forge_settings anchor_releases` is
+  true, or, left unset, when any thread in the space has been marked for
+  anchoring before.
+- **The Scribe's retrospective.** If the space has a Scribe agent
+  (`forge_settings scribe`), the server asks it for a run: a comment
+  `@scribe please write a short retrospective of <repo> <tag>: what
+  shipped …, what went well, what got in the way, and what to change next
+  time.` and a queued run request answering it. Without one it is skipped.
+
+`release_create {space, repo, tag, name?, notes?, draft?, target?,
+confirmed: true}` (`POST /v1/forge/releases`) makes the release on the
+forge of the space's connection for `repo` and the post at once (members
+and up; the notes pass the secret firewall and, through the connection's
+token, end `*Published by <name> from Blastfurnace*`):
+
+| Forge | Call |
+| --- | --- |
+| Gitea, Forgejo | `POST /repos/{o}/{r}/releases` `{tag_name, name, body, draft, prerelease: false, target_commitish?}` |
+| GitHub | the same path and body |
+| GitLab | `POST /projects/{id}/releases` `{tag_name, name, description, ref?}`; no drafts (refused) |
+| Radicle | refused: no releases |
+
+`target` is the branch or commit to tag when the tag doesn't exist yet.
+It answers `{ok, post, tag, url, draft, changes, anchored, retrospective
+(the run's id or null), as}`. The forge's own delivery for it then adds
+nothing; a draft's post has State Draft until the forge reports it
+published, when it becomes Published (a note says who) and is anchored and
+written up. `releases {space?, repo?}` (`GET /v1/forge/releases`) lists
+them, newest first: `[{post, space, repo, tag, name, url, draft, changes,
+published_at, notes}]`.
+
+### Settings
+
+`forge_settings {space}` (`GET /v1/forge/settings?space=`, members) answers
+`{space, fixer, scribe, anchor_releases, anchors}` (handles or null;
+`anchors` is the answer after the default); `forge_settings {space,
+fixer?, scribe?, anchor_releases?}` (`PUT`, space admins) changes the
+members given (`null` clears). Fixer and Scribe must be agent accounts in
+the space; one removed from the space later counts as not set.
+
+### What was checked
+
+Exercised end to end against stand-in Gitea and GitHub APIs only; no live
+forge was contacted. The calls are from each forge's API documentation:
+Gitea's and GitHub's pull request `PATCH {base}`, commit status, release
+creation and release webhook (`assets[].browser_download_url`) shapes;
+GitHub's `check-runs`, branch rules (`type: merge_queue`), GraphQL
+`enqueuePullRequest`/`dequeuePullRequest` and the `pull_request`
+`dequeued` action with its `reason`; GitLab's merge request
+`target_branch` update, `head_pipeline`, release creation and Release
+Hook `assets.links`. The GitLab paths and GitHub's merge queue are the
+least sure: neither has been tried against the real service.
+
 ## Radicle (`forge.radicle`)
 
 Radicle has no webhooks, so the server reads a seed node's radicle-httpd
@@ -1801,7 +2149,9 @@ rewrite. When a pull request opens or its head moves, the server links its
 post to the change at the head if it knows it; when a mapping arrives
 later, it links the posts of pull requests whose head is that commit.
 Only members' devices can record mappings, and posts are only listed to
-people who can see them.
+people who can see them. Each change may carry `parent`, the change it sits
+on (its first parent; `""` at a root; left out keeps what the server
+knew), which is how jj stacks are found (see Stacked changes).
 
 ## Anchoring
 

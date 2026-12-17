@@ -26,6 +26,32 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   GitHub and GitLab (where "request changes" is a note, as GitLab has no
   such review); Radicle patches can be reviewed but not merged, since
   `rad` has no merge command. Features `forge.merge` and `forge.review`.
+- **Stacked changes.** Pull requests stacked on one another (one's base
+  branch is another's head branch, a jj change sits on another's change,
+  or a Radicle patch on another's head) show as one stack in the bottom
+  change's post: a `stack` card lists each change in order with its state,
+  checks and review, while each change stays reviewable on its own post.
+  Merge stack merges them bottom up, moving each next one onto where the
+  one below went, and stops at the first failure. `stacks`, `forge_action
+  do: merge_stack` (asks first). Feature `forge.stacks`.
+- **Merge queue.** One per repository: `queue_add` and `queue_remove`,
+  `merge_queue` to see it. On GitHub a branch with a merge queue uses
+  GitHub's own; elsewhere the server merges queued pull requests one at a
+  time once their checks pass, reading each from the forge first, and drops
+  any that fail or conflict with a note in its post, asking the space's
+  fixer agent for a run if one is set (`forge_settings`). Feature
+  `forge.queue`.
+- **Agent change swarms.** When two or more changes name the same post or
+  task (its id in their description or branch), they're grouped in a
+  "Swarm:" post with a `swarm` card: counts by state, checks and reviews,
+  one summary, and Approve all, Queue all and Close all (each asks first;
+  `swarms`, `swarm_action`). Feature `forge.swarms`.
+- **Releases.** Releases from Gitea, GitHub and GitLab, or made here with
+  `release_create` (asks first), become Release posts with a `release`
+  card: version, a notes summary, the changes merged since the last
+  release with their posts, and assets as links. If the space anchors, the
+  release is anchored; if it has a Scribe agent, the Scribe is asked for a
+  retrospective. `releases` lists them. Feature `forge.releases`.
 - **Radicle.** Follow a Radicle repository by its RID through a seed
   node's radicle-httpd (`connect_radicle`): patches become Change posts
   and issues Request posts with `radicle_patch` and `radicle_issue` cards

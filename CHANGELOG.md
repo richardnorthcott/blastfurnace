@@ -9,6 +9,25 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Stacks, merge queue, swarms and releases** for forge posts (features
+  `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
+  docs/PROTOCOL.md). Stacked pull requests (by base branch, jj change
+  parent, or Radicle base) show in the bottom change's post as a `stack`
+  card and merge bottom up with `forge_action do: merge_stack` (retargeting
+  each next one, stopping at the first failure). A merge queue per
+  repository (`queue_add`, `queue_remove`, `merge_queue`) uses GitHub's
+  own where the branch has one, else merges serially when checks pass and
+  drops conflicts and failures with a note and, if the space has a fixer
+  agent, a run request. Changes naming the same task are grouped in a
+  `swarm` card with bulk approve, queue and close (`swarms`,
+  `swarm_action`). Releases from forge webhooks or `release_create`
+  become Release posts with a `release` card (changes since the last
+  release, notes summary, assets), anchored if the space anchors, with a
+  retrospective asked of the space's Scribe agent if set
+  (`forge_settings`). Bulk and release actions need `confirmed: true`.
+  `jj_publish` now also sends each change's parent. Exercised against
+  stand-in Gitea and GitHub APIs; GitLab and GitHub's merge queue are from
+  their documentation only.
 - **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app

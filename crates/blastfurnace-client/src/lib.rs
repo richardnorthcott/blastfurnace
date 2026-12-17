@@ -83,8 +83,12 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.merge", 1),
+    ("forge.queue", 1),
     ("forge.radicle", 1),
+    ("forge.releases", 1),
     ("forge.review", 1),
+    ("forge.stacks", 1),
+    ("forge.swarms", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -477,6 +481,8 @@ pub fn normalize_server(url: &str) -> Result<String> {
 
 #[cfg(test)]
 mod attach_tests;
+#[cfg(test)]
+mod forge_flow_tests;
 #[cfg(test)]
 mod local_paths_tests;
 #[cfg(test)]

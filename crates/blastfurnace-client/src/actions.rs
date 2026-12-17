@@ -287,11 +287,20 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("smelter_job", "{id}: one import's progress, counts and errors"),
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
-    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
-    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
+    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit and the change it sits on; {repo, changes: [{change, commit, title, parent}]}. Reads only"),
+    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label|merge|review, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. Comments and reviews go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label|merge|review|merge_stack|queue_add|queue_remove|swarm_approve|swarm_close|swarm_queue, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment, confirmed?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts \"confirm:\". Comments and reviews go through the secret firewall"),
+    ("stacks", "{space?, repo?}: stacked changes in your spaces (a pull request whose base is another's head branch, a jj change on another's change, a Radicle patch on another's head): [{post (the stack's post: the bottom change's), space, space_name, hook, forge, repo, via: branch|change|patch, title, changes: [{post, number, label, title, state, checks, mergeable, review, head, base, on, queued, url}] bottom first}]"),
+    ("merge_queue", "{space?, repo?}: the merge queues of your spaces' forge connections (those with anything queued lately, or the one repo): [{hook, space, space_name, forge, repo, mode: server|github, items: [{post, number, label, title, state: queued|merging|forge, position, checks, mergeable, review, method, added_by, added_at, updated_at, reason, url}], recent: [the last 10 merged, dropped or removed, with reason]}]"),
+    ("queue_add", "{post, method?: merge|squash|rebase}: put an open pull request in its repository's merge queue: GitHub's own when the base branch has one, else the server's, which merges queued pull requests one at a time once checks pass, dropping (with a note, and a run asked of the space's fixer agent if set) any that fail or conflict; {ok, post, mode, position, queue}"),
+    ("queue_remove", "{post}: take a pull request out of the merge queue; {ok, post, queue}"),
+    ("swarms", "{space?}: agent change swarms (two or more changes naming the same post or task id) in your spaces: [{task_post, task_title, space, swarm_post, summary, counts: {total, open, merged, closed, checks: {passed, failed, pending}, approved, changes_requested, queued}, changes: [{post, forge, repo, number, label, title, state, checks, mergeable, review, queued, url}]}]"),
+    ("swarm_action", "{post, do: approve|close|queue, method?, confirmed}: approve, close or queue every open change of the swarm (post: the swarm's post or its task's); needs confirmed: true, else the error starts \"confirm:\"; carries on past failures: {ok, swarm, task_post, do, done, skipped: [{…, why}], failed: [{…, error}]}"),
+    ("release_create", "{space, repo, tag, name?, notes?, draft?, target?, confirmed}: publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts \"confirm:\"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as}"),
+    ("releases", "{space?, repo?}: releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}]"),
+    ("forge_settings", "{space, fixer?, scribe?, anchor_releases?}: the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors}"),
     ("pull_requests", "{space?, state?: open|merged|closed, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url}]"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
@@ -2967,8 +2976,67 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 &sess,
                 &format!("/v1/forge/{post}/action"),
                 &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
-                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event")}),
+                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event"),
+                    "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
             )
+        }
+        "stacks" | "merge_queue" | "swarms" | "releases" => {
+            let sess = c.require_session()?;
+            let path = match action {
+                "stacks" => "stacks",
+                "merge_queue" => "queue",
+                "swarms" => "swarms",
+                _ => "releases",
+            };
+            let mut q = vec![];
+            for k in ["space", "repo"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            c.get(&sess, &format!("/v1/forge/{path}?{}", q.join("&")), std::time::Duration::from_secs(20))
+        }
+        "queue_add" | "queue_remove" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": action, "method": os(r, "method")}))
+        }
+        "swarm_action" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let what = s(r, "do")?;
+            anyhow::ensure!(matches!(what, "approve" | "close" | "queue"), "invalid: do is approve, close or queue");
+            c.post(
+                &sess,
+                &format!("/v1/forge/{post}/action"),
+                &json!({"action": format!("swarm_{what}"), "method": os(r, "method"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "release_create" => {
+            let sess = c.require_session()?;
+            c.post(
+                &sess,
+                "/v1/forge/releases",
+                &json!({"space": s(r, "space")?, "repo": s(r, "repo")?, "tag": s(r, "tag")?, "name": os(r, "name"), "notes": os(r, "notes"),
+                    "draft": r.get("draft").and_then(|v| v.as_bool()), "target": os(r, "target"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "forge_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let mut body = json!({"space": space});
+            let mut change = false;
+            for k in ["fixer", "scribe", "anchor_releases"] {
+                if let Some(v) = r.get(k) {
+                    body[k] = v.clone();
+                    change = true;
+                }
+            }
+            if change {
+                c.put(&sess, "/v1/forge/settings", &body)
+            } else {
+                c.get(&sess, &format!("/v1/forge/settings?space={}", urlencoding(space)), std::time::Duration::from_secs(20))
+            }
         }
         "pull_requests" => {
             let sess = c.require_session()?;
