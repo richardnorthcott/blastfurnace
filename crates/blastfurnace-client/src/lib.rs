@@ -49,6 +49,8 @@ pub struct Session {
 /// Features this client core understands, each with its version. When the
 /// server lacks one, apps hide what needs it (see the `capabilities` action).
 pub const CLIENT_FEATURES: &[(&str, u32)] = &[
+    ("ai.complete", 1),
+    ("ai.providers", 1),
     ("anchoring", 1),
     ("audit", 1),
     ("basecamp", 1),

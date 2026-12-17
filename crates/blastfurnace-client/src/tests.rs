@@ -2105,3 +2105,135 @@ fn basecamp_todos_and_messages_become_posts() {
     );
     assert_eq!(ok(&aiko, json!({"action": "basecamps"})), json!([]));
 }
+
+#[test]
+fn members_ask_the_servers_ai_through_a_plan_or_any_key() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The groups and order the apps show.
+    let p = ok(&ken, json!({"action": "server_ai_providers"}));
+    let subs: Vec<&str> = p["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(subs, ["vibeproxy", "claude-code", "codex"]);
+    let keys: Vec<&str> = p["api_keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys.len(), 30);
+    assert_eq!(&keys[..4], ["openai", "anthropic", "google", "xai"]);
+    assert_eq!(keys[29], "hostingerRouter");
+
+    // No AI set yet.
+    err(&aiko, json!({"action": "ai_complete", "prompt": "hi"}));
+
+    // Claude Code signed in on the server's machine (a stand-in here).
+    let bin = tempfile::tempdir().unwrap();
+    let log = bin.path().join("log");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{0}'\ninput=$(cat)\nprintf 'stdin:%s\\n' \"$input\" >> '{0}'\necho \"From your plan: $input\"\n",
+        log.display()
+    );
+    for name in ["claude", "codex"] {
+        let p = bin.path().join(name);
+        std::fs::write(&p, &script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::env::set_var("BLASTFURNACE_AI_PATH", bin.path());
+    err(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "claude-code", "endpoint": "http://x"}),
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "claude-code", "model": "sonnet"}),
+    );
+    assert_eq!(r["endpoint"], "", "{r}");
+    // Ken isn't in a space yet.
+    err(&ken, json!({"action": "ai_complete", "prompt": "hi"}));
+    let a = ok(
+        &aiko,
+        json!({"action": "ai_complete", "system": "Be brief.", "prompt": "Name a colour", "space": space}),
+    );
+    assert_eq!(a["text"], "From your plan: Name a colour", "{a}");
+    assert_eq!(a["provider"], "claude-code");
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("-p --output-format text --tools  --setting-sources  --no-session-persistence --system-prompt Be brief. --model sonnet"), "{seen}");
+
+    ok(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "codex"}),
+    );
+    let a = ok(
+        &aiko,
+        json!({"action": "ai_complete", "prompt": "Count to two"}),
+    );
+    assert!(a["text"].as_str().unwrap().ends_with("Count to two"), "{a}");
+    assert!(std::fs::read_to_string(&log)
+        .unwrap()
+        .contains("exec --skip-git-repo-check --sandbox read-only --color never -"));
+
+    // An API-key provider from the list, here with its address overridden.
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let s2 = seen.clone();
+    let groq = tiny_server(std::sync::Arc::new(move |m, p, h, body| {
+        s2.lock().unwrap().push(format!(
+            "{m} {p} {}",
+            h.get("authorization").cloned().unwrap_or_default()
+        ));
+        let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let said = v["messages"][1]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        (200, vec![], json!({"model": v["model"], "choices": [{"message": {"content": format!("Groq: {said}")}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}).to_string())
+    }));
+    ok(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "groq", "model": "llama-4", "endpoint": format!("{groq}/openai/v1"), "key": "gsk_test"}),
+    );
+    let a = ok(
+        &aiko,
+        json!({"action": "ai_complete", "prompt": "Hello", "space": space}),
+    );
+    assert_eq!(a["text"], "Groq: Hello");
+    assert_eq!(a["vendor"], "Groq");
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        "POST /openai/v1/chat/completions Bearer gsk_test"
+    );
+    // Ken joins and can ask too; nothing he sees shows the key.
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    assert_eq!(
+        ok(&ken, json!({"action": "ai_complete", "prompt": "Hi"}))["text"],
+        "Groq: Hi"
+    );
+    let s = ok(&aiko, json!({"action": "server_ai"}));
+    assert_eq!(s["provider"], "groq");
+    assert!(!s.to_string().contains("gsk_test"));
+}

@@ -55,6 +55,24 @@ impl Client {
         self.on_signed_out(r)
     }
 
+    /// A POST that may take a while (an AI answer).
+    pub(crate) fn post_long(
+        &self,
+        sess: &Session,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let r = self.send(
+            self.http
+                .post(self.url(&sess.server, path))
+                .bearer_auth(&sess.token)
+                .json(body)
+                .timeout(timeout),
+        );
+        self.on_signed_out(r)
+    }
+
     pub(crate) fn delete(&self, sess: &Session, path: &str) -> Result<Value> {
         let r = self.send(
             self.http

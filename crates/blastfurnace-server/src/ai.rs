@@ -17,11 +17,116 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// Providers reached with an API key, in FrontierStack's order (ids match
+/// FrontierStack's and KeyRotate's). All but Anthropic speak the OpenAI chat
+/// API at their base address: (id, name, base).
+pub const VENDORS: &[(&str, &str, &str)] = &[
+    ("openai", "OpenAI", "https://api.openai.com/v1"),
+    (
+        "anthropic",
+        "Anthropic (Claude)",
+        "https://api.anthropic.com/v1",
+    ),
+    (
+        "google",
+        "Google (Gemini)",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ),
+    ("xai", "xAI (Grok)", "https://api.x.ai/v1"),
+    ("deepseek", "DeepSeek", "https://api.deepseek.com"),
+    ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    ("merlin", "Merlin", "https://api.getmerlin.in/v1"),
+    ("mistral", "Mistral", "https://api.mistral.ai/v1"),
+    ("groq", "Groq", "https://api.groq.com/openai/v1"),
+    ("together", "Together AI", "https://api.together.xyz/v1"),
+    (
+        "nvidiaNIM",
+        "NVIDIA NIM",
+        "https://integrate.api.nvidia.com/v1",
+    ),
+    ("novita", "Novita AI", "https://api.novita.ai/v3/openai"),
+    ("moonshot", "Moonshot (Kimi)", "https://api.moonshot.ai/v1"),
+    ("zai", "Z.ai (GLM)", "https://api.z.ai/api/paas/v4"),
+    ("minimax", "MiniMax", "https://api.minimax.io/v1"),
+    (
+        "dashscope",
+        "Alibaba Model Studio (Qwen)",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    ),
+    (
+        "volcengine",
+        "Volcengine Ark (Doubao)",
+        "https://ark.cn-beijing.volces.com/api/v3",
+    ),
+    (
+        "qianfan",
+        "Baidu Qianfan (ERNIE)",
+        "https://qianfan.baidubce.com/v2",
+    ),
+    ("stepfun", "StepFun", "https://api.stepfun.com/v1"),
+    (
+        "clovastudio",
+        "CLOVA Studio (HyperCLOVA X)",
+        "https://clovastudio.stream.ntruss.com/v1/openai",
+    ),
+    ("upstage", "Upstage (Solar)", "https://api.upstage.ai/v1"),
+    (
+        "plamo",
+        "PLaMo (Preferred Networks)",
+        "https://platform.preferredai.jp/api/completion/v1",
+    ),
+    ("xiaomiMiMo", "Xiaomi MiMo", "http://localhost:11434/v1"),
+    ("sakana", "Sakana AI", "https://api.sakana.ai/v1"),
+    ("cerebras", "Cerebras", "https://api.cerebras.ai/v1"),
+    ("metaMuse", "Meta (Muse)", "https://api.meta.ai/v1"),
+    (
+        "fireworks",
+        "Fireworks AI",
+        "https://api.fireworks.ai/inference/v1",
+    ),
+    ("perplexity", "Perplexity", "https://api.perplexity.ai/v1"),
+    ("darkbloom", "Darkbloom", "https://api.darkbloom.dev/v1"),
+    (
+        "hostingerRouter",
+        "Hostinger AI Router",
+        "https://router.hostinger.com/v1",
+    ),
+];
+
+/// Subscriptions used through the official app signed in on the server's
+/// machine, as a model with no tools: (id, app, plan, sign-in command).
+pub const SUBSCRIPTION_APPS: &[(&str, &str, &str, &str)] = &[
+    ("claude-code", "Claude Code", "Claude", "claude auth login"),
+    ("codex", "Codex", "ChatGPT", "codex login"),
+];
+
+fn vendor(id: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    VENDORS.iter().find(|v| v.0 == id)
+}
+
+/// Every provider the server's AI can use, grouped and ordered as the apps
+/// show them.
+pub fn providers() -> Value {
+    json!({
+        "subscriptions": [
+            {"id": "vibeproxy", "name": "VibeProxy", "detail": "Your Claude, ChatGPT or Gemini plan through VibeProxy on the server's machine", "key": false},
+            {"id": "claude-code", "name": "Claude Code", "detail": "Your Claude plan, through Claude Code signed in on the server's machine (claude auth login)", "key": false},
+            {"id": "codex", "name": "Codex", "detail": "Your ChatGPT plan, through Codex signed in on the server's machine (codex login)", "key": false},
+        ],
+        "local": [
+            {"id": "custom", "name": "OpenAI-compatible server", "detail": "Ollama, LM Studio or any OpenAI-compatible address (endpoint=…)", "key": "optional"},
+        ],
+        "api_keys": VENDORS.iter().map(|(id, name, base)| json!({"id": id, "name": name, "base": base, "key": true})).collect::<Vec<_>>(),
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AiConfig {
-    /// "off", "claude", "openai" (any OpenAI-compatible server, local or
-    /// not) or "vibeproxy" (your Claude, ChatGPT or Gemini subscription
-    /// through VibeProxy on this machine, no API key).
+    /// "off"; a subscription: "vibeproxy" (VibeProxy on this machine),
+    /// "claude-code" or "codex" (the signed-in app on this machine); "custom"
+    /// (any OpenAI-compatible server, endpoint required); or an API-key
+    /// provider from [`VENDORS`]. "claude" is the older name for
+    /// "anthropic", and "openai" with an endpoint means "custom".
     pub provider: String,
     #[serde(default)]
     pub model: String,
@@ -33,21 +138,55 @@ pub struct AiConfig {
 
 impl AiConfig {
     pub fn enabled(&self) -> bool {
-        matches!(self.provider.as_str(), "claude" | "openai" | "vibeproxy")
+        known(&self.provider) && self.provider != "off"
     }
-    /// The OpenAI-compatible base URL, for openai and vibeproxy.
+    /// Anthropic's own API (not OpenAI-compatible).
+    fn anthropic(&self) -> bool {
+        matches!(self.provider.as_str(), "claude" | "anthropic")
+    }
+    fn cli(&self) -> bool {
+        SUBSCRIPTION_APPS.iter().any(|a| a.0 == self.provider)
+    }
+    /// The OpenAI-compatible base URL: the endpoint when set, else the
+    /// provider's own.
     pub fn base_url(&self) -> String {
-        if self.provider == "vibeproxy" && self.endpoint.is_empty() {
-            VIBEPROXY_URL.to_string()
-        } else {
-            self.endpoint.trim_end_matches('/').to_string()
+        if !self.endpoint.is_empty() {
+            return self.endpoint.trim_end_matches('/').to_string();
+        }
+        match self.provider.as_str() {
+            "vibeproxy" => VIBEPROXY_URL.to_string(),
+            p => vendor(p).map(|v| v.2.to_string()).unwrap_or_default(),
+        }
+    }
+    /// Who to show on Spend.
+    fn vendor_name(&self) -> String {
+        match self.provider.as_str() {
+            "vibeproxy" => "VibeProxy".into(),
+            "custom" => self
+                .base_url()
+                .split('/')
+                .nth(2)
+                .unwrap_or("local")
+                .to_string(),
+            "openai" if !self.endpoint.is_empty() => self
+                .base_url()
+                .split('/')
+                .nth(2)
+                .unwrap_or("local")
+                .to_string(),
+            p => vendor(p)
+                .map(|v| v.1.to_string())
+                .unwrap_or_else(|| p.to_string()),
         }
     }
     pub fn runner(&self) -> &'static str {
         match self.provider.as_str() {
-            "claude" => "claude",
-            "openai" => "openai-compatible",
+            "claude" | "anthropic" => "claude",
             "vibeproxy" => "vibeproxy",
+            "claude-code" => "claude-code",
+            "codex" => "codex",
+            "off" => "none",
+            p if known(p) => "openai-compatible",
             _ => "none",
         }
     }
@@ -57,6 +196,12 @@ impl AiConfig {
 pub const VIBEPROXY_URL: &str = "http://127.0.0.1:8317/v1";
 /// The key VibeProxy expects when none is set (it checks none of its own).
 const VIBEPROXY_KEY: &str = "vibeproxy-local";
+
+fn known(p: &str) -> bool {
+    matches!(p, "off" | "claude" | "vibeproxy" | "custom")
+        || vendor(p).is_some()
+        || SUBSCRIPTION_APPS.iter().any(|a| a.0 == p)
+}
 
 pub fn get(s: &Store) -> Result<AiConfig> {
     Ok(s.meta_get("ai")?
@@ -73,23 +218,23 @@ pub fn has_key(s: &Store) -> Result<bool> {
 
 /// Change the setting. `key`: None keeps it, Some("") forgets it.
 pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<()> {
-    if !matches!(
-        cfg.provider.as_str(),
-        "off" | "claude" | "openai" | "vibeproxy"
-    ) {
-        bail!("invalid: provider is off, claude, openai or vibeproxy");
+    if !known(&cfg.provider) {
+        bail!("invalid: provider is off, vibeproxy, claude-code, codex, custom, or one of the API-key providers server_ai_providers lists");
     }
-    if cfg.provider == "vibeproxy"
-        && !(cfg.endpoint.is_empty()
-            || cfg.endpoint.starts_with("http://")
-            || cfg.endpoint.starts_with("https://"))
+    if cfg.cli() {
+        anyhow::ensure!(
+            cfg.endpoint.is_empty(),
+            "invalid: {} runs on this machine; it takes no endpoint",
+            cfg.provider
+        );
+    } else if !(cfg.endpoint.is_empty()
+        || cfg.endpoint.starts_with("http://")
+        || cfg.endpoint.starts_with("https://"))
     {
-        bail!("invalid: endpoint=http(s)://…, or leave it out for VibeProxy on this machine");
+        bail!("invalid: endpoint=http(s)://…, or leave it out for the provider's own address");
     }
-    if cfg.provider == "openai"
-        && !(cfg.endpoint.starts_with("http://") || cfg.endpoint.starts_with("https://"))
-    {
-        bail!("invalid: an OpenAI-compatible provider needs endpoint=http(s)://…");
+    if cfg.provider == "custom" && cfg.endpoint.is_empty() {
+        bail!("invalid: an OpenAI-compatible server needs endpoint=http(s)://…");
     }
     anyhow::ensure!(
         cfg.model.len() <= 200 && cfg.endpoint.len() <= 500,
@@ -111,7 +256,7 @@ pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<
 pub fn public(s: &Store) -> Result<Value> {
     let c = get(s)?;
     Ok(
-        json!({ "provider": c.provider, "model": c.model, "endpoint": if c.provider == "vibeproxy" { c.base_url() } else { c.endpoint.clone() }, "has_key": has_key(s)? }),
+        json!({ "provider": c.provider, "model": c.model, "endpoint": if c.cli() { String::new() } else { c.base_url() }, "has_key": has_key(s)? }),
     )
 }
 
@@ -152,17 +297,170 @@ pub async fn models(base: &str, key: &str) -> Result<Vec<String>> {
 
 /// The models the configured provider offers (openai and vibeproxy).
 pub async fn configured_models(cfg: &AiConfig, key: &str) -> Result<Vec<String>> {
-    match cfg.provider.as_str() {
-        "openai" | "vibeproxy" => {
-            let key = if key.is_empty() && cfg.provider == "vibeproxy" {
-                VIBEPROXY_KEY
-            } else {
-                key
-            };
-            models(&cfg.base_url(), key).await
-        }
-        _ => bail!("invalid: only openai and vibeproxy list their models"),
+    if cfg.cli() {
+        // Both apps take their plan's aliases; the newest model is the default.
+        return Ok(match cfg.provider.as_str() {
+            "claude-code" => vec!["opus".into(), "sonnet".into(), "haiku".into()],
+            _ => vec![],
+        });
     }
+    if cfg.anthropic() {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        let r = http
+            .get("https://api.anthropic.com/v1/models")
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await?;
+        anyhow::ensure!(r.status().is_success(), "Anthropic answered {}", r.status());
+        let v: Value = r.json().await?;
+        return Ok(v["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["id"].as_str().map(str::to_string))
+            .collect());
+    }
+    anyhow::ensure!(cfg.enabled(), "invalid: no AI is set");
+    let key = if key.is_empty() && cfg.provider == "vibeproxy" {
+        VIBEPROXY_KEY
+    } else {
+        key
+    };
+    models(&cfg.base_url(), key).await
+}
+
+/// Where the subscription apps are looked for. BLASTFURNACE_AI_PATH (set
+/// by whoever runs the server) is searched first.
+fn app_binary(name: &str) -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut dirs: Vec<String> = std::env::var("BLASTFURNACE_AI_PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect();
+    dirs.extend([
+        format!("{home}/.local/bin"),
+        format!("{home}/.claude/local"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+        format!("{home}/.npm-global/bin"),
+        "/usr/bin".into(),
+    ]);
+    dirs.into_iter()
+        .map(|d| std::path::Path::new(&d).join(name))
+        .find(|p| p.is_file())
+}
+
+/// One answer from Claude Code or Codex signed in on this machine, used as
+/// a model: no tools, no settings, nothing saved. The prompt goes on stdin.
+async fn complete_cli(cfg: &AiConfig, system: &str, prompt: &str) -> Result<(String, Usage)> {
+    use tokio::io::AsyncWriteExt;
+    let (_, app, plan, sign_in) = SUBSCRIPTION_APPS
+        .iter()
+        .find(|a| a.0 == cfg.provider)
+        .context("not a subscription app")?;
+    let name = if cfg.provider == "claude-code" {
+        "claude"
+    } else {
+        "codex"
+    };
+    let bin = app_binary(name).with_context(|| {
+        format!("{app} isn't installed on the server's machine (looked for `{name}`)")
+    })?;
+    let mut cmd = tokio::process::Command::new(&bin);
+    let input = if cfg.provider == "claude-code" {
+        cmd.args([
+            "-p",
+            "--output-format",
+            "text",
+            "--tools",
+            "",
+            "--setting-sources",
+            "",
+            "--no-session-persistence",
+            "--system-prompt",
+            system,
+        ]);
+        if !cfg.model.is_empty() {
+            cmd.args(["--model", &cfg.model]);
+        }
+        prompt.to_string()
+    } else {
+        cmd.args([
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--color",
+            "never",
+        ]);
+        if !cfg.model.is_empty() {
+            cmd.args(["--model", &cfg.model]);
+        }
+        cmd.arg("-");
+        format!("{system}\n\n{prompt}")
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = format!(
+        "{}:{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        bin.parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    );
+    cmd.env("PATH", path)
+        .current_dir(std::env::temp_dir())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("couldn't start {app}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input.as_bytes()).await?;
+    }
+    let out = tokio::time::timeout(Duration::from_secs(180), child.wait_with_output())
+        .await
+        .with_context(|| format!("{app} took more than 3 minutes"))??;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = if err.trim().is_empty() {
+            text.as_str()
+        } else {
+            err.trim()
+        };
+        let low = err.to_lowercase();
+        if ["login", "log in", "auth", "credential", "sign in"]
+            .iter()
+            .any(|w| low.contains(w))
+        {
+            bail!("{app} isn't signed in to a {plan} plan on the server's machine; run `{sign_in}` there");
+        }
+        bail!("{app}: {}", crate::forge::clip(err, 300));
+    }
+    Ok((
+        text,
+        Usage {
+            vendor: format!("{plan} plan ({app})"),
+            model: if cfg.model.is_empty() {
+                app.to_string()
+            } else {
+                cfg.model.clone()
+            },
+            input: 0,
+            output: 0,
+        },
+    ))
+}
+
+/// One answer from the server's AI. Callers keep secrets out of `prompt`.
+pub async fn ask(cfg: &AiConfig, key: &str, system: &str, prompt: &str) -> Result<(String, Usage)> {
+    complete(cfg, key, system, prompt).await
 }
 
 async fn complete(
@@ -174,8 +472,11 @@ async fn complete(
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
         .build()?;
+    if cfg.cli() {
+        return complete_cli(cfg, system, prompt).await;
+    }
     match cfg.provider.as_str() {
-        "claude" => {
+        "claude" | "anthropic" => {
             let model = if cfg.model.is_empty() {
                 "claude-sonnet-5-5"
             } else {
@@ -212,7 +513,7 @@ async fn complete(
                 },
             ))
         }
-        "openai" | "vibeproxy" => {
+        p if known(p) && p != "off" => {
             let base = cfg.base_url();
             let key = if key.is_empty() && cfg.provider == "vibeproxy" {
                 VIBEPROXY_KEY
@@ -246,11 +547,7 @@ async fn complete(
                     v["error"]["message"].as_str().unwrap_or("error")
                 );
             }
-            let host = if cfg.provider == "vibeproxy" {
-                "VibeProxy".to_string()
-            } else {
-                base.split('/').nth(2).unwrap_or("local").to_string()
-            };
+            let host = cfg.vendor_name();
             Ok((
                 v["choices"][0]["message"]["content"]
                     .as_str()
@@ -477,4 +774,110 @@ pub fn spawn(srv: Shared) {
             }
         }
     });
+}
+
+/// How many `ai_complete` answers one account gets an hour.
+const ASKS_PER_HOUR: usize = 60;
+
+fn within_limit(account: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
+    let now = blastfurnace_proto::now_ms();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let times = seen.entry(account.to_string()).or_default();
+    times.retain(|t| now - t < 3_600_000);
+    if times.len() >= ASKS_PER_HOUR {
+        return false;
+    }
+    times.push(now);
+    true
+}
+
+#[derive(Deserialize)]
+pub struct AskReq {
+    #[serde(default)]
+    pub system: String,
+    pub prompt: String,
+    /// The space it's for, to put it on that space's Spend.
+    #[serde(default)]
+    pub space: Option<String>,
+}
+
+/// A member asks the server's AI directly, so an app that can't reach a
+/// model itself (a sandboxed App Store app, a browser) can use the plan or
+/// key the server's admin set. Members of a space only, not agents; the
+/// prompt and answer pass the secret firewall and land in the encrypted log
+/// and on Spend.
+pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
+    anyhow::ensure!(
+        !req.prompt.trim().is_empty() && req.prompt.len() <= 200_000 && req.system.len() <= 20_000,
+        "invalid: prompt is 1 to 200,000 bytes, system up to 20,000"
+    );
+    let (acct, space) = (account.to_string(), req.space.clone());
+    let (cfg, key, prompt, system) = srv.with_store(|s| {
+        let me = s.account(&acct)?.context("no such account")?;
+        anyhow::ensure!(!me.agent, "forbidden: agents use runs, not ai_complete");
+        match &space {
+            Some(sp) => {
+                anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space")
+            }
+            None => {
+                let n: i64 = s.conn().query_row(
+                    "SELECT count(*) FROM members WHERE account = ?1",
+                    [&acct],
+                    |r| r.get(0),
+                )?;
+                anyhow::ensure!(
+                    n > 0 || db::is_admin(s, &acct)?,
+                    "forbidden: join a space first"
+                );
+            }
+        }
+        let cfg = get(s)?;
+        anyhow::ensure!(
+            cfg.enabled(),
+            "the server has no AI set; a server admin can set one"
+        );
+        Ok((
+            cfg,
+            s.meta_get("ai_key")?.unwrap_or_default(),
+            crate::guard::outbound(s, &req.prompt),
+            crate::guard::outbound(s, &req.system),
+        ))
+    })?;
+    anyhow::ensure!(
+        within_limit(account),
+        "slow down: {ASKS_PER_HOUR} answers an hour each"
+    );
+    let system = if system.trim().is_empty() {
+        "You are a helpful assistant. Answer briefly, in Markdown.".to_string()
+    } else {
+        system
+    };
+    let answer = complete(&cfg, &key, &system, &prompt).await;
+    let space = req.space.unwrap_or_default();
+    if let Ok((_, u)) = &answer {
+        let _ = srv.with_store(|s| {
+            crate::spend::record_ai(s, account, &space, &u.vendor, &u.model, u.input, u.output)
+        });
+    }
+    if let Some(dir) = &srv.config.data_dir {
+        let rec = vec![
+            json!({"kind": "ai_complete", "account": account, "space": space, "at": blastfurnace_proto::now_ms()}),
+            json!({"kind": "system", "text": system}),
+            json!({"kind": "prompt", "text": prompt}),
+            match &answer {
+                Ok((a, u)) => json!({"kind": "answer", "text": a, "model": u.model}),
+                Err(e) => json!({"kind": "error", "text": format!("{e:#}")}),
+            },
+        ];
+        let _ = srv.with_store(|s| crate::logs::write(dir, s, &srv.bot.key, "ai", &rec));
+    }
+    let (text, u) = answer?;
+    let text = srv.with_store(|s| Ok(crate::guard::outbound(s, &text)))?;
+    Ok(json!({"text": text, "provider": cfg.provider, "vendor": u.vendor, "model": u.model}))
 }

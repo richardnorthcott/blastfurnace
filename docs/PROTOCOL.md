@@ -211,6 +211,19 @@ company record decides. Servers started with `--no-bonjour` stay quiet.
 the machines on the device's Tailscale network that answer at
 `https://NAME:8640`; a name query includes those whose name matches.
 
+## The server's AI (`ai.providers`, `ai.complete`)
+
+`GET /v1/ai/providers` (any account) lists what `PUT /v1/admin/ai` takes,
+grouped as apps show it: `subscriptions` (`vibeproxy`, `claude-code`,
+`codex`; no key), `local` (`custom`, an OpenAI-compatible endpoint) and
+`api_keys` (30 providers in FrontierStack's order: `{id, name, base}`).
+
+`POST /v1/ai/complete {prompt, system?, space?}` answers with the
+server's AI for a member of a space (not agents), at most 60 times an hour
+each: `{text, provider, vendor, model}`. The prompt and the answer pass
+the secret firewall; the call goes on Spend (the space's, when given) and
+in the encrypted log.
+
 ## Remote MCP servers (`mcp`)
 
 A space admin adds a remote MCP server (Streamable HTTP) with `POST

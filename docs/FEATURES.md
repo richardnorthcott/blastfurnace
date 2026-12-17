@@ -105,6 +105,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **The server's AI, any way you pay.** Your Claude or ChatGPT plan
+  through Claude Code or Codex signed in on the server's machine, or
+  VibeProxy; an OpenAI-compatible server; or an API key for any of 30
+  providers in FrontierStack's order. Members can ask it directly
+  (`ai_complete`), so apps without their own AI use it. Features
+  `ai.providers`, `ai.complete`.
 - **Basecamp.** Connect a Basecamp account to a space: to-dos become
   Request posts with a card (project, list, assignees, due date), messages
   become Discussion posts, comments follow, and completing a to-do in

@@ -223,6 +223,8 @@ pub fn router(srv: Shared) -> Router {
         .route("/v1/admin/audit", get(audit))
         .route("/v1/admin/ai", get(get_ai).put(put_ai))
         .route("/v1/admin/ai/models", get(get_ai_models))
+        .route("/v1/ai/providers", get(ai_providers))
+        .route("/v1/ai/complete", post(ai_complete))
         .route("/v1/memory", get(memory_list))
         .route("/v1/library", get(library_list))
         .route("/v1/firewall", get(get_firewall))
@@ -274,6 +276,8 @@ pub fn router(srv: Shared) -> Router {
 /// number when it gains requests or fields (old requests must keep working);
 /// add a name for something new. See `blastfurnace_proto::capabilities`.
 pub const FEATURES: &[(&str, u32)] = &[
+    ("ai.complete", 1),
+    ("ai.providers", 1),
     ("anchoring", 1),
     ("audit", 1),
     ("basecamp", 1),
@@ -1357,6 +1361,20 @@ async fn get_ai(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 
 /// The models the configured provider offers (OpenAI-compatible and
 /// VibeProxy), so an app can offer a list instead of a text field.
+async fn ai_providers(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    auth(&srv, &h).await?;
+    Ok(Json(ai::providers()))
+}
+
+async fn ai_complete(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(req): Json<ai::AskReq>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(ai::answer(&srv, &a.account, req).await?))
+}
+
 async fn get_ai_models(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();

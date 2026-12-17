@@ -129,13 +129,16 @@ enum Cmd {
     /// The server's own AI (separate from each app's). When set, the server
     /// answers Apprentice runs placed on it, in spaces @furnace belongs to.
     Ai {
-        /// off, claude, openai (any OpenAI-compatible server) or vibeproxy
-        /// (your subscriptions through VibeProxy, http://127.0.0.1:8317/v1, no key).
+        /// off; vibeproxy, claude-code or codex (your subscriptions, no key);
+        /// custom (any OpenAI-compatible server); or an API-key provider:
+        /// openai, anthropic, google, xai, deepseek, openrouter, mistral, groq, …
+        /// (`GET /v1/ai/providers` lists all 30, in FrontierStack's order).
         #[arg(long)]
         provider: Option<String>,
         #[arg(long)]
         model: Option<String>,
-        /// For openai: base URL, e.g. http://localhost:11434/v1
+        /// For custom: base URL, e.g. http://localhost:11434/v1. For an
+        /// API-key provider: another address of its own (a region).
         #[arg(long)]
         endpoint: Option<String>,
         /// Read a new API key from BLASTFURNACE_AI_KEY or the first line of stdin.

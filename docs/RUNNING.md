@@ -105,6 +105,32 @@ on the server's Mac and pick `vibeproxy` (it listens on
 blastfurnace-server --data /var/lib/blastfurnace ai --provider vibeproxy --model claude-sonnet-5-5
 ```
 
+Or use Claude Code or Codex, signed in on the server's Mac (`claude auth
+login`, `codex login`), as a model with no tools: `--provider claude-code`
+or `--provider codex`. The server runs the app as the user it runs as, so
+sign in as that user. It looks in `~/.local/bin`, `~/.claude/local`,
+`/opt/homebrew/bin` and `/usr/local/bin`, after any folders in
+`BLASTFURNACE_AI_PATH`.
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace ai --provider claude-code --model sonnet
+```
+
+Every other provider takes an API key: `openai`, `anthropic`, `google`,
+`xai`, `deepseek`, `openrouter`, `mistral`, `groq` and 22 more, in
+FrontierStack's order (`server_ai_providers` lists them; ids match
+FrontierStack's and KeyRotate's). `custom` is any OpenAI-compatible
+server, such as Ollama, at `--endpoint`.
+
+```bash
+BLASTFURNACE_AI_KEY=… blastfurnace-server --data /var/lib/blastfurnace ai --provider groq --key
+```
+
+Members can ask the server's AI directly (`ai_complete`, 60 answers an
+hour each), so an app without an AI of its own, such as the App Store
+Smithy, can use the plan or key you set. It goes on Spend and in the
+encrypted log, and passes the secret firewall both ways.
+
 Workers run agents on people's own machines with their own subscriptions:
 
 ```bash

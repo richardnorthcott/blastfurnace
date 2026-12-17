@@ -151,9 +151,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("find_server", "{query?, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
-    ("server_ai", "The server's own AI (admins): {provider: off|claude|openai|vibeproxy, model, endpoint, has_key}"),
-    ("set_server_ai", "{provider: off|claude|openai|vibeproxy, model?, endpoint?, key?}: set the server's AI (admins). vibeproxy uses your Claude, ChatGPT or Gemini subscriptions through VibeProxy on the server's machine (default http://127.0.0.1:8317/v1), no API key; key \"\" forgets a stored key"),
-    ("server_ai_models", "The models the server's AI provider offers (openai and vibeproxy): {provider, models}"),
+    ("server_ai", "The server's own AI (admins): {provider, model, endpoint, has_key}"),
+    ("set_server_ai", "{provider, model?, endpoint?, key?}: set the server's AI (admins). provider: off; a subscription with no API key: vibeproxy (VibeProxy on the server's machine, default http://127.0.0.1:8317/v1), claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (any OpenAI-compatible endpoint, such as Ollama); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key \"\" forgets a stored key"),
+    ("server_ai_models", "The models the server's AI provider offers: {provider, models}"),
     ("mcp_add", "{space, name, url, token?, client_id?, client_secret?}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server"),
     ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to}]"),
     ("mcp_sign_in", "{mcp}: a fresh sign-in link for an MCP server (space admins)"),
@@ -169,6 +169,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("basecamp_sync", "{basecamp}: read what changed in Basecamp now"),
     ("disconnect_basecamp", "{basecamp}: stop following a Basecamp account (space admins)"),
     ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall"),
+    ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)"),
+    ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1730,6 +1732,14 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
             }
             Ok(out)
+        }
+        "server_ai_providers" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/ai/providers", std::time::Duration::from_secs(20))
+        }
+        "ai_complete" => {
+            let sess = c.require_session()?;
+            c.post_long(&sess, "/v1/ai/complete", &json!({"system": os(r, "system").unwrap_or_default(), "prompt": s(r, "prompt")?, "space": os(r, "space")}), std::time::Duration::from_secs(200))
         }
         "server_ai" | "set_server_ai" | "server_ai_models" => {
             let sess = c.require_session()?;

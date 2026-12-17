@@ -54,6 +54,16 @@ All notable changes are recorded here. The format follows
   every tool call per run. Client actions `mcp_add`, `mcp_servers`,
   `mcp_sign_in`, `mcp_grant`, `mcp_remove`, `mcp_tools`, `mcp_call`,
   `mcp_calls`, `mcp_config`.
+- The server's AI can use Claude Code or Codex signed in on its machine
+  (`claude-code`, `codex`: your Claude or ChatGPT plan, as a model with
+  no tools), and an API key for any of 30 providers in FrontierStack's
+  order (`GET /v1/ai/providers`, `server_ai_providers`, feature
+  `ai.providers`); `custom` is any OpenAI-compatible server, and `claude`
+  stays as the older name for `anthropic`.
+- Members ask the server's AI directly (`POST /v1/ai/complete`,
+  `ai_complete`, feature `ai.complete`, 60 an hour each), so apps with no
+  AI of their own can use the server's plan or key; on Spend, in the
+  encrypted log, through the secret firewall.
 - The server's AI can use your subscriptions through VibeProxy
   (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
   and lists the models an OpenAI-compatible provider offers
