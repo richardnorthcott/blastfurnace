@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Slack,
+    Discord,
     Jira,
     Asana,
     Trello,
@@ -21,10 +22,11 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 8] = [
+    pub const ALL: [Source; 9] = [
         Source::Asana,
         Source::Basecamp,
         Source::ClickUp,
+        Source::Discord,
         Source::Jira,
         Source::Linear,
         Source::Monday,
@@ -40,6 +42,7 @@ impl Source {
     pub fn id(self) -> &'static str {
         match self {
             Source::Slack => "slack",
+            Source::Discord => "discord",
             Source::Jira => "jira",
             Source::Asana => "asana",
             Source::Trello => "trello",
@@ -53,6 +56,7 @@ impl Source {
     pub fn name(self) -> &'static str {
         match self {
             Source::Slack => "Slack",
+            Source::Discord => "Discord",
             Source::Jira => "Jira",
             Source::Asana => "Asana",
             Source::Trello => "Trello",
@@ -61,6 +65,11 @@ impl Source {
             Source::ClickUp => "ClickUp",
             Source::Basecamp => "Basecamp",
         }
+    }
+
+    /// A chat tool: channels become spaces of their own, named `#channel`.
+    pub fn is_chat(self) -> bool {
+        matches!(self, Source::Slack | Source::Discord)
     }
 
     /// The project tool connection (tongs) for the same tool, if any.
@@ -135,6 +144,21 @@ pub struct Item {
     pub reactions: Vec<String>,
     /// (name, link).
     pub files: Vec<(String, String)>,
+    /// More facts for the imported card, such as a Discord embed.
+    pub extra: Vec<(String, String)>,
+    /// Pinned in the source; the import pins it too (feature `pins`).
+    pub pinned: bool,
+}
+
+/// A role from the source (Discord's), kept for mapping to roles later.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SourceRole {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub position: i64,
+    /// Person ids from the bundle.
+    pub members: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +171,7 @@ pub struct Bundle {
     pub people: Vec<Person>,
     pub items: Vec<Item>,
     pub warnings: Vec<String>,
+    pub roles: Vec<SourceRole>,
 }
 
 impl Bundle {
@@ -158,6 +183,7 @@ impl Bundle {
             people: vec![],
             items: vec![],
             warnings: vec![],
+            roles: vec![],
         }
     }
 

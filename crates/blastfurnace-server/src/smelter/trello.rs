@@ -207,6 +207,7 @@ pub fn read(v: &Value) -> Result<Bundle> {
             reactions: vec![],
             files,
             id,
+            ..Item::default()
         });
     }
     b.items.sort_by_key(|i| i.created);

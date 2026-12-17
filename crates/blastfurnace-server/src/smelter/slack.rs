@@ -223,6 +223,7 @@ pub fn read<R: Read + Seek>(mut a: Archive<R>, team_url: Option<&str>) -> Result
                         .flatten()
                         .filter_map(file_link)
                         .collect(),
+                    ..Item::default()
                 });
             }
         }

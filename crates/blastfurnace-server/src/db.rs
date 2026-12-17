@@ -114,6 +114,9 @@ pub const BOT_HANDLE: &str = "furnace";
 pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
+    s.conn().execute_batch(crate::chat::SCHEMA)?;
+    s.conn().execute_batch(crate::scheduled::SCHEMA)?;
+    s.conn().execute_batch(crate::unfurl::SCHEMA)?;
     s.conn().execute_batch(crate::dht::SCHEMA)?;
     s.conn().execute_batch(crate::desk::SCHEMA)?;
     s.conn().execute_batch(crate::spend::SCHEMA)?;
@@ -227,6 +230,10 @@ pub fn create_account(
         "handles are 2–40 letters, digits, '.', '_' or '-'"
     );
     ensure!(handle != BOT_HANDLE || agent, "that handle is reserved");
+    ensure!(
+        !crate::chat::group_handle_taken(s, &handle)?,
+        "that handle is taken"
+    );
     ensure!(
         s.account_by_handle(&handle)?.is_none(),
         "that handle is taken"

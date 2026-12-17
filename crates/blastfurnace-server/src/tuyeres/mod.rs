@@ -1229,7 +1229,7 @@ pub fn prefs(s: &Store, account: &str) -> Result<Value> {
     for k in PURPOSES {
         kinds[k] = json!(stored["kinds"][k].as_bool().unwrap_or(true));
     }
-    let p = crate::bellows::person(s, account)?;
+    let p = crate::bellows::person_prefs(s, account)?;
     let hhmm = |m: i64| format!("{:02}:{:02}", m / 60, m % 60);
     Ok(json!({
         "channels": stored["channels"].as_array().cloned().unwrap_or_default(),
