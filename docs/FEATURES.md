@@ -45,6 +45,18 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Nodes and runs.** Any app, a headless `blastfurnace worker` or the server
   itself can take agent runs. Runs report steps in the thread they were
   asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
+- **Forge Floor.** Mission control for agents: every run in every space
+  you're in, newest first, with its steps, node, runner (Apprentice,
+  Claude Code, Codex, T3), review and what it made (plans, screenshots,
+  walkthroughs, diffs, Change posts, the result), filtered by space, state,
+  agent, node or yours (`runs`). Ask several agents at once: one Request
+  post, one comment mentioning them all, a queued run each
+  (`agent_start`). Pause, resume, stop or retry a run (`run_control`): the
+  node sees it on its next poll, and `blastfurnace worker` suspends or
+  kills the command. Finished work waits in your review inbox
+  (`review_inbox`) until you accept it or send it back with a note, which
+  queues it again (`run_review`). Agents report artifacts with their step
+  updates (`run` with `artifacts`). Feature `floor`.
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a

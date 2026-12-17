@@ -55,7 +55,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
     ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
-    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
+    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
+    ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
+    ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
+    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}"),
+    ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
+    ("review_inbox", "Finished runs you asked for that wait for your review"),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
     ("memory_write", "{path, body, scope?}: add or replace a note (Markdown)"),
@@ -672,6 +677,22 @@ impl Client {
                 .map(|a| a.id)
                 .ok_or_else(|| anyhow!("no one called @{who}"))
         })
+    }
+
+    /// Signs and sends a Forge Floor plan's ops in order; answers the plan's
+    /// own answer with the events sent.
+    fn submit_plan(&self, plan: blastfurnace_engine::FloorPlan) -> Result<Value> {
+        let mut events = Vec::new();
+        let mut pending = false;
+        for op in plan.ops {
+            let sent = self.submit_now(&plan.space, op)?;
+            pending |= sent["pending"].as_bool().unwrap_or(false);
+            events.push(sent["event"].clone());
+        }
+        let mut out = plan.out;
+        out["events"] = json!(events);
+        out["pending"] = json!(pending);
+        Ok(out)
     }
 
     /// Queue an op and try to send it straight away; offline is fine.
@@ -1402,9 +1423,59 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 result_comment: os(r, "result_comment"),
                 node: c.node_id(os(r, "node"))?,
             };
+            // What the run made goes with the step update (feature `floor`).
+            let artifacts = match r.get("artifacts").filter(|v| !v.is_null()) {
+                Some(a) => {
+                    let list: Vec<RunArtifact> =
+                        serde_json::from_value(a.clone()).map_err(|_| anyhow!("invalid: artifacts are [{{kind, title, url|post|comment}}]"))?;
+                    let extra = Op::RunArtifacts { run: run.clone(), artifacts: list };
+                    extra.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+                    Some(extra)
+                }
+                None => None,
+            };
             let mut out = c.submit_now(&space, op)?;
+            if let Some(extra) = artifacts {
+                c.submit_now(&space, extra)?;
+            }
             out["run"] = json!(run);
             Ok(out)
+        }
+        "runs" => {
+            let sess = c.require_session()?;
+            let mut q: blastfurnace_engine::FloorQuery = serde_json::from_value(r.clone()).map_err(|e| anyhow!("invalid: {e}"))?;
+            if q.node.as_deref() == Some("here") {
+                q.node = Some(sess.device.clone());
+            }
+            c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))
+        }
+        "review_inbox" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.review_inbox(&sess.account)?)?))
+        }
+        "run_control" => {
+            let sess = c.require_session()?;
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| st.plan_run_control(&sess.account, s(r, "run")?, s(r, "do")?, node.as_deref()))?;
+            c.submit_plan(plan)
+        }
+        "agent_start" => {
+            let sess = c.require_session()?;
+            let agents: Vec<String> = match &r["agents"] {
+                Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+                Value::String(t) => t.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect(),
+                _ => bail!("invalid: agents is a list of ids or @handles"),
+            };
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| {
+                st.plan_agent_start(&sess.account, s(r, "space")?, s(r, "ask")?, &agents, node.as_deref(), r["title"].as_str(), r["post"].as_str())
+            })?;
+            c.submit_plan(plan)
+        }
+        "run_review" => {
+            let sess = c.require_session()?;
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str()))?;
+            c.submit_plan(plan)
         }
         "share" => {
             // Either a file on disk, or text straight from an editor (name says what it is).

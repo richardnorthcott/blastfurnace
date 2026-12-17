@@ -24,6 +24,7 @@ pub mod dht;
 pub mod errors;
 pub mod federation;
 pub mod files;
+pub mod floor;
 pub mod flux;
 pub mod forge;
 pub mod forge_prs;
@@ -332,6 +333,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(floor::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
         .merge(federation::routes::routes())
@@ -373,6 +375,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),

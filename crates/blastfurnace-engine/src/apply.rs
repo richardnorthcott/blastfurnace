@@ -11,8 +11,8 @@
 use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    derived_id, text, BranchMode, CommentKind, Op, PostState, PostType, Role, RunState, Signed,
-    SpaceKind, TaskDep,
+    derived_id, text, BranchMode, CommentKind, Op, PostState, PostType, ReviewVerdict, Role,
+    RunArtifact, RunState, Signed, SpaceKind, TaskDep,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -163,6 +163,48 @@ fn participate(c: &Connection, post: &str, account: &str) -> Result<()> {
         params![post, account],
     )?;
     Ok(())
+}
+
+/// The account that offered `node` (a device) in the space.
+fn node_owner(c: &Connection, space: &str, node: Option<&str>) -> Result<Option<String>> {
+    let Some(n) = node else { return Ok(None) };
+    Ok(c.query_row(
+        "SELECT account FROM nodes WHERE space = ?1 AND device = ?2",
+        params![space, n],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+struct RunRec {
+    space: String,
+    post: String,
+    agent: String,
+    requested_by: String,
+    state: String,
+    result_comment: Option<String>,
+    node: Option<String>,
+    artifacts: String,
+}
+
+fn run_row(c: &Connection, run: &str) -> Result<Option<RunRec>> {
+    Ok(c.query_row(
+        "SELECT space, post, agent, requested_by, state, result_comment, node, artifacts FROM runs WHERE id = ?1",
+        [run],
+        |r| {
+            Ok(RunRec {
+                space: r.get(0)?,
+                post: r.get(1)?,
+                agent: r.get(2)?,
+                requested_by: r.get(3)?,
+                state: r.get(4)?,
+                result_comment: r.get(5)?,
+                node: r.get(6)?,
+                artifacts: r.get(7)?,
+            })
+        },
+    )
+    .optional()?)
 }
 
 fn bump(
@@ -1209,26 +1251,38 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     "that node isn't taking work in this space",
                 )?;
             }
-            if let Some((s, a, by, _, _)) = &existing {
+            if let Some((s, a, by, old_state, _)) = &existing {
                 ensure!(s == space && a == agent, "run belongs elsewhere");
                 let on_node = old_node.as_deref() == Some(dev);
+                // The account that offered the node controls runs on it from
+                // any of its devices (feature `floor`).
+                let owns_node = node_owner(c, space, old_node.as_deref())?.as_deref() == Some(me);
                 if moving {
                     // Who asked, a reviewer, or the node giving it up may hand a run on.
                     need(
-                        me == by || can_check || on_node,
+                        me == by || can_check || on_node || owns_node,
                         "only who asked, a reviewer, or its node can hand a run on",
                     )?;
                 } else if let Some(n) = &old_node {
                     // Placed on a node: progress comes from that node, or from
                     // who asked or a reviewer (to stop or approve it).
                     need(
-                        dev == n || me == by || can_check,
+                        dev == n || me == by || can_check || owns_node,
                         "only the node it's placed on can report on this run",
                     )?;
                 } else {
                     need(
                         me == a || me == by || can_check,
                         "only the agent, who asked, or a reviewer can update a run",
+                    )?;
+                }
+                // A paused or stopped run stays so until who asked, a
+                // reviewer or the node's owner (from another device) starts
+                // it again: the node itself can't carry on with it.
+                if matches!(old_state.as_str(), "paused" | "stopped") && *old_state != new_state {
+                    need(
+                        me == by || can_check || (owns_node && !on_node),
+                        "this run is paused or stopped; only who asked, a reviewer or the node's owner can start it again",
                     )?;
                 }
             }
@@ -1247,6 +1301,18 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                 ],
             )?;
             let changed = existing.as_ref().map(|e| e.3 != new_state).unwrap_or(true);
+            // A new result, or a run tried again, waits for a new review.
+            let old_state = existing.as_ref().map(|e| e.3.as_str()).unwrap_or("");
+            if changed
+                && (new_state == "done"
+                    || (new_state == "queued"
+                        && matches!(old_state, "done" | "failed" | "stopped")))
+            {
+                c.execute(
+                    "UPDATE runs SET review = NULL, review_by = NULL, review_note = NULL, review_at = NULL WHERE id = ?1",
+                    [run],
+                )?;
+            }
             if changed
                 && matches!(
                     state,
@@ -1258,6 +1324,92 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             out.post = Some(post.clone());
             let requested_by = existing.map(|e| e.2).unwrap_or_else(|| me.to_string());
             out.reply_to = (requested_by != me).then_some(requested_by);
+        }
+        Op::RunReview {
+            run,
+            verdict,
+            note,
+            request_comment,
+        } => {
+            need(member, "you're not a member of this space")?;
+            let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
+            ensure!(r.space == space, "no such run");
+            need(
+                me == r.requested_by || can_manage,
+                "only who asked for the run, or a space admin, can review it",
+            )?;
+            ensure!(r.state == "done", "only a finished run can be reviewed");
+            ensure!(
+                r.result_comment.is_some(),
+                "the run has no result to review yet"
+            );
+            match verdict {
+                ReviewVerdict::Accepted => {
+                    c.execute(
+                        "UPDATE runs SET review = 'accepted', review_by = ?2, review_note = ?3, review_at = ?4,
+                                         updated_at = ?4, seq = ?5 WHERE id = ?1",
+                        params![run, me, note, ts, seq],
+                    )?;
+                }
+                ReviewVerdict::SentBack => {
+                    let rc = request_comment.as_deref().ok_or_else(|| {
+                        anyhow!("sending a run back needs its new request comment")
+                    })?;
+                    let cr = comment_row(c, rc)?.ok_or_else(|| anyhow!("no such comment"))?;
+                    ensure!(cr.post == r.post, "the comment is on another post");
+                    c.execute(
+                        "UPDATE runs SET state = 'queued', request_comment = ?2, review = 'sent_back', review_by = ?3,
+                                         review_note = ?4, review_at = ?5, updated_at = ?5, seq = ?6 WHERE id = ?1",
+                        params![run, rc, me, note, ts, seq],
+                    )?;
+                }
+            }
+            out.post = Some(r.post.clone());
+            out.reply_to = (r.agent != me).then_some(r.agent);
+        }
+        Op::RunArtifacts { run, artifacts } => {
+            need(member, "you're not a member of this space")?;
+            let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
+            ensure!(r.space == space, "no such run");
+            let dev = ev.device.as_str();
+            let allowed = match &r.node {
+                Some(n) => {
+                    dev == n
+                        || me == r.requested_by
+                        || can_check
+                        || node_owner(c, space, Some(n))?.as_deref() == Some(me)
+                }
+                None => me == r.agent || me == r.requested_by || can_check,
+            };
+            need(
+                allowed,
+                "only the run's node, agent, who asked, or a reviewer can report what it made",
+            )?;
+            for a in artifacts {
+                if let Some(p) = &a.post {
+                    let pr = post_row(c, p)?.ok_or_else(|| anyhow!("no such post"))?;
+                    ensure!(pr.space == space && !pr.deleted, "no such post");
+                }
+                if let Some(cm) = &a.comment {
+                    let cr = comment_row(c, cm)?.ok_or_else(|| anyhow!("no such comment"))?;
+                    ensure!(
+                        post_row(c, &cr.post)?.is_some_and(|p| p.space == space),
+                        "no such comment"
+                    );
+                }
+            }
+            let mut all: Vec<RunArtifact> = serde_json::from_str(&r.artifacts).unwrap_or_default();
+            for a in artifacts {
+                if !all.contains(a) {
+                    all.push(a.clone());
+                }
+            }
+            ensure!(all.len() <= 100, "a run keeps at most 100 artifacts");
+            c.execute(
+                "UPDATE runs SET artifacts = ?2, updated_at = ?3, seq = ?4 WHERE id = ?1",
+                params![run, serde_json::to_string(&all)?, ts, seq],
+            )?;
+            out.post = Some(r.post);
         }
         Op::Delete { target } => {
             if let Some(p) = post_row(c, target)? {

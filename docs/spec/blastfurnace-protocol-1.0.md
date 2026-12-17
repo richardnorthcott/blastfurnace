@@ -412,7 +412,8 @@ Enumerations are written as lower-case strings:
 | comment kind | `comment`, `decision`, `task`, `question`, `run_result`, `moved`, `system` |
 | task status | `todo`, `doing`, `done`, `cancelled` |
 | goal status | `on_track`, `at_risk`, `off_track`, `done` |
-| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped` |
+| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped`, `paused` (*feature `floor`*) |
+| review verdict | `accepted`, `sent_back` |
 | branch mode | `copy`, `move` |
 | list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
 
@@ -602,6 +603,23 @@ agents in the space.
 | `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
 | `accepting` | boolean | always | |
 
+**`run_review`** (*feature `floor`*): who asked for a finished run accepts
+its result or sends it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `verdict` | review verdict | always | |
+| `note` | string | omit when absent | a body |
+| `request_comment` | id | present exactly when `verdict` is `sent_back` | |
+
+**`run_artifacts`** (*feature `floor`*): add what a run made.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `artifacts` | array | always | 1 to 20 of `{kind, title, url?, post?, comment?}`: `kind` one of `plan`, `screenshot`, `walkthrough`, `diff`, `change_post`, `file`; `title` a title-sized string (may be empty); `url` an `http://` or `https://` link of at most 2048 bytes; `post`, `comment` ids; at least one of `url`, `post`, `comment`; absent members omitted |
+
 ### 5.11 Lists
 
 *Feature: `lists`.*
@@ -769,7 +787,7 @@ starts `forbidden:`.
 | `post_set_state` | the post's author, or checkers |
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
 | `comment_edit` | the comment's author only |
-| `react`, `node_set`, `run_set` | members, and see [§6.10](#610-runs-on-nodes) |
+| `react`, `node_set`, `run_set`, `run_review`, `run_artifacts` | members, and see [§6.10](#610-runs-on-nodes) |
 | `delete` | the author of the post or comment, or managers |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
@@ -820,7 +838,13 @@ each op says.
 - `react`: a set of (target, account, emoji); `on` adds, `off` takes away.
 - `run_set`: replaces `state` and `steps`; `summary`, `result_comment` and
   `node` keep their value when absent. A run stays in its space with its
-  agent.
+  agent. A `run_set` that moves a run into `done`, or from `done`,
+  `failed` or `stopped` into `queued`, clears its review.
+- `run_review`: `accepted` records the verdict, the signer, `note` and
+  the event's `ts`; `sent_back` records them too and sets the run's
+  `state` to `queued` and its `request_comment` to the given one.
+- `run_artifacts`: adds each artifact not already on the run (equal in
+  every member); a run keeps at most 100.
 - Edits of a deleted post or comment are refused.
 
 ### 6.7 Comment paths
@@ -875,6 +899,26 @@ refused. Once a run exists:
   account that asked, or a checker;
 - updates of a run on no node need its agent, the account that asked, or a
   checker.
+
+With *feature `floor`*:
+
+- the account that made a node's `node_set` counts, from any of its
+  devices, as that node for the rules above;
+- a `run_set` that changes the state of a `paused` or `stopped` run needs
+  the account that asked, a checker, or the node's account signing from a
+  device other than the node;
+- `run_review` needs the account that asked or a manager, a run in the
+  event's space whose state is `done` and that has a `result_comment`;
+  with `sent_back`, `request_comment` MUST be a comment on the run's post;
+- `run_artifacts` needs what an update of the run needs (above, without
+  the `paused` rule), and each `post` and `comment` MUST be in the event's
+  space.
+
+A node SHOULD look at the runs placed on it after each sync, start a
+`queued` one it isn't working on, hold one that is `paused` (start
+nothing and suspend work under way), carry on with one it holds that is
+`queued` again, and drop one that is `stopped` or no longer placed on it,
+reporting nothing more for it.
 
 ### 6.11 Task plans
 
@@ -974,6 +1018,7 @@ the core ops whether or not it does.
 | `goals` | `goal_set`, `goal_link` | [§5.8](#58-goals) |
 | `runs` | `run_set` | [§5.10](#510-runs-and-nodes) |
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views (PROTOCOL.md) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
