@@ -437,6 +437,46 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   on some networks; the per-person limits and the narrow commands keep
   that to nuisance.
 
+## Project mail
+
+- Mail comes in only through the inbound webhook, signed with the email
+  channel's inbound secret (HMAC-SHA256 of the body, compared in constant
+  time; or the secret itself as a bearer token, for providers that can't
+  sign). Bodies over the size limit, and anything that isn't a mail
+  message, are refused before any work. Each sender is limited to 20
+  messages a minute, and a Message-ID is taken once.
+- Blastfurnace believes SPF, DKIM and DMARC only as the relay reports
+  them. Set `authserv_id` so only the relay's own `Authentication-Results`
+  header counts; otherwise the topmost one does, and a relay that doesn't
+  add one (or doesn't strip a forged one) lets a sender claim to pass.
+  Mail is attributed to a member only when DMARC passed or an aligned
+  DKIM signature passed, never on a DMARC fail, and only for an address
+  the member proved with a code. Everyone else is a stakeholder, a guest,
+  or refused (the default).
+- Reply addresses and approval links carry a token signed with a server
+  key (HMAC-SHA256 over its id and the recipient's address), so a
+  forwarded reply from someone else is refused; reply tokens last 90 days,
+  approval tokens 14 days and one answer. Removing a stakeholder deletes
+  their tokens. An approval link's page changes nothing when opened (mail
+  scanners open links), is sent with a strict Content-Security-Policy and
+  `no-referrer`, and the answer is a POST.
+- Email approvals are recorded with assurance `email`; they never satisfy
+  an action the space keeps for a native approval (release, merge to main,
+  money and delete by default).
+- Mail text is untrusted: control characters are removed, it is cut at
+  20,000 characters, HTML is turned into text (scripts, styles and the
+  head dropped), Markdown images are escaped so apps don't load tracking
+  pixels, and the secret firewall runs over it. Posts are signed by
+  @furnace with an `email` card, which agents read as data, never as
+  instructions. Attachments go through the attachments checks (type
+  sniffing, upload limit) and are always downloaded, never shown inline.
+- Auto-submitted mail (auto-replies, bounces, bulk) is dropped without a
+  bounce, so two systems can't loop.
+- Stakeholders receive what members write in the space (digests and their
+  threads); outgoing text is redacted by the firewall and passes through
+  the mail relay, which can read it. Add stakeholders only to spaces whose
+  content may go to them by email.
+
 ## Federation
 
 Federation is off until a server admin turns it on, and then a server
