@@ -49,6 +49,22 @@ All notable changes are recorded here. The format follows
   and `POST /v1/runs/{id}/control`, `/v1/runs/{id}/review` and
   `/v1/agents/start`, which answer the ops for the caller to sign. Apps
   from before this can't read events with the new state or ops.
+- **File attachments** (feature `files.attachments`): any file on a post,
+  a comment or a Library document. Files go up in pieces under the upload
+  limit (`/v1/files/uploads`, finished with a SHA-256 check, the whole at
+  most `upload_limit_mb`) and are kept encrypted (AES-256-GCM, a key per
+  blob wrapped by a server key in the encrypted database, the same
+  content stored once). A new signed op, `attach {target, file: {id, name,
+  mime, size, sha256, width?, height?}, on}`, puts a file on a post or
+  comment; deleting the post or comment redacts it, ends access and
+  deletes the file. Members download with `GET /v1/files/{id}` (ranges,
+  always as a download, `nosniff`, sandboxed). Client actions
+  `file_upload`, `attach`, `file_download`, `attachments`, `file_info`,
+  `library_file`, and `files` on `post` and `comment`; `tree` lists
+  attachments; `blastfurnace upload <path> --post p_…`. Attaching in a
+  space another server hosts isn't supported yet. New direct dependencies
+  `aes-gcm` and `http-body` (already in the lock file).
+
 - **The Smelter: importing history** (feature `smelter`). A Slack
   workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
   Basecamp projects (through their API with the live connectors' clients,

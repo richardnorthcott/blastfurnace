@@ -190,6 +190,41 @@ author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
 server admins create spaces in an import.
 
+## Attached files
+
+Uploaded files are untrusted. Each piece of an upload is encrypted
+(AES-256-GCM, a random key per upload) as it reaches the disk under
+`<data>/attachments/uploads/`; finishing checks the SHA-256 the sender
+gave and re-encrypts the file into a blob under `<data>/attachments/blobs/`
+(both folders owner-only, files 0600): 64 KiB chunks sealed with AES-256-GCM
+under a random key per blob, each chunk's nonce carrying its index and a
+last-chunk flag so chunks can't be reordered or cut off. Blob keys and
+upload keys are wrapped with the server's file key, which is kept in the
+encrypted database (so the blobs alone, or the disk without `db.key`,
+reveal nothing). A blob is named by an HMAC of its content's hash under
+that key: the same file twice is stored once, and the name doesn't
+confirm a guess about what's in it. Incomplete uploads, and finished
+files never attached, are deleted after a day; each request stays under
+the request limit and the whole file under `upload_limit_mb`.
+
+A file is readable only by the members of a space where it is on a post
+or comment, by people who may read a Library document holding it, and by
+its uploader until it is first attached; anyone else gets "not found".
+Deleting the post or comment redacts the `attach` events, so access ends
+at once, and the server deletes the file, and its blob once no other file
+uses it, within seconds. Attaching needs the uploader (or someone who can
+already read the file), and the event's hash, size and type must be the
+upload's. Names are cut to their last path part, without control
+characters or text-direction marks, at most 255 bytes. Downloads are
+always `Content-Disposition: attachment` with `nosniff` and
+`Content-Security-Policy: default-src 'none'; sandbox`, and HTML, SVG,
+XML and scripts go out as `application/octet-stream`, so nothing uploaded
+renders or runs from the server's origin. A file whose bytes are markup
+but that says it's an image, plain text or PDF is refused. The server
+never opens a file beyond reading an image's size from its header; the
+text an agent reads (`file_download` with `text`) is the first 256 KiB of
+a UTF-8 file, with secrets redacted by the firewall, marked untrusted.
+
 ## Flux (Buzz and Nostr)
 
 Nostr signatures are BIP-340 Schnorr over secp256k1: classical, with no

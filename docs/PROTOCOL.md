@@ -41,6 +41,8 @@ encodings, the rules every replica applies, and test vectors, is
   sent as `{seq, event, redacted: true, redaction}` with `redaction` the
   signed `delete`. Replicas check that delete instead of the entry's own
   signature, which no longer verifies (spec §4.6).
+  The `attach` entries of files on the post or comment are redacted too
+  (the file's name becomes `[deleted]`), which takes the files off.
 
 ## Operations (`op.kind`)
 
@@ -66,6 +68,7 @@ encodings, the rules every replica applies, and test vectors, is
 | `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
 | `list_item_set` | item, list, values, position?, removed |
 | `delete` | target (post or comment) |
+| `attach` | target (post or comment), file {id, name, mime, size, sha256, width?, height?}, on (see [File attachments](#file-attachments-filesattachments)) |
 
 ### Cards (feature `cards`)
 
@@ -381,7 +384,8 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/workflow-hook/{id}` | Start a webhook workflow (HMAC-SHA256 of the body in `X-Blastfurnace-Signature`) |
 | `GET/POST /v1/forms`, `PUT/DELETE /v1/forms/{id}`, `GET /v1/forms/{id}/submissions`, `POST /v1/forms/{id}/submit`, `POST /v1/forms/grant` | Intake forms (`forms`); see below |
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
-| `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores |
+| `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores (ids `fs_…`) |
+| `POST /v1/files/uploads`, `POST/DELETE /v1/files/uploads/{id}`, `POST /v1/files/uploads/{id}/finish`, `GET /v1/files/{id}` (ids `f_…`), `GET /v1/files/{id}/info`, `GET /v1/files/{id}/text`, `GET /v1/files/attached`, `POST /v1/files/{id}/library` | File attachments (`files.attachments`); see below |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
 | `GET /v1/runs`, `GET /v1/reviews/inbox`, `POST /v1/runs/{id}/control`, `POST /v1/runs/{id}/review`, `POST /v1/agents/start` | Forge Floor (`floor`); see below |
 
@@ -591,6 +595,93 @@ same way, and `disconnect` or a dropped socket reconnects.
 **Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
 its `Retry-After` and tries again, up to three times (a wait over 60
 seconds fails the call and is recorded on the connection).
+## File attachments (`files.attachments`)
+
+Any file can go on a post, a comment or a Library document. The bytes go
+to the host server first, in pieces; a signed `attach` event then puts the
+file on a post or comment, naming it by id and pinning its content by
+SHA-256.
+
+**Uploading.** Each request stays under the server's request limit (the
+`upload_limit_mb` setting, 4 MB unless changed), and the whole file under
+the same limit. The client sends 900 KiB pieces.
+
+| Route | |
+|---|---|
+| `POST /v1/files/uploads` (raw bytes) | the first piece → `{upload: "fu_…", size}`. At most 20 open per person; deleted after a day if not finished |
+| `POST /v1/files/uploads/{id}?offset=N` (raw bytes) | the next piece; `N` is the bytes received so far (a piece sent twice is taken once) → `{upload, size}`. Past the limit the upload is refused and deleted (`too big:`) |
+| `POST /v1/files/uploads/{id}/finish {sha256, name, mime?}` | checks the hash (a mismatch is refused and the upload deleted) → `{file}` |
+| `DELETE /v1/files/uploads/{id}` | abandons it |
+
+```json
+{"file": {"id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "width": 1920, "height": 1080}}
+```
+
+`name` is cut to its last path part, without control characters or
+text-direction marks, at most 255 bytes (`file` if nothing is left).
+`mime` is what the sender said when well formed, else what the first bytes
+or the name say, else `application/octet-stream`; a file whose bytes are
+HTML, SVG or XML but that says it is an image, plain text, CSV, JSON or
+PDF is refused. `width` and `height` are read from PNG, GIF and JPEG
+headers. A finished file nobody attaches is deleted after a day.
+
+**Attaching** is the `attach` op:
+
+```json
+{ "kind": "attach", "target": "p_…", "on": true,
+  "file": { "id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+            "sha256": "9f86…0a08", "width": 1920, "height": 1080 } }
+```
+
+`width` and `height` are left out when absent. The target's author
+attaches (an agent or up in the space); `on: false` takes a file off (the
+author or a space admin). The host refuses an `attach` whose file it
+doesn't hold, whose hash, size, type or dimensions differ from the
+upload's, or whose author neither uploaded the file nor can read it
+already. A file is on a target while the latest `attach` for that pair
+says `on` and hasn't been redacted. Deleting a post or comment redacts
+the `attach` events on it and its comments (the name becomes
+`[deleted]`), so access ends at once, and the server deletes the file
+(and its stored blob once no other file shares it) within seconds.
+
+**Reading.** A person may read a file that is on a post or comment in a
+space they belong to, on a Library document they may read, or that they
+uploaded and haven't attached yet. Anything else is `404 not found`.
+
+| Route | |
+|---|---|
+| `GET /v1/files/{id}` | the bytes. One `Range: bytes=a-b` (or `a-`, `-n`) gives `206` with `Content-Range`; outside the file `416`. Always `Content-Disposition: attachment; filename="…"; filename*=UTF-8''…`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, `ETag` and `X-Blastfurnace-Sha256` (the hash). HTML, SVG, XML and script types are sent as `application/octet-stream` |
+| `GET /v1/files/{id}/info` | `{file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}` (only where you can see) |
+| `GET /v1/files/{id}/text` | the first 256 KiB of a UTF-8 text file, secrets redacted by the firewall: `{file, text, truncated, untrusted: true}` |
+| `GET /v1/files/attached?space=&post=` | `{files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}`, newest first, in your spaces |
+| `POST /v1/files/{id}/library {path, note?}` | writes a Library document at `path` that links to the file (`blastfurnace-file:f_…`); whoever may read the document may read the file → `{file, path}`. Taking the document out lets the file go |
+
+Client actions: `file_upload {local_file, name?, mime?, post? | comment?}`
+→ `{file, attached?}`; `attach {target, file | files, off?}`; `post` and
+`comment` take `files: [file object | "f_…" | local path]` (paths are
+uploaded first; the post is signed only once every file is up);
+`file_download {file, to, range?}` → `{path, size, sha256, mime, range,
+verified}` (a whole file's hash is checked) or with `text: true` the text
+extract; `attachments {space?, post?}`; `file_info {file}`; `library_file {file
+| local_file, path, note?}`. `tree` answers `attachments: [{space, target,
+post, file, by, at, seq}]` from the device's copy. From a terminal:
+`blastfurnace upload ./plan.pdf --post p_…`.
+
+**Storage.** Uploads are encrypted piece by piece as they land; a
+finished file becomes a blob of 64 KiB AES-256-GCM chunks with its own
+random key, wrapped by the server's file key in the encrypted database,
+named by an HMAC of its hash (the same content is stored once). See
+[SECURITY.md](SECURITY.md#attached-files).
+
+**Federation and bridges.** In a space another server hosts, `attach`
+is refused for now (the host can't check a file it doesn't hold). The
+plan: the host records which server holds the file and fetches it on
+demand with a signed server-to-server request, checking the hash in the
+event; partners do the same for their readers. Bridges (Slack, Flux,
+the Tuyeres) carry a link to the post, not the bytes.
+
 ## Importing history: the Smelter (`smelter`)
 
 The Smelter moves a team's history into Blastfurnace: a Slack workspace

@@ -143,9 +143,10 @@ async fn tree(State(srv): State<Shared>, h: HeaderMap, Path(post): Path<String>)
     let a = auth(&srv, &h).await?;
     let out = blocking(move || {
         srv.with_store(|s| {
-            Ok(serde_json::to_value(
-                s.tree(&a.account, &post, None, None)?,
-            )?)
+            let mut v = serde_json::to_value(s.tree(&a.account, &post, None, None)?)?;
+            // Files on the post and its comments (`files.attachments`).
+            v["attachments"] = serde_json::to_value(s.attachments(None, Some(&post), None)?)?;
+            Ok(v)
         })
     })
     .await

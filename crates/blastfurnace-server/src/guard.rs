@@ -46,6 +46,9 @@ pub fn exempt(s: &Store, p: &Policy, space: &str) -> Result<bool> {
 
 /// Refuses an event that would put a secret in a shared space.
 pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
+    // An attached file must be the one uploaded (not a secret check, but
+    // every way an event comes in passes here).
+    crate::attachments::check_event(s, ev)?;
     let p = policy(s);
     if matches!(p.mode, Mode::Off | Mode::Warn) {
         return Ok(());

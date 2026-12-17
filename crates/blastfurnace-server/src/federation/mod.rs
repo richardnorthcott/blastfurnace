@@ -1026,9 +1026,10 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::RunSet { post, .. } => post_visible(s, post, from, 0)?,
         Op::Branch { from_post, .. } => post_visible(s, from_post, from, 0)?,
         Op::CommentEdit { comment, .. } => on(comment)?,
-        Op::React { target, .. } | Op::Delete { target } | Op::GoalLink { target, .. } => {
-            on(target)?
-        }
+        Op::React { target, .. }
+        | Op::Delete { target }
+        | Op::GoalLink { target, .. }
+        | Op::Attach { target, .. } => on(target)?,
         Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } => match s.run(run)? {
             Some(r) => post_visible(s, &r.post, from, 0)?,
             None => false,

@@ -1,0 +1,1512 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! File attachments (feature `files.attachments`): files on posts,
+//! comments and Library items.
+//!
+//! A file comes in pieces, each under the server's upload limit, the whole
+//! under `upload_limit_mb` (`/v1/files/uploads`, like the Smelter's). Each
+//! piece is encrypted as it lands. Finishing checks the SHA-256 the sender
+//! gives, then re-encrypts the file into a content-addressed blob under
+//! `<data>/attachments/blobs` (owner-only): AES-256-GCM in 64 KiB chunks
+//! with a random key per blob, wrapped by the server's file key, which
+//! lives in the encrypted database. The blob's name is an HMAC of its
+//! hash, so the same file twice is kept once and the disk says nothing
+//! about what's in it.
+//!
+//! A file is attached by a signed `attach` event naming its id, name,
+//! type, size and hash; this module checks such events against what was
+//! uploaded. A person may read a file that is on a post or comment of a
+//! space they belong to, on a Library document they may read, or that they
+//! uploaded and haven't attached yet. Deleting the post or comment
+//! redacts the attach events, which ends access; a file nothing holds any
+//! more is deleted, blob and all. Files are always sent as downloads, with
+//! `nosniff` and a sandbox, so nothing uploaded runs from the server's
+//! address.
+
+use crate::{auth, blocking, db, library, ApiError, ApiResult, Shared};
+use aes_gcm::aead::{Aead, Payload};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use blastfurnace_engine::Store;
+use blastfurnace_proto::files::{active_type, mime_ok, sanitize_name};
+use blastfurnace_proto::{b64, new_id, now_ms, unb64, FileRef, Op, Signed};
+use hmac::{Hmac, Mac};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_att_uploads(
+    id TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    pieces INTEGER NOT NULL,
+    disk INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_att_blobs(
+    name TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_att_files(
+    id TEXT PRIMARY KEY,
+    blob TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    name TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    uploader TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    -- 1 once a Library document held it
+    held INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS srv_att_files_blob ON srv_att_files(blob);
+CREATE TABLE IF NOT EXISTS srv_att_library(
+    file TEXT NOT NULL,
+    path TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(file, path)
+);
+CREATE INDEX IF NOT EXISTS srv_att_events_file
+    ON events(json_extract(json, '$.event.op.file.id')) WHERE kind = 'attach';
+"#;
+
+/// Plaintext bytes per encrypted chunk of a blob.
+const CHUNK: usize = 64 * 1024;
+/// AES-GCM tag.
+const TAG: usize = 16;
+const MAGIC: &[u8; 4] = b"BFA1";
+/// Incomplete uploads, and files never attached, go after a day.
+pub const TTL: i64 = 24 * 3_600_000;
+/// Uploads one person may have open at once.
+const MAX_UPLOADS: i64 = 20;
+/// The most of a file a text extract reads.
+const MAX_TEXT: usize = 256 * 1024;
+
+// MARK: keys and encryption
+
+fn master(s: &Store) -> Result<[u8; 32]> {
+    let k = match s.meta_get("files_key")? {
+        Some(k) => unb64(&k)?,
+        None => {
+            let k = blastfurnace_proto::random_key();
+            s.meta_set("files_key", &b64(&k[..]))?;
+            k.to_vec()
+        }
+    };
+    ensure!(k.len() == 32, "the file key is damaged");
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&k);
+    Ok(out)
+}
+
+fn cipher(k: &[u8]) -> Result<Aes256Gcm> {
+    Aes256Gcm::new_from_slice(k).map_err(|_| anyhow!("bad key"))
+}
+
+/// A fresh key, wrapped by the server's file key for `what` (a blob or
+/// upload name): nonce ‖ ciphertext, base64.
+fn wrap(s: &Store, what: &str, key: &[u8; 32]) -> Result<String> {
+    let n = blastfurnace_proto::random_key();
+    let ct = cipher(&master(s)?)?
+        .encrypt(
+            Nonce::from_slice(&n[..12]),
+            Payload {
+                msg: key,
+                aad: format!("blastfurnace-file-key-v1:{what}").as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow!("can't wrap a key"))?;
+    let mut v = n[..12].to_vec();
+    v.extend(ct);
+    Ok(b64(&v))
+}
+
+fn unwrap(s: &Store, what: &str, wrapped: &str) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    let v = unb64(wrapped)?;
+    ensure!(v.len() > 12, "a file key is damaged");
+    let k = cipher(&master(s)?)?
+        .decrypt(
+            Nonce::from_slice(&v[..12]),
+            Payload {
+                msg: &v[12..],
+                aad: format!("blastfurnace-file-key-v1:{what}").as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow!("a file key doesn't open"))?;
+    Ok(zeroize::Zeroizing::new(k))
+}
+
+fn nonce(i: u64, tag: u8) -> [u8; 12] {
+    let mut n = [0u8; 12];
+    n[..8].copy_from_slice(&i.to_be_bytes());
+    n[11] = tag;
+    n
+}
+
+/// The blob's name: an HMAC of the content's hash, so equal files share
+/// a blob and the name says nothing to someone with only the disk.
+fn blob_name(s: &Store, sha: &str) -> Result<String> {
+    let mut m =
+        <Hmac<Sha256> as Mac>::new_from_slice(&master(s)?).map_err(|_| anyhow!("bad key"))?;
+    m.update(b"blastfurnace-file-blob-v1:");
+    m.update(sha.as_bytes());
+    Ok(hex::encode(m.finalize().into_bytes()))
+}
+
+// MARK: places
+
+fn dir(srv: &crate::Server) -> PathBuf {
+    match &srv.config.data_dir {
+        Some(d) => d.join("attachments"),
+        None => std::env::temp_dir().join(format!(
+            "blastfurnace-attachments-{}",
+            &srv.bot.key.public().id()[..12.min(srv.bot.key.public().id().len())]
+        )),
+    }
+}
+
+fn make_dir(p: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn safe(id: &str, prefix: &str) -> bool {
+    id.starts_with(prefix)
+        && id.len() < 80
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn upload_path(srv: &crate::Server, id: &str) -> Result<PathBuf> {
+    ensure!(safe(id, "fu_"), "not found: no such upload");
+    Ok(dir(srv).join("uploads").join(id))
+}
+
+/// Where a blob is kept. The full path, for tests that look at the disk.
+pub fn blob_path(srv: &crate::Server, name: &str) -> Result<PathBuf> {
+    ensure!(
+        name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()),
+        "bad blob"
+    );
+    Ok(dir(srv).join("blobs").join(name))
+}
+
+fn new_file(path: &std::path::Path) -> Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    Ok(o.open(path)?)
+}
+
+// MARK: uploads
+
+fn upload_row(s: &Store, id: &str) -> Result<(String, u64, u64, u64, String, i64)> {
+    s.conn()
+        .query_row(
+            "SELECT account, size, pieces, disk, key, created_at FROM srv_att_uploads WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get::<_, i64>(2)? as u64,
+                    r.get::<_, i64>(3)? as u64,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .context("not found: no such upload")
+}
+
+/// Encrypts one piece as a record: length ‖ ciphertext.
+fn seal_piece(key: &[u8], id: &str, index: u64, bytes: &[u8]) -> Result<Vec<u8>> {
+    let ct = cipher(key)?
+        .encrypt(
+            Nonce::from_slice(&nonce(index, 2)),
+            Payload {
+                msg: bytes,
+                aad: id.as_bytes(),
+            },
+        )
+        .map_err(|_| anyhow!("can't encrypt"))?;
+    let mut rec = (ct.len() as u32).to_be_bytes().to_vec();
+    rec.extend(ct);
+    Ok(rec)
+}
+
+pub fn upload_new(srv: &Shared, account: &str, bytes: &[u8]) -> Result<Value> {
+    let id = new_id("fu");
+    let path = upload_path(srv, &id)?;
+    let key = blastfurnace_proto::random_key();
+    let (wrapped, limit) = srv.with_store(|s| {
+        let n: i64 = s.conn().query_row(
+            "SELECT count(*) FROM srv_att_uploads WHERE account = ?1",
+            [account],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            n < MAX_UPLOADS,
+            "slow down: you have {n} uploads open; finish or cancel one"
+        );
+        Ok((
+            wrap(s, &id, &key)?,
+            crate::admin::upload_limit_bytes(s) as u64,
+        ))
+    })?;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "too big: a file is at most {limit} bytes on this server"
+    );
+    make_dir(&dir(srv).join("uploads"))?;
+    let rec = seal_piece(&key[..], &id, 0, bytes)?;
+    new_file(&path)?.write_all(&rec)?;
+    srv.with_store(|s| {
+        s.conn().execute(
+            "INSERT INTO srv_att_uploads(id, account, size, pieces, disk, key, created_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
+            params![
+                id,
+                account,
+                bytes.len() as i64,
+                rec.len() as i64,
+                wrapped,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    })?;
+    Ok(json!({"upload": id, "size": bytes.len()}))
+}
+
+pub fn upload_more(
+    srv: &Shared,
+    account: &str,
+    id: &str,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<Value> {
+    let path = upload_path(srv, id)?;
+    let (owner, size, pieces, disk, wrapped, limit) = srv.with_store(|s| {
+        let (owner, size, pieces, disk, wrapped, _) = upload_row(s, id)?;
+        Ok((
+            owner,
+            size,
+            pieces,
+            disk,
+            unwrap(s, id, &wrapped)?,
+            crate::admin::upload_limit_bytes(s) as u64,
+        ))
+    })?;
+    ensure!(owner == account, "not found: no such upload");
+    if offset + bytes.len() as u64 == size && offset < size {
+        // A piece sent again after its answer was lost.
+        return Ok(json!({"upload": id, "size": size}));
+    }
+    ensure!(
+        offset == size,
+        "invalid: offset is {size}, the bytes received so far"
+    );
+    let total = size + bytes.len() as u64;
+    if total > limit {
+        upload_delete(srv, account, id)?;
+        bail!("too big: a file is at most {limit} bytes on this server");
+    }
+    if bytes.is_empty() {
+        return Ok(json!({"upload": id, "size": size}));
+    }
+    let rec = seal_piece(&wrapped, id, pieces, bytes)?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(&path)?;
+    // Anything past what the database counts is a piece whose answer never
+    // went out; drop it.
+    f.set_len(disk)?;
+    f.seek(SeekFrom::Start(disk))?;
+    f.write_all(&rec)?;
+    f.sync_data()?;
+    srv.with_store(|s| {
+        s.conn().execute(
+            "UPDATE srv_att_uploads SET size = ?2, pieces = ?3, disk = ?4 WHERE id = ?1",
+            params![
+                id,
+                total as i64,
+                (pieces + 1) as i64,
+                (disk + rec.len() as u64) as i64
+            ],
+        )?;
+        Ok(())
+    })?;
+    Ok(json!({"upload": id, "size": total}))
+}
+
+pub fn upload_delete(srv: &Shared, account: &str, id: &str) -> Result<()> {
+    let path = upload_path(srv, id)?;
+    srv.with_store(|s| {
+        let (owner, ..) = upload_row(s, id)?;
+        ensure!(owner == account, "not found: no such upload");
+        s.conn()
+            .execute("DELETE FROM srv_att_uploads WHERE id = ?1", [id])?;
+        Ok(())
+    })?;
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[derive(Deserialize, Default)]
+pub struct Finish {
+    pub sha256: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime: Option<String>,
+}
+
+/// Writes a blob: chunks of [`CHUNK`] bytes, each sealed with the blob key.
+struct BlobWriter {
+    f: std::fs::File,
+    c: Aes256Gcm,
+    aad: Vec<u8>,
+    buf: Vec<u8>,
+    index: u64,
+}
+
+impl BlobWriter {
+    fn new(f: std::fs::File, key: &[u8], name: &str) -> Result<Self> {
+        let mut w = Self {
+            f,
+            c: cipher(key)?,
+            aad: name.as_bytes().to_vec(),
+            buf: Vec::with_capacity(CHUNK),
+            index: 0,
+        };
+        w.f.write_all(MAGIC)?;
+        Ok(w)
+    }
+
+    fn seal(&mut self, last: bool) -> Result<()> {
+        let ct = self
+            .c
+            .encrypt(
+                Nonce::from_slice(&nonce(self.index, last as u8)),
+                Payload {
+                    msg: &self.buf,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| anyhow!("can't encrypt"))?;
+        self.f.write_all(&ct)?;
+        self.buf.clear();
+        self.index += 1;
+        Ok(())
+    }
+
+    fn write(&mut self, mut bytes: &[u8]) -> Result<()> {
+        while !bytes.is_empty() {
+            let n = (CHUNK - self.buf.len()).min(bytes.len());
+            self.buf.extend_from_slice(&bytes[..n]);
+            bytes = &bytes[n..];
+            // A full chunk is sealed once more bytes come, so the last one
+            // is always marked last.
+            if self.buf.len() == CHUNK && !bytes.is_empty() {
+                self.seal(false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<()> {
+        self.seal(true)?;
+        self.f.sync_all()?;
+        Ok(())
+    }
+}
+
+/// What the first bytes say a file is. Markup is only noticed, to refuse
+/// it under a type a browser would show.
+fn sniff(head: &[u8]) -> Option<&'static str> {
+    let starts = |m: &[u8]| head.starts_with(m);
+    if starts(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if starts(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if starts(b"GIF87a") || starts(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if starts(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if starts(b"PK\x03\x04") {
+        return Some("application/zip");
+    }
+    if starts(&[0x1f, 0x8b]) {
+        return Some("application/gzip");
+    }
+    if looks_like_markup(head) {
+        return Some("text/html");
+    }
+    None
+}
+
+/// HTML, SVG or XML at the start (after a BOM and white space).
+fn looks_like_markup(head: &[u8]) -> bool {
+    let t = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    let t: Vec<u8> = t
+        .iter()
+        .skip_while(|b| b.is_ascii_whitespace())
+        .take(32)
+        .map(|b| b.to_ascii_lowercase())
+        .collect();
+    [
+        &b"<!doctype"[..],
+        b"<html",
+        b"<head",
+        b"<body",
+        b"<script",
+        b"<svg",
+        b"<?xml",
+        b"<iframe",
+        b"<!--",
+        b"<meta",
+        b"<object",
+        b"<embed",
+    ]
+    .iter()
+    .any(|m| t.starts_with(m))
+}
+
+fn by_extension(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "txt" | "log" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "svg" => "image/svg+xml",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "rtf" => "application/rtf",
+        "doc" => "application/msword",
+        "xls" => "application/vnd.ms-excel",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => return None,
+    })
+}
+
+/// The type to keep: what the sender said (if well formed), else what the
+/// bytes or the name say. A type a browser shows inline over bytes that
+/// are really markup is refused.
+fn choose_mime(declared: Option<&str>, name: &str, head: &[u8]) -> Result<String> {
+    let declared = declared
+        .map(|m| {
+            m.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|m| mime_ok(m) && m != "application/octet-stream");
+    let sniffed = sniff(head);
+    let m = declared
+        .or_else(|| sniffed.filter(|m| *m != "text/html").map(str::to_string))
+        .or_else(|| by_extension(name).map(str::to_string))
+        .unwrap_or_else(|| "application/octet-stream".into());
+    let shown_inline = m.starts_with("image/")
+        || m.starts_with("audio/")
+        || m.starts_with("video/")
+        || matches!(
+            m.as_str(),
+            "text/plain"
+                | "text/css"
+                | "text/csv"
+                | "text/markdown"
+                | "application/pdf"
+                | "application/json"
+        );
+    if shown_inline && !active_type(&m) && looks_like_markup(head) {
+        bail!("invalid: this file says it is {m} but it is a web page, SVG or XML; send it as what it is (it's only ever downloaded)");
+    }
+    if let (Some(s), true) = (sniffed, m.starts_with("image/")) {
+        ensure!(
+            !s.starts_with("application/") || s == "application/octet-stream",
+            "invalid: this file says it is {m} but it is {s}"
+        );
+    }
+    Ok(m)
+}
+
+/// Width and height from an image's header, when that's easy to read.
+fn dimensions(mime: &str, head: &[u8]) -> Option<(u32, u32)> {
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    let d = match mime {
+        "image/png" if head.len() >= 24 && &head[12..16] == b"IHDR" => {
+            (be32(&head[16..20]), be32(&head[20..24]))
+        }
+        "image/gif" if head.len() >= 10 => (
+            u16::from_le_bytes([head[6], head[7]]) as u32,
+            u16::from_le_bytes([head[8], head[9]]) as u32,
+        ),
+        "image/jpeg" => {
+            let mut i = 2;
+            loop {
+                if i + 9 > head.len() || head[i] != 0xff {
+                    return None;
+                }
+                let m = head[i + 1];
+                if m == 0xff {
+                    i += 1;
+                    continue;
+                }
+                let len = u16::from_be_bytes([head[i + 2], head[i + 3]]) as usize;
+                if (0xc0..=0xcf).contains(&m) && !matches!(m, 0xc4 | 0xc8 | 0xcc) {
+                    let h = u16::from_be_bytes([head[i + 5], head[i + 6]]) as u32;
+                    let w = u16::from_be_bytes([head[i + 7], head[i + 8]]) as u32;
+                    break (w, h);
+                }
+                i += 2 + len;
+            }
+        }
+        _ => return None,
+    };
+    ((1..=1_000_000).contains(&d.0) && (1..=1_000_000).contains(&d.1)).then_some(d)
+}
+
+/// Checks the hash, keeps the file (once per content) and answers its
+/// reference.
+pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Result<Value> {
+    let path = upload_path(srv, id)?;
+    let want = req.sha256.trim().to_ascii_lowercase();
+    ensure!(
+        want.len() == 64 && want.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid: sha256 is the file's SHA-256 in 64 hex digits"
+    );
+    let name = sanitize_name(&req.name);
+    let (owner, size, pieces, disk, key) = srv.with_store(|s| {
+        let (owner, size, pieces, disk, wrapped, _) = upload_row(s, id)?;
+        Ok((owner, size, pieces, disk, unwrap(s, id, &wrapped)?))
+    })?;
+    ensure!(owner == account, "not found: no such upload");
+
+    let blobs = dir(srv).join("blobs");
+    make_dir(&blobs)?;
+    let tmp = blobs.join(format!(".tmp-{}", new_id("t")));
+    // Each blob has its own key, so a fixed AAD is enough.
+    let blob_key = blastfurnace_proto::random_key();
+    let aad = "blob";
+    let result = (|| -> Result<(String, Vec<u8>)> {
+        let mut src = std::fs::File::open(&path)?;
+        let mut w = BlobWriter::new(new_file(&tmp)?, &blob_key[..], aad)?;
+        let mut hasher = Sha256::new();
+        let mut head: Vec<u8> = Vec::new();
+        let mut read = 0u64;
+        let mut total = 0u64;
+        let c = cipher(&key)?;
+        for i in 0..pieces {
+            let mut len = [0u8; 4];
+            src.read_exact(&mut len)?;
+            let n = u32::from_be_bytes(len) as usize;
+            ensure!(read + 4 + n as u64 <= disk, "the upload is damaged");
+            let mut ct = vec![0u8; n];
+            src.read_exact(&mut ct)?;
+            read += 4 + n as u64;
+            let pt = c
+                .decrypt(
+                    Nonce::from_slice(&nonce(i, 2)),
+                    Payload {
+                        msg: &ct,
+                        aad: id.as_bytes(),
+                    },
+                )
+                .map_err(|_| anyhow!("the upload is damaged"))?;
+            if head.len() < CHUNK {
+                let k = (CHUNK - head.len()).min(pt.len());
+                head.extend_from_slice(&pt[..k]);
+            }
+            hasher.update(&pt);
+            total += pt.len() as u64;
+            w.write(&pt)?;
+        }
+        ensure!(total == size, "the upload is damaged");
+        w.finish()?;
+        Ok((hex::encode(hasher.finalize()), head))
+    })();
+    let (got, head) = match result {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    if got != want {
+        let _ = std::fs::remove_file(&tmp);
+        upload_delete(srv, account, id)?;
+        bail!("invalid: the file's SHA-256 is {got}, not {want}; it changed or was damaged on the way; upload it again");
+    }
+    let mime = match choose_mime(req.mime.as_deref(), &name, &head) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            upload_delete(srv, account, id)?;
+            return Err(e);
+        }
+    };
+    let dims = dimensions(&mime, &head);
+    let file = FileRef {
+        id: new_id("f"),
+        name,
+        mime,
+        size,
+        sha256: got.clone(),
+        width: dims.map(|d| d.0),
+        height: dims.map(|d| d.1),
+    };
+    file.validate()?;
+    let blob = srv.with_store(|s| blob_name(s, &got))?;
+    let dest = blob_path(srv, &blob)?;
+    srv.with_store(|s| {
+        let have: bool = s.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM srv_att_blobs WHERE name = ?1)",
+            [&blob],
+            |r| r.get(0),
+        )?;
+        if have && dest.exists() {
+            let _ = std::fs::remove_file(&tmp);
+        } else {
+            std::fs::rename(&tmp, &dest)?;
+            s.conn().execute(
+                "INSERT OR REPLACE INTO srv_att_blobs(name, size, key, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![blob, size as i64, wrap(s, &blob, &blob_key)?, now_ms()],
+            )?;
+        }
+        s.conn().execute(
+            "INSERT INTO srv_att_files(id, blob, sha256, size, mime, name, width, height, uploader, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                file.id, blob, file.sha256, size as i64, file.mime, file.name,
+                file.width, file.height, account, now_ms()
+            ],
+        )?;
+        s.conn()
+            .execute("DELETE FROM srv_att_uploads WHERE id = ?1", [id])?;
+        Ok(())
+    })?;
+    let _ = std::fs::remove_file(&path);
+    Ok(json!({ "file": file }))
+}
+
+// MARK: files and access
+
+struct FileRow {
+    file: FileRef,
+    blob: String,
+    uploader: String,
+    created_at: i64,
+}
+
+fn file_row(s: &Store, id: &str) -> Result<Option<FileRow>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT id, name, mime, size, sha256, width, height, blob, uploader, created_at
+             FROM srv_att_files WHERE id = ?1",
+            [id],
+            |r| {
+                Ok(FileRow {
+                    file: FileRef {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        mime: r.get(2)?,
+                        size: r.get::<_, i64>(3)? as u64,
+                        sha256: r.get(4)?,
+                        width: r.get(5)?,
+                        height: r.get(6)?,
+                    },
+                    blob: r.get(7)?,
+                    uploader: r.get(8)?,
+                    created_at: r.get(9)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Library documents holding the file that still exist.
+fn library_paths(srv: &crate::Server, s: &Store, file: &str) -> Result<Vec<String>> {
+    let paths: Vec<String> = s
+        .conn()
+        .prepare("SELECT path FROM srv_att_library WHERE file = ?1")?
+        .query_map([file], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let book = library::book(srv, s);
+    Ok(paths.into_iter().filter(|p| book.read(p).is_ok()).collect())
+}
+
+/// Whether `account` may read the file.
+fn readable(srv: &crate::Server, s: &Store, account: &str, f: &FileRow) -> Result<bool> {
+    if f.uploader == account && !s.file_ever_attached(&f.file.id)? {
+        return Ok(true);
+    }
+    if s.file_readable(account, &f.file.id)? {
+        return Ok(true);
+    }
+    for p in library_paths(srv, s, &f.file.id)? {
+        if library::can_read(s, account, &p)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn readable_file(srv: &crate::Server, s: &Store, account: &str, id: &str) -> Result<FileRow> {
+    let f = file_row(s, id)?.context("not found: no such file")?;
+    ensure!(readable(srv, s, account, &f)?, "not found: no such file");
+    Ok(f)
+}
+
+/// Checks an `attach` event against what was uploaded, before the host
+/// orders it (called from the guard, so every way in checks it).
+pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
+    let Op::Attach { file, on, .. } = &ev.event.op else {
+        return Ok(());
+    };
+    if crate::federation::replica_link(srv_store, &ev.event.space)?.is_some() {
+        bail!("invalid: files can't be attached in a space another server hosts yet");
+    }
+    if !*on {
+        return Ok(());
+    }
+    let s = srv_store;
+    let row = file_row(s, &file.id)?
+        .context("not found: no such file on this server; upload it first")?;
+    let have = &row.file;
+    ensure!(
+        have.sha256 == file.sha256
+            && have.size == file.size
+            && have.mime == file.mime
+            && have.width == file.width
+            && have.height == file.height,
+        "invalid: that isn't the file that was uploaded (its hash, size or type differ)"
+    );
+    // The uploader attaches; someone who can read a file already may put
+    // it on something else of theirs.
+    let mine = row.uploader == ev.event.author;
+    if !mine {
+        let ok = s.file_readable(&ev.event.author, &file.id)?
+            || s.conn()
+                .prepare("SELECT path FROM srv_att_library WHERE file = ?1")?
+                .query_map([&file.id], |r| r.get::<_, String>(0))?
+                .filter_map(|p| p.ok())
+                .any(|p| library::can_read(s, &ev.event.author, &p).unwrap_or(false));
+        ensure!(
+            ok,
+            "not found: no such file on this server; upload it first"
+        );
+    }
+    Ok(())
+}
+
+// MARK: deleting what nothing holds
+
+/// Deletes incomplete uploads and finished files never attached past
+/// their day, files nothing holds any more, and blobs no file uses.
+/// Answers how many files went.
+pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
+    let old: Vec<String> = srv.with_store(|s| {
+        let v = s
+            .conn()
+            .prepare("SELECT id FROM srv_att_uploads WHERE created_at < ?1")?
+            .query_map([now - TTL], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(v)
+    })?;
+    for id in old {
+        if let Ok(p) = upload_path(srv, &id) {
+            let _ = std::fs::remove_file(p);
+        }
+        srv.with_store(|s| {
+            s.conn()
+                .execute("DELETE FROM srv_att_uploads WHERE id = ?1", [&id])?;
+            Ok(())
+        })?;
+    }
+    let gone = srv.with_store(|s| {
+        let files: Vec<(String, i64)> = s
+            .conn()
+            .prepare("SELECT id, created_at FROM srv_att_files")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut gone = 0;
+        for (id, created) in files {
+            let live = !s.attachments(None, None, Some(&id))?.is_empty();
+            let lib = library_paths(srv, s, &id)?;
+            s.conn().execute(
+                "DELETE FROM srv_att_library WHERE file = ?1 AND path NOT IN (SELECT value FROM json_each(?2))",
+                params![id, serde_json::to_string(&lib)?],
+            )?;
+            if live || !lib.is_empty() {
+                continue;
+            }
+            let held_before: bool = s.conn().query_row(
+                "SELECT held FROM srv_att_files WHERE id = ?1",
+                [&id],
+                |r| r.get(0),
+            )? || s.file_ever_attached(&id)?;
+            if held_before || created < now - TTL {
+                s.conn()
+                    .execute("DELETE FROM srv_att_files WHERE id = ?1", [&id])?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    })?;
+    let blobs: Vec<String> = srv.with_store(|s| {
+        let v = s
+            .conn()
+            .prepare(
+                "SELECT name FROM srv_att_blobs b
+                 WHERE NOT EXISTS (SELECT 1 FROM srv_att_files f WHERE f.blob = b.name)",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(v)
+    })?;
+    for b in blobs {
+        if let Ok(p) = blob_path(srv, &b) {
+            let _ = std::fs::remove_file(p);
+        }
+        srv.with_store(|s| {
+            s.conn()
+                .execute("DELETE FROM srv_att_blobs WHERE name = ?1", [&b])?;
+            Ok(())
+        })?;
+    }
+    Ok(gone)
+}
+
+/// Sweeps hourly, and soon after any delete, so an erased post's files
+/// don't outlive it.
+pub fn spawn(srv: Shared) {
+    tokio::spawn(async move {
+        let mut rx = srv.seq.subscribe();
+        let mut last_delete = -1i64;
+        let mut last_sweep = 0i64;
+        loop {
+            let s2 = srv.clone();
+            let latest: i64 = tokio::task::spawn_blocking(move || {
+                s2.with_store(|s| {
+                    Ok(s.conn().query_row(
+                        "SELECT coalesce(max(seq), 0) FROM events WHERE kind = 'delete'",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap_or(0)
+            })
+            .await
+            .unwrap_or(0);
+            let now = now_ms();
+            if latest != last_delete || now - last_sweep > 3_600_000 {
+                last_delete = latest;
+                last_sweep = now;
+                let s2 = srv.clone();
+                let _ = tokio::task::spawn_blocking(move || sweep(&s2, now_ms())).await;
+            }
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(600), rx.changed()).await;
+            // Let a burst of events settle.
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
+// MARK: reading
+
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` (one range) → (start, end inclusive).
+fn parse_range(h: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = h.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None; // several ranges: send the whole file
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    let r = if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        if n == 0 || size == 0 {
+            return Some(Err(()));
+        }
+        (size.saturating_sub(n), size - 1)
+    } else {
+        let start: u64 = a.parse().ok()?;
+        let end: u64 = if b.is_empty() {
+            size.saturating_sub(1)
+        } else {
+            b.parse::<u64>().ok()?.min(size.saturating_sub(1))
+        };
+        if start >= size || end < start {
+            return Some(Err(()));
+        }
+        (start, end)
+    };
+    Some(Ok(r))
+}
+
+/// Reads plaintext bytes `start..=end` of a blob, a chunk at a time.
+struct BlobReader {
+    f: std::fs::File,
+    c: Aes256Gcm,
+    size: u64,
+}
+
+impl BlobReader {
+    fn open(srv: &crate::Server, s: &Store, blob: &str) -> Result<Self> {
+        let (size, wrapped): (i64, String) = s.conn().query_row(
+            "SELECT size, key FROM srv_att_blobs WHERE name = ?1",
+            [blob],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let key = unwrap(s, blob, &wrapped)?;
+        let mut f = std::fs::File::open(blob_path(srv, blob)?)?;
+        let mut m = [0u8; 4];
+        f.read_exact(&mut m)?;
+        ensure!(&m == MAGIC, "a stored file is damaged");
+        Ok(Self {
+            f,
+            c: cipher(&key)?,
+            size: size as u64,
+        })
+    }
+
+    /// The writer seals the last bytes (none, for an empty file) as the
+    /// last chunk.
+    fn chunks(&self) -> u64 {
+        self.size.div_ceil(CHUNK as u64).max(1)
+    }
+
+    fn chunk(&mut self, i: u64) -> Result<Vec<u8>> {
+        let n = self.chunks();
+        ensure!(i < n, "past the end");
+        let plain = if i + 1 == n {
+            (self.size - i * CHUNK as u64) as usize
+        } else {
+            CHUNK
+        };
+        self.f.seek(SeekFrom::Start(4 + i * (CHUNK + TAG) as u64))?;
+        let mut ct = vec![0u8; plain + TAG];
+        self.f.read_exact(&mut ct)?;
+        self.c
+            .decrypt(
+                Nonce::from_slice(&nonce(i, (i + 1 == n) as u8)),
+                Payload {
+                    msg: &ct,
+                    aad: b"blob",
+                },
+            )
+            .map_err(|_| anyhow!("a stored file is damaged"))
+    }
+}
+
+struct ChanBody(tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>);
+
+impl http_body::Body for ChanBody {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        self.0
+            .poll_recv(cx)
+            .map(|o| o.map(|r| r.map(http_body::Frame::data)))
+    }
+}
+
+/// `filename*` for Content-Disposition, with a plain fallback.
+fn disposition(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut enc = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{enc}")
+}
+
+async fn download(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let a = auth(&srv, &h).await?;
+    if !id.starts_with("f_") {
+        return Err(ApiError(StatusCode::NOT_FOUND, "not found".into()));
+    }
+    let s2 = srv.clone();
+    let id2 = id.clone();
+    let (f, mut reader) = blocking(move || {
+        s2.with_store(|s| {
+            let f = readable_file(&s2, s, &a.account, &id2)?;
+            let r = BlobReader::open(&s2, s, &f.blob)?;
+            Ok((f, r))
+        })
+    })
+    .await?;
+    let size = f.file.size;
+    let range = h
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| parse_range(v, size));
+    let (status, start, end) = match range {
+        Some(Err(())) => {
+            let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            r.headers_mut().insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{size}"))
+                    .unwrap_or(HeaderValue::from_static("")),
+            );
+            return Ok(r);
+        }
+        Some(Ok((a, b))) => (StatusCode::PARTIAL_CONTENT, a, b),
+        None => (StatusCode::OK, 0, size.saturating_sub(1)),
+    };
+    let len = if size == 0 { 0 } else { end - start + 1 };
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+    if len > 0 {
+        tokio::task::spawn_blocking(move || {
+            let first = start / CHUNK as u64;
+            let last = end / CHUNK as u64;
+            for i in first..=last {
+                let r = reader.chunk(i).map(|pt| {
+                    let base = i * CHUNK as u64;
+                    let from = start.saturating_sub(base) as usize;
+                    let to = ((end + 1 - base) as usize).min(pt.len());
+                    Bytes::copy_from_slice(&pt[from..to])
+                });
+                let failed = r.is_err();
+                if tx
+                    .blocking_send(r.map_err(|e| std::io::Error::other(e.to_string())))
+                    .is_err()
+                    || failed
+                {
+                    break;
+                }
+            }
+        });
+    } else {
+        drop(tx);
+    }
+    let shown = if active_type(&f.file.mime) {
+        "application/octet-stream"
+    } else {
+        f.file.mime.as_str()
+    };
+    let mut r = Response::new(Body::new(ChanBody(rx)));
+    *r.status_mut() = status;
+    let hs = r.headers_mut();
+    let hv = |s: &str| {
+        HeaderValue::from_str(s).unwrap_or(HeaderValue::from_static("application/octet-stream"))
+    };
+    hs.insert(header::CONTENT_TYPE, hv(shown));
+    hs.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    hs.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition(&f.file.name))
+            .unwrap_or(HeaderValue::from_static("attachment")),
+    );
+    hs.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    hs.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    hs.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    hs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    hs.insert(header::ETAG, hv(&format!("\"{}\"", f.file.sha256)));
+    hs.insert("x-blastfurnace-sha256", hv(&f.file.sha256));
+    if status == StatusCode::PARTIAL_CONTENT {
+        hs.insert(
+            header::CONTENT_RANGE,
+            hv(&format!("bytes {start}-{end}/{size}")),
+        );
+    }
+    Ok(r)
+}
+
+/// What a reader sees of a file: its reference, and where it is.
+fn info_json(srv: &crate::Server, s: &Store, account: &str, f: &FileRow) -> Result<Value> {
+    let on: Vec<Value> = s
+        .attachments(None, None, Some(&f.file.id))?
+        .into_iter()
+        .filter(|a| library::member(s, &a.space, account).unwrap_or(false))
+        .map(|a| json!({"space": a.space, "target": a.target, "post": a.post, "by": a.by, "at": a.at}))
+        .collect();
+    let lib: Vec<String> = library_paths(srv, s, &f.file.id)?
+        .into_iter()
+        .filter(|p| library::can_read(s, account, p).unwrap_or(false))
+        .collect();
+    Ok(json!({
+        "file": f.file,
+        "uploader": f.uploader,
+        "created_at": f.created_at,
+        "on": on,
+        "library": lib,
+    }))
+}
+
+async fn info(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let f = readable_file(&s2, s, &a.account, &id)?;
+                info_json(&s2, s, &a.account, &f)
+            })
+        })
+        .await?,
+    ))
+}
+
+/// The start of a text file, as text, through the firewall: what an agent
+/// may read of an attachment. Never run, never rendered.
+async fn text(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let f = readable_file(&s2, s, &a.account, &id)?;
+                let textual = f.file.mime.starts_with("text/")
+                    || matches!(
+                        f.file.mime.as_str(),
+                        "application/json"
+                            | "application/xml"
+                            | "application/x-yaml"
+                            | "application/toml"
+                    )
+                    || f.file.mime == "application/octet-stream";
+                ensure!(textual, "invalid: {} isn't text", f.file.mime);
+                let mut r = BlobReader::open(&s2, s, &f.blob)?;
+                let mut buf = Vec::new();
+                let mut i = 0;
+                while buf.len() < MAX_TEXT && i < r.chunks() && f.file.size > 0 {
+                    buf.extend(r.chunk(i)?);
+                    i += 1;
+                }
+                let truncated = buf.len() > MAX_TEXT || (f.file.size as usize) > buf.len();
+                buf.truncate(MAX_TEXT);
+                let text = match std::str::from_utf8(&buf) {
+                    Ok(t) => t.to_string(),
+                    // Cut in the middle of a character at the end.
+                    Err(e) if e.error_len().is_none() && truncated => {
+                        String::from_utf8_lossy(&buf[..e.valid_up_to()]).into_owned()
+                    }
+                    Err(_) => bail!("invalid: that file isn't UTF-8 text"),
+                };
+                Ok(json!({
+                    "file": f.file,
+                    "text": crate::guard::outbound(s, &text),
+                    "truncated": truncated,
+                    "untrusted": true,
+                }))
+            })
+        })
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ListQ {
+    #[serde(default)]
+    space: Option<String>,
+    #[serde(default)]
+    post: Option<String>,
+}
+
+/// Files on posts and comments in your spaces, newest first.
+async fn list(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let space = match (&q.space, &q.post) {
+                    (Some(sp), _) => Some(sp.clone()),
+                    (None, Some(p)) => s
+                        .conn()
+                        .query_row("SELECT space FROM posts WHERE id = ?1", [p], |r| r.get(0))
+                        .optional()?,
+                    _ => None,
+                };
+                if let Some(sp) = &space {
+                    ensure!(library::member(s, sp, &a.account)?, "not found: no such space");
+                }
+                let mut out: Vec<Value> = s
+                    .attachments(space.as_deref(), q.post.as_deref(), None)?
+                    .into_iter()
+                    .filter(|x| library::member(s, &x.space, &a.account).unwrap_or(false))
+                    .map(|x| json!({"file": x.file, "space": x.space, "target": x.target, "post": x.post, "by": x.by, "at": x.at}))
+                    .collect();
+                out.reverse();
+                // Your own, not attached yet.
+                let mine: Vec<Value> = if space.is_none() {
+                    let ids: Vec<String> = s
+                        .conn()
+                        .prepare("SELECT id FROM srv_att_files WHERE uploader = ?1 ORDER BY created_at DESC")?
+                        .query_map([&a.account], |r| r.get(0))?
+                        .collect::<Result<_, _>>()?;
+                    let mut v = vec![];
+                    for id in ids {
+                        if !s.file_ever_attached(&id)? {
+                            if let Some(f) = file_row(s, &id)? {
+                                v.push(json!({"file": f.file, "created_at": f.created_at}));
+                            }
+                        }
+                    }
+                    v
+                } else {
+                    vec![]
+                };
+                Ok(json!({"files": out, "unattached": mine}))
+            })
+        })
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct LibraryReq {
+    path: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// A Library item for a file: a document at `path` that links to it.
+/// Anyone who may read the document may read the file.
+async fn to_library(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<LibraryReq>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let f = readable_file(&s2, s, &a.account, &id)?;
+                let path = req.path.trim().trim_start_matches('/').to_string();
+                ensure!(
+                    !path.is_empty() && !path.contains("..") && path.len() <= 300,
+                    "invalid: give the document's path in the Library"
+                );
+                let size = if f.file.size >= 1 << 20 {
+                    format!("{:.1} MB", f.file.size as f64 / 1_048_576.0)
+                } else {
+                    format!("{} KB", f.file.size.div_ceil(1024))
+                };
+                let mut body = format!(
+                    "# {}\n\nFile: [{}](blastfurnace-file:{}) ({}, {})\n\nSHA-256: `{}`\n",
+                    f.file.name, f.file.name, f.file.id, f.file.mime, size, f.file.sha256
+                );
+                if let Some(n) = req.note.as_deref().filter(|n| !n.trim().is_empty()) {
+                    body.push_str(&format!("\n{}\n", n.trim()));
+                }
+                library::write(&s2, s, &a.account, &path, &body)?;
+                s.conn().execute(
+                    "INSERT OR REPLACE INTO srv_att_library(file, path, added_by, at) VALUES (?1, ?2, ?3, ?4)",
+                    params![f.file.id, path, a.account, now_ms()],
+                )?;
+                s.conn()
+                    .execute("UPDATE srv_att_files SET held = 1 WHERE id = ?1", [&f.file.id])?;
+                db::audit(s, &a.account, "file_library", &format!("{} {path}", f.file.id))?;
+                Ok(json!({"file": f.file, "path": path}))
+            })
+        })
+        .await?,
+    ))
+}
+
+// MARK: upload routes
+
+async fn upload_route(State(srv): State<Shared>, h: HeaderMap, body: Bytes) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || upload_new(&s2, &a.account, &body)).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct OffsetQ {
+    #[serde(default)]
+    offset: u64,
+}
+
+async fn upload_more_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<OffsetQ>,
+    body: Bytes,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || upload_more(&s2, &a.account, &id, q.offset, &body)).await?,
+    ))
+}
+
+async fn upload_delete_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    blocking(move || upload_delete(&s2, &a.account, &id)).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn finish_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<Finish>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || upload_finish(&s2, &a.account, &id, &req)).await?,
+    ))
+}
+
+/// `GET /v1/files/{id}` is mounted with the file stores' routes, which
+/// share the path (see `files::routes`).
+pub(crate) async fn download_route(
+    srv: State<Shared>,
+    h: HeaderMap,
+    id: Path<String>,
+) -> Result<Response, ApiError> {
+    download(srv, h, id).await
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/v1/files/uploads", post(upload_route))
+        .route(
+            "/v1/files/uploads/{id}",
+            post(upload_more_route).delete(upload_delete_route),
+        )
+        .route("/v1/files/uploads/{id}/finish", post(finish_route))
+        .route("/v1/files/attached", get(list))
+        .route("/v1/files/{id}/info", get(info))
+        .route("/v1/files/{id}/text", get(text))
+        .route("/v1/files/{id}/library", post(to_library))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_range("bytes=0-9", 100), Some(Ok((0, 9))));
+        assert_eq!(parse_range("bytes=90-", 100), Some(Ok((90, 99))));
+        assert_eq!(parse_range("bytes=-10", 100), Some(Ok((90, 99))));
+        assert_eq!(parse_range("bytes=50-500", 100), Some(Ok((50, 99))));
+        assert_eq!(parse_range("bytes=100-", 100), Some(Err(())));
+        assert_eq!(parse_range("bytes=0-1,5-6", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+    }
+
+    #[test]
+    fn types_and_sizes() {
+        let png = {
+            let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            v.extend(640u32.to_be_bytes());
+            v.extend(480u32.to_be_bytes());
+            v
+        };
+        assert_eq!(choose_mime(None, "a.bin", &png).unwrap(), "image/png");
+        assert_eq!(dimensions("image/png", &png), Some((640, 480)));
+        assert!(choose_mime(Some("image/png"), "x.png", b"  <svg onload=alert(1)>").is_err());
+        assert!(choose_mime(Some("text/plain"), "x.txt", b"<!DOCTYPE html><p>").is_err());
+        assert_eq!(
+            choose_mime(Some("text/html"), "x.html", b"<html>").unwrap(),
+            "text/html"
+        );
+        assert_eq!(
+            choose_mime(None, "notes.md", b"# hi").unwrap(),
+            "text/markdown"
+        );
+        assert_eq!(
+            choose_mime(Some("Text/Plain; charset=utf-8"), "a", b"hi").unwrap(),
+            "text/plain"
+        );
+        assert_eq!(
+            disposition("plan \"v2\".pdf"),
+            "attachment; filename=\"plan _v2_.pdf\"; filename*=UTF-8''plan%20%22v2%22.pdf"
+        );
+    }
+}

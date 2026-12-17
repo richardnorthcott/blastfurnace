@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Files attached to posts and comments (feature `files.attachments`),
+//! read straight from the log: a file is on a target while the latest
+//! `attach` event for that pair says `on` and hasn't been redacted (a
+//! delete redacts the attach events of everything it erases).
+
+use crate::Store;
+use anyhow::Result;
+use blastfurnace_proto::{FileRef, Signed};
+use rusqlite::params;
+use serde::Serialize;
+
+/// A file on a post or comment.
+#[derive(Debug, Clone, Serialize)]
+pub struct Attached {
+    pub space: String,
+    /// The post or comment it is on.
+    pub target: String,
+    /// The post (the target itself, or the post the comment is on).
+    pub post: String,
+    pub file: FileRef,
+    /// Who attached it, and when (their clock).
+    pub by: String,
+    pub at: i64,
+    pub seq: i64,
+}
+
+/// The live attach events, newest state per (target, file). `?1` is a
+/// space or NULL, `?2` a post or NULL, `?3` a file id or NULL.
+const LIVE: &str = "
+SELECT e.seq, e.json, e.space,
+       coalesce((SELECT c.post FROM comments c
+                 WHERE c.id = json_extract(e.json, '$.event.op.target')),
+                json_extract(e.json, '$.event.op.target')) AS post
+FROM events e
+WHERE e.kind = 'attach' AND e.redacted = 0
+  AND json_extract(e.json, '$.event.op.on') = 1
+  AND (?1 IS NULL OR e.space = ?1)
+  AND (?3 IS NULL OR json_extract(e.json, '$.event.op.file.id') = ?3)
+  AND NOT EXISTS (
+      SELECT 1 FROM events l
+      WHERE l.kind = 'attach' AND l.space = e.space AND l.seq > e.seq
+        AND json_extract(l.json, '$.event.op.file.id') = json_extract(e.json, '$.event.op.file.id')
+        AND json_extract(l.json, '$.event.op.target') = json_extract(e.json, '$.event.op.target'))
+ORDER BY e.seq";
+
+impl Store {
+    /// Files on a space's posts and comments, oldest first; only those on
+    /// `post` (and its comments) when given, only `file` when given.
+    pub fn attachments(
+        &self,
+        space: Option<&str>,
+        post: Option<&str>,
+        file: Option<&str>,
+    ) -> Result<Vec<Attached>> {
+        let mut st = self.conn.prepare(LIVE)?;
+        let rows = st.query_map(params![space, Option::<&str>::None, file], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, json, space, p) = row?;
+            if post.is_some_and(|want| want != p) {
+                continue;
+            }
+            let Ok(s) = serde_json::from_str::<Signed>(&json) else {
+                continue;
+            };
+            if let blastfurnace_proto::Op::Attach { target, file, .. } = s.event.op {
+                out.push(Attached {
+                    space,
+                    target,
+                    post: p,
+                    file,
+                    by: s.event.author,
+                    at: s.event.ts,
+                    seq,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether `account` may read the file: it is on a post or comment in
+    /// a space they belong to.
+    pub fn file_readable(&self, account: &str, file: &str) -> Result<bool> {
+        Ok(self.attachments(None, None, Some(file))?.iter().any(|a| {
+            self.conn
+                .query_row(
+                    "SELECT 1 FROM members WHERE space = ?1 AND account = ?2",
+                    params![a.space, account],
+                    |_| Ok(()),
+                )
+                .is_ok()
+        }))
+    }
+
+    /// Whether any attach event ever named the file (live or not).
+    pub fn file_ever_attached(&self, file: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE kind = 'attach'
+                 AND json_extract(json, '$.event.op.file.id') = ?1)",
+            [file],
+            |r| r.get(0),
+        )?)
+    }
+}
