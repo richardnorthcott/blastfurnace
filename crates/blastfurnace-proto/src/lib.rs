@@ -25,6 +25,7 @@ pub mod keys;
 pub mod seclog;
 pub mod skill;
 pub mod text;
+pub mod untrusted;
 pub mod weld;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -647,6 +648,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "meeting_tasks",
     "react",
     "resolve",
+    "run_permission",
     "skill_review",
     "t3_action",
     "tool_action",

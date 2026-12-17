@@ -54,7 +54,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
@@ -87,7 +87,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("share", "{file | text+name, start?, end?, post? | space?, title?, note?}: send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to"),
     ("offer_node", "{name, runners?, accepting?, space?}: this device runs agents (in one space, or all of yours)"),
     ("hand_off", "{run, node}: move a run to another node (a device id, or \"here\")"),
-    ("node_runs", "Runs placed on this device that are waiting or under way"),
+    ("node_runs", "Runs placed on this device that are waiting, under way, paused or waiting for approval"),
+    ("acp_agents", "{space?, node?, local?}: ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: \"acp:<name>\", node, node_name, space, account, accepting, active_runs}]; node is a device id or \"here\"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos}"),
+    ("run_permission", "{run, option, kind?}: answer the permission request an ACP agent's run waits on (who asked for the run, or a reviewer): option is an optionId from the request's acp_permission card; signs an acp_permission_answer comment and sets the run running -> {run, option, outcome: allowed|denied, comment}"),
     ("search", "{query, space?, limit?}"),
     ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space, before:/after:YYYY-MM-DD, \"phrases\", any: (match any word)"),
     ("reindex", "Rebuild this device's search index"),
@@ -742,6 +744,7 @@ impl Client {
 /// the person's own machine; a client running inside a server (a
 /// connector's `/mcp`) refuses them, so no one reaches the server's disk.
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
+    ("acp_agents", Some("local")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -2218,6 +2221,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             };
             c.submit_now(&space, op)
         }
+        "acp_agents" => crate::acp::agents_action(c, r),
+        "run_permission" => crate::acp::permission_action(c, r),
         "node_runs" => {
             let sess = c.require_session()?;
             c.with_store(|st| Ok(serde_json::to_value(st.runs_on_node(&sess.device)?)?))

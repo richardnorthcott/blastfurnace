@@ -112,6 +112,17 @@ pub fn runner_name(runners: &[String]) -> String {
     }
 }
 
+/// The runner a run on a node shows: the node's ACP agent named after the
+/// run's Apprentice (`acp:<handle>`) when it has one, else
+/// [`runner_name`].
+pub fn runner_for(runners: &[String], agent_handle: &str) -> String {
+    let own = format!("acp:{}", agent_handle.to_ascii_lowercase());
+    match runners.iter().find(|r| r.to_ascii_lowercase() == own) {
+        Some(_) => own,
+        None => runner_name(runners),
+    }
+}
+
 /// The state Forge Floor shows for a stored run state.
 fn shown_state(state: &str, pending_review: bool) -> String {
     match state {
@@ -300,12 +311,13 @@ impl Store {
             }
         }
         arts.extend(self.run_file_artifacts(&id)?);
+        let agent = self.person(&agent)?;
         Ok(FloorRun {
             state: shown_state(&state, pending),
-            agent: self.person(&agent)?,
+            runner: runner_for(&runners, &agent.handle),
+            agent,
             requested_by: self.person(&by)?,
             steps: serde_json::from_str(&steps).unwrap_or_default(),
-            runner: runner_name(&runners),
             id,
             post,
             post_title,

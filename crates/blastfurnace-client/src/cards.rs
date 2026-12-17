@@ -98,7 +98,8 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 
 /// Whether a press changes something outside Blastfurnace (an issue's
 /// state, labels, owner or dates, merging or reviewing a pull request, a
-/// to-do's state, an agent's request in T3 Code) or approves a skill.
+/// to-do's state, an agent's request in T3 Code, an ACP agent's tool) or
+/// approves a skill.
 /// Comments and replies, reactions, resolving, making to-dos, reading
 /// responses and sending a skill back don't need asking.
 fn needs_confirming(req: &Value) -> bool {
@@ -115,6 +116,9 @@ fn needs_confirming(req: &Value) -> bool {
         // Approving a skill puts its text (and any scripts) in front of
         // every agent it's granted to, and is signed with the company key.
         "skill_review" => req["decision"].as_str().unwrap_or("") != "reject",
+        // Allowing an ACP agent's tool lets it edit files or run commands
+        // on someone's machine; denying needs no asking.
+        "run_permission" => !req["kind"].as_str().unwrap_or("").starts_with("reject"),
         _ => false,
     }
 }
