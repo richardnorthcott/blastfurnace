@@ -18,6 +18,7 @@ pub mod actions;
 mod attach;
 mod cards;
 mod chat;
+mod communities;
 pub mod discover;
 mod e2ee;
 pub mod jj;
@@ -65,6 +66,9 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("ai.complete", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
+    ("apps", 1),
+    ("apps.commands", 1),
+    ("apps.queue", 1),
     ("audit", 1),
     ("basecamp", 1),
     ("bellows", 1),
@@ -78,6 +82,9 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("channels", 1),
     ("channels.inbound", 1),
     ("comments", 1),
+    ("community", 1),
+    ("community.directory", 1),
+    ("community.templates", 1),
     ("counter", 1),
     ("counter.mail", 1),
     ("counter.reports", 1),
@@ -571,6 +578,8 @@ pub fn normalize_server(url: &str) -> Result<String> {
     Ok(u)
 }
 
+#[cfg(test)]
+mod apps_tests;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(test)]

@@ -45,10 +45,31 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // They hand out ways to write as the person that outlive the agent.
     "integration_token_create",
     "space_hook_create",
+    "app_create",
+    "app_rotate",
+    // It can make an account.
+    "community_join",
 ];
 
 const READ_ONLY: &[&str] = &[
     "acp_agents",
+    "app",
+    "app_directory",
+    "app_manifest_check",
+    "apps",
+    "command_invocations",
+    "commands",
+    "communities",
+    "community",
+    "community_directory",
+    "community_links",
+    "community_moderation",
+    "community_reports",
+    "community_template",
+    "community_templates",
+    "community_waiting",
+    "credits",
+    "space_apps",
     "status",
     "server_info",
     "spaces",

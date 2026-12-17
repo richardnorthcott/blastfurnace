@@ -213,6 +213,36 @@ A tour of the parts beyond posts, replies and tasks, with the action names
     customers' replies land on their ticket; staff replies go back by mail
     with a reply address.
 
+- **Communities** (`community`): make a space a public community with
+  join links (`/join/{code}`, a web page that opens the app and makes a
+  lightweight account for people without one), guests who comment and
+  react where allowed, verification (none, email code, or a moderator's
+  yes), slow mode, proof-of-work stamps, mute, timeout and ban, and a
+  report queue. Anyone may start one on a server that allows it (open,
+  approval or off; capped per person). A community with a Counter desk
+  links to it. `community_enable`, `community_link_create`,
+  `community_join`, `community_moderate`, `community_report`.
+  - **Directory** (`community.directory`): listed communities and apps,
+    searchable by words, category, tag and language, from this server
+    and the servers it federates with or its admin adds; no sign-in.
+    `community_directory`, `app_directory`, `app_list`.
+  - **Templates** (`community.templates`): start a community from a
+    template (product launch, support, open source, creator, gaming) or
+    from another community's. `community_from_template`.
+  - **Forks**: export a community as a signed bundle and import it on
+    another server; `forked_from` and `moved_to` show where it went.
+    `community_export`, `community_import`, `community_moved`.
+- **Bot apps** (`apps`, `apps.commands`, `apps.queue`): register an app
+  from a manifest with its own slash commands and typed options; install
+  it in a space with scopes; people run `/imagine …` (or `/kiln:imagine`
+  when two apps clash) with autocomplete. The app gets each command by a
+  signed webhook or by polling, answers with streamed edits, files, cards
+  and buttons whose presses come back to it, follow-ups and DM-only
+  answers. A fair queue (round robin between people) with concurrency,
+  quotas per hour and day, cancel, and credits for paid commands. See
+  [COMMUNITIES.md](COMMUNITIES.md). `app_create`, `app_install`,
+  `commands`, `command_run`, `command_cancel`, `credits_grant`.
+
 - **Project mail**: each space can have its own address
   (`kiln-rebuild+k7d2x9qa@mail.example.com`, or an alias such as
   `kiln@mail.example.com`). Mail to it becomes a post, or a task when

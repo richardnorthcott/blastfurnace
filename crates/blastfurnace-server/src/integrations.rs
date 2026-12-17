@@ -142,7 +142,7 @@ fn cache() -> &'static Mutex<HashMap<String, Arc<Client>>> {
     C.get_or_init(Default::default)
 }
 
-fn library_dir(srv: &crate::Server, id: &str) -> std::path::PathBuf {
+pub(crate) fn library_dir(srv: &crate::Server, id: &str) -> std::path::PathBuf {
     match &srv.config.data_dir {
         Some(d) => d.join("integrations").join(id),
         None => std::env::temp_dir()
@@ -156,7 +156,7 @@ fn library_dir(srv: &crate::Server, id: &str) -> std::path::PathBuf {
 
 /// Makes a device of `account` for integration `id`, with its own library
 /// and client; answers the device and the library key.
-fn new_device(
+pub(crate) fn new_device(
     srv: &crate::Server,
     s: &Store,
     account: &str,
@@ -189,29 +189,42 @@ fn new_device(
 
 /// The integration's client, opened (and its session renewed) when needed.
 fn client_of(srv: &crate::Server, s: &Store, row: &Row) -> Result<Arc<Client>> {
-    if let Some(c) = cache().lock().map_err(|_| anyhow!("lock"))?.get(&row.id) {
+    server_client(srv, s, &row.id, &row.account, &row.device, &row.library_key)
+}
+
+/// The client of a device the server signs for (an integration's, a
+/// hook's or an app's), opened and its session renewed when needed.
+pub(crate) fn server_client(
+    srv: &crate::Server,
+    s: &Store,
+    id: &str,
+    account: &str,
+    device: &str,
+    library_key: &str,
+) -> Result<Arc<Client>> {
+    if let Some(c) = cache().lock().map_err(|_| anyhow!("lock"))?.get(id) {
         return Ok(c.clone());
     }
-    let lib: [u8; 32] = hex::decode(&row.library_key)?
+    let lib: [u8; 32] = hex::decode(library_key)?
         .try_into()
         .map_err(|_| anyhow!("bad library key"))?;
-    let c = Client::open(&library_dir(srv, &row.id), &lib)?;
+    let c = Client::open(&library_dir(srv, id), &lib)?;
     c.set_server_side();
     let mut sess = c
         .session()?
         .context("the integration lost its session; make a new one")?;
-    sess.token = db::issue_token(s, &row.account, &row.device)?;
+    sess.token = db::issue_token(s, account, device)?;
     sess.server = crate::connect::self_url(srv);
     c.adopt_session(&sess)?;
     let c = Arc::new(c);
     cache()
         .lock()
         .map_err(|_| anyhow!("lock"))?
-        .insert(row.id.clone(), c.clone());
+        .insert(id.to_string(), c.clone());
     Ok(c)
 }
 
-fn forget_client(id: &str) {
+pub(crate) fn forget_client(id: &str) {
     if let Ok(mut c) = cache().lock() {
         if let Some(c) = c.remove(id) {
             // Its blocking HTTP client can't be dropped on the async runtime.
@@ -225,7 +238,8 @@ fn forget_client(id: &str) {
 pub fn is_server_device(s: &Store, device: &str) -> Result<bool> {
     let n: i64 = s.conn().query_row(
         "SELECT (SELECT count(*) FROM srv_integrations WHERE device = ?1)
-              + (SELECT count(*) FROM srv_connectors WHERE device = ?1)",
+              + (SELECT count(*) FROM srv_connectors WHERE device = ?1)
+              + (SELECT count(*) FROM srv_apps WHERE device = ?1)",
         [device],
         |r| r.get(0),
     )?;
@@ -286,6 +300,7 @@ fn via_devices(s: &Store) -> Result<HashMap<String, Value>> {
         let (d, n) = r?;
         via.insert(d, json!({"kind": "connector", "name": n}));
     }
+    crate::apps::add_via(s, &mut via)?;
     Ok(via)
 }
 
@@ -832,6 +847,9 @@ pub(crate) async fn writer(srv: &Shared, h: &HeaderMap) -> Result<Writer, ApiErr
 /// with the `upload` scope, or a connector's access token.
 pub(crate) async fn upload_account(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
     let tok = bearer(h).unwrap_or_default();
+    if tok.starts_with(crate::apps::APP_TOKEN_PREFIX) {
+        return crate::apps::upload_account(srv, &tok).await;
+    }
     if tok.starts_with(TOKEN_PREFIX) {
         let w = writer(srv, h).await?;
         w.need("upload")?;

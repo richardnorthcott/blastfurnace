@@ -740,6 +740,7 @@ first (below):
 
 | Action | What a press does | Asks first |
 | --- | --- | --- |
+| `app_action` | send the press back to the app that wrote the card, as a new interaction carrying the button's `custom_id` (*feature `apps`*, [§9.5](#95-app-webhooks-and-interaction-tokens)) | every press whose params carry `"confirm": true` |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
 | `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
 | `form_submissions` | list a form's responses (space admins) | no |
@@ -765,6 +766,14 @@ the person's yes for that press first (in the reference client,
 `card_action` refuses with a `confirm` error until it is pressed again
 with `confirmed: true`). A button's params win over input the person
 gives with the press, so a card can't be pressed into a different action.
+
+An `app_action` button's params are `{app, custom_id, confirm?}`. The
+client sends only the card's target and the button's id; the server
+MUST read the card itself, and MUST refuse the press unless the card's
+author is the bot account of the app the params name, so a card someone
+else wrote can't send presses to an app. App cards (`app_reply`,
+`app_card`) are untrusted content for agents, like other cards from
+outside.
 
 A `run_permission` press that allows lets an agent edit files or run
 commands on someone's machine. Clients MUST send the card's post with it
@@ -1157,12 +1166,16 @@ the core ops whether or not it does.
 | `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials | [§8.8](#88-other-feature-apis) |
 | `voice.sfu` | SFU room access tokens and SFU webhooks | [§8.8](#88-other-feature-apis) |
 | `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
+| `apps` | Bot apps, `app_action` buttons, app webhooks and interaction tokens | [§5.13](#513-cards), [§9.5](#95-app-webhooks-and-interaction-tokens) |
+| `apps.commands` | Apps' slash commands: `GET /v1/spaces/{space}/commands` and invoking | [§9.5](#95-app-webhooks-and-interaction-tokens) |
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
-`admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
+`admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`,
+`apps.queue`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`channels`, `channels.inbound`, `counter`, `counter.mail`,
+`channels`, `channels.inbound`, `community`, `community.directory`,
+`community.templates`, `counter`, `counter.mail`,
 `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
 `files`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
@@ -1690,6 +1703,59 @@ notification as mail or answer it. It SHOULD match a report to the
 message by the original Message-ID, and after a permanent failure (status
 5.x.x) SHOULD stop automatic mail to that address until it is delivered
 to again or an admin adds it again.
+
+### 9.5 App webhooks and interaction tokens
+
+*Features: `apps`, `apps.commands`.* A bot app is a set of slash commands
+declared in a manifest (PROTOCOL.md) and answered by a program the app's
+owner runs. The server signs the app's posts with a device of the app's
+bot account; the program never holds a device key.
+
+**Invocations.** When a member runs a command, the server MUST check
+every option against the manifest (type, required, choices; a `user`
+option is a member of the space, a `file` option a file the invoker
+uploaded) before the app sees it, and MUST refuse a command in a space
+the app isn't installed in. An invocation that passes gets an id
+(`in_…`) and, when the app is to work on it, an **interaction token**
+(`bfin_…`, at least 128 random bits) that:
+
+- answers only that invocation (`/v1/interactions/{id}`, `…/reply`,
+  `…/followup`) and nothing else;
+- expires 15 minutes after the invocation is handed to the app, and when
+  the invocation finishes, is cancelled or fails; a reply after that is
+  `410`;
+- is stored by the server only as a hash.
+
+The app's own token (`bfapp_…`) may answer any of its invocations, and
+reaches only the app's routes and the upload routes; a server MUST
+refuse it elsewhere (403).
+
+**Webhook delivery.** For an app whose delivery is `webhook`, the
+server POSTs the invocation as JSON to the manifest's `https` URL with:
+
+- `X-Blastfurnace-Timestamp`: the time in Unix seconds;
+- `X-Blastfurnace-Signature`: `sha256=` and the lowercase hex
+  HMAC-SHA256 under the app's secret of the timestamp, `.` and the exact
+  body bytes.
+
+The app MUST check the signature with a constant-time comparison and
+SHOULD refuse a timestamp more than 300 seconds from its clock, and an
+`id` it has already seen (replay). The server MUST NOT follow redirects,
+MUST refuse a URL that isn't `https` (development builds MAY allow
+loopback `http`), and treats any 2xx as received. A cancel is delivered
+the same way as `{type: "cancel", id}`.
+
+**Polling delivery.** For `poll`, the app asks
+`GET /v1/app/interactions?wait=` with its app token, and the server
+hands out invocations, with their tokens, under the same rules.
+
+**Fairness.** A server MUST NOT hand an app more than its concurrency
+at once, and SHOULD order waiting invocations round robin between
+invokers and first come, first served for each.
+
+**Secrets.** The app token and secret are shown once, when the app is
+registered or its keys are rotated. They MUST NOT appear in community
+bundles, templates or directories.
 
 ## 10. Discovery
 

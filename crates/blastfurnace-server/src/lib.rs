@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod anchor;
+pub mod apps;
 pub mod attachments;
 pub mod basecamp;
 pub mod bellows;
@@ -19,10 +20,12 @@ pub mod bonjour;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
+pub mod community;
 pub mod connect;
 pub mod db;
 pub mod desk;
 pub mod dht;
+pub mod directory;
 pub mod e2ee;
 pub mod errors;
 pub mod federation;
@@ -353,6 +356,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(flux::routes())
         .merge(connect::routes())
         .merge(integrations::routes())
+        .merge(apps::routes())
+        .merge(community::routes())
+        .merge(directory::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
@@ -373,6 +379,7 @@ pub fn router(srv: Shared) -> Router {
         .layer(axum::middleware::from_fn(
             integrations::tokens_only_where_allowed,
         ))
+        .layer(axum::middleware::from_fn(apps::tokens_only_where_allowed))
         .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
 }
@@ -389,6 +396,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("ai.complete", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
+    ("apps", 1),
+    ("apps.commands", 1),
+    ("apps.queue", 1),
     ("audit", 1),
     ("basecamp", 1),
     ("bellows", 1),
@@ -402,6 +412,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels", 1),
     ("channels.inbound", 1),
     ("comments", 1),
+    ("community", 1),
+    ("community.directory", 1),
+    ("community.templates", 1),
     ("counter", 1),
     ("counter.mail", 1),
     ("counter.reports", 1),
@@ -549,7 +562,7 @@ async fn register(
         s2.with_store(|s| {
             let first = db::account_count(s)? == 0;
             let invited = match &req.invite {
-                Some(code) => db::invite_valid(s, code)?,
+                Some(code) => db::invite_valid(s, code)? || community::link_valid(s, code)?,
                 None => false,
             };
             if !(first || s2.config.open_registration || invited) {
@@ -565,8 +578,11 @@ async fn register(
                 req.agent,
             )?;
             if let Some(code) = &req.invite {
-                if invited {
+                if invited && db::invite_valid(s, code)? {
                     db::use_invite(s, code, &a.id)?;
+                } else if invited {
+                    // A community's join link: a lightweight account.
+                    community::note_registered(s, &a.id, code)?;
                 }
             }
             let device = db::register_device(s, &a.id, &req.device.public, &req.device.name)?;
@@ -807,6 +823,7 @@ async fn post_events(
                 } else if let Err(e) =
                     guard::check_event(s, ev)
                         .and_then(|_| federation::host_guard(s, ev))
+                        .and_then(|_| community::check_event(s, ev))
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })

@@ -17,6 +17,8 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+#[path = "community_checks.rs"]
+mod community_checks;
 #[path = "feature_checks.rs"]
 mod feature_checks;
 #[path = "fed_checks.rs"]
@@ -580,6 +582,7 @@ pub fn run(opts: &Options) -> Report {
     features(&mut c);
     fed_checks::checks(&mut c);
     feature_checks::checks(&mut c);
+    community_checks::checks(&mut c);
     sessions_end(&mut c);
     rate_limits(&mut c);
     Report {
