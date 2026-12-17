@@ -172,6 +172,15 @@ pub struct Bundle {
     pub items: Vec<Item>,
     pub warnings: Vec<String>,
     pub roles: Vec<SourceRole>,
+    /// Direct messages (a Discord data package): container id → the other
+    /// people in it (person ids). These become direct messages here.
+    pub dms: std::collections::HashMap<String, Vec<String>>,
+    /// Whose own data this is (a Discord data package): their person id.
+    /// They are the person importing it.
+    pub owner: Option<String>,
+    /// Files that came in the export, to attach: (item or comment id,
+    /// name, bytes).
+    pub media: Vec<(String, String, Vec<u8>)>,
 }
 
 impl Bundle {
@@ -184,6 +193,9 @@ impl Bundle {
             items: vec![],
             warnings: vec![],
             roles: vec![],
+            dms: Default::default(),
+            owner: None,
+            media: vec![],
         }
     }
 
@@ -345,6 +357,12 @@ pub fn time_of(t: &str) -> i64 {
     let ms = crate::tongs::ms_of(t);
     if ms != 0 {
         return ms;
+    }
+    // Discord's data package: "2026-03-01 10:00:00.123000+00:00".
+    for f in ["%Y-%m-%d %H:%M:%S%.f%:z", "%Y-%m-%d %H:%M:%S%:z"] {
+        if let Ok(d) = chrono::DateTime::parse_from_str(t, f) {
+            return d.timestamp_millis();
+        }
     }
     let up = t.replace(" am", " AM").replace(" pm", " PM");
     for f in [
