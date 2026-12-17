@@ -715,6 +715,22 @@ server, and the server sends through the email channel's relay.
    Lee"`. Digests go out at `digest_hour` (UTC, default 9);
    `stakeholder_digest space=…` sends one now. `mail_outbox space=…`
    shows what was sent and why anything failed.
+8. The Counter: once mail is set up, every desk takes mail at
+   `<slug>+desk@mail.example.com` (`counter_setup` answers it as
+   `mail_address`; `mail=false` turns it off), and its staff replies go
+   out by mail. Make sure the relay passes `*+desk@` and `*+desk+*@` to
+   `inbound_url` too. If the desk has a `notify_url` (Syrup), that sends
+   the customer mail instead.
+
+### The Counter on a website
+
+A space admin lists the sites that may embed the desk:
+`counter_setup space=… slug=help widget_origins='["https://www.example.com"]'`.
+The answer's `widget.snippet` is the tag for the site. The server's
+`public_url` must be the address customers' browsers reach, over HTTPS.
+If a site has a Content-Security-Policy, it needs the server in
+`script-src` and `frame-src`. See [COUNTER-SDK.md](COUNTER-SDK.md) for
+the widget's options and the public API.
 
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 

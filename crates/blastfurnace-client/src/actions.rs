@@ -102,7 +102,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("list_item", "{list or item, item?, values: {column id or name: value}, position?}: add or change an item; people by handle"),
     ("list_item_remove", "{item}"),
     ("list_import_tasks", "{list}: add the space's open tasks to a list, linked"),
-    ("counter_setup", "{space, slug, name?, open?, forecourt?, welcome?, pow_bits?, sla_hours?, notify_url?}: open a space to the public as The Counter (support) with The Forecourt (forum); space admins"),
+    ("counter_setup", "{space, slug, name?, open?, forecourt?, welcome?, pow_bits?, sla_hours?, resolution_hours?, sla_warn_percent?, business_hours?: {days, start, end, tz_offset_minutes}, sla_alerts?, widget_origins?, mail?, forum_posting?: off|review|open, notify_url?}: open a space to the public as The Counter (support) with The Forecourt (forum), or change its settings (those left out stay); space admins"),
     ("lock_setup", "{passcode, touch_id?}: set the second lock's passcode; returns a 12-word recovery phrase, shown once"),
     ("lock", "{space or post}: hide it on this device until unlocked"),
     ("lock_remove", "{space or post}: stop locking it (unlock first)"),
@@ -192,9 +192,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("spend_prices", "Prices per million tokens for each model"),
     ("spend_price", "{model, input?, output?, currency?}: set a model's price per million tokens (Master Smiths); leave the prices out to remove"),
     ("counters", "The Counters you work, with how many tickets wait and how many are past their SLA"),
-    ("counter", "{space, status?}: The Counter's tickets, most urgent first, with SLA and overdue"),
-    ("ticket", "{ticket}: one ticket and what the customer has seen"),
-    ("ticket_update", "{ticket, status?, priority?, assignee?, kind?, public?}: status new/open/waiting/solved/closed; public puts it on The Forecourt"),
+    ("counter", "{space, status?}: The Counter's tickets, most urgent first, each with sla {first_response_due, resolution_due, state: ok|warning|breached|paused|met}, tags and votes"),
+    ("ticket", "{ticket}: one ticket, its SLA, and what the customer has seen"),
+    ("ticket_update", "{ticket, status?, priority?, assignee?, kind?, public?, tags?}: status new/open/waiting/solved/closed (waiting, solved and closed stop the SLA clock); public puts it on The Forecourt"),
+    ("desk_report", "{space, from?, to?}: The Counter's report for a period (ms or YYYY-MM-DD; the last 30 days by default): opened, closed, median first-response and resolution times, SLA met %, by priority, owner and tag, and the Forecourt's top suggestions by votes"),
     ("ticket_reply", "{ticket, body}: answer the customer (also posted in the ticket's thread); other comments stay internal"),
     ("ticket_escalate", "{ticket, space, title?, note?, type?}: turn a report into a work post in a team space, linked both ways"),
     ("ticket_to_list", "{ticket, list, values?}: add a suggestion to a list, linked back to the ticket"),
@@ -1707,18 +1708,20 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             }
         }
         "counter_setup" => {
+            // Only what's given changes; a new Counter starts from the defaults.
             let sess = c.require_session()?;
             let space = s(r, "space")?;
-            let mut cfg = json!({
-                "name": os(r, "name").unwrap_or_else(|| "The Counter".into()),
-                "open": r.get("open").and_then(Value::as_bool).unwrap_or(true),
-                "forum": r.get("forecourt").or(r.get("forum")).and_then(Value::as_bool).unwrap_or(true),
-                "pow_bits": r.get("pow_bits").and_then(Value::as_u64).unwrap_or(16),
-                "welcome": os(r, "welcome").unwrap_or_default(),
-                "notify_url": os(r, "notify_url").unwrap_or_default(),
-            });
-            if let Some(h) = r.get("sla_hours") {
-                cfg["sla_hours"] = h.clone();
+            let mut cfg = json!({});
+            if let Some(f) = r.get("forecourt").or(r.get("forum")) {
+                cfg["forum"] = f.clone();
+            }
+            for k in [
+                "name", "open", "pow_bits", "welcome", "notify_url", "sla_hours", "resolution_hours", "sla_warn_percent",
+                "business_hours", "sla_alerts", "widget_origins", "mail", "forum_posting",
+            ] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    cfg[k] = v.clone();
+                }
             }
             let mut out = c.put(&sess, "/v1/desk", &json!({"space": space, "slug": s(r, "slug")?, "config": cfg}))?;
             let base = sess.server.clone();
@@ -2177,10 +2180,22 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/desk/ticket?id={}", pct(s(r, "ticket")?)), std::time::Duration::from_secs(20))
         }
+        "desk_report" => {
+            let sess = c.require_session()?;
+            let mut q = format!("/v1/desk/report?space={}", pct(s(r, "space")?));
+            for k in ["from", "to"] {
+                match r.get(k) {
+                    Some(Value::Number(n)) => q += &format!("&{k}={n}"),
+                    Some(Value::String(v)) => q += &format!("&{k}={}", pct(v)),
+                    _ => {}
+                }
+            }
+            c.get(&sess, &q, std::time::Duration::from_secs(30))
+        }
         "ticket_update" => {
             let sess = c.require_session()?;
             let mut b = json!({"ticket": s(r, "ticket")?});
-            for k in ["status", "priority", "assignee", "kind", "public"] {
+            for k in ["status", "priority", "assignee", "kind", "public", "tags"] {
                 if let Some(v) = r.get(k) {
                     b[k] = v.clone();
                 }
