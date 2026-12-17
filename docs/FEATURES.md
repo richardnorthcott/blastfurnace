@@ -16,6 +16,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`forge_token`), or through the connection's token, which says who wrote
   it. Comments pass the secret firewall, every call is audited, and your
   own comments don't come back as duplicates. Feature `forge.write`.
+- **Radicle.** Follow a Radicle repository by its RID through a seed
+  node's radicle-httpd (`connect_radicle`): patches become Change posts
+  and issues Request posts with `radicle_patch` and `radicle_issue` cards
+  (state, author, revision, base and head, link), new revisions and
+  comments arrive as notes, and merging, archiving or closing resolves
+  the post. Read every five minutes or on `forge_sync`; listed by
+  `forges` and `radicle_connections`, removed by `disconnect_forge`.
+  Writing back (comment, archive or close, reopen) is off unless the
+  server's host gives it a `rad` command to sign with. Feature
+  `forge.radicle`.
 - **Cards.** Posts and comments can carry a card: a title, labelled facts
   and buttons that run app actions. Pull request and issue posts get one
   with their state, branch and author and Comment, Label, Close or Reopen

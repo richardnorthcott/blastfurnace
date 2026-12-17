@@ -229,6 +229,8 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
 | `GET/PUT /v1/readstate` | Your read, follow and snooze marks across devices (`readstate`): PUT `{marks: [{post, seen?, followed?, snoozed?}]}`, each part `{value, at}`, latest change per part wins; GET `?since=rev` returns the parts that changed |
+| `POST /v1/radicle`, `GET /v1/radicle?space=` | Follow a Radicle repository `{space, rid, httpd, web?}` (space admins) → `{hook, events, error}`; list them (`forge.radicle`, see below) |
+| `POST /v1/hooks/{id}/sync` | Read a polled forge connection (Radicle) now → `{events}` (members) |
 | `GET/PUT /v1/forge/token` | `{host, token}`: your own token for a forge host; GET lists hosts, never tokens |
 | `GET/PUT /v1/admin/ai`, `/v1/admin/firewall`, `/v1/admin/anchor`, `/v1/admin/maesters` | Server settings (Master Smiths) |
 | `GET /v1/firewall` | The firewall setting |
@@ -726,6 +728,87 @@ outcome, duration; not the arguments) and listed by `GET
 /v1/mcp/calls?run=` or `?mcp=`. `GET /v1/mcp` lists servers without
 secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE` removes
 one.
+
+## Radicle (`forge.radicle`)
+
+Radicle has no webhooks, so the server reads a seed node's radicle-httpd
+instead: on connecting, on `POST /v1/hooks/{id}/sync`, and every five
+minutes. A connection is a forge hook (`forge: "radicle"`) and shows in
+`GET /v1/hooks`; `DELETE /v1/hooks/{id}` ends it. `httpd` must be
+`https://` (a loopback `http://127.0.0.1:` stand-in only in debug
+builds); `/api/v1` on the end is dropped. `web` (default
+`https://app.radicle.xyz/nodes/<httpd host>`) is where links point:
+`<web>/<rid>/patches/<id>` and `<web>/<rid>/issues/<id>`.
+
+Each sync reads `GET <httpd>/api/v1/repos/<rid>` (for the name), then
+`/patches?status=all&perPage=50&page=N` and
+`/issues?status=all&perPage=50&page=N` for N up to 3, so the 200 most
+recently active of each are followed. Patches and issues that are already
+merged, archived or closed and had no activity since the connection was
+made are left out. Each patch becomes a Change post, each issue a
+Request post, titled `<repo name> <7-character id>: <title>`, with a card:
+
+```json
+{
+  "kind": "radicle_patch",
+  "title": "heartwood patch c7befa3",
+  "fields": [
+    { "label": "State", "value": "Open" },
+    { "label": "Repository", "value": "heartwood" },
+    { "label": "Author", "value": "levitte" },
+    { "label": "Revision", "value": "2 (9b6c964)" },
+    { "label": "Base/Head", "value": "7b36bd54 → 404453db" },
+    { "label": "Labels", "value": "cli" },
+    { "label": "Link", "value": "https://app.radicle.xyz/nodes/seed.radicle.xyz/rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5/patches/c7befa3a5a0056e43fae50a879fde825ddf6ff29" }
+  ],
+  "actions": [
+    { "id": "comment", "label": "Comment", "action": "forge_action", "params": { "do": "comment", "post": "p_…" } },
+    { "id": "close", "label": "Archive", "action": "forge_action", "params": { "do": "close", "post": "p_…" } }
+  ]
+}
+```
+
+`radicle_issue` cards have State, Repository, Author, Labels and Link.
+State is Open, Draft, Merged or Archived for a patch and Open, Closed or
+Solved for an issue; Author is the alias, else a shortened DID. A new
+revision adds a note ("levitte pushed revision 2 (`9b6c964`); head is now
+`404453db00` on `7b36bd5426`") and updates the card; comments on any
+revision or on the issue arrive once each as `**alias** on Radicle:`
+notes; merging, archiving or closing resolves the post and reopening
+reopens it, each with a note. Links are kept in the same table as other
+forges' (kinds `rad_patch`, `rad_issue`, `rad_rev`, `rad_comment`), which
+is what stops a re-sync posting anything twice.
+
+**Writing back.** Radicle changes are signed by a Radicle key, which the
+server doesn't hold. Only if the server's host sets
+`BLASTFURNACE_RAD_CLI` (see docs/RUNNING.md) do cards get buttons
+(`write: true` in the list); otherwise they have just their Link, and
+`forge_action` on the post fails with `invalid: this server can't write
+to Radicle…`. With it, `POST /v1/forge/{post}/action` runs `rad` with no
+shell and a 30-second timeout, as the identity of the configured
+profile: `comment` (`rad patch comment <latest revision> --message=…` or
+`rad issue comment <id> --message=…`, text prefixed with who wrote it and
+passed through the secret firewall), `close` (`rad patch archive <id>` or
+`rad issue state <id> --closed`) and `reopen` (`rad patch archive <id>
+--undo` or `rad issue state <id> --open`), each with `--repo <rid>`.
+`label` isn't offered. The comment doesn't come back as a duplicate when
+the seed reports it.
+
+**What was checked.** The httpd paths, the `status`, `page` and `perPage`
+parameters and the shapes of patches (`id`, `author {id, alias}`,
+`title`, `state {status, revision?, commit?}`, `labels`, `merges [{author,
+commit, timestamp, revision}]`, `revisions [{id, author, description,
+base, oid, timestamp, discussions [{id, author, body, timestamp, replyTo,
+…}]}]`), issues (`state {status, reason?}`, `discussion`, whose first
+entry has the issue's id and is its description) and repositories
+(`payloads["xyz.radicle.project"].data.name`) were read from a live
+radicle-httpd 0.28.0 (API 6.2.0) on 2026-12-17; timestamps are seconds.
+The order of list answers (most recently active first, roughly) and any
+`perPage` limit are not documented. `rad patch comment|archive [--undo]`
+and `rad issue comment|state --open|--closed` and `--message` are from
+radicle-cli's manual and source; `--repo <rid>` is read from the source's
+argument handling but not tried against a real `rad`. The explorer link
+shape `…/nodes/<seed>/<rid>/patches/<id>` matches links seen in the wild.
 
 ## Jujutsu changes (`changes`)
 

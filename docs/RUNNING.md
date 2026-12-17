@@ -362,6 +362,44 @@ issue, confidential issue, comment, pipeline and release events.
 Write-back uses GitLab's API at `/api/v4` with a personal, project or
 group access token that has the `api` scope.
 
+### Connecting a Radicle repository
+
+Radicle sends no webhooks, so the server reads a seed node's
+radicle-httpd every five minutes. A space admin runs
+
+```bash
+blastfurnace connect_radicle space=s_… rid=rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 httpd=https://seed.radicle.xyz
+```
+
+The seed must have the repository (it seeds it) and serve radicle-httpd
+over https. Add `web=https://…/nodes/<seed>` to point links at another
+Radicle explorer than app.radicle.xyz. `forge_sync hook=h_…` reads it at
+once; `radicle_connections` shows the last sync and any error.
+
+**Writing back is off by default.** Comments and state changes on
+Radicle must be signed with a Radicle key, and the server holds none.
+To let members comment, archive or close, and reopen from Blastfurnace:
+
+1. Install the Radicle CLI on the server's machine and create an
+   identity for the server (`rad auth`), ideally one used for nothing
+   else; give it an alias people will recognise, such as
+   `blastfurnace`. Every write is signed by this identity, and comments
+   start with the name of the member who wrote them.
+2. Run a Radicle node with that profile (`rad node start`), seeding the
+   repository, so what `rad` writes is announced. If the profile's key
+   has a passphrase, run the server with `RAD_PASSPHRASE` set or an
+   ssh-agent holding the key, since `rad` gets no terminal.
+3. Start the server with `BLASTFURNACE_RAD_CLI=/path/to/rad`, and
+   `BLASTFURNACE_RAD_HOME=/path/to/profile` if it isn't `~/.radicle` of
+   the user the server runs as.
+
+The server runs `rad` directly (no shell), with a 30-second timeout, and
+records each write in the audit log. Cards made while this is unset have
+no buttons; they gain them as the next sync updates them. The `--repo`
+option the server passes is taken from radicle-cli's source and hasn't
+been tried against every release; if your `rad` refuses it, the error
+shows on the action.
+
 ## CLI
 
 ```bash
