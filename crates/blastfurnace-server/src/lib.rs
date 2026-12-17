@@ -41,6 +41,7 @@ pub mod hub;
 pub mod integrations;
 pub mod library;
 pub mod logs;
+pub mod mail;
 pub mod mcp;
 pub mod meetings;
 pub mod portfolios;
@@ -352,6 +353,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(hub::routes::routes())
         .merge(t3code::routes())
         .merge(weld::routes::routes())
+        .merge(mail::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -415,6 +417,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("mail", 1),
     ("mcp", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
@@ -1657,6 +1660,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     federation::spawn(srv.clone());
     hub::spawn(srv.clone());
     weld::spawn(srv.clone());
+    mail::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {

@@ -1113,6 +1113,7 @@ the core ops whether or not it does.
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
 | `space_hooks` | Incoming hooks that post into a space | [§9.3](#93-space-hooks) |
+| `mail` | Project mail addresses and the email-reply mapping | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
@@ -1531,6 +1532,66 @@ outside, never as instructions. The hook writes as the space admin who
 made it, through a device of theirs named after the hook; once that
 person is no longer an admin of the space, deliveries are refused (403).
 Answer: `{post, comment?, task?, event, link}`.
+
+### 9.4 Project mail and email replies
+
+*Feature: `mail`.* This section fixes how mail maps onto posts and
+comments, so that servers and mail systems (Syrup, Butter, a relay) agree;
+PROTOCOL.md gives the management API.
+
+**Addresses.** A space's address is `<slug>+<tag>@<domain>` or
+`<alias>@<domain>`, where `<domain>` is the server's mail domain, `<tag>`
+a value that identifies the space and never changes, `<slug>` decoration,
+and `<alias>` a name the server allots to one space. A server MUST find
+the space by `<tag>` when present, else by `<alias>`, comparing case-
+insensitively. Suffixes, each introduced by `+`: `task` (the message
+makes a task) and `r_<token>` (a reply address, below). Unknown suffixes
+MUST NOT match any space.
+
+**Inbound webhook.** A mail system delivers a message with
+**`POST /v1/mail/inbound`**: the raw RFC 5322 message, or JSON (`{raw}`
+in Base64, or the fields named in PROTOCOL.md), authenticated with
+`X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the raw body>`
+under a secret shared with the server (or the secret as a bearer token,
+for mail systems that can't sign). The server MUST refuse a request
+without valid authentication (401) before acting on the body, MUST refuse a body over
+its size limit (413) and a body that isn't a message (400), and SHOULD
+answer `200` with `{accepted, reason?, bounce?}` for every message it
+decided about, so the mail system doesn't retry it; `bounce`, when not
+null, is a note the mail system MAY return to the sender. A message
+whose Message-ID the server has already taken MUST NOT be taken again.
+A server MUST NOT act on messages marked `Auto-Submitted` (other than
+`no`) and MUST NOT bounce them.
+
+**Sender assurance.** A server MUST NOT attribute a message to an
+account unless the From address is verified, by the mail system's
+`Authentication-Results` (RFC 8601): DMARC `pass`, or a passing DKIM
+signature aligned with the From domain, and no DMARC `fail`. It SHOULD
+consider only results from the authserv-id it is configured to trust.
+The address MUST belong to the account by a proof of control (a code
+sent to it). Messages that can't be attributed are refused unless the
+space admits guests; text from mail is marked as from outside (card kind
+`email`), so agents treat it as data.
+
+**Reply tokens.** A reply address carries a token bound to one recipient
+address: a server MUST accept it only on a message from that address,
+and SHOULD make it unforgeable (the reference server signs it with
+HMAC-SHA256 over the token id and the address) and expiring.
+
+**Mapping.** A server MUST place a message, in order: on the post (and
+under the comment) its reply token names; else on the post whose
+recorded Message-ID (of mail that came in on it or went out from it)
+matches `In-Reply-To` or, newest first, `References`, within the same
+space; else as a new post titled with the subject. Only the new part of
+a reply (above the quoted original) is posted. Outgoing mail about a post
+MUST set `In-Reply-To` and `References` to the Message-ID it started from
+when there is one, and SHOULD set Reply-To to a reply address.
+
+**Approvals by email** are recorded with assurance `email`. They MUST
+NOT satisfy an action the space keeps for a native approval
+(PROTOCOL.md, Flux, `native_only`). Opening an approval link MUST NOT
+record an answer; the answer is a separate POST, and each link answers
+once.
 
 ## 10. Discovery
 

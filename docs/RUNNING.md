@@ -668,6 +668,54 @@ channel off at once, `inbound=false` stops reading what comes in.
 People then run `channel_link_code kind=…` and follow the `how` it
 answers.
 
+### Project mail
+
+Spaces can take mail at their own addresses. Blastfurnace runs no SMTP
+server: your mail relay or provider receives the mail and posts it to the
+server, and the server sends through the email channel's relay.
+
+1. Set up the **email channel** first (above): `set_channel_adapter
+   kind=email send_url=https://relay.example.com/send
+   from=furnace@mail.example.com`. Keep the `inbound_secret` it answers
+   once: it signs mail coming in.
+2. Pick a mail domain (a subdomain such as `mail.example.com` keeps your
+   own mail apart), point its MX record at your relay or provider, and
+   publish SPF and DKIM for the `from` address so outgoing mail is
+   delivered.
+3. `mail_settings domain=mail.example.com authserv_id=mx.example.com`
+   (`authserv_id` is the name your relay puts first in the
+   `Authentication-Results` header it adds; set it so a header a sender
+   forged is never believed). `mail_settings` shows the `inbound_url`.
+4. Have the relay post every message for the domain (catch-all, or
+   `*+*@` and your aliases) to `inbound_url`, after checking SPF, DKIM and
+   DMARC and adding `Authentication-Results`:
+   - as the raw message (`Content-Type: message/rfc822`), with the
+     envelope recipient in `?rcpt=` if it can;
+   - signed: `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the
+     body with inbound_secret>`. If the provider can only add a fixed
+     header, send `Authorization: Bearer <inbound_secret>` instead;
+   - and, when the answer has a `bounce`, send that note back to the
+     sender (or drop it). A 4xx other than 429 means don't retry.
+
+   With Postfix, a pipe transport that runs `curl --data-binary @-` with
+   the signature works; most hosted providers (inbound parse or routing
+   webhooks) can post the raw message to a URL, and a Cloudflare Email
+   Worker can sign it. Syrup and Butter post the JSON form, signed the
+   same way.
+5. In a space, `space_mail_set space=… enabled=true` (a space admin;
+   @furnace must be in the space). `space_mail space=…` shows the address
+   and its `+task` form; `alias=kiln` adds `kiln@mail.example.com`;
+   `guests=guest` or `guests=moderate` lets people who aren't members
+   write in (the default, `off`, refuses them with a bounce note).
+6. Members link the address they mail from once: `channel_link_code
+   kind=email`, then send the code to the email channel's
+   `inbound_address`. Only linked addresses whose mail passes SPF, DKIM
+   and DMARC count as the member.
+7. Stakeholders: `stakeholder_add space=… email=ann@example.net name="Ann
+   Lee"`. Digests go out at `digest_hour` (UTC, default 9);
+   `stakeholder_digest space=…` sends one now. `mail_outbox space=…`
+   shows what was sent and why anything failed.
+
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 
 A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL

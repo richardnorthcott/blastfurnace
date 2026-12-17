@@ -918,6 +918,27 @@ impl Row {
     }
 }
 
+/// The email channel for project mail (`crate::mail`): its adapter and
+/// inbound secret, or None when it isn't set up or is switched off.
+pub(crate) fn email_channel(srv: &Server, s: &Store) -> Result<Option<(email::Email, String)>> {
+    let Some(r) = load(s, Kind::Email)? else {
+        return Ok(None);
+    };
+    if !r.enabled {
+        return Ok(None);
+    }
+    let secret = r.sec["inbound_secret"].as_str().unwrap_or("").to_string();
+    let url = r.cfg["send_url"].as_str().unwrap_or("").to_string();
+    let conf = Conf::new(
+        Kind::Email,
+        r.cfg.clone(),
+        r.sec.clone(),
+        &url,
+        &webhook_url(srv, Kind::Email, &r.key),
+    );
+    Ok(Some((email::Email(conf), secret)))
+}
+
 /// A test stand-in's address: only http://127.0.0.1 in debug builds.
 fn safe_test_base(u: &str) -> bool {
     cfg!(debug_assertions) && u.starts_with("http://127.0.0.1:")

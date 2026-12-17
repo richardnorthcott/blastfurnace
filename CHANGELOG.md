@@ -114,6 +114,23 @@ All notable changes are recorded here. The format follows
   `integration_policy`, `space_hooks`, `space_hook_create`,
   `space_hook_delete`; `blastfurnace://compose` documented as a client
   convention.
+- **Project mail** (feature `mail`, spec §9.4): a space can have a mail
+  address, `<slug>+<tag>@<domain>` or an alias, with a `+task` form. A
+  relay or provider (or Syrup or Butter) posts each message, raw or as
+  JSON, to `/v1/mail/inbound`, signed with the email channel's inbound
+  secret. New mail becomes a post or a task, replies (by reply address,
+  In-Reply-To or References) become comments, HTML-only mail is turned
+  into text and attachments become files. Senders are matched to members
+  only by a linked address that passes SPF, DKIM or DMARC as the relay's
+  Authentication-Results say; others are refused by default, or taken as
+  guests, or held for moderation (`space_mail_set`). Stakeholders without
+  an account (`stakeholder_add`) get a daily digest and the comments on
+  their threads, and reply or approve by email; email approvals are
+  recorded with `email` assurance and never satisfy native-only actions
+  (`email_approval`, `email_approvals`). "Email this" and "Reply by email"
+  (`email_post`) send a post or comment with a signed reply address.
+  Mail goes out through the email channel's relay. Adds the `mail-parser`
+  crate (Apache-2.0 OR MIT) to the server.
 - **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app
