@@ -211,6 +211,30 @@ company record decides. Servers started with `--no-bonjour` stay quiet.
 the machines on the device's Tailscale network that answer at
 `https://NAME:8640`; a name query includes those whose name matches.
 
+## Remote MCP servers (`mcp`)
+
+A space admin adds a remote MCP server (Streamable HTTP) with `POST
+/v1/mcp {space, name, url, token?, client_id?, client_secret?}`. If it
+answers 401, the server follows MCP's authorization rules: the
+protected-resource metadata (from `WWW-Authenticate: resource_metadata=`
+or the well-known address), then the authorization server's metadata,
+dynamic client registration when offered (public client, no secret), and
+an OAuth 2.1 sign-in link with PKCE (S256) and the `resource` parameter.
+The browser comes back to `GET /v1/mcp/oauth`. Tokens never leave the
+server; they are refreshed there.
+
+`POST /v1/mcp/{id}/rpc` passes JSON-RPC on with the token, carrying
+`Mcp-Session-Id` and `MCP-Protocol-Version` both ways and returning JSON
+or an event stream as the server sent it. A call goes through when the
+server is granted (`PUT /v1/mcp/{id}/grants {account, on}`) to the
+Apprentice of the run named by `?run=` (or `X-Blastfurnace-Run`) while
+that run is live, to the caller's own account, or when the caller is a
+space admin. Every `tools/call` is recorded (tool, account, run, agent,
+outcome, duration; not the arguments) and listed by `GET
+/v1/mcp/calls?run=` or `?mcp=`. `GET /v1/mcp` lists servers without
+secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE` removes
+one.
+
 ## Jujutsu changes (`changes`)
 
 A jj change keeps its change id (32 letters from k to z) while its commit

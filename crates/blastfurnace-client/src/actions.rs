@@ -154,6 +154,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("server_ai", "The server's own AI (admins): {provider: off|claude|openai|vibeproxy, model, endpoint, has_key}"),
     ("set_server_ai", "{provider: off|claude|openai|vibeproxy, model?, endpoint?, key?}: set the server's AI (admins). vibeproxy uses your Claude, ChatGPT or Gemini subscriptions through VibeProxy on the server's machine (default http://127.0.0.1:8317/v1), no API key; key \"\" forgets a stored key"),
     ("server_ai_models", "The models the server's AI provider offers (openai and vibeproxy): {provider, models}"),
+    ("mcp_add", "{space, name, url, token?, client_id?, client_secret?}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server"),
+    ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to}]"),
+    ("mcp_sign_in", "{mcp}: a fresh sign-in link for an MCP server (space admins)"),
+    ("mcp_grant", "{mcp, account, on?}: let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle"),
+    ("mcp_remove", "{mcp}: remove an MCP server (space admins)"),
+    ("mcp_tools", "{mcp, run?}: the tools an MCP server offers"),
+    ("mcp_call", "{mcp, tool, arguments?, run?}: call one tool of an MCP server through the server, for the run's Apprentice when run is given; {content, structured?, is_error}. Recorded in the run's log"),
+    ("mcp_calls", "{run} | {mcp}: the MCP tool calls made for a run, or through a server: [{tool, server, agent, ok, ms, error, at}]"),
+    ("mcp_config", "{run?, space?}: an MCP configuration for Claude Code or Codex ({mcpServers: {name: {type: http, url, headers}}}) that reaches this space's servers through Blastfurnace, as this device; give run so calls count for the run's Apprentice"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -204,6 +213,43 @@ fn civil_date(ms: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Opens an MCP session through the server and makes one request.
+fn mcp_request(
+    c: &Client,
+    sess: &crate::Session,
+    mcp: &str,
+    run: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "blastfurnace", "version": env!("CARGO_PKG_VERSION")}}});
+    let (_, sid) = c.mcp_rpc(sess, mcp, run, None, &init)?;
+    let _ = c.mcp_rpc(
+        sess,
+        mcp,
+        run,
+        sid.as_deref(),
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    );
+    let (msgs, _) = c.mcp_rpc(
+        sess,
+        mcp,
+        run,
+        sid.as_deref(),
+        &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}),
+    )?;
+    let m = msgs
+        .into_iter()
+        .find(|m| m["id"] == 2)
+        .context("the MCP server didn't answer")?;
+    if let Some(e) = m["error"]["message"].as_str() {
+        bail!("the MCP server said: {e}");
+    }
+    Ok(m["result"].clone())
 }
 
 /// Percent-encodes a query value.
@@ -1693,6 +1739,78 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                     c.put(&sess, "/v1/admin/ai", &b)
                 }
             }
+        }
+        "mcp_add" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"space": s(r, "space")?, "name": s(r, "name")?, "url": s(r, "url")?});
+            for k in ["token", "client_id", "client_secret"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/mcp", &b)
+        }
+        "mcp_servers" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/mcp{q}"), std::time::Duration::from_secs(20))
+        }
+        "mcp_sign_in" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/mcp/{}/sign_in", urlencoding(s(r, "mcp")?)), &json!({}))
+        }
+        "mcp_grant" => {
+            let sess = c.require_session()?;
+            let on = r.get("on").and_then(Value::as_bool).unwrap_or(true);
+            c.put(&sess, &format!("/v1/mcp/{}/grants", urlencoding(s(r, "mcp")?)), &json!({"account": s(r, "account")?, "on": on}))
+        }
+        "mcp_remove" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/mcp/{}", urlencoding(s(r, "mcp")?)))
+        }
+        "mcp_tools" | "mcp_call" => {
+            let sess = c.require_session()?;
+            let mcp = s(r, "mcp")?;
+            let run = os(r, "run");
+            let (method, params) = if action == "mcp_tools" {
+                ("tools/list", json!({}))
+            } else {
+                ("tools/call", json!({"name": s(r, "tool")?, "arguments": r.get("arguments").cloned().unwrap_or(json!({}))}))
+            };
+            let answer = mcp_request(c, &sess, mcp, run.as_deref(), method, params)?;
+            if action == "mcp_tools" {
+                Ok(json!(answer["tools"].as_array().cloned().unwrap_or_default().iter().map(|t| json!({"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"]})).collect::<Vec<_>>()))
+            } else {
+                Ok(json!({"content": answer["content"], "structured": answer["structuredContent"], "is_error": answer["isError"].as_bool().unwrap_or(false)}))
+            }
+        }
+        "mcp_calls" => {
+            let sess = c.require_session()?;
+            let q = match (os(r, "run"), os(r, "mcp")) {
+                (Some(run), _) => format!("run={}", urlencoding(&run)),
+                (None, Some(m)) => format!("mcp={}", urlencoding(&m)),
+                _ => bail!("invalid: give run or mcp"),
+            };
+            c.get(&sess, &format!("/v1/mcp/calls?{q}"), std::time::Duration::from_secs(20))
+        }
+        "mcp_config" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            let list = c.get(&sess, &format!("/v1/mcp{q}"), std::time::Duration::from_secs(20))?;
+            let run = os(r, "run");
+            let mut servers = serde_json::Map::new();
+            for m in list.as_array().into_iter().flatten() {
+                if m["status"] != "connected" {
+                    continue;
+                }
+                let mut url = format!("{}/v1/mcp/{}/rpc", sess.server, m["id"].as_str().unwrap_or(""));
+                if let Some(run) = &run {
+                    url.push_str(&format!("?run={}", urlencoding(run)));
+                }
+                let name: String = m["name"].as_str().unwrap_or("mcp").chars().map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_lowercase() } else { '-' }).collect();
+                servers.insert(name, json!({"type": "http", "url": url, "headers": {"Authorization": format!("Bearer {}", sess.token)}}));
+            }
+            Ok(json!({"mcpServers": servers}))
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

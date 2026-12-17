@@ -87,6 +87,68 @@ impl Client {
         self.on_signed_out(r)
     }
 
+    /// One JSON-RPC message through the server's MCP proxy. Returns the
+    /// answers (a JSON body, or the `data:` lines of an event stream) and
+    /// the MCP session id the server gave.
+    pub(crate) fn mcp_rpc(
+        &self,
+        sess: &Session,
+        mcp: &str,
+        run: Option<&str>,
+        session: Option<&str>,
+        body: &Value,
+    ) -> Result<(Vec<Value>, Option<String>)> {
+        let mut path = format!("/v1/mcp/{mcp}/rpc");
+        if let Some(r) = run {
+            path.push_str(&format!("?run={r}"));
+        }
+        let mut rb = self
+            .http
+            .post(self.url(&sess.server, &path))
+            .bearer_auth(&sess.token)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-06-18")
+            .json(body)
+            .timeout(Duration::from_secs(120));
+        if let Some(s) = session {
+            rb = rb.header("mcp-session-id", s);
+        }
+        let resp = rb
+            .send()
+            .map_err(|_| anyhow!("offline: can't reach the server"))?;
+        let status = resp.status();
+        let sid = resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let sse = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.starts_with("text/event-stream"));
+        let text = resp.text().unwrap_or_default();
+        if !status.is_success() && status.as_u16() != 202 {
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .unwrap_or_else(|| format!("the MCP server answered {status}"));
+            bail!("{msg}");
+        }
+        let msgs = if sse {
+            text.lines()
+                .filter_map(|l| l.strip_prefix("data:"))
+                .filter_map(|d| serde_json::from_str(d.trim()).ok())
+                .collect()
+        } else {
+            serde_json::from_str::<Value>(&text)
+                .ok()
+                .into_iter()
+                .collect()
+        };
+        Ok((msgs, sid))
+    }
+
     /// When the server says the session ended, forget the token (keep the
     /// library and device key so signing in again picks up where it was).
     fn on_signed_out(&self, r: Result<Value>) -> Result<Value> {

@@ -42,6 +42,12 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Remote MCP servers for agents (`mcp`): add one per space with OAuth
+  sign-in (discovery, dynamic registration, PKCE), grant it to
+  Apprentices, call it through the server (`/v1/mcp/{id}/rpc`), and see
+  every tool call per run. Client actions `mcp_add`, `mcp_servers`,
+  `mcp_sign_in`, `mcp_grant`, `mcp_remove`, `mcp_tools`, `mcp_call`,
+  `mcp_calls`, `mcp_config`.
 - The server's AI can use your subscriptions through VibeProxy
   (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
   and lists the models an OpenAI-compatible provider offers

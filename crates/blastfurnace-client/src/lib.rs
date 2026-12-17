@@ -70,6 +70,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("mcp", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),

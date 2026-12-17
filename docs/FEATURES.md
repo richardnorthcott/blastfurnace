@@ -105,6 +105,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the same on your Mac and phone; the latest change wins, so marking a
   post unread on one device leaves it unread on the others. Feature
   `readstate`.
+- **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
+  server, once per space and sign in with OAuth; grant each to the
+  Apprentices that may use it. Calls go through the server, which holds
+  the tokens, and every tool call is in the run's log. `mcp_config` gives
+  Claude Code or Codex workers a configuration that goes through
+  Blastfurnace. Feature `mcp`.
 - **Jujutsu changes.** Posts link to a jj change rather than a commit, so
   the link survives every amend and rebase. `jj_publish` tells the server
   which commits belong to which change; a pull request's post then links

@@ -1651,3 +1651,245 @@ fn the_server_ai_can_use_your_subscriptions_through_vibeproxy() {
         "vibeproxy"
     );
 }
+
+type Handler = dyn Fn(
+        &str,
+        &str,
+        &std::collections::HashMap<String, String>,
+        &[u8],
+    ) -> (u16, Vec<(String, String)>, String)
+    + Send
+    + Sync;
+
+/// A tiny HTTP server for stand-ins; one request per connection.
+fn tiny_server(handler: std::sync::Arc<Handler>) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let handler = handler.clone();
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_err() {
+                    return;
+                }
+                let mut parts = line.split_whitespace();
+                let (method, path) = (
+                    parts.next().unwrap_or("").to_string(),
+                    parts.next().unwrap_or("").to_string(),
+                );
+                let mut headers = std::collections::HashMap::new();
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    let h = h.trim_end();
+                    if h.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+                let len: usize = headers
+                    .get("content-length")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let (code, hs, out) = handler(&method, &path, &headers, &body);
+                let mut head = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-length: {}\r\nconnection: close\r\n",
+                    out.len()
+                );
+                let mut has_type = false;
+                for (k, v) in hs {
+                    has_type |= k.eq_ignore_ascii_case("content-type");
+                    head.push_str(&format!("{k}: {v}\r\n"));
+                }
+                if !has_type {
+                    head.push_str("content-type: application/json\r\n");
+                }
+                let _ = write!(stream, "{head}\r\n{out}");
+            });
+        }
+    });
+    base
+}
+
+/// A remote MCP server that wants OAuth (discovery, registration, PKCE)
+/// and has one tool, `zones`, answering over an event stream.
+fn mock_mcp() -> String {
+    let base = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let b2 = base.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        let base = b2.lock().unwrap().clone();
+        let j = |v: serde_json::Value| (200, vec![], v.to_string());
+        match (method, path.split('?').next().unwrap_or("")) {
+            ("GET", "/.well-known/oauth-protected-resource/mcp")
+            | ("GET", "/.well-known/oauth-protected-resource") => {
+                j(json!({"resource": format!("{base}/mcp"), "authorization_servers": [base]}))
+            }
+            ("GET", "/.well-known/oauth-authorization-server") => j(json!({
+                "issuer": base, "authorization_endpoint": format!("{base}/authorize"),
+                "token_endpoint": format!("{base}/token"), "registration_endpoint": format!("{base}/register"),
+                "code_challenge_methods_supported": ["S256"]})),
+            ("POST", "/register") => {
+                let v: serde_json::Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(v["token_endpoint_auth_method"], "none");
+                j(json!({"client_id": "cid-1"}))
+            }
+            ("POST", "/token") => {
+                let f = String::from_utf8_lossy(body).to_string();
+                if f.contains("code=code-1")
+                    && f.contains("client_id=cid-1")
+                    && f.contains("code_verifier=")
+                {
+                    j(
+                        json!({"access_token": "tok-1", "refresh_token": "ref-1", "expires_in": 3600, "token_type": "Bearer"}),
+                    )
+                } else {
+                    (400, vec![], json!({"error": "invalid_grant"}).to_string())
+                }
+            }
+            ("POST", "/mcp") => {
+                if h.get("authorization").map(String::as_str) != Some("Bearer tok-1") {
+                    return (401, vec![("www-authenticate".into(), format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource/mcp\""))], "{}".into());
+                }
+                let m: serde_json::Value = serde_json::from_slice(body).unwrap();
+                match m["method"].as_str().unwrap_or("") {
+                    "initialize" => (200, vec![("mcp-session-id".into(), "sess-9".into())],
+                        json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "mock", "version": "1"}}}).to_string()),
+                    "notifications/initialized" => (202, vec![], String::new()),
+                    _ if h.get("mcp-session-id").map(String::as_str) != Some("sess-9") => (400, vec![], "{}".into()),
+                    "tools/list" => j(json!({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [{"name": "zones", "description": "List zones", "inputSchema": {"type": "object"}}]}})),
+                    "tools/call" => {
+                        let ok = m["params"]["name"] == "zones";
+                        let res = if ok {
+                            json!({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "example.com"}], "isError": false}})
+                        } else {
+                            json!({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "no such tool"}], "isError": true}})
+                        };
+                        (200, vec![("content-type".into(), "text/event-stream".into())], format!("event: message\ndata: {res}\n\n"))
+                    }
+                    _ => (400, vec![], "{}".into()),
+                }
+            }
+            _ => (404, vec![], "{}".into()),
+        }
+    });
+    let url = tiny_server(handler);
+    *base.lock().unwrap() = url.clone();
+    format!("{url}/mcp")
+}
+
+#[test]
+fn agents_use_remote_mcp_servers_they_are_granted() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Ops"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+
+    // Adding it finds how to sign in, registers, and gives a PKCE link.
+    let mcp_url = mock_mcp();
+    err(
+        &ken,
+        json!({"action": "mcp_add", "space": space, "name": "Cloudflare", "url": mcp_url}),
+    );
+    let added = ok(
+        &aiko,
+        json!({"action": "mcp_add", "space": space, "name": "Cloudflare", "url": mcp_url}),
+    );
+    assert_eq!(added["status"], "needs sign-in", "{added}");
+    let link = added["sign_in"].as_str().unwrap();
+    assert!(
+        link.contains("client_id=cid-1") && link.contains("code_challenge_method=S256"),
+        "{link}"
+    );
+    let id = added["id"].as_str().unwrap().to_string();
+    err(&aiko, json!({"action": "mcp_tools", "mcp": id}));
+
+    // The browser comes back with a code; a forged state is refused.
+    let state = link
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    let state = state.replace("%2E", ".");
+    let back = |st: &str| {
+        reqwest::blocking::get(format!("{url}/v1/mcp/oauth?code=code-1&state={st}"))
+            .unwrap()
+            .text()
+            .unwrap()
+    };
+    assert!(back(&format!("{id}.forged")).contains("didn't work"));
+    assert!(
+        back(&state).contains("signed in to Cloudflare"),
+        "{}",
+        back(&state)
+    );
+    let list = ok(&ken, json!({"action": "mcp_servers", "space": space}));
+    assert_eq!(list[0]["status"], "connected");
+    let text = list.to_string();
+    assert!(!text.contains("tok-1") && !text.contains("ref-1"), "{text}");
+
+    // Ken may only use it once it's granted to him.
+    err(&ken, json!({"action": "mcp_tools", "mcp": id}));
+    ok(
+        &aiko,
+        json!({"action": "mcp_grant", "mcp": id, "account": "@ken"}),
+    );
+    let tools = ok(&ken, json!({"action": "mcp_tools", "mcp": id}));
+    assert_eq!(tools[0]["name"], "zones");
+    let r = ok(
+        &ken,
+        json!({"action": "mcp_call", "mcp": id, "tool": "zones"}),
+    );
+    assert_eq!(r["content"][0]["text"], "example.com");
+    let r = ok(
+        &ken,
+        json!({"action": "mcp_call", "mcp": id, "tool": "nope"}),
+    );
+    assert_eq!(r["is_error"], true);
+
+    // Every tool call is on record.
+    let calls = ok(&aiko, json!({"action": "mcp_calls", "mcp": id}));
+    assert_eq!(calls.as_array().unwrap().len(), 2, "{calls}");
+    assert_eq!(calls[0]["tool"], "nope");
+    assert_eq!(calls[0]["ok"], false);
+    assert_eq!(calls[1]["ok"], true);
+    assert_eq!(calls[1]["server"], "Cloudflare");
+
+    // A config for Claude Code or Codex goes through Blastfurnace.
+    let cfg = ok(&ken, json!({"action": "mcp_config", "space": space}));
+    let u = cfg["mcpServers"]["cloudflare"]["url"].as_str().unwrap();
+    assert!(u.ends_with(&format!("/v1/mcp/{id}/rpc")), "{cfg}");
+
+    ok(
+        &aiko,
+        json!({"action": "mcp_grant", "mcp": id, "account": "@ken", "on": false}),
+    );
+    err(&ken, json!({"action": "mcp_tools", "mcp": id}));
+    ok(&aiko, json!({"action": "mcp_remove", "mcp": id}));
+    assert_eq!(ok(&aiko, json!({"action": "mcp_servers"})), json!([]));
+}

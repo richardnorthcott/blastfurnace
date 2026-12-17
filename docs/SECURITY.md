@@ -77,6 +77,12 @@ with "Make me a tool" are refused outright if their files hold one.
 
 ## Logs (PLE1)
 
+MCP servers' OAuth tokens stay in the server's encrypted database; agents
+reach those servers only through the server, only when granted, and each
+tool call is recorded. `mcp_config` puts this device's session token in
+the configuration it returns, so keep that file as private as the device's
+own library.
+
 Agent runs and the server's AI calls are logged in the Pancake Log
 Envelope: each segment has its own AES-256-GCM key, wrapped with HPKE
 X-Wing (ML-KEM-768 + X25519) to the device's or server's log key and to

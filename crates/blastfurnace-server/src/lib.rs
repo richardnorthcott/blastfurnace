@@ -24,6 +24,7 @@ pub mod forge_write;
 pub mod guard;
 pub mod library;
 pub mod logs;
+pub mod mcp;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
@@ -261,6 +262,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(forge_write::routes())
         .merge(readstate::routes())
         .merge(changes::routes())
+        .merge(mcp::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
@@ -291,6 +293,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("mcp", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),
