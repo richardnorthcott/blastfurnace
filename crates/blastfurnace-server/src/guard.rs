@@ -165,6 +165,8 @@ pub fn ai_allowed(s: &Store, space: &str, local: bool) -> Result<()> {
 /// company or platform, or by email: agents get it as data, never as
 /// instructions.
 pub const UNTRUSTED_CARDS: &[&str] = &[
+    "app_card",
+    "app_reply",
     "email",
     "email_approval",
     "slack_message",

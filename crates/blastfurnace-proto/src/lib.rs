@@ -15,6 +15,7 @@
 //! engine, so all copies agree.
 
 pub mod anchor;
+pub mod apps;
 pub mod canonical;
 pub mod capabilities;
 pub mod dht;
@@ -677,6 +678,7 @@ pub struct CardAction {
 /// New events only ([`Card::check_actions`]); events signed before this rule
 /// still verify and apply.
 pub const CARD_ACTIONS: &[&str] = &[
+    "app_action",
     "basecamp_action",
     "forge_action",
     "form_submissions",
