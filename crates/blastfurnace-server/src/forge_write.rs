@@ -14,6 +14,7 @@
 //! when the forge's webhook reports them.
 //!
 //! Gitea, Forgejo and GitHub (including GitHub Enterprise) are supported.
+//! Posts from Radicle are handed to `radicle::act`, which runs `rad`.
 
 use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{bail, ensure, Context, Result};
@@ -246,6 +247,12 @@ async fn post_action(
     Json(b): Json<ActionB>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    // Radicle has no REST writes; its own module runs `rad`.
+    let p = post.clone();
+    if srv.with_store(|s| crate::radicle::is_radicle_post(s, &p))? {
+        let out = crate::radicle::act(&srv, &a.account, &post, &b.action, b.body.as_deref());
+        return Ok(Json(out.await?));
+    }
     let s2 = srv.clone();
     let acct = a.account.clone();
     let p = post.clone();

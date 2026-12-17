@@ -9,6 +9,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
+  (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
+  follows a repository through a seed node's radicle-httpd, read every
+  five minutes or on `forge_sync`. Patches become Change posts and issues
+  Request posts with `radicle_patch` / `radicle_issue` cards (State,
+  Author, Revision, Base/Head, Link); new revisions and comments arrive
+  as notes, once; merged, archived and closed items resolve their post.
+  Write-back (`forge_action` comment, close, reopen) runs the `rad`
+  command only when the host sets `BLASTFURNACE_RAD_CLI`; otherwise cards
+  just link to the patch or issue. See docs/RUNNING.md.
 - **The protocol specification**, as its own versioned document:
   [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
   written from the code with RFC 2119 requirements: canonical JSON, hybrid

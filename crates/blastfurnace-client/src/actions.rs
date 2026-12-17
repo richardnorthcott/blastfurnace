@@ -168,6 +168,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("find_server", "{query?, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
+    ("connect_radicle", "{space, rid, httpd, web?}: follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI"),
+    ("radicle_connections", "{space?}: the Radicle repositories followed in your spaces: [{hook, space, rid, name, httpd, url, write, last_sync, error, can_manage}]"),
+    ("forge_sync", "{hook}: read a polled forge connection (Radicle) now -> {events}"),
     ("server_ai", "The server's own AI (admins): {provider, model, endpoint, has_key}"),
     ("set_server_ai", "{provider, model?, endpoint?, key?}: set the server's AI (admins). provider: off; a subscription with no API key: vibeproxy (VibeProxy on the server's machine, default http://127.0.0.1:8317/v1), claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (any OpenAI-compatible endpoint, such as Ollama); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key \"\" forgets a stored key"),
     ("server_ai_models", "The models the server's AI provider offers: {provider, models}"),
@@ -231,7 +234,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub); comments go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen); comments go through the secret firewall"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
     ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
@@ -438,6 +441,10 @@ fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
 
 /// Web pages of a forge (base given) or of one repository on it.
 fn forge_pages(kind: &str, base: &str, repo: Option<&str>) -> Value {
+    if kind == "radicle" {
+        // No settings pages: the repository's page on a Radicle explorer.
+        return json!({ "repo": repo.unwrap_or(base) });
+    }
     match repo {
         Some(repo) => json!({
             "repo": repo,
@@ -2046,6 +2053,29 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
             }
             Ok(out)
+        }
+        "connect_radicle" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "rid": s(r, "rid")?, "httpd": s(r, "httpd")?, "web": os(r, "web")});
+            if let Some(cli) = os(r, "rad_cli") {
+                b["rad_cli"] = json!(cli);
+            }
+            c.post_long(&sess, "/v1/radicle", &b, std::time::Duration::from_secs(200))
+        }
+        "radicle_connections" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/radicle{q}"), std::time::Duration::from_secs(20))
+        }
+        "forge_sync" => {
+            let sess = c.require_session()?;
+            let hook = urlencoding(s(r, "hook")?);
+            c.post_long(&sess, &format!("/v1/hooks/{hook}/sync"), &json!({}), std::time::Duration::from_secs(200))
         }
         "server_ai_providers" => {
             let sess = c.require_session()?;

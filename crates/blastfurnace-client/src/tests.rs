@@ -4361,3 +4361,332 @@ fn slack_channels_bridge_both_ways() {
         false
     );
 }
+
+/// Radicle: a stand-in radicle-httpd (shapes as radicle-httpd 0.28.0
+/// answers them) and a stand-in `rad` that records what it was asked.
+#[cfg(unix)]
+#[test]
+fn radicle_patches_and_issues_become_posts_and_write_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Heartwood"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let rid = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5";
+    let (patch_id, issue_id, old_id) = (
+        "c7befa3a5a0056e43fae50a879fde825ddf6ff29",
+        "fc087e00df8abcce89e0a26f62e2580ffdd4352e",
+        "3f83c31d00000000000000000000000000000000",
+    );
+    let did = |alias: &str| json!({"id": format!("did:key:z6Mk{alias}"), "alias": alias});
+    let comment = |id: &str, who: &str, body: &str, at: i64| {
+        json!({"id": id, "author": did(who), "body": body, "edits": [], "embeds": [], "reactions": [],
+            "timestamp": at, "replyTo": null, "location": null, "resolved": false})
+    };
+    let revision = |id: &str, oid: &str, at: i64, discussions: serde_json::Value| {
+        json!({"id": id, "author": did("levitte"), "description": "Support relative worktrees", "edits": [],
+            "reactions": [], "base": "7b36bd5426690d814614921a08870d5f56a4fadc", "oid": oid,
+            "refs": [format!("refs/heads/patches/{id}")], "discussions": discussions, "timestamp": at, "reviews": []})
+    };
+    let now = blastfurnace_proto::now_ms() / 1000;
+    type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+    let state: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "patches": [
+            {"id": patch_id, "author": did("levitte"), "title": "cli/inspect: Support relative worktrees",
+             "state": {"status": "open"}, "target": "delegates", "labels": ["cli"], "merges": [], "assignees": [],
+             "revisions": [revision(patch_id, "2236c5fe79af988c75ff75cc47804af15e8e783c", now - 60, json!([]))]},
+            // Merged long before the connection: left out.
+            {"id": old_id, "author": did("lorenz"), "title": "Ancient history", "state": {"status": "merged"},
+             "target": "delegates", "labels": [], "merges": [], "assignees": [],
+             "revisions": [revision(old_id, "1111111111111111111111111111111111111111", 1_700_000_000, json!([]))]}],
+        "issues": [
+            {"id": issue_id, "author": did("lftherios"), "title": "A blocked key is both a node and an author",
+             "state": {"status": "open"}, "assignees": [], "labels": [], "discussion": [
+                comment(issue_id, "lftherios", "Blocking the user's key leaves their node connected.", now - 50),
+                comment("00c68c84aa43211738c1b415cdbac12d0e22f637", "lorenz", "Good catch", now - 40)]}],
+        "asked": []})));
+    let st = state.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, _h, _body| {
+        let (p, q) = path.split_once('?').unwrap_or((path, ""));
+        let s = st.lock().unwrap();
+        let base = "/api/v1/repos/rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5";
+        if method != "GET" {
+            return (405, vec![], "{}".into());
+        }
+        let later_page = q
+            .split('&')
+            .any(|kv| kv.starts_with("page=") && kv != "page=0");
+        match p.strip_prefix(base) {
+            Some("") => (
+                200,
+                vec![],
+                json!({"rid": "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5", "payloads": {"xyz.radicle.project":
+                    {"data": {"name": "heartwood", "defaultBranch": "main", "description": "Radicle"}, "meta": {}}}})
+                .to_string(),
+            ),
+            Some("/patches") | Some("/issues") if later_page => (200, vec![], "[]".into()),
+            Some("/patches") => (200, vec![], s["patches"].to_string()),
+            Some("/issues") => (200, vec![], s["issues"].to_string()),
+            Some(rest) if rest.starts_with("/patches/") => {
+                let id = &rest["/patches/".len()..];
+                match s["patches"].as_array().unwrap().iter().find(|p| p["id"] == id) {
+                    Some(p) => (200, vec![], p.to_string()),
+                    None => (404, vec![], json!({"error": "not found", "code": 404}).to_string()),
+                }
+            }
+            _ => (404, vec![], json!({"error": "not found", "code": 404}).to_string()),
+        }
+    });
+    let httpd = tiny_server(handler);
+
+    // The stand-in rad: writes its arguments, one per line, to a log.
+    let bin = tempfile::tempdir().unwrap();
+    let log = bin.path().join("rad.log");
+    let rad = bin.path().join("rad");
+    std::fs::write(
+        &rad,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\necho ---- >> '{}'\n",
+            log.display(),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&rad, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Plain http elsewhere than loopback is refused, as is a bad RID.
+    err(
+        &aiko,
+        json!({"action": "connect_radicle", "space": space, "rid": rid, "httpd": "http://seed.example"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "connect_radicle", "space": space, "rid": "rad:nope/..", "httpd": httpd}),
+    );
+    let conn = ok(
+        &aiko,
+        json!({"action": "connect_radicle", "space": space, "rid": rid, "httpd": format!("{httpd}/api/v1/"),
+            "web": "https://app.radicle.xyz/nodes/seed.example", "rad_cli": rad.to_str().unwrap()}),
+    );
+    assert!(conn["error"].is_null(), "{conn}");
+    assert!(conn["events"].as_i64().unwrap() > 0, "{conn}");
+    let hook = conn["hook"].as_str().unwrap().to_string();
+
+    // A patch and an issue appeared; the old merged patch didn't.
+    ok(&aiko, json!({"action": "sync"}));
+    let patch = tool_post(
+        &aiko,
+        &space,
+        "heartwood c7befa3: cli/inspect: Support relative worktrees",
+    );
+    let issue = tool_post(
+        &aiko,
+        &space,
+        "heartwood fc087e0: A blocked key is both a node and an author",
+    );
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    assert!(!feed.to_string().contains("Ancient history"), "{feed}");
+    assert_eq!(patch["card"]["kind"], "radicle_patch");
+    assert_eq!(patch["card"]["title"], "heartwood patch c7befa3");
+    assert_eq!(card_field(&patch, "State"), "Open");
+    assert_eq!(card_field(&patch, "Author"), "levitte");
+    assert_eq!(card_field(&patch, "Revision"), "1 (c7befa3)");
+    assert_eq!(card_field(&patch, "Base/Head"), "7b36bd54 → 2236c5fe");
+    assert_eq!(
+        card_field(&patch, "Link"),
+        format!("https://app.radicle.xyz/nodes/seed.example/{rid}/patches/{patch_id}")
+    );
+    let patch_post = patch["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        patch["card"]["actions"][1]["params"],
+        json!({"do": "close", "post": patch_post})
+    );
+    assert_eq!(issue["card"]["kind"], "radicle_issue");
+    let issue_post = issue["id"].as_str().unwrap().to_string();
+    let tree = ok(&aiko, json!({"action": "tree", "post": issue_post}));
+    assert!(
+        tree["body"]
+            .as_str()
+            .unwrap()
+            .contains("leaves their node connected"),
+        "{tree}"
+    );
+    assert_eq!(
+        comment_bodies(&aiko, &issue_post),
+        ["**lorenz** on Radicle:\n\nGood catch"]
+    );
+
+    // Reading again adds nothing.
+    let again = ok(&aiko, json!({"action": "forge_sync", "hook": hook}));
+    assert_eq!(again["events"], 0, "{again}");
+
+    // A new revision and a comment on the patch.
+    {
+        let mut s = state.lock().unwrap();
+        let p = &mut s["patches"][0];
+        p["revisions"][0]["discussions"] = json!([comment(
+            "7ab927dc1f38894e29b20ea0f6337efa441a1ff6",
+            "defelo",
+            "Bump to 1.9.4 too?",
+            now - 30
+        )]);
+        p["revisions"].as_array_mut().unwrap().push(revision(
+            "9b6c9644b9c22cdceba53f4cc166697e27b505be",
+            "404453db006f56735bf4d658052aabf950f39510",
+            now - 20,
+            json!([]),
+        ));
+    }
+    ok(&aiko, json!({"action": "forge_sync", "hook": hook}));
+    ok(&aiko, json!({"action": "sync"}));
+    let bodies = comment_bodies(&aiko, &patch_post);
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b == "**defelo** on Radicle:\n\nBump to 1.9.4 too?"),
+        "{bodies:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b
+                .starts_with("levitte pushed revision 2 (`9b6c964`); head is now `404453db00`")),
+        "{bodies:?}"
+    );
+    let patch = tool_post(
+        &aiko,
+        &space,
+        "heartwood c7befa3: cli/inspect: Support relative worktrees",
+    );
+    assert_eq!(card_field(&patch, "Revision"), "2 (9b6c964)");
+    assert_eq!(card_field(&patch, "Base/Head"), "7b36bd54 → 404453db");
+    assert_eq!(
+        ok(&aiko, json!({"action": "forge_sync", "hook": hook}))["events"],
+        0
+    );
+
+    // A comment from the post goes out through rad, on the latest revision.
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": patch_post, "do": "comment", "body": "-- looks right"}),
+    );
+    let asked = std::fs::read_to_string(&log).unwrap();
+    let sent = "**Aiko** (from Blastfurnace):\n\n-- looks right";
+    assert!(
+        asked.starts_with(&format!(
+            "patch\ncomment\n9b6c9644b9c22cdceba53f4cc166697e27b505be\n--message={sent}\n--repo\n{rid}\n----\n"
+        )),
+        "{asked}"
+    );
+    // ... and isn't posted twice when the seed reports it.
+    state.lock().unwrap()["patches"][0]["revisions"][1]["discussions"] = json!([comment(
+        "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+        "blastfurnace",
+        sent,
+        now - 10
+    )]);
+    ok(&aiko, json!({"action": "forge_sync", "hook": hook}));
+    ok(&aiko, json!({"action": "sync"}));
+    let bodies = comment_bodies(&aiko, &patch_post);
+    assert!(
+        !bodies.iter().any(|b| b.contains("looks right")),
+        "{bodies:?}"
+    );
+    err(
+        &aiko,
+        json!({"action": "forge_action", "post": patch_post, "do": "label", "labels": ["x"]}),
+    );
+
+    // Merged: the post resolves and the card says so.
+    {
+        let mut s = state.lock().unwrap();
+        let p = &mut s["patches"][0];
+        p["state"] = json!({"status": "merged", "revision": "9b6c9644b9c22cdceba53f4cc166697e27b505be",
+            "commit": "404453db006f56735bf4d658052aabf950f39510"});
+        p["merges"] = json!([{"author": did("lorenz"), "commit": "404453db006f56735bf4d658052aabf950f39510",
+            "timestamp": now, "revision": "9b6c9644b9c22cdceba53f4cc166697e27b505be"}]);
+    }
+    ok(&aiko, json!({"action": "forge_sync", "hook": hook}));
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": patch_post}));
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+    assert!(comment_bodies(&aiko, &patch_post)
+        .iter()
+        .any(|b| b == "Merged on Radicle by lorenz"));
+    let patch = tool_post(
+        &aiko,
+        &space,
+        "heartwood c7befa3: cli/inspect: Support relative worktrees",
+    );
+    assert_eq!(card_field(&patch, "State"), "Merged");
+    assert_eq!(patch["card"]["actions"].as_array().unwrap().len(), 1);
+
+    // Closing the issue from its post: rad, then the seed agrees, no echo.
+    ok(
+        &aiko,
+        json!({"action": "forge_action", "post": issue_post, "do": "close"}),
+    );
+    let asked = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        asked.ends_with(&format!(
+            "issue\nstate\n{issue_id}\n--closed\n--repo\n{rid}\n----\n"
+        )),
+        "{asked}"
+    );
+    state.lock().unwrap()["issues"][0]["state"] = json!({"status": "closed", "reason": "other"});
+    assert_eq!(
+        ok(&aiko, json!({"action": "forge_sync", "hook": hook}))["events"],
+        0
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": issue_post}));
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+    let issue = tool_post(
+        &aiko,
+        &space,
+        "heartwood fc087e0: A blocked key is both a node and an author",
+    );
+    assert_eq!(card_field(&issue, "State"), "Closed");
+    assert_eq!(issue["card"]["actions"][1]["id"], "reopen");
+    // Reopened on Radicle: the post reopens.
+    state.lock().unwrap()["issues"][0]["state"] = json!({"status": "open"});
+    ok(&aiko, json!({"action": "forge_sync", "hook": hook}));
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": issue_post}));
+    assert_eq!(tree["card"]["state"], "open", "{tree}");
+    assert!(comment_bodies(&aiko, &issue_post)
+        .iter()
+        .any(|b| b == "Reopened on Radicle"));
+
+    // Listed with the other forges; disconnecting stops it.
+    let list = ok(
+        &aiko,
+        json!({"action": "radicle_connections", "space": space}),
+    );
+    assert_eq!(list[0]["name"], "heartwood", "{list}");
+    assert_eq!(list[0]["write"], true);
+    assert!(list[0]["error"].is_null(), "{list}");
+    let f = ok(&aiko, json!({"action": "forges"}));
+    assert_eq!(f["other_repos"][0]["forge"], "radicle", "{f}");
+    assert_eq!(
+        f["other_repos"][0]["pages"]["repo"],
+        format!("https://app.radicle.xyz/nodes/seed.example/{rid}")
+    );
+    ok(&aiko, json!({"action": "disconnect_forge", "hook": hook}));
+    assert_eq!(
+        ok(&aiko, json!({"action": "radicle_connections"})),
+        json!([])
+    );
+    err(&aiko, json!({"action": "forge_sync", "hook": hook}));
+}

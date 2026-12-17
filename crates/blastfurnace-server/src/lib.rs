@@ -31,6 +31,7 @@ pub mod logs;
 pub mod mcp;
 pub mod meetings;
 pub mod portfolios;
+pub mod radicle;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
@@ -307,6 +308,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(radicle::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
@@ -340,6 +342,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("files", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.radicle", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -1512,6 +1515,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
     basecamp::spawn(srv.clone());
+    radicle::spawn(srv.clone());
     tongs::spawn(srv.clone());
     slack::spawn(srv.clone());
     meetings::spawn(srv.clone());
