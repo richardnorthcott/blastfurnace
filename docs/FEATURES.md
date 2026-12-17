@@ -33,6 +33,17 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   on the server as @furnace; @furnace's own events never trigger them, so
   they can't loop; 60 runs an hour at most. `workflows`, `workflow_save`,
   `workflow_runs`, `workflow_run`.
+- **Plans, goals and portfolios.** Tasks can have a start date, be a
+  milestone, and wait for other tasks in their space (finish-to-start, with
+  a lag in days); loops are refused. `gantt` gives an app everything it
+  needs to draw a Gantt chart. Goals are outcomes a space works toward,
+  with a target date, owner, status (on track, at risk, off track, done)
+  and progress worked out from the tasks and posts linked to them, or set
+  by hand. A portfolio is a named set of projects with each one's open,
+  done and overdue tasks, milestones coming, goals, heat and risk; share
+  one and everyone sees the projects they're in. `task`, `task_depend`,
+  `gantt`, `goal`, `goals`, `goal_link`, `portfolios`, `portfolio`,
+  `set_portfolio`. Features `tasks.dependencies`, `goals`, `portfolios`.
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

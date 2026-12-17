@@ -9,6 +9,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- Gantt data: tasks can have a start date, be a milestone and depend on
+  other tasks in their space (finish-to-start, optional lag in days;
+  loops are refused). `gantt {space}` answers with everything a chart
+  needs; `task_depend` adds or removes one dependency. The new `task_set`
+  fields keep their value when left out, so older events still verify
+  and older apps don't wipe a plan (`tasks.dependencies`).
+- Goals: signed `goal_set` and `goal_link` ops; a goal has a target date,
+  owner, status and progress worked out from its linked tasks and posts
+  or set by hand. `goal`, `goals`, `goal_link` (`goals`).
+- Portfolios: named sets of project spaces kept on the server, private or
+  shared, with a roll-up per project (open, done and overdue tasks,
+  milestones coming, goals, heat, risk with reasons). `portfolios`,
+  `portfolio`, `set_portfolio` (`portfolios`).
 - Bellows daily digest: at each person's digest hour, @furnace sends a
   direct message listing the nudges that waited for it (`bellows.digest`).
 - `when_build` reminders: fire when a pull request's CI turns green or red,

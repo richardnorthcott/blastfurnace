@@ -2783,3 +2783,207 @@ fn meeting_minutes_become_posts_and_their_action_items_to_dos() {
         1
     );
 }
+
+#[test]
+fn gantt_goals_and_portfolios() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let caps = ok(&aiko, json!({"action": "capabilities"}));
+    for f in ["goals", "portfolios", "tasks.dependencies"] {
+        assert!(caps.to_string().contains(f), "{caps}");
+    }
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Beta", "kind": "closed", "project": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Secret", "kind": "closed", "project": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Beta plan"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let day = 86_400_000i64;
+    let now = blastfurnace_proto::now_ms();
+    let design = ok(
+        &aiko,
+        json!({"action": "task", "post": post, "title": "Design", "start": now - 2 * day, "due": now + day}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let build = ok(
+        &aiko,
+        json!({"action": "task", "post": post, "title": "Build", "owner": "ken", "start": now + day, "due": now + 4 * day,
+               "depends_on": [{"task": design, "lag_days": 1}]}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let beta = ok(
+        &aiko,
+        json!({"action": "task", "post": post, "title": "Beta out", "milestone": true, "due": now + 5 * day}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "task_depend", "task": beta, "waits_for": build}),
+    );
+    // Design waiting for the milestone would be a loop.
+    let e = err(
+        &aiko,
+        json!({"action": "task_depend", "task": design, "waits_for": beta}),
+    );
+    assert!(e.to_string().contains("loop"), "{e}");
+    // Changing the status (as an older app would) keeps the plan.
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": design, "status": "done"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+
+    let g = ok(&ken, json!({"action": "gantt", "space": space}));
+    let tasks = g["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 3, "{g}");
+    let find = |id: &str| tasks.iter().find(|t| t["id"] == id).unwrap().clone();
+    assert_eq!(find(&design)["start"], now - 2 * day);
+    assert_eq!(find(&design)["status"], "done");
+    assert_eq!(find(&build)["depends_on"][0]["task"], design.as_str());
+    assert_eq!(find(&build)["depends_on"][0]["lag_days"], 1);
+    assert_eq!(find(&build)["owner"]["handle"], "ken");
+    assert_eq!(find(&beta)["milestone"], true);
+    assert_eq!(find(&beta)["waiting"], true);
+    assert_eq!(find(&beta)["depends_on"][0]["task"], build.as_str());
+    // Task answers carry the plan too.
+    let mine = ok(&ken, json!({"action": "tasks", "mine": true}));
+    assert_eq!(mine[0]["start"], now + day);
+    // Clearing a start.
+    ok(
+        &aiko,
+        json!({"action": "task", "task": build, "post": post, "title": "Build", "owner": "ken", "due": now + 4 * day, "start": null}),
+    );
+    let g = ok(&aiko, json!({"action": "gantt", "space": space}));
+    assert!(g["tasks"].to_string().contains(&build));
+    let b = g["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == build.as_str())
+        .unwrap()
+        .clone();
+    assert!(b["start"].is_null(), "{b}");
+    assert_eq!(b["depends_on"][0]["task"], design.as_str());
+
+    // Goals.
+    let goal = ok(
+        &aiko,
+        json!({"action": "goal", "space": space, "title": "Ship the beta", "target": now + 5 * day, "owner": "ken"}),
+    )["goal"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "goal_link", "goal": goal, "target": post}),
+    );
+    err(
+        &aiko,
+        json!({"action": "goal_link", "goal": goal, "target": "t_nothing"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let gs = ok(&ken, json!({"action": "goals", "space": space}));
+    assert_eq!(gs[0]["title"], "Ship the beta");
+    assert_eq!(gs[0]["tasks_total"], 3);
+    assert_eq!(gs[0]["tasks_done"], 1);
+    assert_eq!(gs[0]["progress"], 33);
+    assert_eq!(gs[0]["owner"]["handle"], "ken");
+    // Change only the status; the rest keeps.
+    ok(
+        &ken,
+        json!({"action": "goal", "goal": goal, "status": "at_risk"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let gs = ok(&aiko, json!({"action": "goals", "goal": goal}));
+    assert_eq!(gs[0]["status"], "at_risk");
+    assert_eq!(gs[0]["target"], now + 5 * day);
+    assert_eq!(gs[0]["owner"]["handle"], "ken");
+    let g = ok(&aiko, json!({"action": "gantt", "space": space}));
+    assert_eq!(g["goals"][0]["id"], goal.as_str());
+    assert!(g["tasks"][0]["goals"].to_string().contains(&goal));
+
+    // Portfolios.
+    err(
+        &ken,
+        json!({"action": "set_portfolio", "name": "Not mine", "spaces": [other]}),
+    );
+    let pf = ok(
+        &aiko,
+        json!({"action": "set_portfolio", "name": "Launches", "spaces": [space, other], "shared": true}),
+    )["portfolio"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let p = ok(&aiko, json!({"action": "portfolio", "portfolio": pf}));
+    assert_eq!(p["spaces"].as_array().unwrap().len(), 2, "{p}");
+    let beta_row = &p["spaces"][0];
+    assert_eq!(beta_row["name"], "Beta");
+    assert_eq!(beta_row["open"], 2);
+    assert_eq!(beta_row["done"], 1);
+    assert_eq!(beta_row["milestones"][0]["task"], beta.as_str());
+    assert_eq!(beta_row["goals"]["at_risk"], 1);
+    assert_eq!(beta_row["heat"], "hot");
+    assert_eq!(beta_row["risk"], "at_risk");
+    assert_eq!(p["totals"]["open"], 2);
+    // Ken sees the shared portfolio, but only the space he's in.
+    let list = ok(&ken, json!({"action": "portfolios"}));
+    assert_eq!(list["portfolios"][0]["name"], "Launches");
+    assert_eq!(list["portfolios"][0]["hidden"], 1);
+    let p = ok(&ken, json!({"action": "portfolio", "portfolio": pf}));
+    assert_eq!(p["spaces"].as_array().unwrap().len(), 1);
+    assert!(!p.to_string().contains("Secret"));
+    // Only its maker changes or removes it.
+    err(
+        &ken,
+        json!({"action": "set_portfolio", "portfolio": pf, "name": "Mine now"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "set_portfolio", "portfolio": pf, "name": "Launches 2027"}),
+    );
+    let list = ok(&aiko, json!({"action": "portfolios"}));
+    assert_eq!(list["portfolios"][0]["name"], "Launches 2027");
+    assert_eq!(list["portfolios"][0]["spaces"].as_array().unwrap().len(), 2);
+    ok(
+        &aiko,
+        json!({"action": "set_portfolio", "portfolio": pf, "remove": true}),
+    );
+    let list = ok(&ken, json!({"action": "portfolios"}));
+    assert!(list["portfolios"].as_array().unwrap().is_empty());
+}
