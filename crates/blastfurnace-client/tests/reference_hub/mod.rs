@@ -18,7 +18,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use blastfurnace_proto::federation::{follow_rotations, key_id, valid_domain};
-use blastfurnace_proto::hub::{self as wire, BlockEntry, Blocklist, Profile, Sealed};
+use blastfurnace_proto::hub::{self as wire, BlockEntry, Blocklist, Listing, Profile, Sealed};
 use blastfurnace_proto::{dht, httpsig, now_ms, DeviceKey, PublicDeviceKey};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -46,6 +46,8 @@ struct Data {
     reports: Vec<Value>,
     nonces: HashSet<String>,
     requests: Vec<(String, String)>,
+    /// Directory listings by (domain, kind, id).
+    listings: HashMap<(String, String, String), Listing>,
 }
 
 pub struct HubState {
@@ -154,6 +156,25 @@ impl Hub {
     /// `(from, path)` of every request the hub received.
     pub fn requests(&self) -> Vec<(String, String)> {
         self.state.data.lock().unwrap().requests.clone()
+    }
+
+    /// Every directory listing the hub holds.
+    pub fn listings(&self) -> Vec<Listing> {
+        self.state
+            .data
+            .lock()
+            .unwrap()
+            .listings
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// Hold a listing without checking it, as a dishonest hub could.
+    pub fn inject_listing(&self, l: Listing) {
+        let mut d = self.state.data.lock().unwrap();
+        d.listings
+            .insert((l.domain.clone(), l.kind.clone(), l.id.clone()), l);
     }
 }
 
@@ -355,6 +376,7 @@ async fn handle(
             let mut d = h.data.lock().unwrap();
             d.servers.remove(&from);
             d.relay.retain(|m| m.to != from);
+            d.listings.retain(|(dom, _, _), _| *dom != from);
             answer(&h, &nonce, json!({"removed": true}))
         }
         ("GET", ["directory"]) => {
@@ -373,6 +395,83 @@ async fn handle(
             } else {
                 return fail(StatusCode::BAD_REQUEST, "invalid: give domain or name");
             };
+            drop(d);
+            answer(&h, &n, json!({"results": results}))
+        }
+        ("PUT", ["listings", kind, id]) => {
+            let (from, nonce) = match signed(&h, &method, &uri, &headers, &body, None) {
+                Ok(x) => x,
+                Err(r) => return r,
+            };
+            let l: Listing = match serde_json::from_value(jbody) {
+                Ok(l) => l,
+                Err(e) => return fail(StatusCode::BAD_REQUEST, &format!("invalid: {e}")),
+            };
+            let mut d = h.data.lock().unwrap();
+            let Some(key) = d.servers.get(&from).map(|r| r.profile.public().unwrap()) else {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "forbidden: register with this hub first",
+                );
+            };
+            if l.domain != from || l.kind != *kind || l.id != *id {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "forbidden: a listing for another server",
+                );
+            }
+            if let Err(e) = l.verify(&key, now) {
+                return fail(StatusCode::BAD_REQUEST, &e.to_string());
+            }
+            d.listings
+                .insert((from, kind.to_string(), id.to_string()), l);
+            drop(d);
+            answer(&h, &nonce, json!({"listed": true}))
+        }
+        ("DELETE", ["listings", kind, id]) => {
+            let (from, nonce) = match signed(&h, &method, &uri, &headers, &body, None) {
+                Ok(x) => x,
+                Err(r) => return r,
+            };
+            let mut d = h.data.lock().unwrap();
+            let gone = d
+                .listings
+                .remove(&(from, kind.to_string(), id.to_string()))
+                .is_some();
+            drop(d);
+            answer(&h, &nonce, json!({"removed": gone}))
+        }
+        ("GET", ["listings"]) => {
+            let n = public_nonce(&uri, &headers);
+            let q = query(&uri);
+            let kind = q.get("kind").cloned().unwrap_or_default();
+            if !wire::LISTING_KINDS.contains(&kind.as_str()) {
+                return fail(StatusCode::BAD_REQUEST, "invalid: kind is app or community");
+            }
+            let has = |l: &Listing| {
+                let text = q.get("q").map(|t| t.to_lowercase()).unwrap_or_default();
+                (text.is_empty()
+                    || format!("{} {} {}", l.name, l.description, l.tags.join(" "))
+                        .to_lowercase()
+                        .contains(&text))
+                    && q.get("category")
+                        .is_none_or(|c| c.is_empty() || *c == l.category)
+                    && q.get("tag")
+                        .is_none_or(|t| t.is_empty() || l.tags.contains(t))
+                    && q.get("language")
+                        .is_none_or(|g| g.is_empty() || *g == l.language)
+            };
+            let d = h.data.lock().unwrap();
+            let results: Vec<Value> = d
+                .listings
+                .iter()
+                .filter(|((_, k, _), l)| *k == kind && has(l))
+                .filter_map(|((dom, _, _), l)| {
+                    d.servers
+                        .get(dom)
+                        .map(|r| json!({"listing": l, "profile": r.profile, "verified": r.verified_at.is_some()}))
+                })
+                .collect();
             drop(d);
             answer(&h, &n, json!({"results": results}))
         }
