@@ -17,6 +17,9 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+#[path = "fed_checks.rs"]
+mod fed_checks;
+
 // ---- HTTP ----
 
 #[derive(Clone)]
@@ -544,6 +547,7 @@ pub fn run(opts: &Options) -> Report {
     sync(&mut c);
     permissions(&mut c);
     features(&mut c);
+    fed_checks::checks(&mut c);
     sessions_end(&mut c);
     rate_limits(&mut c);
     Report {

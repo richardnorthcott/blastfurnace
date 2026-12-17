@@ -44,8 +44,10 @@ fn start_server() -> (String, tempfile::TempDir) {
 #[test]
 fn reference_server_passes_the_suite() {
     let (url, _dir) = start_server();
+    let (peer, _dir2) = start_server();
     let mut opts = Options::new(&url);
     opts.rate_limits = true;
+    opts.peer = Some(peer);
     let report = run(&opts);
     let text = report.to_text();
     println!("{text}");
@@ -64,6 +66,8 @@ fn reference_server_passes_the_suite() {
         "errors.json-body",
         "sync.malformed-in-batch",
         "limits.sign-in",
+        "federation.unsigned",
+        "federation.replicate",
     ] {
         assert!(report.checks.iter().any(|c| c.id == id), "{id} ran");
     }

@@ -31,6 +31,10 @@ pub struct Options {
     /// Also check the sign-in rate limit. This uses up the limit for the
     /// suite's address for some minutes, so it is off unless asked for.
     pub rate_limits: bool,
+    /// A second server, for the federation checks (spec §14). They run
+    /// when both advertise `federation`; with admin accounts on both (fresh
+    /// servers) the suite turns federation on with `.test` domains.
+    pub peer: Option<String>,
 }
 
 impl Options {
@@ -40,6 +44,7 @@ impl Options {
             invites: Vec::new(),
             timeout: Duration::from_secs(30),
             rate_limits: false,
+            peer: None,
         }
     }
 }
