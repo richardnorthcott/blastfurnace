@@ -566,6 +566,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "meeting_tasks",
     "react",
     "resolve",
+    "t3_action",
     "tool_action",
 ];
 

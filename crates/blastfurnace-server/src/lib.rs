@@ -38,6 +38,7 @@ pub mod search;
 pub mod signpost;
 pub mod slack;
 pub mod spend;
+pub mod t3code;
 pub mod tailscale;
 pub mod tls;
 pub mod tongs;
@@ -323,6 +324,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(portfolios::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
+        .merge(t3code::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -381,6 +383,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("search", 1),
     ("slack", 1),
     ("spend", 1),
+    ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
@@ -1561,6 +1564,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
     tongs::spawn(srv.clone());
+    t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());
