@@ -228,6 +228,57 @@ action `meeting_tasks {post, items?: [{text, who?, owner?, due?}]}` makes
 them tasks on the post: `owner` is a handle (a person or an Apprentice);
 otherwise `who` is matched to a member's handle, name or first name.
 
+## Project tools (`tongs`)
+
+Tongs connect a space to Linear, Jira Cloud, Asana, Trello, monday.com or
+ClickUp with a personal API token, so a team can link to the tool, work
+beside it and later move off it. Tokens are kept in the server's encrypted
+database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/tongs/projects {space, tool, token, email?, site?, key?}` | space admins; what the token can follow: `[{id, name, extra?}]` (a team, project, board or list; `extra` is a key or path). Nothing is kept |
+| `POST /v1/tongs {space, tool, token, project, email?, site?, key?, name?}` | space admins; `project` is an id, key or name. `{id, tool, project: {id, name}, status}`; the first sync starts at once, then every 5 minutes |
+| `GET /v1/tongs?space` | `[{id, space, tool, name, project: {id, name}, status, last_sync, error}]` |
+| `POST /v1/tongs/{id}/sync`, `DELETE /v1/tongs/{id}` | members sync; space admins disconnect (posts stay) |
+| `POST /v1/tongs/action {post, do, body?, status?, assignee?, due?}` | members; `do` is `comment`, `status`, `close`, `reopen`, `assign` or `due` |
+| `GET /v1/tongs/statuses?post` | `[{id, name, done}]` the item can move to |
+| `GET /v1/tongs/people?post` | `[{id, name, extra?}]` it can be assigned to (`extra` is an email or username) |
+
+`tool` is `linear`, `jira` (also `email` and `site`, such as
+`acme.atlassian.net`), `asana`, `trello` (also `key`, the API key the
+token belongs to), `monday` or `clickup`.
+
+Each item becomes a Request post signed by @furnace, its body the item's
+description, with a card of kind `linear_issue`, `jira_issue`,
+`asana_task`, `trello_card`, `monday_item` or `clickup_task`. Its fields,
+each present only when set, are Key, Status, Assignee, Priority, Due
+(`YYYY-MM-DD`), Labels and Link. Its buttons all run `tool_action` with
+params `{do, post}`: `comment`, `status` (whose params also carry
+`statuses: [{id, name, done}]` when they fit), `assign`, `due`, and
+`close` or, on a finished item, `reopen`. An item in a finished status
+(Linear's completed and canceled types, Jira's done category, a completed
+Asana task, ClickUp's closed and done types, a monday label the column
+marks done, a Trello card archived, marked complete or in a list called
+Done) resolves its post; back again reopens it. A change of status made
+in the tool adds a note ("Moved to In Review in Linear (was Todo)").
+Comments arrive as system comments (`**Mia** on Linear:` and the text).
+
+Write-back uses the connection's token. A comment passes the secret
+firewall and is signed "— Name, from Blastfurnace"; its id is remembered so
+the next sync doesn't bring it back. `status` takes an id or name from
+`tool_statuses` (in Jira, through the workflow transition that reaches
+it); `close` and `reopen` pick a finished or unfinished status (Done, or
+To Do / Todo / Open first); `assignee` is an id, email or name from
+`tool_people`, empty to unassign; `due` is `YYYY-MM-DD`, empty to clear.
+After a change the server reads the item again and updates the card
+without a note of its own beyond "Aiko moved it to Done in Linear".
+
+The first sync reads up to 200 recently updated items and leaves out
+those already finished; later syncs read what changed since the last one
+(with three minutes' overlap). Webhooks are not used yet. A connection's
+config records `auth: token`; OAuth can be added beside it.
+
 ## Running the server from an app (`admin.*`)
 
 For server admins, shaped so an app can draw them without knowing each

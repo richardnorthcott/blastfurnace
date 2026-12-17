@@ -130,6 +130,14 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   become Discussion posts, comments follow, and completing a to-do in
   Basecamp resolves the post. Comment, Complete and Reopen buttons write
   back (`basecamp_action`). Feature `basecamp`.
+- **Tongs: project tools.** Connect Linear, Jira Cloud, Asana, Trello,
+  monday.com or ClickUp to a space with an API token and pick a team,
+  project, board or list. Its issues, tasks and cards become Request posts
+  with a card (key, status, assignee, priority, due date, labels, link)
+  and their comments follow; finishing one in the tool resolves the post.
+  From the post, members comment, change the status (to one of the tool's
+  own), assign and set the due date, written back with the connection's
+  token (`tool_action`, `tool_statuses`, `tool_people`). Feature `tongs`.
 - **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
   server, once per space and sign in with OAuth; grant each to the
   Apprentices that may use it. Calls go through the server, which holds

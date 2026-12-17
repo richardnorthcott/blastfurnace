@@ -35,6 +35,7 @@ pub mod signpost;
 pub mod spend;
 pub mod tailscale;
 pub mod tls;
+pub mod tongs;
 pub mod tools;
 pub mod web;
 pub mod workflow;
@@ -291,6 +292,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(changes::routes())
         .merge(mcp::routes())
         .merge(basecamp::routes())
+        .merge(tongs::routes())
         .merge(connect::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
@@ -344,6 +346,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("search", 1),
     ("spend", 1),
     ("tasks", 1),
+    ("tongs", 1),
     ("tools", 1),
     ("view", 1),
     ("workflows", 1),
@@ -1490,6 +1493,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
     basecamp::spawn(srv.clone());
+    tongs::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());

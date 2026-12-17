@@ -9,6 +9,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Tongs: Linear, Jira Cloud, Asana, Trello, monday.com and ClickUp.**
+  A space admin connects a tool with an API token and picks a team,
+  project, board or list (`tool_projects`, `connect_tool`). Issues, tasks
+  and cards become Request posts with a card and buttons, comments
+  follow, and finishing one in the tool resolves its post. Members
+  comment, change status, assign and set due dates from the post
+  (`tool_action`, `tool_statuses`, `tool_people`); our own comments don't
+  come back twice. Also `tool_connections`, `tool_sync`,
+  `disconnect_tool`. Feature `tongs`.
 - Bellows daily digest: at each person's digest hour, @furnace sends a
   direct message listing the nudges that waited for it (`bellows.digest`).
 - `when_build` reminders: fire when a pull request's CI turns green or red,

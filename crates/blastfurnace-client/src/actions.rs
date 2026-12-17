@@ -169,6 +169,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("basecamp_sync", "{basecamp}: read what changed in Basecamp now"),
     ("disconnect_basecamp", "{basecamp}: stop following a Basecamp account (space admins)"),
     ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall"),
+    ("tool_projects", "{space, tool, token, email?, site?, key?}: what a project tool's token can follow, to pick from (space admins); nothing is kept: [{id, name, extra?}]. tool is linear, jira, asana, trello, monday or clickup; Jira also needs email and site (acme.atlassian.net), Trello key"),
+    ("connect_tool", "{space, tool, token, project, email?, site?, key?, name?}: follow a Linear team, Jira project, Asana project, Trello board, monday.com board or ClickUp list in a space (space admins). project is an id, key or name from tool_projects. Items become Request posts with a card, comments arrive as comments; the first sync starts at once. -> {id, tool, project: {id, name}, status}"),
+    ("tool_connections", "{space?}: project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error}]; never their tokens"),
+    ("tool_sync", "{connection}: read what changed in the tool now -> {events}"),
+    ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay"),
+    ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall"),
+    ("tool_statuses", "{post}: the statuses the item behind a post can move to: [{id, name, done}]"),
+    ("tool_people", "{post}: the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username)"),
     ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)"),
     ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}"),
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
@@ -1885,6 +1893,55 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "basecamp_action" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/basecamp/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body")}))
+        }
+        "tool_projects" | "connect_tool" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            if r["action"] == "connect_tool" {
+                // @furnace signs the posts the tool's items become.
+                let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+                if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                    c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+                }
+            }
+            let mut b = json!({"space": space, "tool": s(r, "tool")?, "token": s(r, "token")?});
+            for k in ["project", "email", "site", "key", "name", "base"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            let path = if r["action"] == "connect_tool" { "/v1/tongs" } else { "/v1/tongs/projects" };
+            c.post(&sess, path, &b)
+        }
+        "tool_connections" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/tongs{q}"), std::time::Duration::from_secs(20))
+        }
+        "tool_sync" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/tongs/{}/sync", urlencoding(s(r, "connection")?)), &json!({}))
+        }
+        "disconnect_tool" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/tongs/{}", urlencoding(s(r, "connection")?)))
+        }
+        "tool_action" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"post": s(r, "post")?, "do": s(r, "do")?});
+            for k in ["body", "status", "assignee", "due"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                } else if r.get(k).is_some() {
+                    b[k] = json!("");
+                }
+            }
+            c.post(&sess, "/v1/tongs/action", &b)
+        }
+        "tool_statuses" | "tool_people" => {
+            let sess = c.require_session()?;
+            let what = if r["action"] == "tool_statuses" { "statuses" } else { "people" };
+            c.get(&sess, &format!("/v1/tongs/{what}?post={}", urlencoding(s(r, "post")?)), std::time::Duration::from_secs(30))
         }
         "connectors" => {
             let sess = c.require_session()?;

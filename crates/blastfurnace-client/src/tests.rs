@@ -2106,6 +2106,498 @@ fn basecamp_todos_and_messages_become_posts() {
     assert_eq!(ok(&aiko, json!({"action": "basecamps"})), json!([]));
 }
 
+/// The posts in a space whose card is of `kind`, by title.
+fn tool_post(c: &Client, space: &str, title: &str) -> serde_json::Value {
+    let feed = ok(c, json!({"action": "feed", "space": space}));
+    feed.as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"] == title)
+        .cloned()
+        .unwrap_or_else(|| panic!("no {title} in {feed}"))
+}
+
+fn comment_bodies(c: &Client, post: &str) -> Vec<String> {
+    let tree = ok(c, json!({"action": "tree", "post": post}));
+    tree["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+fn card_field(post: &serde_json::Value, label: &str) -> String {
+    post["card"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["label"] == label)
+        .map(|f| f["value"].as_str().unwrap().to_string())
+        .unwrap_or_default()
+}
+
+#[test]
+fn linear_issues_become_posts_and_write_back() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Product"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Linear's GraphQL API, stood in for.
+    type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+    let issue = |id: &str, title: &str, state: (&str, &str, &str), at: &str| {
+        json!({"id": id, "identifier": format!("ENG-{}", &id[3..]), "title": title,
+            "description": "Safari only", "url": format!("https://linear.app/acme/issue/{id}"),
+            "priority": 2, "priorityLabel": "High", "dueDate": null, "updatedAt": at,
+            "state": {"id": state.0, "name": state.1, "type": state.2}, "assignee": null,
+            "labels": {"nodes": [{"name": "Bug"}]},
+            "comments": {"nodes": []}})
+    };
+    let state: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "issues": [
+            issue("is-12", "Fix sign-in", ("st-todo", "Todo", "unstarted"), "2026-12-17T01:00:00.000Z"),
+            issue("is-9", "Old thing", ("st-done", "Done", "completed"), "2026-12-01T01:00:00.000Z")],
+        "sent": [], "filters": []})));
+    state.lock().unwrap()["issues"][0]["comments"]["nodes"] = json!([{"id": "cm-1", "body": "Seen on iOS too", "user": {"name": "mia", "displayName": "Mia"}}]);
+    let states = json!({"st-todo": ["Todo", "unstarted"], "st-doing": ["In Progress", "started"], "st-done": ["Done", "completed"]});
+    let st = state.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        if method != "POST" || path != "/graphql" {
+            return (404, vec![], "{}".into());
+        }
+        if h.get("authorization").map(String::as_str) != Some("lin_api_test") {
+            return (
+                200,
+                vec![],
+                json!({"errors": [{"message": "Authentication required, not authenticated"}]})
+                    .to_string(),
+            );
+        }
+        let req: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let q = req["query"].as_str().unwrap();
+        let v = &req["variables"];
+        let mut s = st.lock().unwrap();
+        let find = |s: &serde_json::Value, id: &str| {
+            s["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|i| i["id"] == id)
+        };
+        let data = if q.contains("teams(") {
+            json!({"teams": {"nodes": [{"id": "team-1", "key": "ENG", "name": "Engineering"}]}})
+        } else if q.contains("states(") {
+            json!({"team": {"states": {"nodes": [
+                {"id": "st-done", "name": "Done", "type": "completed", "position": 3},
+                {"id": "st-todo", "name": "Todo", "type": "unstarted", "position": 1},
+                {"id": "st-doing", "name": "In Progress", "type": "started", "position": 2}]}}})
+        } else if q.contains("members(") {
+            json!({"team": {"members": {"nodes": [{"id": "u-ken", "name": "ken", "displayName": "Ken", "email": "ken@acme.test"}]}}})
+        } else if q.contains("issues(") {
+            assert_eq!(v["f"]["team"]["id"]["eq"], "team-1");
+            s["filters"].as_array_mut().unwrap().push(v["f"].clone());
+            let since = v["f"]["updatedAt"]["gt"].as_str().unwrap_or("").to_string();
+            let nodes: Vec<serde_json::Value> = s["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| since.is_empty() || i["updatedAt"].as_str().unwrap() > since.as_str())
+                .cloned()
+                .collect();
+            json!({"issues": {"nodes": nodes, "pageInfo": {"hasNextPage": false, "endCursor": null}}})
+        } else if q.contains("commentCreate") {
+            let i = find(&s, v["i"]["issueId"].as_str().unwrap()).unwrap();
+            let b = v["i"]["body"].clone();
+            s["sent"].as_array_mut().unwrap().push(b.clone());
+            s["issues"][i]["comments"]["nodes"].as_array_mut().unwrap().push(
+                json!({"id": "cm-ours", "body": b, "user": {"name": "aiko", "displayName": "Aiko"}}));
+            json!({"commentCreate": {"success": true, "comment": {"id": "cm-ours"}}})
+        } else if q.contains("issueUpdate") {
+            let i = find(&s, v["id"].as_str().unwrap()).unwrap();
+            let input = v["i"].clone();
+            s["sent"].as_array_mut().unwrap().push(input.clone());
+            if let Some(sid) = input["stateId"].as_str() {
+                s["issues"][i]["state"] =
+                    json!({"id": sid, "name": states[sid][0], "type": states[sid][1]});
+            }
+            if input.get("assigneeId").is_some() {
+                s["issues"][i]["assignee"] = if input["assigneeId"] == "u-ken" {
+                    json!({"id": "u-ken", "name": "ken", "displayName": "Ken"})
+                } else {
+                    serde_json::Value::Null
+                };
+            }
+            if input.get("dueDate").is_some() {
+                s["issues"][i]["dueDate"] = input["dueDate"].clone();
+            }
+            json!({"issueUpdate": {"success": true}})
+        } else if q.contains("issue(id") {
+            let i = find(&s, v["id"].as_str().unwrap()).unwrap();
+            json!({"issue": s["issues"][i].clone()})
+        } else {
+            panic!("unexpected query {q}");
+        };
+        (200, vec![], json!({"data": data}).to_string())
+    });
+    let base = format!("{}/graphql", tiny_server(handler));
+
+    let bad = err(
+        &aiko,
+        json!({"action": "tool_projects", "space": space, "tool": "linear", "token": "nope", "base": base}),
+    );
+    assert!(bad.to_string().contains("refused the token"), "{bad}");
+    let teams = ok(
+        &aiko,
+        json!({"action": "tool_projects", "space": space, "tool": "linear", "token": "lin_api_test", "base": base}),
+    );
+    assert_eq!(
+        teams,
+        json!([{"id": "team-1", "name": "Engineering", "extra": "ENG"}])
+    );
+    let added = ok(
+        &aiko,
+        json!({"action": "connect_tool", "space": space, "tool": "linear", "token": "lin_api_test", "project": "eng", "base": base}),
+    );
+    assert_eq!(
+        added["project"],
+        json!({"id": "team-1", "name": "Engineering"})
+    );
+    let conn = added["id"].as_str().unwrap().to_string();
+    ok(&aiko, json!({"action": "tool_sync", "connection": conn}));
+    let list = ok(&aiko, json!({"action": "tool_connections", "space": space}));
+    assert_eq!(list[0]["tool"], "linear");
+    assert_eq!(list[0]["error"], serde_json::Value::Null, "{list}");
+    assert!(!list.to_string().contains("lin_api_test"));
+
+    // The open issue is a post with its card and comment; the finished one
+    // from before we followed the team isn't.
+    ok(&aiko, json!({"action": "sync"}));
+    let p = tool_post(&aiko, &space, "Fix sign-in");
+    let post = p["id"].as_str().unwrap().to_string();
+    assert_eq!(p["card"]["kind"], "linear_issue");
+    assert_eq!(card_field(&p, "Key"), "ENG-12");
+    assert_eq!(card_field(&p, "Status"), "Todo");
+    assert_eq!(card_field(&p, "Priority"), "High");
+    assert_eq!(card_field(&p, "Labels"), "Bug");
+    assert_eq!(
+        p["card"]["actions"][1]["params"]["statuses"][0]["name"],
+        "Todo"
+    );
+    assert_eq!(
+        p["card"]["actions"][4]["params"],
+        json!({"do": "close", "post": post})
+    );
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    assert!(!feed.to_string().contains("Old thing"));
+    assert!(comment_bodies(&aiko, &post)
+        .iter()
+        .any(|b| b.contains("**Mia** on Linear") && b.contains("Seen on iOS too")));
+
+    let statuses = ok(&aiko, json!({"action": "tool_statuses", "post": post}));
+    let names: Vec<&str> = statuses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Todo", "In Progress", "Done"]);
+    assert_eq!(
+        ok(&aiko, json!({"action": "tool_people", "post": post})),
+        json!([{"id": "u-ken", "name": "Ken", "extra": "ken@acme.test"}])
+    );
+
+    // Writing back.
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "comment", "body": "Thanks <3"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "status", "status": "in progress"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "assign", "assignee": "ken@acme.test"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "due", "due": "2027-01-10"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "due", "due": "soon"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "status", "status": "Shipped"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "close"}),
+    );
+    let sent = state.lock().unwrap()["sent"].clone();
+    assert!(
+        sent[0]
+            .as_str()
+            .unwrap()
+            .starts_with("Thanks <3\n\n— Aiko, from Blastfurnace"),
+        "{sent}"
+    );
+    assert_eq!(sent[1], json!({"stateId": "st-doing"}));
+    assert_eq!(sent[2], json!({"assigneeId": "u-ken"}));
+    assert_eq!(sent[3], json!({"dueDate": "2027-01-10"}));
+    assert_eq!(sent[4], json!({"stateId": "st-done"}));
+    ok(&aiko, json!({"action": "sync"}));
+    let p = tool_post(&aiko, &space, "Fix sign-in");
+    assert_eq!(card_field(&p, "Status"), "Done");
+    assert_eq!(card_field(&p, "Assignee"), "Ken");
+    assert_eq!(card_field(&p, "Due"), "2027-01-10");
+    assert_eq!(p["card"]["actions"][4]["id"], "reopen");
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+
+    // Linear reports our own changes and comment: nothing twice. Then
+    // someone reopens it in Linear.
+    {
+        let mut s = state.lock().unwrap();
+        s["issues"][0]["updatedAt"] = json!("2099-01-01T00:00:00.000Z");
+    }
+    ok(&aiko, json!({"action": "tool_sync", "connection": conn}));
+    {
+        let mut s = state.lock().unwrap();
+        s["issues"][0]["state"] = json!({"id": "st-todo", "name": "Todo", "type": "unstarted"});
+        s["issues"][0]["updatedAt"] = json!("2099-01-02T00:00:00.000Z");
+    }
+    ok(&aiko, json!({"action": "tool_sync", "connection": conn}));
+    let f = state.lock().unwrap()["filters"].clone();
+    assert!(
+        f.as_array().unwrap().last().unwrap()["updatedAt"]["gt"].is_string(),
+        "{f}"
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let bodies = comment_bodies(&aiko, &post);
+    assert!(
+        !bodies
+            .iter()
+            .any(|b| b.contains("on Linear") && b.contains("Thanks")),
+        "{bodies:?}"
+    );
+    assert_eq!(
+        bodies
+            .iter()
+            .filter(|b| b.contains("Seen on iOS too"))
+            .count(),
+        1
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("Aiko moved it to Done in Linear")),
+        "{bodies:?}"
+    );
+    assert_eq!(
+        bodies.iter().filter(|b| b.contains("Moved to")).count(),
+        1,
+        "{bodies:?}"
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("Moved to Todo in Linear (was Done)")),
+        "{bodies:?}"
+    );
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["state"], "open", "{tree}");
+
+    ok(
+        &aiko,
+        json!({"action": "disconnect_tool", "connection": conn}),
+    );
+    assert_eq!(ok(&aiko, json!({"action": "tool_connections"})), json!([]));
+}
+
+#[test]
+fn jira_issues_become_posts_and_write_back() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Ops"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Jira Cloud's REST API, stood in for.
+    type Shared = std::sync::Arc<std::sync::Mutex<serde_json::Value>>;
+    let status = |id: &str, name: &str, cat: &str| json!({"id": id, "name": name, "statusCategory": {"key": cat}});
+    let state: Shared = std::sync::Arc::new(std::sync::Mutex::new(json!({
+        "issue": {"id": "10042", "key": "OPS-7", "fields": {
+            "summary": "Renew the certificate",
+            "description": {"type": "doc", "version": 1, "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Before Friday"}]}]},
+            "status": status("1", "To Do", "new"), "assignee": null, "priority": {"name": "High"},
+            "duedate": null, "labels": ["infra"], "updated": "2026-12-17T01:00:00.000+0000"}},
+        "comments": [{"id": "9000", "author": {"displayName": "Mia"},
+            "body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Ordered it"}]}]}}],
+        "sent": [], "jql": []})));
+    let st = state.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        if h.get("authorization").map(String::as_str) != Some("Basic YWlrb0BhY21lLnRlc3Q6anQtMQ==")
+        {
+            return (401, vec![], "{}".into());
+        }
+        let (p, _q) = path.split_once('?').unwrap_or((path, ""));
+        let mut s = st.lock().unwrap();
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let out = match (method, p) {
+            ("GET", "/rest/api/3/project/search") => {
+                json!({"values": [{"id": "10000", "key": "OPS", "name": "Operations"}], "isLast": true})
+            }
+            ("GET", "/rest/api/3/project/10000/statuses") => json!([{"name": "Task", "statuses": [
+                {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+                {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+                {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}]}]),
+            ("POST", "/rest/api/3/search/jql") => {
+                s["jql"].as_array_mut().unwrap().push(body["jql"].clone());
+                json!({"issues": [s["issue"].clone()], "isLast": true})
+            }
+            ("GET", "/rest/api/3/issue/10042") => s["issue"].clone(),
+            ("GET", "/rest/api/3/issue/10042/comment") => {
+                json!({"comments": s["comments"].clone()})
+            }
+            ("POST", "/rest/api/3/issue/10042/comment") => {
+                s["sent"].as_array_mut().unwrap().push(body["body"].clone());
+                let mine = json!({"id": "9001", "author": {"displayName": "Aiko"}, "body": body["body"].clone()});
+                s["comments"].as_array_mut().unwrap().push(mine);
+                return (201, vec![], json!({"id": "9001"}).to_string());
+            }
+            ("GET", "/rest/api/3/issue/10042/transitions") => json!({"transitions": [
+                {"id": "21", "to": {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}}},
+                {"id": "31", "to": {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}}]}),
+            ("POST", "/rest/api/3/issue/10042/transitions") => {
+                let t = body["transition"]["id"].as_str().unwrap().to_string();
+                s["sent"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(format!("transition {t}")));
+                s["issue"]["fields"]["status"] = if t == "31" {
+                    json!({"id": "5", "name": "Done", "statusCategory": {"key": "done"}})
+                } else {
+                    json!({"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}})
+                };
+                return (204, vec![], String::new());
+            }
+            ("GET", "/rest/api/3/user/assignable/search") => {
+                json!([{"accountId": "acc-ken", "displayName": "Ken", "emailAddress": "ken@acme.test"}])
+            }
+            ("PUT", "/rest/api/3/issue/10042/assignee") => {
+                s["sent"].as_array_mut().unwrap().push(body.clone());
+                s["issue"]["fields"]["assignee"] =
+                    json!({"accountId": "acc-ken", "displayName": "Ken"});
+                return (204, vec![], String::new());
+            }
+            ("PUT", "/rest/api/3/issue/10042") => {
+                s["sent"].as_array_mut().unwrap().push(body.clone());
+                s["issue"]["fields"]["duedate"] = body["fields"]["duedate"].clone();
+                return (204, vec![], String::new());
+            }
+            _ => return (404, vec![], "{}".into()),
+        };
+        (200, vec![], out.to_string())
+    });
+    let base = tiny_server(handler);
+    err(
+        &aiko,
+        json!({"action": "connect_tool", "space": space, "tool": "jira", "token": "jt-1", "project": "OPS", "base": base}),
+    );
+    let added = ok(
+        &aiko,
+        json!({"action": "connect_tool", "space": space, "tool": "jira", "token": "jt-1", "email": "aiko@acme.test", "project": "OPS", "base": base}),
+    );
+    let conn = added["id"].as_str().unwrap().to_string();
+    ok(&aiko, json!({"action": "tool_sync", "connection": conn}));
+    ok(&aiko, json!({"action": "sync"}));
+    let p = tool_post(&aiko, &space, "Renew the certificate");
+    let post = p["id"].as_str().unwrap().to_string();
+    assert_eq!(p["card"]["kind"], "jira_issue");
+    assert_eq!(card_field(&p, "Key"), "OPS-7");
+    assert_eq!(card_field(&p, "Status"), "To Do");
+    assert_eq!(card_field(&p, "Link"), format!("{base}/browse/OPS-7"));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["body"], "Before Friday");
+    assert!(comment_bodies(&aiko, &post)
+        .iter()
+        .any(|b| b.contains("**Mia** on Jira:\n\nOrdered it")));
+
+    let st = ok(&aiko, json!({"action": "tool_statuses", "post": post}));
+    assert_eq!(st[1], json!({"id": "5", "name": "Done", "done": true}));
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "comment", "body": "Renewed.\nAll good"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "assign", "assignee": "Ken"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "due", "due": "2027-01-10"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "tool_action", "post": post, "do": "close"}),
+    );
+    let sent = state.lock().unwrap()["sent"].clone();
+    assert_eq!(
+        sent[0]["content"][0]["content"][0]["text"], "Renewed.",
+        "{sent}"
+    );
+    assert_eq!(sent[0]["content"][1]["content"][0]["text"], "All good");
+    assert_eq!(sent[1], json!({"accountId": "acc-ken"}));
+    assert_eq!(sent[2], json!({"fields": {"duedate": "2027-01-10"}}));
+    assert_eq!(sent[3], "transition 31");
+
+    // The next sync sees our comment and changes: no duplicates.
+    state.lock().unwrap()["issue"]["fields"]["updated"] = json!("2099-01-01T00:00:00.000+0000");
+    ok(&aiko, json!({"action": "tool_sync", "connection": conn}));
+    let jql = state.lock().unwrap()["jql"].clone();
+    assert!(
+        jql.as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("updated >= -"),
+        "{jql}"
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let p = tool_post(&aiko, &space, "Renew the certificate");
+    assert_eq!(card_field(&p, "Status"), "Done");
+    assert_eq!(card_field(&p, "Assignee"), "Ken");
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["state"], "resolved");
+    let bodies = comment_bodies(&aiko, &post);
+    assert!(
+        !bodies
+            .iter()
+            .any(|b| b.contains("Renewed") && b.contains("on Jira")),
+        "{bodies:?}"
+    );
+    assert!(!bodies.iter().any(|b| b.contains("Moved to")), "{bodies:?}");
+}
+
 #[test]
 fn members_ask_the_servers_ai_through_a_plan_or_any_key() {
     let (url, _sd) = start_server();

@@ -1,0 +1,1422 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Tongs: project-management tools as posts.
+//!
+//! A space admin connects Linear, Jira Cloud, Asana, Trello, monday.com or
+//! ClickUp with a personal API token and picks what to follow (a Linear
+//! team, Jira project, Asana project, Trello board, monday board or ClickUp
+//! list). Every few minutes the server asks the tool what changed:
+//!
+//! - each issue, task, card or item becomes a Request post with a card
+//!   (`linear_issue`, `jira_issue`, `asana_task`, `trello_card`,
+//!   `monday_item`, `clickup_task`): key, status, assignee, priority, due
+//!   date, labels and link, with Comment, Status, Assign, Due and
+//!   Close/Reopen buttons;
+//! - its comments arrive as comments on the post;
+//! - a change of status in the tool updates the card, and moving it to a
+//!   done status resolves the post (back again reopens it).
+//!
+//! The buttons run `tool_action {post, do, …}`, which writes back to the
+//! tool with the connection's token: comments (through the secret firewall),
+//! a status (one of the tool's own, from `tool_statuses`), an assignee (from
+//! `tool_people`) or a due date. Comments we send are remembered so they
+//! don't come back as duplicates. Tokens stay in the server's encrypted
+//! database and are never answered.
+//!
+//! Each tool's file is its API mapping; the posts, cards and links are here.
+//! The `auth` in a connection's config is `token` today; OAuth can be added
+//! as another kind with its tokens in the same secret.
+
+use crate::forge::{clip, Ctx};
+use crate::{auth, blocking, db, ApiResult, Shared};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use blastfurnace_engine::Store;
+use blastfurnace_proto::{new_id, now_ms, Card, CardAction, CardField, Op, PostState, PostType};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+pub mod asana;
+pub mod clickup;
+pub mod jira;
+pub mod linear;
+pub mod monday;
+pub mod trello;
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_tongs(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    name TEXT NOT NULL,
+    project TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    config TEXT NOT NULL DEFAULT '{}',
+    secret TEXT NOT NULL DEFAULT '{}',
+    meta TEXT NOT NULL DEFAULT '{}',
+    cursor INTEGER,
+    status TEXT NOT NULL,
+    last_sync INTEGER,
+    error TEXT,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"#;
+
+const AGENT: &str = "Blastfurnace (https://github.com/richardnorthcott/blastfurnace)";
+/// Items read on a connection's first sync.
+const FIRST: usize = 200;
+/// Items whose comments are read in one sync, when the tool needs a call each.
+const COMMENT_READS: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Linear,
+    Jira,
+    Asana,
+    Trello,
+    Monday,
+    ClickUp,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 6] = [
+        Tool::Asana,
+        Tool::ClickUp,
+        Tool::Jira,
+        Tool::Linear,
+        Tool::Monday,
+        Tool::Trello,
+    ];
+
+    pub fn parse(s: &str) -> Option<Tool> {
+        Tool::ALL
+            .into_iter()
+            .find(|t| t.id() == s.trim().to_ascii_lowercase())
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::Linear => "linear",
+            Tool::Jira => "jira",
+            Tool::Asana => "asana",
+            Tool::Trello => "trello",
+            Tool::Monday => "monday",
+            Tool::ClickUp => "clickup",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Linear => "Linear",
+            Tool::Jira => "Jira",
+            Tool::Asana => "Asana",
+            Tool::Trello => "Trello",
+            Tool::Monday => "monday.com",
+            Tool::ClickUp => "ClickUp",
+        }
+    }
+
+    pub fn card_kind(self) -> &'static str {
+        match self {
+            Tool::Linear => "linear_issue",
+            Tool::Jira => "jira_issue",
+            Tool::Asana => "asana_task",
+            Tool::Trello => "trello_card",
+            Tool::Monday => "monday_item",
+            Tool::ClickUp => "clickup_task",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Tool::Linear => "https://api.linear.app/graphql",
+            Tool::Jira => "",
+            Tool::Asana => "https://app.asana.com/api/1.0",
+            Tool::Trello => "https://api.trello.com/1",
+            Tool::Monday => "https://api.monday.com/v2",
+            Tool::ClickUp => "https://api.clickup.com/api/v2",
+        }
+    }
+}
+
+/// An issue, task, card or item, as every tool's file maps it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Item {
+    pub id: String,
+    /// The tool's own short name for it, such as `ENG-12`.
+    pub key: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub status: String,
+    pub done: bool,
+    pub assignees: Vec<String>,
+    pub priority: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due: Option<String>,
+    pub labels: Vec<String>,
+    /// Milliseconds.
+    pub updated: i64,
+    /// Comments, when the tool gave them with the item.
+    pub comments: Option<Vec<Comment>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+}
+
+/// A status, a person or a project: something to pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    /// A project's key, a person's email.
+    pub extra: Option<String>,
+    /// For statuses: whether it counts as finished.
+    pub done: bool,
+}
+
+impl Choice {
+    pub fn new(id: impl ToString, name: impl ToString) -> Choice {
+        Choice {
+            id: id.to_string(),
+            name: name.to_string(),
+            extra: None,
+            done: false,
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut v = json!({"id": self.id, "name": self.name});
+        if let Some(e) = &self.extra {
+            v["extra"] = json!(e);
+        }
+        v
+    }
+
+    fn matches(&self, want: &str) -> bool {
+        let w = want.trim();
+        self.id == w
+            || self.name.eq_ignore_ascii_case(w)
+            || self
+                .extra
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(w))
+    }
+}
+
+/// What a tool's file needs to call its API.
+pub struct Api {
+    pub tool: Tool,
+    pub base: String,
+    pub cfg: Value,
+    pub sec: Value,
+    /// The followed team, project, board or list.
+    pub project: String,
+    pub h: reqwest::Client,
+}
+
+impl Api {
+    fn new(tool: Tool, cfg: Value, sec: Value, project: String) -> Result<Api> {
+        let base = match cfg["base"].as_str() {
+            Some(b) => b.trim_end_matches('/').to_string(),
+            None => tool.base().to_string(),
+        };
+        ensure!(!base.is_empty(), "invalid: {} needs its site", tool.name());
+        Ok(Api {
+            tool,
+            base,
+            cfg,
+            sec,
+            project,
+            h: reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .user_agent(AGENT)
+                .build()?,
+        })
+    }
+
+    pub fn token(&self) -> &str {
+        self.sec["token"].as_str().unwrap_or("")
+    }
+
+    /// A request to `path` under the API's address, signed in.
+    pub fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let url = if path.is_empty() {
+            self.base.clone()
+        } else {
+            format!("{}{path}", self.base)
+        };
+        let rb = self.h.request(method, url);
+        let t = self.token();
+        match self.tool {
+            Tool::Jira => rb.basic_auth(self.cfg["email"].as_str().unwrap_or(""), Some(t)),
+            Tool::Asana => rb.bearer_auth(t),
+            Tool::Trello => rb.header(
+                "Authorization",
+                format!(
+                    "OAuth oauth_consumer_key=\"{}\", oauth_token=\"{t}\"",
+                    self.sec["key"].as_str().unwrap_or("")
+                ),
+            ),
+            Tool::Monday => rb
+                .header("Authorization", t)
+                .header("API-Version", "2025-04"),
+            Tool::Linear | Tool::ClickUp => rb.header("Authorization", t),
+        }
+    }
+
+    /// Sends a request and reads its JSON answer, saying plainly what went
+    /// wrong. Errors never carry the address, which could hold a token.
+    pub async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
+        let name = self.tool.name();
+        let r = rb
+            .send()
+            .await
+            .map_err(|e| anyhow!("{name} didn't answer: {}", e.without_url()))?;
+        let status = r.status();
+        let text = r.text().await.unwrap_or_default();
+        match status.as_u16() {
+            200..=299 => {}
+            401 | 403 => bail!("{name} refused the token ({status}); check it, or make a new one"),
+            404 => bail!("not found: {name} has no such item, or the token can't see it"),
+            429 => bail!("{name} is limiting requests; trying again later"),
+            _ => bail!("{name} answered {status}: {}", clip(text.trim(), 200)),
+        }
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).with_context(|| format!("{name} answered something odd"))
+    }
+
+    /// A GraphQL query (Linear, monday.com); answers `data`.
+    pub async fn gql(&self, query: &str, vars: Value) -> Result<Value> {
+        let v = self
+            .send(
+                self.req(reqwest::Method::POST, "")
+                    .json(&json!({"query": query, "variables": vars})),
+            )
+            .await?;
+        if let Some(e) = v["errors"].as_array().and_then(|e| e.first()) {
+            let msg = e["message"].as_str().unwrap_or("an error");
+            if msg.to_ascii_lowercase().contains("authenticat") {
+                bail!("{} refused the token: {msg}", self.tool.name());
+            }
+            bail!("{} answered: {}", self.tool.name(), clip(msg, 200));
+        }
+        Ok(v["data"].clone())
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value> {
+        self.send(self.req(reqwest::Method::GET, path)).await
+    }
+
+    pub async fn put(&self, path: &str, body: Value) -> Result<Value> {
+        self.send(self.req(reqwest::Method::PUT, path).json(&body))
+            .await
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> Result<Value> {
+        self.send(self.req(reqwest::Method::POST, path).json(&body))
+            .await
+    }
+}
+
+/// Calls the same function in the tool's own file.
+macro_rules! each {
+    ($a:expr, $f:ident ( $($arg:expr),* )) => {
+        match $a.tool {
+            Tool::Linear => linear::$f($a, $($arg),*).await,
+            Tool::Jira => jira::$f($a, $($arg),*).await,
+            Tool::Asana => asana::$f($a, $($arg),*).await,
+            Tool::Trello => trello::$f($a, $($arg),*).await,
+            Tool::Monday => monday::$f($a, $($arg),*).await,
+            Tool::ClickUp => clickup::$f($a, $($arg),*).await,
+        }
+    };
+}
+
+// MARK: helpers for the tools' files
+
+/// Milliseconds from an RFC 3339 time (or Jira's `+0000` form).
+pub fn ms_of(t: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(t)
+        .or_else(|_| chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .map(|d| d.timestamp_millis())
+        .unwrap_or(0)
+}
+
+/// RFC 3339 for milliseconds.
+pub fn iso_of(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// The `YYYY-MM-DD` at the start of a date or time.
+pub fn day_of(t: &str) -> Option<String> {
+    let d = t.get(..10)?;
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
+    Some(d.to_string())
+}
+
+/// Milliseconds at noon UTC on a `YYYY-MM-DD` (so the day is right
+/// everywhere a tool shows it).
+pub fn noon_ms(day: &str) -> Result<i64> {
+    let d =
+        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").context("invalid: due is YYYY-MM-DD")?;
+    Ok(d.and_hms_opt(12, 0, 0)
+        .context("invalid date")?
+        .and_utc()
+        .timestamp_millis())
+}
+
+/// A string from a JSON string or number.
+pub fn sid(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    }
+}
+
+pub fn opt(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Statuses that usually mean finished, for tools without a category.
+pub fn done_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "done" | "complete" | "completed" | "closed" | "finished" | "shipped" | "resolved"
+    )
+}
+
+// MARK: connections
+
+fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
+    Ok(
+        matches!(s.role(space, account)?.as_deref(), Some("owner" | "admin"))
+            || db::is_admin(s, account)?,
+    )
+}
+
+fn safe_base(u: &str) -> bool {
+    cfg!(debug_assertions) && u.starts_with("http://127.0.0.1:")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddReq {
+    pub space: String,
+    pub tool: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The team, project, board or list: its id, key or name.
+    #[serde(default)]
+    pub project: Option<String>,
+    pub token: String,
+    /// Jira: the account's email.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Jira: the site, such as `acme.atlassian.net`.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// Trello: the API key the token belongs to.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// For tests: another API address (http://127.0.0.1 in debug builds).
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+/// The config and secret for a request to connect, checked.
+fn config_of(req: &AddReq) -> Result<(Tool, Value, Value)> {
+    let tool = Tool::parse(&req.tool).with_context(|| {
+        format!(
+            "invalid: tool is one of {}",
+            Tool::ALL.map(|t| t.id()).join(", ")
+        )
+    })?;
+    let token = req.token.trim();
+    ensure!(
+        !token.is_empty() && token.len() < 4096,
+        "invalid: {} needs a token",
+        tool.name()
+    );
+    let mut cfg = json!({"auth": "token"});
+    let mut sec = json!({"token": token});
+    if let Some(b) = &req.base {
+        ensure!(safe_base(b), "invalid: base is only for tests");
+        cfg["base"] = json!(b.trim_end_matches('/'));
+    }
+    match tool {
+        Tool::Jira => {
+            let email = req
+                .email
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| e.contains('@'))
+                .context("invalid: Jira needs the email of the account the API token belongs to")?;
+            cfg["email"] = json!(email);
+            if req.base.is_none() {
+                let site = req
+                    .site
+                    .as_deref()
+                    .context("invalid: Jira needs its site, such as acme.atlassian.net")?
+                    .trim()
+                    .trim_start_matches("https://")
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase();
+                ensure!(
+                    (site.ends_with(".atlassian.net") || site.ends_with(".jira.com"))
+                        && site
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'),
+                    "invalid: site is your Jira Cloud address, such as acme.atlassian.net"
+                );
+                cfg["base"] = json!(format!("https://{site}"));
+            }
+        }
+        Tool::Trello => {
+            let key = req
+                .key
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .context("invalid: Trello needs the API key as well as the token")?;
+            sec["key"] = json!(key);
+        }
+        _ => {}
+    }
+    Ok((tool, cfg, sec))
+}
+
+fn check_space(srv: &Shared, space: &str, actor: &str, posting: bool) -> Result<()> {
+    let (sp, a) = (space.to_string(), actor.to_string());
+    srv.with_store(|s| {
+        ensure!(
+            can_manage(s, &sp, &a)?,
+            "forbidden: space admins connect project tools"
+        );
+        ensure!(
+            !posting || s.role(&sp, &srv.bot.account)?.is_some(),
+            "add @furnace to the space as an agent first; it signs the tools' posts"
+        );
+        Ok(())
+    })
+}
+
+/// The projects a token can see, to pick from; nothing is kept.
+pub async fn projects(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
+    check_space(srv, &req.space, actor, false)?;
+    let (tool, cfg, sec) = config_of(req)?;
+    let a = Api::new(tool, cfg, sec, String::new())?;
+    let list: Vec<Choice> = each!(&a, projects())?;
+    Ok(json!(list.iter().map(Choice::json).collect::<Vec<_>>()))
+}
+
+pub async fn add(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
+    check_space(srv, &req.space, actor, true)?;
+    let (tool, cfg, sec) = config_of(req)?;
+    let want = req
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .with_context(|| {
+            format!(
+                "invalid: say which {} to follow (project); tool_projects lists them",
+                match tool {
+                    Tool::Linear => "team",
+                    Tool::Trello | Tool::Monday => "board",
+                    Tool::ClickUp => "list",
+                    _ => "project",
+                }
+            )
+        })?;
+    let mut a = Api::new(tool, cfg, sec, String::new())?;
+    let list: Vec<Choice> = each!(&a, projects())?;
+    let p = list
+        .iter()
+        .find(|c| c.matches(want))
+        .with_context(|| {
+            format!(
+                "not found: no {} project {want} for that token",
+                tool.name()
+            )
+        })?
+        .clone();
+    a.project = p.id.clone();
+    let id = new_id("tg");
+    let name = req
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("{}: {}", tool.name(), p.name));
+    let (sp, ac, id2) = (req.space.clone(), actor.to_string(), id.clone());
+    let (cfg, sec) = (a.cfg.to_string(), a.sec.to_string());
+    srv.with_store(|s| {
+        s.conn().execute(
+            "INSERT INTO srv_tongs(id, space, tool, name, project, project_name, config, secret, status, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'connected', ?9, ?10)",
+            params![id2, sp, tool.id(), clip(name.trim(), 80), p.id, clip(&p.name, 200), cfg, sec, ac, now_ms()],
+        )?;
+        db::audit(s, &ac, "tool_connected", &id2)?;
+        Ok(())
+    })?;
+    // The first sync reads a lot; it runs on its own.
+    let (srv2, id2) = (srv.clone(), id.clone());
+    tokio::spawn(async move {
+        if let Err(e) = sync(&srv2, &id2).await {
+            record_error(&srv2, &id2, &e);
+        }
+    });
+    Ok(json!({
+        "id": id,
+        "tool": tool.id(),
+        "project": {"id": p.id, "name": p.name},
+        "status": "connected",
+    }))
+}
+
+pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
+    let rows: Vec<Value> = s
+        .conn()
+        .prepare(
+            "SELECT id, space, tool, name, project, project_name, status, last_sync, error FROM srv_tongs
+             WHERE (?1 IS NULL OR space = ?1) ORDER BY created_at",
+        )?
+        .query_map([space], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?, "space": r.get::<_, String>(1)?,
+                "tool": r.get::<_, String>(2)?, "name": r.get::<_, String>(3)?,
+                "project": {"id": r.get::<_, String>(4)?, "name": r.get::<_, String>(5)?},
+                "status": r.get::<_, String>(6)?, "last_sync": r.get::<_, Option<i64>>(7)?,
+                "error": r.get::<_, Option<String>>(8)?,
+            }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let admin = db::is_admin(s, account)?;
+    let mut out = vec![];
+    for v in rows {
+        if admin
+            || s.role(v["space"].as_str().unwrap_or(""), account)?
+                .is_some()
+        {
+            out.push(v);
+        }
+    }
+    Ok(json!(out))
+}
+
+pub fn remove(s: &Store, actor: &str, id: &str) -> Result<()> {
+    let space: String = s
+        .conn()
+        .query_row("SELECT space FROM srv_tongs WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .context("no such tool connection")?;
+    ensure!(
+        can_manage(s, &space, actor)?,
+        "forbidden: space admins disconnect project tools"
+    );
+    s.conn()
+        .execute("DELETE FROM srv_tongs WHERE id = ?1", [id])?;
+    db::audit(s, actor, "tool_disconnected", id)?;
+    Ok(())
+}
+
+struct Conn {
+    space: String,
+    cursor: Option<i64>,
+    meta: Value,
+    api: Api,
+}
+
+fn load(srv: &Shared, id: &str) -> Result<Conn> {
+    type Row = (String, String, String, String, String, String, Option<i64>);
+    let row: Row = srv.with_store(|s| {
+        s.conn()
+            .query_row(
+                "SELECT space, tool, project, config, secret, meta, cursor FROM srv_tongs WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()?
+            .context("no such tool connection")
+    })?;
+    let (space, tool, project, cfg, sec, meta, cursor) = row;
+    let tool = Tool::parse(&tool).context("unknown tool")?;
+    Ok(Conn {
+        space,
+        cursor,
+        meta: serde_json::from_str(&meta).unwrap_or_default(),
+        api: Api::new(
+            tool,
+            serde_json::from_str(&cfg).unwrap_or_default(),
+            serde_json::from_str(&sec).unwrap_or_default(),
+            project,
+        )?,
+    })
+}
+
+fn record_error(srv: &Shared, id: &str, e: &anyhow::Error) {
+    let msg = format!("{e:#}");
+    let _ = srv.with_store(|s| {
+        s.conn().execute(
+            "UPDATE srv_tongs SET error = ?2 WHERE id = ?1",
+            params![id, clip(&msg, 300)],
+        )?;
+        Ok(())
+    });
+}
+
+/// One sync or action at a time per connection, so a comment we send is
+/// remembered before a sync could read it back.
+fn lock_of(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Default::default);
+    LOCKS
+        .lock()
+        .expect("tongs locks")
+        .entry(id.to_string())
+        .or_default()
+        .clone()
+}
+
+// MARK: posts and cards
+
+fn statuses_of(meta: &Value) -> Vec<Choice> {
+    meta["statuses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| Choice {
+            id: sid(&s["id"]),
+            name: s["name"].as_str().unwrap_or("").to_string(),
+            extra: None,
+            done: s["done"].as_bool().unwrap_or(false),
+        })
+        .collect()
+}
+
+/// The card for an item. The Status button carries the tool's statuses when
+/// they fit, so an app can offer them without asking.
+pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
+    let mut fields = vec![];
+    let mut add = |l: &str, v: String| {
+        if !v.trim().is_empty() {
+            fields.push(CardField {
+                label: l.into(),
+                value: clip(v.trim(), 300),
+            })
+        }
+    };
+    add("Key", it.key.clone().unwrap_or_default());
+    add("Status", it.status.clone());
+    add("Assignee", it.assignees.join(", "));
+    add("Priority", it.priority.clone().unwrap_or_default());
+    add("Due", it.due.clone().unwrap_or_default());
+    add("Labels", it.labels.join(", "));
+    add("Link", it.url.clone());
+    let act = |id: &str, label: &str| CardAction {
+        id: id.into(),
+        label: label.into(),
+        action: "tool_action".into(),
+        params: json!({ "do": id }),
+    };
+    let mut status = act("status", "Status");
+    let list: Vec<Value> = statuses
+        .iter()
+        .map(|s| json!({"id": s.id, "name": s.name, "done": s.done}))
+        .collect();
+    if !list.is_empty() && json!(list).to_string().len() < 1_500 {
+        status.params["statuses"] = json!(list);
+    }
+    let mut actions = vec![
+        act("comment", "Comment"),
+        status,
+        act("assign", "Assign"),
+        act("due", "Due date"),
+    ];
+    actions.push(if it.done {
+        act("reopen", "Reopen")
+    } else {
+        act("close", "Close")
+    });
+    let title = if it.title.trim().is_empty() {
+        tool.name()
+    } else {
+        it.title.trim()
+    };
+    Card {
+        kind: tool.card_kind().into(),
+        title: clip(title, 200),
+        fields,
+        actions,
+    }
+}
+
+fn status_field(card: &Value) -> String {
+    card["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|f| f["label"] == "Status")
+        .and_then(|f| f["value"].as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Turns items into posts and comments, or brings their posts up to date.
+/// `quiet` leaves out the notes about changes (we made them ourselves).
+/// `first` skips items already finished when we first see them. Returns
+/// events applied.
+#[allow(clippy::too_many_arguments)]
+fn apply_items(
+    s: &mut Store,
+    bot: &db::Bot,
+    id: &str,
+    space: &str,
+    tool: Tool,
+    items: &[Item],
+    statuses: &[Choice],
+    quiet: bool,
+    first: bool,
+) -> Result<usize> {
+    let mut cx = Ctx {
+        store: s,
+        bot,
+        hook: id,
+        space,
+        applied: vec![],
+        woke: 0,
+    };
+    let tn = tool.name();
+    for it in items {
+        let card = card_for(tool, it, statuses);
+        let post = match cx.link("tg_item", &it.id)? {
+            None => {
+                if first && it.done {
+                    continue;
+                }
+                let post = cx.create(
+                    "tg_item",
+                    &it.id,
+                    PostType::Request,
+                    card.title.clone(),
+                    it.body.clone(),
+                    None,
+                    Some(card),
+                )?;
+                if it.done {
+                    cx.state(&post, PostState::Resolved)?;
+                }
+                // Comments from before we followed it are its history.
+                post
+            }
+            Some(post) => {
+                type Row = (String, String, Option<String>, String);
+                let (title, body, old, state): Row = cx.store.conn().query_row(
+                    "SELECT title, body, card, state FROM posts WHERE id = ?1",
+                    [&post],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?;
+                let old: Value = old
+                    .and_then(|o| serde_json::from_str(&o).ok())
+                    .unwrap_or_default();
+                let mut new = card.clone();
+                for a in &mut new.actions {
+                    a.params["post"] = json!(post);
+                }
+                let new_title = clip(&card.title, 290);
+                let new_body = clip(&it.body, 60_000);
+                let card_changed = serde_json::to_value(&new)? != old;
+                let title = (title != new_title).then_some(new_title);
+                let body = (body != new_body).then_some(new_body);
+                if card_changed || title.is_some() || body.is_some() {
+                    cx.apply(Op::PostEdit {
+                        post: post.clone(),
+                        title,
+                        body,
+                        card: card_changed.then_some(new),
+                    })?;
+                }
+                let was = status_field(&old);
+                if !quiet && !was.is_empty() && was != it.status && !it.status.is_empty() {
+                    cx.note(&post, format!("Moved to {} in {tn} (was {was})", it.status))?;
+                }
+                let resolved = state == "resolved";
+                if it.done && !resolved {
+                    cx.state(&post, PostState::Resolved)?;
+                } else if !it.done && resolved {
+                    cx.state(&post, PostState::Open)?;
+                }
+                post
+            }
+        };
+        for c in it.comments.iter().flatten() {
+            if cx.link("tg_comment", &c.id)?.is_some() {
+                continue;
+            }
+            cx.apply(Op::CommentCreate {
+                comment: new_id("c"),
+                post: post.clone(),
+                parent: None,
+                body: clip(&format!("**{}** on {tn}:\n\n{}", c.author, c.body), 60_000),
+                comment_kind: blastfurnace_proto::CommentKind::System,
+                anchor: None,
+                card: None,
+            })?;
+            cx.set_link("tg_comment", &c.id, &post, None)?;
+        }
+    }
+    Ok(cx.applied.len())
+}
+
+async fn apply(
+    srv: &Shared,
+    id: &str,
+    c: &Conn,
+    items: Vec<Item>,
+    statuses: Vec<Choice>,
+    quiet: bool,
+    first: bool,
+) -> Result<usize> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let (srv2, id2, space, tool) = (srv.clone(), id.to_string(), c.space.clone(), c.api.tool);
+    let n = blocking(move || {
+        let bot = &srv2.bot;
+        srv2.with_store(|s| {
+            apply_items(s, bot, &id2, &space, tool, &items, &statuses, quiet, first)
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    if n > 0 {
+        srv.notify();
+    }
+    Ok(n)
+}
+
+/// Reads what changed in the tool since last time.
+pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
+    let lock = lock_of(id);
+    let _g = lock.lock().await;
+    let mut c = load(srv, id)?;
+    let started = now_ms();
+    let statuses: Vec<Choice> = each!(&c.api, statuses())?;
+    c.meta["statuses"] = json!(statuses
+        .iter()
+        .map(|s| json!({"id": s.id, "name": s.name, "done": s.done}))
+        .collect::<Vec<_>>());
+    // A little overlap, for clocks and slow writes on the tool's side.
+    let since = c.cursor.map(|t| t - 3 * 60_000);
+    let mut items: Vec<Item> = each!(&c.api, items(since))?;
+    items.sort_by_key(|i| i.updated);
+    if since.is_none() && items.len() > FIRST {
+        items.drain(..items.len() - FIRST);
+    }
+    // Comments, for tools that need a call per item; newest items first.
+    let mut reads = 0;
+    for it in items.iter_mut().rev() {
+        if it.comments.is_none() && reads < COMMENT_READS {
+            reads += 1;
+            let cs: Vec<Comment> = each!(&c.api, comments(&it.id))?;
+            it.comments = Some(cs);
+        }
+    }
+    let n = apply(srv, id, &c, items, statuses, false, since.is_none()).await?;
+    let meta = c.meta.to_string();
+    srv.with_store(|s| {
+        s.conn().execute(
+            "UPDATE srv_tongs SET cursor = ?2, meta = ?3, last_sync = ?4, error = NULL WHERE id = ?1",
+            params![id, started, meta, now_ms()],
+        )?;
+        Ok(())
+    })?;
+    Ok(n)
+}
+
+/// The connection and item behind a post, if a member may act on it.
+fn item_of(srv: &Shared, account: &str, post: &str) -> Result<(String, String)> {
+    let (p, a) = (post.to_string(), account.to_string());
+    srv.with_store(|s| {
+        let row: Option<(String, String)> = s
+            .conn()
+            .query_row(
+                "SELECT l.hook, l.key FROM srv_forge_links l JOIN srv_tongs t ON t.id = l.hook
+                 WHERE l.post = ?1 AND l.kind = 'tg_item'",
+                [&p],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let row = row.context("not found: that post didn't come from a project tool")?;
+        let space: String =
+            s.conn()
+                .query_row("SELECT space FROM posts WHERE id = ?1", [&p], |r| r.get(0))?;
+        ensure!(
+            matches!(
+                s.role(&space, &a)?.as_deref(),
+                Some("owner" | "admin" | "member")
+            ),
+            "forbidden: members of the space act on its tools' items"
+        );
+        Ok(row)
+    })
+}
+
+/// The statuses the item behind a post can move to.
+pub async fn statuses(srv: &Shared, account: &str, post: &str) -> Result<Value> {
+    let (id, item) = item_of(srv, account, post)?;
+    let c = load(srv, &id)?;
+    let list: Vec<Choice> = match c.api.tool {
+        Tool::Jira => jira::transitions(&c.api, &item).await?,
+        _ => each!(&c.api, statuses())?,
+    };
+    Ok(json!(list
+        .iter()
+        .map(|s| json!({"id": s.id, "name": s.name, "done": s.done}))
+        .collect::<Vec<_>>()))
+}
+
+/// The people the item behind a post can be assigned to.
+pub async fn people(srv: &Shared, account: &str, post: &str) -> Result<Value> {
+    let (id, _) = item_of(srv, account, post)?;
+    let c = load(srv, &id)?;
+    let list: Vec<Choice> = each!(&c.api, people())?;
+    Ok(json!(list.iter().map(Choice::json).collect::<Vec<_>>()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ActReq {
+    pub post: String,
+    #[serde(rename = "do")]
+    pub what: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// A status's id or name.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// A person's id, email or name; empty to unassign.
+    #[serde(default)]
+    pub assignee: Option<String>,
+    /// `YYYY-MM-DD`; empty to clear.
+    #[serde(default)]
+    pub due: Option<String>,
+}
+
+/// Picks the status for close (finished) or reopen (not).
+fn pick(statuses: &[Choice], done: bool) -> Option<&Choice> {
+    let pref: &[&str] = if done {
+        &["done", "completed", "complete", "closed"]
+    } else {
+        &[
+            "to do",
+            "todo",
+            "open",
+            "not started",
+            "backlog",
+            "reopened",
+        ]
+    };
+    pref.iter()
+        .find_map(|p| {
+            statuses
+                .iter()
+                .find(|s| s.done == done && s.name.eq_ignore_ascii_case(p))
+        })
+        .or_else(|| statuses.iter().find(|s| s.done == done))
+}
+
+/// Acts on the item behind a post, in the tool.
+pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
+    let (id, item) = item_of(srv, account, &req.post)?;
+    let lock = lock_of(&id);
+    let _g = lock.lock().await;
+    let c = load(srv, &id)?;
+    let a = &c.api;
+    let tn = a.tool.name();
+    let name: String =
+        srv.with_store(|s| Ok(s.account(account)?.map(|a| a.name).unwrap_or_default()))?;
+    let mut sent_comment = None;
+    let note = match req.what.as_str() {
+        "comment" => {
+            let text = req
+                .body
+                .as_deref()
+                .filter(|b| !b.trim().is_empty())
+                .context("invalid: comment needs body")?;
+            let text = srv.with_store(|s| Ok(crate::guard::outbound(s, text)))?;
+            let signed = format!("{text}\n\n— {name}, from Blastfurnace");
+            let cid: String = each!(a, comment(&item, &signed))?;
+            sent_comment = Some(cid);
+            None
+        }
+        "status" | "close" | "reopen" => {
+            let list: Vec<Choice> = match a.tool {
+                Tool::Jira => jira::transitions(a, &item).await?,
+                _ => each!(a, statuses())?,
+            };
+            let to = match req.what.as_str() {
+                "status" => {
+                    let want = req
+                        .status
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .context(
+                            "invalid: status needs status (an id or name from tool_statuses)",
+                        )?;
+                    list.iter().find(|s| s.matches(want)).with_context(|| {
+                        format!("invalid: {tn} has no status {want} for this item")
+                    })?
+                }
+                w => pick(&list, w == "close")
+                    .with_context(|| format!("invalid: {tn} offers no status to {w} this item"))?,
+            }
+            .clone();
+            each!(a, set_status(&item, &to))?;
+            Some(format!("{name} moved it to {} in {tn}", to.name))
+        }
+        "assign" => {
+            let want = req.assignee.as_deref().unwrap_or("").trim();
+            if want.is_empty() {
+                each!(a, assign(&item, None))?;
+                Some(format!("{name} unassigned it in {tn}"))
+            } else {
+                let list: Vec<Choice> = each!(a, people())?;
+                let p = list
+                    .iter()
+                    .find(|p| p.matches(want))
+                    .with_context(|| format!("invalid: nobody called {want} in {tn}"))?
+                    .clone();
+                each!(a, assign(&item, Some(&p)))?;
+                Some(format!("{name} assigned it to {} in {tn}", p.name))
+            }
+        }
+        "due" => {
+            let d = req.due.as_deref().unwrap_or("").trim();
+            if d.is_empty() {
+                each!(a, set_due(&item, None))?;
+                Some(format!("{name} cleared the due date in {tn}"))
+            } else {
+                noon_ms(d)?;
+                each!(a, set_due(&item, Some(d)))?;
+                Some(format!("{name} set it due {d} in {tn}"))
+            }
+        }
+        _ => bail!("invalid: do is comment, status, close, reopen, assign or due"),
+    };
+    // Bring the post up to date now, quietly: we know what changed.
+    let fresh: Result<Item> = each!(a, item(&item));
+    let statuses = statuses_of(&c.meta);
+    let (srv2, id2, space, post, tool) = (
+        srv.clone(),
+        id.clone(),
+        c.space.clone(),
+        req.post.clone(),
+        a.tool,
+    );
+    blocking(move || {
+        let bot = &srv2.bot;
+        srv2.with_store(|s| {
+            {
+                let mut cx = Ctx {
+                    store: s,
+                    bot,
+                    hook: &id2,
+                    space: &space,
+                    applied: vec![],
+                    woke: 0,
+                };
+                // Our own comment comes back in the next sync; don't post it twice.
+                if let Some(cid) = &sent_comment {
+                    cx.set_link("tg_comment", cid, &post, None)?;
+                }
+                if let Some(n) = note {
+                    cx.note(&post, n)?;
+                }
+            }
+            if let Ok(mut it) = fresh {
+                it.comments = None;
+                apply_items(s, bot, &id2, &space, tool, &[it], &statuses, true, false)?;
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    srv.notify();
+    Ok(json!({"ok": true}))
+}
+
+pub fn spawn(srv: Shared) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        loop {
+            let ids: Vec<String> = srv
+                .with_store(|s| {
+                    let mut q = s
+                        .conn()
+                        .prepare("SELECT id FROM srv_tongs WHERE status = 'connected'")?;
+                    let v = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+                    Ok(v)
+                })
+                .unwrap_or_default();
+            for id in ids {
+                if let Err(e) = sync(&srv, &id).await {
+                    record_error(&srv, &id, &e);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5 * 60)).await;
+        }
+    });
+}
+
+// MARK: HTTP
+
+#[derive(Deserialize)]
+struct ListQ {
+    #[serde(default)]
+    space: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PostQ {
+    post: String,
+}
+
+async fn add_route(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<AddReq>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(add(&srv, &a.account, &b).await?))
+}
+
+async fn projects_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<AddReq>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(projects(&srv, &a.account, &b).await?))
+}
+
+async fn list_route(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| list(s, &a.account, q.space.as_deref()))).await?,
+    ))
+}
+
+async fn remove_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    blocking(move || srv.with_store(|s| remove(s, &a.account, &id))).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn sync_route(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let (s2, id2) = (srv.clone(), id.clone());
+    blocking(move || {
+        s2.with_store(|s| {
+            let space: String = s
+                .conn()
+                .query_row("SELECT space FROM srv_tongs WHERE id = ?1", [&id2], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .context("no such tool connection")?;
+            ensure!(
+                s.role(&space, &a.account)?.is_some() || db::is_admin(s, &a.account)?,
+                "forbidden: not in that space"
+            );
+            Ok(())
+        })
+    })
+    .await?;
+    match sync(&srv, &id).await {
+        Ok(n) => Ok(Json(json!({"ok": true, "events": n}))),
+        Err(e) => {
+            record_error(&srv, &id, &e);
+            Err(e.into())
+        }
+    }
+}
+
+async fn act_route(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<ActReq>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(act(&srv, &a.account, &b).await?))
+}
+
+async fn statuses_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<PostQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(statuses(&srv, &a.account, &q.post).await?))
+}
+
+async fn people_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<PostQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(people(&srv, &a.account, &q.post).await?))
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/v1/tongs", get(list_route).post(add_route))
+        .route("/v1/tongs/projects", post(projects_route))
+        .route("/v1/tongs/action", post(act_route))
+        .route("/v1/tongs/statuses", get(statuses_route))
+        .route("/v1/tongs/people", get(people_route))
+        .route("/v1/tongs/{id}", axum::routing::delete(remove_route))
+        .route("/v1/tongs/{id}/sync", post(sync_route))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item() -> Item {
+        Item {
+            id: "i1".into(),
+            key: Some("ENG-1".into()),
+            title: "Fix sign-in".into(),
+            status: "In Progress".into(),
+            assignees: vec!["Ken".into()],
+            due: Some("2027-01-10".into()),
+            labels: vec!["bug".into(), "web".into()],
+            url: "https://linear.app/x/issue/ENG-1".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cards_carry_fields_and_statuses() {
+        let st = vec![
+            Choice::new("s1", "Todo"),
+            Choice {
+                done: true,
+                ..Choice::new("s2", "Done")
+            },
+        ];
+        let c = card_for(Tool::Linear, &item(), &st);
+        c.validate().unwrap();
+        assert_eq!(c.kind, "linear_issue");
+        let f: Vec<(&str, &str)> = c
+            .fields
+            .iter()
+            .map(|f| (f.label.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            f,
+            [
+                ("Key", "ENG-1"),
+                ("Status", "In Progress"),
+                ("Assignee", "Ken"),
+                ("Due", "2027-01-10"),
+                ("Labels", "bug, web"),
+                ("Link", "https://linear.app/x/issue/ENG-1")
+            ]
+        );
+        let ids: Vec<&str> = c.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["comment", "status", "assign", "due", "close"]);
+        assert_eq!(c.actions[1].params["statuses"][1]["done"], true);
+        let done = Item {
+            done: true,
+            ..item()
+        };
+        assert_eq!(card_for(Tool::Jira, &done, &[]).actions[4].id, "reopen");
+    }
+
+    #[test]
+    fn close_and_reopen_pick_sensible_statuses() {
+        let st = vec![
+            Choice::new("1", "Backlog"),
+            Choice::new("2", "Todo"),
+            Choice {
+                done: true,
+                ..Choice::new("3", "Canceled")
+            },
+            Choice {
+                done: true,
+                ..Choice::new("4", "Done")
+            },
+        ];
+        assert_eq!(pick(&st, true).unwrap().name, "Done");
+        assert_eq!(pick(&st, false).unwrap().name, "Todo");
+        assert!(Choice {
+            extra: Some("ENG".into()),
+            ..Choice::new("t1", "Engineering")
+        }
+        .matches("eng"));
+    }
+
+    #[test]
+    fn dates_and_tools() {
+        assert_eq!(ms_of("2026-12-17T01:00:00.000+0000"), 1_797_469_200_000);
+        assert_eq!(ms_of("2026-12-17T01:00:00Z"), 1_797_469_200_000);
+        assert_eq!(
+            day_of("2027-01-10T00:00:00.000Z").as_deref(),
+            Some("2027-01-10")
+        );
+        assert_eq!(day_of("soon"), None);
+        assert!(noon_ms("2027-02-30").is_err());
+        assert_eq!(Tool::parse("ClickUp"), Some(Tool::ClickUp));
+        assert_eq!(Tool::parse("notion"), None);
+        let bad = AddReq {
+            space: "s".into(),
+            tool: "jira".into(),
+            name: None,
+            project: None,
+            token: "t".into(),
+            email: Some("a@b.co".into()),
+            site: Some("evil.example.com".into()),
+            key: None,
+            base: None,
+        };
+        assert!(config_of(&bad).is_err());
+        let good = AddReq {
+            site: Some("https://Acme.atlassian.net/".into()),
+            ..bad
+        };
+        assert_eq!(
+            config_of(&good).unwrap().1["base"],
+            "https://acme.atlassian.net"
+        );
+    }
+}
