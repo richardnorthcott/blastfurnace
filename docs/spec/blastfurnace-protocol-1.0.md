@@ -1403,18 +1403,28 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`,
 `apps.queue`, `automod`, `basecamp`,
-`bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`channels`, `channels.inbound`, `community`, `community.directory`,
+`bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
+`changes`, `channels`, `channels.inbound`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`,
 `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
-`events.rsvp`, `files`, `forecourt`,
+`events.rsvp`, `files`, `folders`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
 `integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
-`meetings`, `memory`, `pins`, `portfolios`, `reminders`, `saved`,
-`scheduled`, `search`, `slack`, `smelter`, `spend`, `status`, `t3code`,
-`tongs`, `tools`, `unfurl`, `usergroups`, `workflows.bellows`,
+`meetings`, `memory`, `mute`, `pins`, `portfolios`, `receipts`,
+`reminders`, `saved`, `scheduled`, `search`, `slack`, `smelter`,
+`space_export`, `spend`, `status`, `t3code`, `tongs`, `tools`,
+`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
+
+None of these changes the event format. Two touch end-to-end encrypted
+spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other
+implementations: a server MUST NOT translate, export or hold a scheduled
+event for an encrypted space (clients schedule there by keeping the
+event on the device and sealing it when they send it, since a sealed
+message is bound to the group's epoch when it is made), and a server
+MUST NOT show who has read a post in an encrypted space unless every
+member who is a person has turned read receipts on.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
 name; servers announce or don't.

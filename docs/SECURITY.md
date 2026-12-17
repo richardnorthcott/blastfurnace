@@ -232,11 +232,19 @@ permalink, never the token-bearing `url_private`. Imported posts are
 signed by @furnace, never as the people who wrote them; the original
 author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
-server admins create spaces in an import.
+server admins create spaces in an import. The one exception is a
+person's own Discord data package: anyone (not an agent) may upload one
+and import it, and it can only make direct messages with the importer
+and the people it names who match accounts here (or go into spaces the
+importer manages); any other export is refused for them once it's read.
 
 A Discord export is read the same way. Attachments are never fetched: a
 link to Discord's CDN loses its query (the `ex`, `is` and `hm` signature
-that makes it work), and a file in the export is only named, by its path.
+that makes it work). A file that is in the export (exported with media)
+is attached: at most 25 MiB each and 512 MiB in all (the rest stay
+named), stored like any upload under the server's upload limit and its
+type checks, uploaded and attached by @furnace. A data package's
+messages are only the person's own; its server channels are left out.
 Imported text can't mention anyone here: every `@` left after mentions
 become bold names (`@everyone`, `@here`, a name) gets an invisible word
 joiner. Roles are kept as a mapping, never applied.
@@ -276,6 +284,11 @@ is written against server-side request forgery (SSRF):
   client action doesn't send the link, and the route refuses a request
   naming such a space, so the server never learns links from it.
 
+Each person may make the server fetch at most `unfurls_per_hour` new
+pages an hour (120 by default; Settings ▸ Limits); cached answers don't
+count. Past it the route answers 429 (`slow down`), so no account can use
+the server to hammer a site.
+
 Tests let one loopback port through, in debug builds only, for a local
 stand-in site.
 
@@ -286,8 +299,59 @@ dated when it should go out; the server only holds it. It can't change the
 text, time or space (the signature covers them) and can't make one for
 anyone. When it is due, it is checked like any new event (the firewall,
 the engine's rules, the author's role then), so someone removed from a
-space in between can't post there. Encrypted spaces can't schedule, since
-the server would hold the words.
+space in between can't post there. The server holds nothing for an
+encrypted space, since it would hold the words; the device keeps those
+(in its encrypted library) and seals and sends each at its first sync
+after the time. Sealing then, not when it's written, matters: an MLS
+message belongs to the group's epoch when it is sealed, so one sealed
+hours ahead could be unreadable after a member joins or leaves. If the
+device is off, it goes out late.
+
+## Mutes, folders and personal settings
+
+Mutes, folders and a person's settings (read receipts, translation
+language) are kept by the server per account, outside the event log, and
+are seen only by their owner; a device fetches them with its session.
+Muting a space needs being in it, and muting a post being able to read
+it. A mute only quiets: nothing is hidden or deleted.
+
+## Read receipts
+
+Read receipts are off until a space's admin (anyone in a direct message)
+turns them on, direct messages included, so nobody's reading is shown by
+default. They come from the read marks devices already sync
+(`readstate`); only members of the space see them, and only for people
+in it. Someone who turns theirs off is left out of every list, and sees
+no one else's either. In an end-to-end encrypted space the server does
+know read marks (as it does everywhere), but shows them only when every
+person in the space has turned read receipts on themselves; a space
+admin's switch alone isn't enough there.
+
+## Translation
+
+`translate` sends a post's or comment's text to the server's AI
+(`ai.complete`, so the server's provider, hourly limit, prompt firewall
+and spend records apply), and keeps the answer per text and language
+(keyed by the text's SHA-256, so an edit translates again). Only people
+who can read it can ask. A space admin can turn it off for the space,
+which also deletes what was kept. It is refused for end-to-end encrypted
+spaces, and the client doesn't ask: there the apps translate on the
+device or not at all.
+
+## Space exports
+
+An export is made by the server from its own copy, as a job: the whole
+space by someone with `manage.space` (or `community.manage`), or a
+member's own posts, comments and the files they attached. A member's
+export holds others' words only where the member commented on a post (the
+post's title, for context). The ZIP is written to the data folder
+(`exports/`, owner-only permissions), downloadable only by whoever asked,
+and deleted after 7 days. `manifest.json` lists every file's SHA-256 and
+is signed by the server's @furnace key (context
+`blastfurnace-space-export-v1`); `bundle.json` holds the space's signed
+events, which anyone can check against the devices' keys. Encrypted
+spaces aren't exported by the server (it can't read them; every member's
+device has the whole space). At most two run per person at once.
 
 ## Attached files
 

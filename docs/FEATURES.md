@@ -340,6 +340,33 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `scheduled`, `unfurl`. How these line up with Slack and Discord is in
   [PARITY.md](PARITY.md).
 
+- **Quieter and tidier.** Mute a space or a thread for yourself, for a
+  while or for good; direct mentions still reach you unless you say not
+  (`mute`, `unmute`, `mutes`). Your own folders of spaces (`folder`,
+  `folders`) and the server's categories (`categories`, `category`,
+  `space_category`). Mutes, folders and your settings are the same on all
+  your devices. Features `mute`, `folders`, `categories`.
+
+- **Who has read it.** Read receipts a space admin turns on, per space
+  (`receipts_set`, `receipts`): who has read a post and how far down its
+  comments. Off by default, direct messages too; turn yours off and you
+  see no one's (`personal_prefs read_receipts: false`). Feature `receipts`.
+
+- **Search that narrows.** `has:file|link|image|poll|task|pin`,
+  `is:unread|saved|pinned|thread|mine`, `mentions:@x`, `in:#name`,
+  `in:@person`, `on:`, `during:`, quoted phrases and `-word`, on the device,
+  so in encrypted spaces too. Feature `search` 2.
+
+- **Translate, export, remind.** Translate a post or comment with the
+  server's AI, kept per language, with your own default language
+  (`translate`, `personal_prefs translate_to`); space admins can turn it
+  off (`translate_set`). Export a whole space (admins) or your own posts
+  and comments (anyone) as a ZIP of Markdown, HTML, JSON and files with a
+  signed bundle (`space_export`, `space_exports`,
+  `space_export_download`). Saved items with a reminder (`save
+  remind_at`). Scheduled messages in encrypted spaces wait on your device.
+  Features `translate`, `space_export`, `saved` 2, `scheduled` 2.
+
 - **Find your team's server.** Type a domain, an address or a company
   name when creating an account (`find_server`). A domain is checked
   against its `_blastfurnace` DNS record and the server's signed company
@@ -453,8 +480,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), a Discord
   server's DiscordChatExporter JSON (channels and forums to spaces,
-  replies and threads to comments, pins, embeds and reactions; roles kept
-  as a mapping), or Jira, Asana,
+  replies and threads to comments, pins, embeds and reactions, media in
+  the export attached; roles kept as a mapping), anyone's own Discord data
+  package (their direct and group messages, as direct messages here), or
+  Jira, Asana,
   Trello, monday.com, Linear, ClickUp and Basecamp projects through their
   API or an export file (Trello JSON; Jira, Asana, Linear, ClickUp and
   monday.com CSV): issues become Request posts with a task (status,
