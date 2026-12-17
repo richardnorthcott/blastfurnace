@@ -137,6 +137,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::slack::SCHEMA)?;
     s.conn().execute_batch(crate::flux::SCHEMA)?;
     s.conn().execute_batch(crate::connect::SCHEMA)?;
+    s.conn().execute_batch(crate::integrations::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
     s.conn().execute_batch(crate::meetings::SCHEMA)?;
     s.conn().execute_batch(crate::portfolios::SCHEMA)?;
@@ -149,6 +150,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::t3code::SCHEMA)?;
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;
+    s.conn().execute_batch(crate::mail::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),

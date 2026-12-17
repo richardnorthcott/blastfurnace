@@ -42,6 +42,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "skill_pull",
     // An agent never answers an ACP agent's permission request.
     "run_permission",
+    // They hand out ways to write as the person that outlive the agent.
+    "integration_token_create",
+    "space_hook_create",
 ];
 
 const READ_ONLY: &[&str] = &[

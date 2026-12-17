@@ -673,6 +673,7 @@ const FIELDS: &[Field] = &[
     Field { key: "sign_in_attempts", label: "Sign-in attempts per address", group: "Limits", kind: "number", restart: false, help: "Allowed every 5 minutes from one address before it has to wait.", options: &[] },
     Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
     Field { key: "digest_hour", label: "Digest hour", group: "Bellows", kind: "number", restart: false, help: "When the daily digest goes out (0 to 23, each person's own time) for people who haven't picked an hour.", options: &[] },
+    Field { key: "link_schemes", label: "App links in cards", group: "Integrations", kind: "text", restart: false, help: "Schemes besides http and https that apps open from a card without asking, separated by commas. javascript, data, file and vbscript are never allowed.", options: &[] },
     Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
     Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
@@ -718,6 +719,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "pq_only" => pick(key, net.get("pq_only").cloned().unwrap_or(json!(false))),
         "dht_peers" => pick(key, json!(srv.config.dht_peers.join(", "))),
         "signpost" => pick(key, json!(srv.config.signpost)),
+        "link_schemes" => json!(crate::integrations::link_schemes(s).join(", ")),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
         "sign_in_attempts" => json!(sign_in_attempts()),
@@ -844,6 +846,10 @@ pub fn set_settings(
                 let n = clean.as_i64().unwrap_or(90);
                 ensure!((1..=3650).contains(&n), "invalid: keep logs 1 to 3650 days");
                 s.meta_set("log_retention_days", &n.to_string())?;
+            }
+            "link_schemes" => {
+                let list = crate::integrations::parse_schemes(clean.as_str().unwrap_or(""))?;
+                saved.insert(k.clone(), json!(list.join(", ")));
             }
             "upload_limit_mb" => {
                 let n = clean.as_i64().unwrap_or(4);

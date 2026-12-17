@@ -190,6 +190,23 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   or put a suggestion on a list; mail in from Syrup or Butter (signed).
   `counter_setup`, `ticket`, `ticket_reply`, `ticket_escalate`, `ticket_to_list`.
 
+- **Project mail**: each space can have its own address
+  (`kiln-rebuild+k7d2x9qa@mail.example.com`, or an alias such as
+  `kiln@mail.example.com`). Mail to it becomes a post, or a task when
+  sent to `+task` or with a subject starting `task:`; replies become
+  comments on the right post. Members are recognised by an address they
+  linked and that passes SPF, DKIM and DMARC; others are refused by
+  default, or taken as guests, or held for a space admin. HTML mail is
+  turned into text and attachments become files. Stakeholders, people
+  without an account, get a daily digest and the answers on their
+  threads, and reply or approve by email (email approvals never count
+  for releases, merges to main, money or deletes). "Email this" and
+  "Reply by email" send a post or comment out with a reply address.
+  Mail comes from your relay or provider (or Syrup or Butter) and leaves
+  through the email channel; Blastfurnace runs no mail server.
+  `space_mail`, `space_mail_set`, `stakeholders`, `stakeholder_add`,
+  `email_post`, `email_approval`, `mail_settings`. Feature `mail`.
+
 ## Money
 
 - **Spend**: AI and SaaS costs per person, space, vendor, kind or month.
@@ -245,6 +262,21 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   connector in a Claude or ChatGPT project and sign in once: the project
   reads, searches, posts and takes runs in that workspace as you, through
   its own revocable device. Feature `mcp.remote`.
+- **Other apps writing in.** A person makes an integration token
+  (`bfit_…`) for an app such as Butter, for some spaces and scopes (post,
+  comment, task, upload, read); the app then posts, comments, adds tasks
+  and uploads files over plain REST, through a device of its own that
+  apps show as "via Butter". Space admins can keep tokens to admins, see
+  and revoke the tokens naming their space, and make incoming hooks: a
+  signed URL an outside system posts cards, links and due dates to.
+  `integration_tokens`, `integration_token_create`,
+  `integration_token_revoke`, `integration_policy`, `space_hooks`,
+  `space_hook_create`, `space_hook_delete`. A task given only a space gets
+  a request post of its own (`task {space, title}`). Card fields may link
+  to apps (`butter:`, `mailto:`; the admin's list), never to
+  `javascript:`, `data:` or `file:`. Features `integrations`,
+  `rest.writes`, `space_hooks`, `cards.links`; guide in
+  [INTEGRATIONS.md](INTEGRATIONS.md).
 - **The server's AI, any way you pay.** Your Claude or ChatGPT plan
   through Claude Code or Codex signed in on the server's machine, or
   VibeProxy; an OpenAI-compatible server; or an API key for any of 30

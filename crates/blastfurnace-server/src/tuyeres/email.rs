@@ -50,6 +50,57 @@ fn message_id(id: &str) -> String {
     format!("<{id}@blastfurnace>")
 }
 
+/// A message for project mail (`crate::mail`): it goes out through the
+/// same relay, with its own From name, Reply-To and threading headers.
+#[derive(Debug, Clone, Default)]
+pub struct MailOut {
+    /// The display name shown with the channel's `from` address.
+    pub from_name: String,
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+    /// `<id@domain>`.
+    pub message_id: String,
+    pub reply_to: String,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+}
+
+impl Email {
+    /// Sends one project mail; answers its Message-ID. Errors starting
+    /// `retry:` are worth trying again.
+    pub async fn send_mail(&self, m: &MailOut) -> Result<String> {
+        let from = self.0.c("from");
+        ensure!(from.contains('@'), "the email channel has no from address");
+        let name: String = m
+            .from_name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '"' | '\\' | '<' | '>'))
+            .take(80)
+            .collect();
+        let from = if name.trim().is_empty() {
+            from.to_string()
+        } else {
+            format!("\"{}\" <{from}>", name.trim())
+        };
+        let mut headers = json!({"Message-ID": m.message_id, "Auto-Submitted": "auto-generated"});
+        if let Some(r) = &m.in_reply_to {
+            headers["In-Reply-To"] = json!(r);
+        }
+        if !m.references.is_empty() {
+            headers["References"] = json!(m.references.join(" "));
+        }
+        let body = json!({"from": from, "to": m.to, "subject": m.subject, "text": m.text,
+            "message_id": m.message_id, "reply_to": m.reply_to, "headers": headers});
+        let mut rb = self.0.h.post(&self.0.base).json(&body);
+        if !self.0.s("send_token").is_empty() {
+            rb = rb.bearer_auth(self.0.s("send_token"));
+        }
+        self.0.send(rb).await?;
+        Ok(m.message_id.clone())
+    }
+}
+
 impl ChannelAdapter for Email {
     fn kind(&self) -> Kind {
         Kind::Email

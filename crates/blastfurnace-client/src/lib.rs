@@ -71,6 +71,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("calendar", 1),
     ("cards", 1),
+    ("cards.links", 1),
     ("changes", 1),
     ("channels", 1),
     ("channels.inbound", 1),
@@ -81,7 +82,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("e2ee", 1),
     ("federation", 1),
     ("files", 1),
-    ("files.attachments", 1),
+    ("files.attachments", 2),
     ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
@@ -97,10 +98,12 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forms", 1),
     ("goals", 1),
     ("hub", 1),
+    ("integrations", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("mail", 1),
     ("mcp", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
@@ -110,11 +113,13 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
+    ("rest.writes", 1),
     ("runs", 1),
     ("search", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
+    ("space_hooks", 1),
     ("spend", 1),
     ("t3code", 1),
     ("tasks", 1),
@@ -538,6 +543,8 @@ mod attach_tests;
 #[cfg(test)]
 mod forge_flow_tests;
 #[cfg(test)]
+mod integrations_tests;
+#[cfg(test)]
 mod local_paths_tests;
 #[cfg(test)]
 mod skills_tests;
@@ -553,3 +560,5 @@ mod tests_e2ee;
 mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
+#[cfg(test)]
+mod tests_mail;

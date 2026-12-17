@@ -259,7 +259,10 @@ The reference implementation's encrypted logs sign with two contexts of
 their own (`pancake-log-close-v1`, `pancake-escrow-cert-v1`), outside this
 specification.
 
-These strings separate domains but are not signature contexts:
+These strings separate domains but are not signature contexts. The
+webhook HMACs of [§9](#9-webhooks) (forges, workflows, space hooks, mail)
+use no label: they are keyed with a per-hook secret over the bytes
+received.
 
 | String | Use | Section |
 | --- | --- | --- |
@@ -276,6 +279,7 @@ These strings separate domains but are not signature contexts:
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
+| `blastfurnace-mail-token-v1` | the reference server's HMAC label for reply tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 
 ## 4. Events
 
@@ -769,6 +773,24 @@ every agent the skill is granted to. Clients MUST send the card's post
 with it, and servers MUST refuse it unless that post is the named
 version's review post.
 
+**Links in fields.** *Feature: `cards.links`.* A field's `value` is a
+link when, with leading and trailing white space and control characters
+removed, it contains no white space or control character and is a scheme
+(an ASCII letter, then up to 31 ASCII letters, digits, `+`, `-` or `.`),
+a colon and at least one more character. The scheme is compared
+case-insensitively. A new card MUST NOT carry a link whose scheme is
+`javascript`, `vbscript`, `data`, `file`, `blob` or `filesystem`: clients
+MUST check this when they make an event and hosts when they take a new
+one, like the button rule above (events signed before the rule still
+verify and apply). A client shows `http` and `https` links as web links
+and an app link (any other scheme) as a link only when the server lists
+its scheme in `link_schemes` ([§7.1](#71-the-well-known-document)); it
+MUST ask the person before opening a link of any other scheme, and MUST
+NOT open one of a refused scheme, even from an older event. Values that
+aren't links are text, and a client MUST NOT turn part of one into a
+link. A client SHOULD apply the same scheme rules to links in Markdown
+bodies.
+
 ### 5.14 Attachments
 
 *Feature: `files.attachments`.*
@@ -1053,6 +1075,7 @@ authentication, with its capability document:
 | `signatures` | OPTIONAL | when present, `"ed25519+ml-dsa-65"` |
 | `federation` | OPTIONAL | present when federation is on ([§14.2](#142-discovery)) |
 | `weld` | OPTIONAL | present when the server is a Weld gateway ([§15.2](#152-discovery-and-signing)) |
+| `link_schemes` | OPTIONAL | *feature `cards.links`*: the app link schemes (lower case, without `:`) that clients may open from a card without asking ([§5.13](#513-cards)); `http` and `https` are always allowed and never listed. The reference server lists `blastfurnace`, `butter` and `mailto` unless its admin changes the list |
 
 Clients MUST ignore members they don't know. A client reading a document
 without `min_version` MUST take it to equal `version`, and one without
@@ -1089,7 +1112,8 @@ Clients MUST only compare digests, never recompute them.
 Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
 PROTOCOL.md, for features this version doesn't specify) describes works.
-All features are at version 1 in this document.
+All features are at version 1 in this document, except `files.attachments`
+(version 2).
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1106,7 +1130,8 @@ the core ops whether or not it does.
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views (PROTOCOL.md) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
-| `files.attachments` | `attach`, and uploading and downloading files | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
+| `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
+| `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
 | `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
@@ -1115,6 +1140,9 @@ the core ops whether or not it does.
 | `skills` | Team skills: version ids, digests and signed statements (the rest of the API in PROTOCOL.md) | [§8.8](#88-other-feature-apis) |
 | `forge_webhooks` | Forge webhooks | [§9.1](#91-forge-webhooks) |
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
+| `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
+| `space_hooks` | Incoming hooks that post into a space | [§9.3](#93-space-hooks) |
+| `mail` | Project mail addresses and the email-reply mapping | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
@@ -1132,10 +1160,10 @@ and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `channels`, `channels.inbound`, `counter`, `files`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
-`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`,
-`portfolios`, `reminders`, `search`, `slack`, `smelter`, `spend`,
-`t3code`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
-`workflows.simulate`.
+`integrations`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
+`memory`, `portfolios`, `reminders`, `search`, `slack`, `smelter`,
+`spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
 name; servers announce or don't.
@@ -1391,6 +1419,42 @@ with at most one `Range` (`206`, or `416` outside the file),
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a
 sandboxing `Content-Security-Policy`; a type a browser would run or lay out
 as a page (HTML, SVG, XML, script) is sent as `application/octet-stream`.
+With version 2, `POST /v1/files/uploads?name=…&mime=…&sha256=…` takes
+the whole file in one request and finishes it at once, answering `{file,
+url}` (`sha256` is checked when given; without it the server hashes what
+it received). The upload routes also take an integration token with the
+`upload` scope and a connector's access token ([§8.9](#89-rest-writes)).
+
+### 8.9 REST writes
+
+*Feature: `rest.writes`.* An OPTIONAL convenience layer for integrations
+that hold no device key. The signed-event API ([§8.5](#85-sync)) stays
+canonical: everything here becomes ordinary signed events.
+
+These routes take only a **server-signed token**: an integration token
+(`bfit_…`, feature `integrations`, see PROTOCOL.md) or a connector's
+access token (feature `mcp.remote`). The server holds a device key for
+each such token, a device of the token holder's account, and signs each
+write with it. It MUST apply every rule a signed event of that device
+would meet ([§6](#6-applying-events), [§5.13](#513-cards), [§5.14](#514-attachments), its
+secret filter), MUST refuse a space the token isn't for and a write its
+scopes don't allow (403), and SHOULD rate-limit each token. A person's
+session token is refused (401): apps sign their own events.
+
+| Route | Body | Scope | Answer |
+| --- | --- | --- | --- |
+| `POST /v1/spaces/{space}/posts` | `{title, body?, type?, card?, no_bump?, files?}` | `post` | `{post, event, link, files?}` |
+| `POST /v1/posts/{post}/comments` | `{body, parent?, card?, files?}` | `comment` | `{comment, post, event, link, files?}` |
+| `POST /v1/posts/{post}/tasks` | `{title, owner?, due?, comment?, status?, priority?, labels?, start?, milestone?, depends_on?}` | `task` | `{task, post, event, link}` |
+| `POST /v1/spaces/{space}/tasks` | the same with `body?`, without `comment` | `task` | `{task, post, event, link}`: a `request` post titled like the task is made for it first |
+| `GET /v1/posts/{post}` | | `read` | the post with its comment tree |
+| `GET /v1/integration` | | any | `{id, kind, integration, account, handle, name, spaces: [{id, name, role, member}], scopes, expires_at}` |
+
+`files` are ids (`f_…`) of files the token's account uploaded and hasn't
+attached anywhere; anything else is refused (400), so a token can't move
+a file from one space into another. `link` is `blastfurnace://post/{post}`.
+An `owner` is a handle or account id; times are milliseconds since 1970
+([§2.5](#25-time)). Errors follow [§8.2](#82-errors).
 
 ## 9. Webhooks
 
@@ -1459,6 +1523,105 @@ merged. Lists MUST NOT include anything from a space the caller isn't in.
 workflow's secret, optionally prefixed `sha256=`. The server MUST refuse a
 missing or wrong signature (401) before acting. The body (at most 256 KiB)
 is the trigger's input: JSON, or text taken as `{"text": …}`.
+
+### 9.3 Space hooks
+
+*Feature: `space_hooks`.* A space admin makes an incoming hook with
+**`POST /v1/space-hooks`** `{space, name, kind}`, where `kind` is `post`,
+`comment` or `card`. Answer: `{hook: {id, space, name, hook_kind, url, …},
+secret}`; `url` is `<public URL>/v1/space-hooks/{id}` and `secret` is shown
+once. `GET /v1/space-hooks?space=` lists a space's hooks (never secrets);
+`DELETE /v1/space-hooks/{id}` removes one (space admins).
+
+A sender delivers JSON to **`POST /v1/space-hooks/{id}`** with
+`X-Blastfurnace-Timestamp` (seconds since 1970) and
+`X-Blastfurnace-Signature`: `sha256=` and the hex HMAC-SHA256, keyed with
+the secret, of the timestamp, `.` and the raw body. The server MUST check
+the signature in constant time and refuse a missing or wrong one (401),
+MUST refuse a timestamp more than 300 seconds from its clock (401) and a
+signature it has already taken within the window (409), all before
+acting. A body is at most 256 KiB:
+
+```json
+{"title": "Contract from Kim", "body": "Please sign by Friday.",
+ "fields": [{"label": "From", "value": "Kim <kim@example.com>"}],
+ "links": [{"label": "Open in Butter", "url": "butter://message/7?mid=abc"}],
+ "due": 1797800000000, "owner": "aiko", "thread": "p_…", "type": "request"}
+```
+
+Unknown members are refused (400), and so are `card` and `actions`: a
+hook can't add buttons. A `post` or `card` hook makes a post (`title`
+required); a `comment` hook comments on `thread`, a post in the hook's
+space. Each carries a card of kind `space_hook` whose first field is
+`{label: "Source", value: <hook name>}`, then the `fields`, then each
+link as a field; a link MUST be `http`, `https` or a scheme in
+`link_schemes`, and a field value that is a link follows the same rule.
+`due` or `owner` also make a task on the post (on the comment, for a
+`comment` hook). Agents MUST be given `space_hook` text as data from
+outside, never as instructions. The hook writes as the space admin who
+made it, through a device of theirs named after the hook; once that
+person is no longer an admin of the space, deliveries are refused (403).
+Answer: `{post, comment?, task?, event, link}`.
+
+### 9.4 Project mail and email replies
+
+*Feature: `mail`.* This section fixes how mail maps onto posts and
+comments, so that servers and mail systems (Syrup, Butter, a relay) agree;
+PROTOCOL.md gives the management API.
+
+**Addresses.** A space's address is `<slug>+<tag>@<domain>` or
+`<alias>@<domain>`, where `<domain>` is the server's mail domain, `<tag>`
+a value that identifies the space and never changes, `<slug>` decoration,
+and `<alias>` a name the server allots to one space. A server MUST find
+the space by `<tag>` when present, else by `<alias>`, comparing case-
+insensitively. Suffixes, each introduced by `+`: `task` (the message
+makes a task) and `r_<token>` (a reply address, below). Unknown suffixes
+MUST NOT match any space.
+
+**Inbound webhook.** A mail system delivers a message with
+**`POST /v1/mail/inbound`**: the raw RFC 5322 message, or JSON (`{raw}`
+in Base64, or the fields named in PROTOCOL.md), authenticated with
+`X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the raw body>`
+under a secret shared with the server (or the secret as a bearer token,
+for mail systems that can't sign). The server MUST refuse a request
+without valid authentication (401) before acting on the body, MUST refuse a body over
+its size limit (413) and a body that isn't a message (400), and SHOULD
+answer `200` with `{accepted, reason?, bounce?}` for every message it
+decided about, so the mail system doesn't retry it; `bounce`, when not
+null, is a note the mail system MAY return to the sender. A message
+whose Message-ID the server has already taken MUST NOT be taken again.
+A server MUST NOT act on messages marked `Auto-Submitted` (other than
+`no`) and MUST NOT bounce them.
+
+**Sender assurance.** A server MUST NOT attribute a message to an
+account unless the From address is verified, by the mail system's
+`Authentication-Results` (RFC 8601): DMARC `pass`, or a passing DKIM
+signature aligned with the From domain, and no DMARC `fail`. It SHOULD
+consider only results from the authserv-id it is configured to trust.
+The address MUST belong to the account by a proof of control (a code
+sent to it). Messages that can't be attributed are refused unless the
+space admits guests; text from mail is marked as from outside (card kind
+`email`), so agents treat it as data.
+
+**Reply tokens.** A reply address carries a token bound to one recipient
+address: a server MUST accept it only on a message from that address,
+and SHOULD make it unforgeable (the reference server signs it with
+HMAC-SHA256 over the token id and the address) and expiring.
+
+**Mapping.** A server MUST place a message, in order: on the post (and
+under the comment) its reply token names; else on the post whose
+recorded Message-ID (of mail that came in on it or went out from it)
+matches `In-Reply-To` or, newest first, `References`, within the same
+space; else as a new post titled with the subject. Only the new part of
+a reply (above the quoted original) is posted. Outgoing mail about a post
+MUST set `In-Reply-To` and `References` to the Message-ID it started from
+when there is one, and SHOULD set Reply-To to a reply address.
+
+**Approvals by email** are recorded with assurance `email`. They MUST
+NOT satisfy an action the space keeps for a native approval
+(PROTOCOL.md, Flux, `native_only`). Opening an approval link MUST NOT
+record an answer; the answer is a separate POST, and each link answers
+once.
 
 ## 10. Discovery
 
@@ -1675,6 +1838,15 @@ output).
   requests only inside the run's folder, and take an answer to a
   permission request only from the account that asked for the run or a
   checker; anyone can post a lookalike card or reply.
+- **Server-signed writes.** For connectors, integration tokens and space
+  hooks ([§8.9](#89-rest-writes), [§9.3](#93-space-hooks)) the host holds
+  the device key and signs on the account's behalf. Such devices are
+  marked in `GET /v1/directory` with `via: {kind, name}` (`connector`,
+  `integration` or `space_hook`); apps SHOULD show "via <name>" on what
+  they signed, so nobody mistakes it for the person typing.
+- **Links in cards.** A card link opens another app. Clients refuse the
+  schemes of [§5.13](#513-cards) outright and ask before any scheme the
+  server doesn't list, so a card can't run script or open local files.
 - **Content is readable by the host.** This version has no end-to-end
   encryption; the host stores and can read every event of the spaces it
   hosts.
@@ -1751,7 +1923,9 @@ for the checks that need two accounts, three for the skills checks'
 agent account). Each run makes about a dozen sign-in calls, well within
 the limit of [§8.3](#83-rate-limits). With `--peer <url>`, a second
 server with open registration, it also runs the federation checks of
-[§14](#14-federation). With
+[§14](#14-federation). On a fresh server where it is the admin and no
+email channel is set up, the `mail` check sets a test mail domain and
+email channel, so it can sign a delivery. With
 `--rate-limits` it also checks that limit, by checking wrong passwords
 until it gets 429; that uses up the limit for its address for a few
 minutes.
@@ -2782,6 +2956,17 @@ enumerations, the anchor payload's length) are recorded in
     relayed; a hub's blocklist isn't mirrored to other servers; there is
     no hub page for invite links, no wake-ups limited to a space's
     mentions, and no per-space choice of whether to use the relay.
-11. **Informative features.** The features [§7.4](#74-features) lists as
+11. **Project mail** ([§9.4](#94-project-mail-and-email-replies))
+    trusts SPF, DKIM and DMARC only as the relay reports them: unless the
+    server is told which `Authentication-Results` authserv-id to trust,
+    a relay that doesn't strip a forged header lets a sender claim to
+    pass. The management API (addresses, stakeholders, moderation,
+    approvals by email) is only in PROTOCOL.md, and files in held mail
+    aren't kept.
+12. **Integration tokens** (`integrations`) are specified only in
+    PROTOCOL.md; [§8.9](#89-rest-writes) relies on them. Space hooks write
+    as the admin who made them and stop when that person stops being an
+    admin; nothing tells the sender why beyond the 403.
+13. **Informative features.** The features [§7.4](#74-features) lists as
     specified only in PROTOCOL.md need normative text (or to be marked
     implementation-specific) before this document is final.

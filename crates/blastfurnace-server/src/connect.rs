@@ -124,7 +124,7 @@ fn library_dir(srv: &crate::Server, id: &str) -> std::path::PathBuf {
     }
 }
 
-fn self_url(srv: &crate::Server) -> String {
+pub(crate) fn self_url(srv: &crate::Server) -> String {
     srv.self_url
         .lock()
         .ok()
@@ -589,6 +589,36 @@ fn live(s: &Store, id: &str) -> Result<bool> {
         Some(d) => s.device(&d)?.is_some_and(|d| !d.revoked),
         None => false,
     })
+}
+
+/// A connector, found by one of its live access tokens: `(id, account,
+/// device, client, workspace)`. Uploads and the REST writes take the same
+/// token as `/mcp` (see `integrations`).
+pub(crate) type Found = (String, String, String, Arc<Client>, Option<String>);
+
+pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Found>> {
+    let id: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT connector FROM srv_connector_tokens WHERE hash = ?1 AND kind = 'access' AND expires_at > ?2",
+            params![sha(tok), now_ms()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
+        return Ok(None);
+    };
+    let (account, device): (String, String) = s.conn().query_row(
+        "SELECT account, device FROM srv_connectors WHERE id = ?1",
+        [&id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    s.conn().execute(
+        "UPDATE srv_connectors SET last_used = ?2 WHERE id = ?1",
+        params![id, now_ms()],
+    )?;
+    let (client, space) = client_for(srv, s, &id)?;
+    Ok(Some((id, account, device, client, space)))
 }
 
 // MARK: /mcp
