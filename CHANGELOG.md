@@ -9,6 +9,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- `desk_report_csv {space, from?, to?, to_file?}`: the Counter's per-ticket
+  CSV through the client core, as text or saved to a file on the device;
+  `counter_setup {business_hours: false}` (or `{}`) turns business hours
+  off.
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry
   `via: {kind: connector | integration | space_hook, name}` next to

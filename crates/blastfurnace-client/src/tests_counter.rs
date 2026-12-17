@@ -893,6 +893,21 @@ fn counter_sla_and_reports() {
                "resolution_hours": {"urgent": 24, "high": 48, "normal": 48, "low": 96},
                "sla_warn_percent": 75}),
     );
+    // Business hours set, then turned off with false (and with {}).
+    for off in [json!(false), json!({})] {
+        let on = ok(
+            &aiko,
+            json!({"action": "counter_setup", "space": space, "slug": "ops",
+                   "business_hours": {"days": [1, 2, 3, 4, 5], "start": "09:00", "end": "17:00", "tz_offset_minutes": 540}}),
+        );
+        assert!(!on["config"]["business_hours"].is_null(), "{on}");
+        let cfg = ok(
+            &aiko,
+            json!({"action": "counter_setup", "space": space, "slug": "ops", "business_hours": off}),
+        );
+        assert!(cfg["config"]["business_hours"].is_null(), "{cfg}");
+        assert_eq!(cfg["config"]["sla_warn_percent"], 75, "other settings stay");
+    }
     let desk = Desk::new(&url, "ops");
     let open = |srv: &blastfurnace_server::Shared,
                 ms: i64,
@@ -1090,4 +1105,21 @@ fn counter_sla_and_reports() {
     assert!(!text.contains("example.org"), "no customer addresses");
     assert!(text.contains(&format!("\"{nb}\"")));
     assert_eq!(csv(&ken).status(), 403);
+    // The same through the action, as text and to a file.
+    let r = ok(
+        &aiko,
+        json!({"action": "desk_report_csv", "space": space, "from": T0 - HOUR, "to": T0 + 30 * HOUR}),
+    );
+    assert_eq!(r["rows"], 3);
+    assert_eq!(r["csv"].as_str().unwrap(), text);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("report.csv");
+    let r = ok(
+        &aiko,
+        json!({"action": "desk_report_csv", "space": space, "from": T0 - HOUR, "to": T0 + 30 * HOUR, "to_file": out.to_str().unwrap()}),
+    );
+    assert_eq!(r["rows"], 3);
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+    let e = err(&ken, json!({"action": "desk_report_csv", "space": space}));
+    assert_eq!(e["code"], "forbidden", "{e}");
 }

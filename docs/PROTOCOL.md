@@ -1686,7 +1686,7 @@ admins):
 | `POST /v1/desk/reply {ticket, comment}` | lets the member's comment out to the customer → `{ok, mailed}` (`mailed`: the outbox id when it went by project mail) |
 | `POST /v1/desk/link {ticket, kind: post\|list_item, target, title}` | notes an escalation or a list item |
 | `GET /v1/desk/report?space&from&to` | `counter.reports`: the report (below) |
-| `GET /v1/desk/report.csv?space&from&to` | `counter.reports`, space admins: the tickets opened in the period as CSV |
+| `GET /v1/desk/report.csv?space&from&to` | `counter.reports`, space admins: the tickets opened in the period as CSV; the client action `desk_report_csv {space, from?, to?, to_file?}` fetches it with the session (`to_file` only on your own device) |
 
 `config` is `{name, open, forum, pow_bits (8–24), welcome, notify_url,
 sla_hours, resolution_hours, sla_warn_percent, business_hours,
@@ -1697,7 +1697,8 @@ priority (`urgent`, `high`, `normal`, `low`; defaults 4/24/72/168 and
 warning goes out. `business_hours` is `null` (every hour counts) or
 `{days: [1..7] (1 Monday; default Monday to Friday), start: "HH:MM", end:
 "HH:MM", tz_offset_minutes}` (a fixed offset from UTC, as the Bellows'
-`tz_offset`). `sla_alerts` (default true) turns the cards and nudges
+`tz_offset`). Settings sent as `null` keep their value; send
+`business_hours: false` (or `{}`) to turn business hours off. `sla_alerts` (default true) turns the cards and nudges
 on. `widget_origins` lists up to 20 origins (`https://host[:port]`, or
 `http://localhost[:port]` / `http://127.0.0.1[:port]` for development)
 that may embed the widget and call the public API from a browser. `mail`
