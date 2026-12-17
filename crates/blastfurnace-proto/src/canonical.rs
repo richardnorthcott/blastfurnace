@@ -3,8 +3,12 @@
 
 //! Canonical JSON: object keys sorted by their UTF-8 bytes, no whitespace,
 //! strings escaped as serde_json does. Events carry only integers, strings,
-//! booleans, arrays and objects, so this is stable across implementations
-//! (it matches RFC 8785 for that subset).
+//! booleans, arrays and objects, so this is stable across implementations.
+//!
+//! This is **not** RFC 8785 (JCS): JCS sorts keys by UTF-16 code units, this
+//! by UTF-8 bytes. The two differ only for keys that mix characters above
+//! U+FFFF with characters from U+E000 to U+FFFF. The order is fixed by the
+//! protocol (spec §2.2); changing it would break every existing signature.
 
 use serde_json::Value;
 

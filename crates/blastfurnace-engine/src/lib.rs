@@ -258,7 +258,8 @@ impl Store {
     /// Events in spaces `account` belongs to, after `since`, oldest first.
     pub fn events_for(&self, account: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
         let mut st = self.conn.prepare(
-            "SELECT e.seq, e.json, e.redacted FROM events e
+            "SELECT e.seq, e.json, e.redacted,
+                    (SELECT d.json FROM events d WHERE d.id = e.redacted_by) FROM events e
              WHERE e.seq > ?2 AND (
                  e.space IN (SELECT space FROM members WHERE account = ?1)
                  -- the event that removed you, so your replica knows
@@ -271,9 +272,11 @@ impl Store {
 
     /// All events of one space after `since` (for a new member's backfill).
     pub fn space_events(&self, space: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT seq, json, redacted FROM events WHERE space = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")?;
+        let mut st = self.conn.prepare(
+            "SELECT e.seq, e.json, e.redacted,
+                        (SELECT d.json FROM events d WHERE d.id = e.redacted_by)
+                 FROM events e WHERE e.space = ?1 AND e.seq > ?2 ORDER BY e.seq LIMIT ?3",
+        )?;
         let out = collect_log(st.query(params![space, since, limit])?);
         out
     }
@@ -320,16 +323,26 @@ pub struct LogEntry {
     pub event: Signed,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub redacted: bool,
+    /// On a redacted entry: the signed `delete` that redacted it, which a
+    /// replica checks in place of the entry's own signature (spec §4.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redaction: Option<Signed>,
 }
 
 fn collect_log(mut rows: rusqlite::Rows<'_>) -> Result<Vec<LogEntry>> {
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let json: String = r.get(1)?;
+        let redaction: Option<String> = r.get(3)?;
+        let redacted: bool = r.get(2)?;
         out.push(LogEntry {
             seq: r.get(0)?,
             event: serde_json::from_str(&json)?,
-            redacted: r.get(2)?,
+            redacted,
+            redaction: match redaction {
+                Some(j) if redacted => Some(serde_json::from_str(&j)?),
+                _ => None,
+            },
         });
     }
     Ok(out)

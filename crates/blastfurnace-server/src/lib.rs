@@ -21,6 +21,7 @@ pub mod connect;
 pub mod db;
 pub mod desk;
 pub mod dht;
+pub mod errors;
 pub mod files;
 pub mod forge;
 pub mod forge_write;
@@ -157,6 +158,15 @@ pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if self.0 == StatusCode::TOO_MANY_REQUESTS {
+            // Every limit here counts over minutes; a minute is a fair wait.
+            return (
+                self.0,
+                [(axum::http::header::RETRY_AFTER, "60")],
+                Json(json!({ "error": self.1 })),
+            )
+                .into_response();
+        }
         (self.0, Json(json!({ "error": self.1 }))).into_response()
     }
 }
@@ -170,6 +180,8 @@ impl From<anyhow::Error> for ApiError {
             StatusCode::NOT_FOUND
         } else if msg.starts_with("unauthorized") {
             StatusCode::UNAUTHORIZED
+        } else if msg.starts_with("slow down") {
+            StatusCode::TOO_MANY_REQUESTS
         } else {
             StatusCode::BAD_REQUEST
         };
@@ -310,8 +322,10 @@ pub fn router(srv: Shared) -> Router {
         .merge(portfolios::routes())
         .merge(tuyeres::routes())
         .merge(web::routes())
+        .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
+        .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
 }
 
@@ -543,10 +557,18 @@ struct PasswordReq {
 
 async fn change_password(
     State(srv): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     h: HeaderMap,
     Json(req): Json<PasswordReq>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    // Checking the old password is a sign-in attempt: same limit.
+    if !srv.rate_ok(addr.ip()) {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many attempts; try again in a few minutes".into(),
+        ));
+    }
     blocking(move || {
         srv.with_store(|s| {
             let handle = s.account(&a.account)?.context("no such account")?.handle;
@@ -640,7 +662,9 @@ async fn get_events(
 
 #[derive(Deserialize)]
 struct PostEvents {
-    events: Vec<Signed>,
+    /// Parsed one by one, so one malformed event is one refused result,
+    /// not a failed batch.
+    events: Vec<Value>,
 }
 
 async fn post_events(
@@ -655,11 +679,27 @@ async fn post_events(
             "send at most 200 events at a time".into(),
         ));
     }
+    let events: Vec<Result<Signed, Value>> = req
+        .events
+        .into_iter()
+        .map(|v| {
+            serde_json::from_value::<Signed>(v.clone()).map_err(|e| {
+                json!({ "id": v.get("id").and_then(Value::as_str), "error": format!("invalid: {e}") })
+            })
+        })
+        .collect();
     let s2 = srv.clone();
     let results = blocking(move || {
         s2.with_store(|s| {
             let mut out = Vec::new();
-            for ev in &req.events {
+            for ev in &events {
+                let ev = match ev {
+                    Ok(ev) => ev,
+                    Err(refused) => {
+                        out.push(refused.clone());
+                        continue;
+                    }
+                };
                 let r = if ev.event.author != a.account || ev.event.device != a.device {
                     json!({ "id": ev.id, "error": "forbidden: a device can only send its own account's events" })
                 } else if let Err(e) = guard::check_event(s, ev) {

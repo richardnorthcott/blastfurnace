@@ -54,6 +54,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment) needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
@@ -439,6 +440,7 @@ fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
             let c: blastfurnace_proto::Card =
                 serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: card: {e}"))?;
             c.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            c.check_actions().map_err(|e| anyhow!("invalid: {e}"))?;
             Ok(Some(c))
         }
     }
@@ -1260,6 +1262,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             }
             Ok(json!({ "added": added }))
         }
+        "card_action" => dispatch_inner(c, &crate::cards::press(c, r)?),
         "react" => {
             let target = s(r, "target")?;
             let space = c.space_of_target(target)?;

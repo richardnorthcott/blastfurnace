@@ -14,6 +14,7 @@
 //! client.
 
 mod actions;
+mod cards;
 pub mod discover;
 pub mod jj;
 pub mod locks;
@@ -402,6 +403,9 @@ pub fn error_json(e: &anyhow::Error) -> Value {
         ("locked", rest.to_string())
     } else if let Some(rest) = msg.strip_prefix("secret: ") {
         ("secret", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("confirm: ") {
+        // A card button that needs the person's yes first (cards.rs).
+        ("confirm", rest.to_string())
     } else if msg.starts_with("forbidden") {
         (
             "forbidden",

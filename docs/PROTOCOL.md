@@ -36,6 +36,11 @@ encodings, the rules every replica applies, and test vectors, is
   Ids derived during a branch copy are a hash of the source and target,
   so every replica derives the same ones.
 - Limits: body 256 KiB, title 300 characters.
+- Deleting a post or comment redacts the log entries that carried its
+  words: title and body become `[deleted]`, the card goes, and the entry is
+  sent as `{seq, event, redacted: true, redaction}` with `redaction` the
+  signed `delete`. Replicas check that delete instead of the entry's own
+  signature, which no longer verifies (spec §4.6).
 
 ## Operations (`op.kind`)
 
@@ -77,7 +82,12 @@ show something it has no special screen for, and offer the right buttons:
 `kind` and action ids are letters, digits, `_`, `-` and `.`; up to 20
 fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
-for missing input (a comment's text, say) before running it. The server
+for missing input (a comment's text, say) before running it. A new card's
+actions may only be `basecamp_action`, `forge_action`, `form_submissions`,
+`meeting_tasks`, `react`, `resolve` or `tool_action` (cards signed before
+this rule still verify). Apps run one only when the person presses it,
+on the card's own post, and ask before one that changes something outside
+(`card_action {target, id, confirmed?}` in the client core does all this). The server
 puts cards on posts it makes from pull requests and issues, and keeps their
 State and buttons current. Cards are part of the signed event: an app
 from before `cards` (0.5.0) can't verify an event that carries one.

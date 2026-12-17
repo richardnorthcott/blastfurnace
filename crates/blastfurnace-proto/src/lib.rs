@@ -121,7 +121,9 @@ pub enum SpaceKind {
     /// Anyone on the server can find and join.
     #[default]
     Open,
-    /// Listed, members only.
+    /// Members only, and not listed: only `Open` spaces are listed to
+    /// non-members or joinable. (Today it behaves like `Secret`; apps may
+    /// show the two differently.)
     Closed,
     /// Not listed; members only.
     Secret,
@@ -551,7 +553,38 @@ pub struct CardAction {
     pub params: serde_json::Value,
 }
 
+/// The client actions a card button may name (spec §5.13): the ones that are
+/// safe to run from a button press, because each only acts on the post the
+/// card is on (or only reads). Server-made cards use these; a writer's card
+/// can't name `delete`, `member_remove`, `sign_out` or any other action.
+/// New events only ([`Card::check_actions`]); events signed before this rule
+/// still verify and apply.
+pub const CARD_ACTIONS: &[&str] = &[
+    "basecamp_action",
+    "forge_action",
+    "form_submissions",
+    "meeting_tasks",
+    "react",
+    "resolve",
+    "tool_action",
+];
+
 impl Card {
+    /// Every button names an action from [`CARD_ACTIONS`]. Checked when an
+    /// event is made and when a host takes a new one, not when an event is
+    /// verified or replayed, so cards signed before the rule stay valid.
+    pub fn check_actions(&self) -> Result<()> {
+        for a in &self.actions {
+            ensure!(
+                CARD_ACTIONS.contains(&a.action.as_str()),
+                "card: a button can't run `{}`; card buttons may run {}",
+                a.action,
+                CARD_ACTIONS.join(", ")
+            );
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         let word = |w: &str, max: usize| {
             !w.is_empty()
@@ -609,6 +642,18 @@ impl Card {
 }
 
 impl Op {
+    /// Rules for events being made now, on top of [`Op::validate`], which
+    /// every event (old ones too) must pass: card buttons may only name
+    /// [`CARD_ACTIONS`].
+    pub fn check_new(&self) -> Result<()> {
+        match self {
+            Op::PostCreate { card: Some(c), .. }
+            | Op::PostEdit { card: Some(c), .. }
+            | Op::CommentCreate { card: Some(c), .. } => c.check_actions(),
+            _ => Ok(()),
+        }
+    }
+
     /// Every piece of free text in the op, for the firewall.
     pub fn texts_mut(&mut self) -> Vec<&mut String> {
         match self {

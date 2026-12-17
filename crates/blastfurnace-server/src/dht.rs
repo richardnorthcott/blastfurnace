@@ -97,28 +97,42 @@ pub fn me(srv: &Server, s: &Store) -> Result<Option<Contact>> {
     }))
 }
 
-/// Our own record, freshly signed.
+/// Our own record. The last one signed is kept and served again while its
+/// name and servers are unchanged and it has more than half its life left;
+/// only then is a fresh one signed with the next `seq`. So reading it (as
+/// `GET /v1/company` does, with no sign-in) doesn't write to the database.
 pub fn own_record(srv: &Server, s: &Store) -> Result<CompanyRecord> {
-    let k = company_key(s)?;
-    let seq = s
-        .meta_get("company_seq")?
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0)
-        + 1;
-    s.meta_set("company_seq", &seq.to_string())?;
     let mut endpoints = vec![srv.config.public_url.trim_end_matches('/').to_string()];
     endpoints.retain(|e| !e.is_empty());
     ensure!(
         !endpoints.is_empty(),
         "set --public-url to publish this company"
     );
-    Ok(CompanyRecord::new(
-        &k,
-        &srv.config.name,
-        endpoints,
-        seq,
-        blastfurnace_proto::now_ms(),
-    ))
+    let k = company_key(s)?;
+    let now = blastfurnace_proto::now_ms();
+    if let Some(old) = s
+        .meta_get("company_record")?
+        .and_then(|j| serde_json::from_str::<CompanyRecord>(&j).ok())
+    {
+        let fresh = old.expires_at - now > dht::RECORD_TTL_MS / 2;
+        if fresh
+            && old.name == srv.config.name
+            && old.endpoints == endpoints
+            && old.key == k.public().to_b64()
+            && old.verify(now).is_ok()
+        {
+            return Ok(old);
+        }
+    }
+    let seq = s
+        .meta_get("company_seq")?
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let r = CompanyRecord::new(&k, &srv.config.name, endpoints, seq, now);
+    s.meta_set("company_seq", &seq.to_string())?;
+    s.meta_set("company_record", &serde_json::to_string(&r)?)?;
+    Ok(r)
 }
 
 fn keep(s: &Store, r: &CompanyRecord) -> Result<bool> {

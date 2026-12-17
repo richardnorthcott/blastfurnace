@@ -44,7 +44,9 @@ fn start_server() -> (String, tempfile::TempDir) {
 #[test]
 fn reference_server_passes_the_suite() {
     let (url, _dir) = start_server();
-    let report = run(&Options::new(&url));
+    let mut opts = Options::new(&url);
+    opts.rate_limits = true;
+    let report = run(&opts);
     let text = report.to_text();
     println!("{text}");
     for c in &report.checks {
@@ -58,6 +60,13 @@ fn reference_server_passes_the_suite() {
         );
     }
     assert!(report.checks.len() >= 40, "{text}");
+    for id in [
+        "errors.json-body",
+        "sync.malformed-in-batch",
+        "limits.sign-in",
+    ] {
+        assert!(report.checks.iter().any(|c| c.id == id), "{id} ran");
+    }
     assert!(report.passed());
     let j = report.to_json();
     assert_eq!(j["summary"]["fail"], 0);

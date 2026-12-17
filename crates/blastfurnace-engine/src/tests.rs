@@ -280,7 +280,7 @@ fn replica_matches_host_and_deletes_redact() {
         }
     }
     for e in &log {
-        replica.replica_apply(e.seq, &e.event, e.redacted).unwrap();
+        replica.replica_apply(e).unwrap();
     }
     let a = host.tree(&ken.id, "p_1", None, None).unwrap();
     let b = replica.tree(&ken.id, "p_1", None, None).unwrap();
@@ -1169,4 +1169,339 @@ fn goals_gantt_and_rollup() {
             .len(),
         0
     );
+}
+
+fn card(action: &str, secret: &str) -> Card {
+    Card {
+        kind: "test".into(),
+        title: secret.into(),
+        fields: vec![CardField {
+            label: "Note".into(),
+            value: secret.into(),
+        }],
+        actions: vec![CardAction {
+            id: "go".into(),
+            label: "Go".into(),
+            action: action.into(),
+            params: serde_json::Value::Null,
+        }],
+    }
+}
+
+/// A replica holding the host's directory.
+fn replica_of(host: &Store) -> Store {
+    let replica = Store::memory().unwrap();
+    for a in host.accounts().unwrap() {
+        replica.upsert_account(&a).unwrap();
+        for d in host.devices_of(&a.id).unwrap() {
+            replica.upsert_device(&d).unwrap();
+        }
+    }
+    replica
+}
+
+/// A host with a post and a comment, both with cards, then the post deleted.
+fn deleted_thread() -> (Store, User, User) {
+    let mut host = Store::memory().unwrap();
+    let aiko = User::new(&host, "aiko");
+    let ken = User::new(&host, "ken");
+    space(&mut host, &aiko, "s_a");
+    add(&mut host, &aiko, "s_a", &ken);
+    host.host_apply(&aiko.ev(
+        "s_a",
+        Op::PostCreate {
+            post: "p_1".into(),
+            title: "post words".into(),
+            body: "more post words".into(),
+            post_type: PostType::Discussion,
+            no_bump: false,
+            card: Some(card("resolve", "post card words")),
+        },
+    ))
+    .unwrap();
+    host.host_apply(&ken.ev(
+        "s_a",
+        Op::CommentCreate {
+            comment: "c_1".into(),
+            post: "p_1".into(),
+            parent: None,
+            body: "comment words".into(),
+            comment_kind: CommentKind::Comment,
+            anchor: None,
+            card: Some(card("react", "comment card words")),
+        },
+    ))
+    .unwrap();
+    host.host_apply(&ken.ev(
+        "s_a",
+        Op::CommentEdit {
+            comment: "c_1".into(),
+            body: "edited comment words".into(),
+        },
+    ))
+    .unwrap();
+    host.host_apply(&aiko.ev(
+        "s_a",
+        Op::Delete {
+            target: "p_1".into(),
+        },
+    ))
+    .unwrap();
+    (host, aiko, ken)
+}
+
+#[test]
+fn redaction_erases_cards_and_names_its_delete() {
+    let (host, aiko, _) = deleted_thread();
+    let log = host.events_for(&aiko.id, 0, 1000).unwrap();
+    let text = serde_json::to_string(&log).unwrap();
+    for words in [
+        "post words",
+        "post card words",
+        "comment words",
+        "comment card words",
+    ] {
+        assert!(!text.contains(words), "{words} is still in the log");
+    }
+    let redacted: Vec<&LogEntry> = log.iter().filter(|e| e.redacted).collect();
+    assert_eq!(
+        redacted.len(),
+        3,
+        "post_create, comment_create, comment_edit"
+    );
+    let delete = log.last().unwrap();
+    assert_eq!(delete.event.event.op.name(), "delete");
+    for e in &redacted {
+        let d = e
+            .redaction
+            .as_ref()
+            .expect("a redacted entry carries its delete");
+        assert_eq!(d.id, delete.event.id);
+        assert!(serde_json::to_value(&e.event.event.op).unwrap()["card"].is_null());
+    }
+    // Entries that weren't redacted carry nothing extra.
+    assert!(log
+        .iter()
+        .filter(|e| !e.redacted)
+        .all(|e| e.redaction.is_none()));
+}
+
+#[test]
+fn a_genuine_redaction_syncs() {
+    let (host, aiko, _) = deleted_thread();
+    let log = host.events_for(&aiko.id, 0, 1000).unwrap();
+    let mut replica = replica_of(&host);
+    for e in &log {
+        replica.replica_apply(e).unwrap();
+    }
+    assert!(replica.unconfirmed_redactions().unwrap().is_empty());
+    let t = replica.tree(&aiko.id, "p_1", None, None).unwrap();
+    assert!(t.comments[0].deleted);
+    // Through JSON, as a client gets it.
+    let wire: Vec<LogEntry> = serde_json::from_str(&serde_json::to_string(&log).unwrap()).unwrap();
+    let mut again = replica_of(&host);
+    for e in &wire {
+        again.replica_apply(e).unwrap();
+    }
+}
+
+#[test]
+fn forged_redacted_entries_are_refused() {
+    let (host, aiko, ken) = deleted_thread();
+    let log = host.events_for(&aiko.id, 0, 1000).unwrap();
+    let first_redacted = log.iter().position(|e| e.redacted).unwrap();
+    let before = &log[..first_redacted];
+    let genuine = log[first_redacted].clone();
+    assert_eq!(genuine.event.event.op.name(), "post_create");
+    let fresh = || {
+        let mut r = replica_of(&host);
+        for e in before {
+            r.replica_apply(e).unwrap();
+        }
+        r
+    };
+    let refused = |e: &LogEntry| {
+        let mut r = fresh();
+        let err = r.replica_apply(e).unwrap_err().to_string();
+        assert!(!r.has_event(&e.event.id).unwrap(), "{err}");
+    };
+
+    // No signed delete: an unsigned event slipped in as "redacted".
+    let mut e = genuine.clone();
+    e.redaction = None;
+    refused(&e);
+
+    // A made-up event with the genuine delete attached: the delete names p_1,
+    // not this post.
+    let mut fake = ken.ev("s_a", post("p_9", "[deleted]"));
+    if let Op::PostCreate { body, .. } = &mut fake.event.op {
+        *body = "[deleted]".into();
+    }
+    let mut e = genuine.clone();
+    e.event = fake;
+    refused(&e);
+
+    // The right post, but the host put words back in.
+    let mut e = genuine.clone();
+    if let Op::PostCreate { title, .. } = &mut e.event.event.op {
+        *title = "words the host made up".into();
+    }
+    refused(&e);
+
+    // The right post, but with a card.
+    let mut e = genuine.clone();
+    if let Op::PostCreate { card: c, .. } = &mut e.event.event.op {
+        *c = Some(card("forge_action", "made up"));
+    }
+    refused(&e);
+
+    // A kind a delete never redacts: making someone an owner.
+    let mut e = genuine.clone();
+    e.event = ken.ev(
+        "s_a",
+        Op::MemberSet {
+            account: ken.id.clone(),
+            role: Role::Owner,
+        },
+    );
+    refused(&e);
+
+    // A delete whose signature doesn't verify.
+    let mut e = genuine.clone();
+    let d = e.redaction.as_mut().unwrap();
+    d.event.op = Op::Delete {
+        target: "p_1".into(),
+    };
+    d.event.ts += 1;
+    refused(&e);
+
+    // A device that isn't the author's.
+    let mut e = genuine.clone();
+    e.event.event.device = ken.key.public().id();
+    refused(&e);
+
+    // The genuine one still goes in.
+    fresh().replica_apply(&genuine).unwrap();
+}
+
+#[test]
+fn a_redaction_backed_by_a_delete_nobody_could_make_is_caught() {
+    let mut host = Store::memory().unwrap();
+    let aiko = User::new(&host, "aiko");
+    let ken = User::new(&host, "ken");
+    space(&mut host, &aiko, "s_a");
+    add(&mut host, &aiko, "s_a", &ken);
+    host.host_apply(&aiko.ev("s_a", post("p_1", "Aiko's post")))
+        .unwrap();
+    let log = host.events_for(&aiko.id, 0, 1000).unwrap();
+    // Ken, a plain member, signs a delete of Aiko's post; an honest host
+    // refuses it, so a dishonest one logs it by hand.
+    let delete = ken.ev(
+        "s_a",
+        Op::Delete {
+            target: "p_1".into(),
+        },
+    );
+    assert!(host.host_apply(&delete).is_err());
+    let mut entries = log.clone();
+    let last = entries.len() - 1;
+    if let Op::PostCreate { title, body, .. } = &mut entries[last].event.event.op {
+        *title = "[deleted]".into();
+        *body = "[deleted]".into();
+    }
+    entries[last].redacted = true;
+    entries[last].redaction = Some(delete.clone());
+    let seq = entries[last].seq + 1;
+
+    let mut replica = replica_of(&host);
+    for e in &entries {
+        replica.replica_apply(e).unwrap();
+    }
+    // Until the delete arrives, the redaction is unconfirmed.
+    assert_eq!(
+        replica.unconfirmed_redactions().unwrap(),
+        vec![entries[last].event.id.clone()]
+    );
+    // When it does, in log order, the replica sees Ken wasn't allowed.
+    let err = replica
+        .replica_apply(&LogEntry {
+            seq,
+            event: delete,
+            redacted: false,
+            redaction: None,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("forbidden"), "{err}");
+    assert_eq!(replica.unconfirmed_redactions().unwrap().len(), 1);
+}
+
+#[test]
+fn card_buttons_are_limited_for_new_events_only() {
+    let mut host = Store::memory().unwrap();
+    let aiko = User::new(&host, "aiko");
+    space(&mut host, &aiko, "s_a");
+    let bad = aiko.ev(
+        "s_a",
+        Op::PostCreate {
+            post: "p_1".into(),
+            title: "Click me".into(),
+            body: String::new(),
+            post_type: PostType::Discussion,
+            no_bump: false,
+            card: Some(card("sign_out", "harmless")),
+        },
+    );
+    let err = host.host_apply(&bad).unwrap_err().to_string();
+    assert!(err.contains("can't run `sign_out`"), "{err}");
+    for a in CARD_ACTIONS {
+        let mut ok = bad.event.clone();
+        if let Op::PostCreate { post, card: c, .. } = &mut ok.op {
+            *post = new_id("p");
+            *c = Some(card(a, "fine"));
+        }
+        host.host_apply(&ok.sign(&aiko.key)).unwrap();
+    }
+    // An event signed before the rule still verifies and applies.
+    bad.verify(&aiko.key.public()).unwrap();
+    let mut replica = replica_of(&host);
+    for e in host.events_for(&aiko.id, 0, 1).unwrap() {
+        replica.replica_apply(&e).unwrap();
+    }
+    replica
+        .replica_apply(&LogEntry {
+            seq: 100,
+            event: bad,
+            redacted: false,
+            redaction: None,
+        })
+        .unwrap();
+}
+
+#[test]
+fn entries_redacted_before_the_upgrade_find_their_delete() {
+    let (host, aiko, _) = deleted_thread();
+    // As a store from before schema 6 left them: no delete named, a card kept.
+    host.conn
+        .execute_batch(
+            "DROP INDEX events_redacted_by;
+             ALTER TABLE events DROP COLUMN redacted_by;
+             UPDATE events SET json = json_set(json, '$.event.op.card', json('{\"kind\":\"x\",\"title\":\"old card words\"}'))
+               WHERE redacted = 1 AND kind IN ('post_create', 'comment_create');
+             UPDATE meta SET v = '5' WHERE k = 'schema';",
+        )
+        .unwrap();
+    crate::schema::migrate(&host.conn).unwrap();
+    let log = host.events_for(&aiko.id, 0, 1000).unwrap();
+    assert!(!serde_json::to_string(&log)
+        .unwrap()
+        .contains("old card words"));
+    let delete = &log.last().unwrap().event.id;
+    for e in log.iter().filter(|e| e.redacted) {
+        assert_eq!(&e.redaction.as_ref().unwrap().id, delete);
+    }
+    let mut replica = replica_of(&host);
+    for e in &log {
+        replica.replica_apply(e).unwrap();
+    }
 }

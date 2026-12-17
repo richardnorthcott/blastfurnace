@@ -197,6 +197,47 @@ All notable changes are recorded here. The format follows
 - `post_create`, `post_edit` and `comment_create` take an optional `card`.
   Apps from 0.5.0 can't verify events that carry one.
 - A `post_edit` that only changes the card no longer marks the post edited.
+- Every error from `/v1/` is JSON `{"error"}`, including bodies the server
+  can't read, unknown paths and methods; a JSON body of the wrong shape is
+  400 (was 422).
+- One malformed event in a `POST /v1/events` batch (an unknown op kind, a
+  missing member) is refused as its own result, with an `invalid:` error;
+  the rest of the batch is applied.
+- `GET /v1/company` serves the record it last signed until the name or
+  address changes or it is half way to expiring, instead of signing a new
+  one (and writing to the database) on every call.
+- `blastfurnace-conformance` checks the JSON error shape, malformed events
+  in a batch and that reading the company record doesn't change it;
+  `--rate-limits` also checks the sign-in limit answers 429.
+
+### Security
+
+- **Redacted log entries must be backed by a signed delete.** A replica
+  used to accept a redacted entry with no signature at all, so a dishonest
+  host could slip in unsigned events. Now the host sends, with each
+  redacted entry, the signed `delete` that redacted it; a replica checks
+  that delete's signature, that it names the entry's post or comment, that
+  the entry is a post or comment create or edit with its words gone, and
+  that its device is its author's; and, when the delete itself arrives,
+  that its author was allowed to delete it. Anything else is refused and
+  counted as a security warning, as is a redaction whose delete never
+  arrives. Replicas from this release refuse redacted entries from older
+  servers, which don't send the delete. Signed events are unchanged.
+- **Deleting a post or comment erases its card from the log too**, not
+  only its title and body. Existing redacted entries lose their cards when
+  the server upgrades (schema 6).
+- **Card buttons can only run safe actions.** New cards may name only
+  `basecamp_action`, `forge_action`, `form_submissions`, `meeting_tasks`,
+  `react`, `resolve` and `tool_action`; the app refuses others before
+  signing and the server refuses them in new events. Events signed before
+  still verify. The new `card_action {target, id}` presses a button: it
+  runs only those actions, only on the card's own post, and needs
+  `confirmed: true` for one that changes an issue or to-do outside (the
+  error code is `confirm`).
+- **Rate limits answer 429 with `Retry-After`** everywhere: the discovery
+  table, the Counter and the AI limits answered 400.
+- **`POST /v1/password` counts toward the sign-in limit**, so a stolen
+  session can't be used to guess the password.
 
 ## [0.5.0] - 2026-12-16
 

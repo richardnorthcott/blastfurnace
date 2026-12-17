@@ -28,6 +28,9 @@ pub struct Options {
     pub invites: Vec<String>,
     /// How long one HTTP request may take.
     pub timeout: Duration,
+    /// Also check the sign-in rate limit. This uses up the limit for the
+    /// suite's address for some minutes, so it is off unless asked for.
+    pub rate_limits: bool,
 }
 
 impl Options {
@@ -36,6 +39,7 @@ impl Options {
             server: server.trim_end_matches('/').to_string(),
             invites: Vec::new(),
             timeout: Duration::from_secs(30),
+            rate_limits: false,
         }
     }
 }

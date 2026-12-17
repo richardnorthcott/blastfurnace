@@ -308,9 +308,9 @@ cover the whole event object (`v`, `space`, `author`, `device`, `ts` and
 
 ### 4.5 Verifying an event
 
-A host, and a replica for every log entry that isn't redacted
-([§4.6](#46-log-entries-and-redaction)), MUST check, and refuse the event
-unless all hold:
+A host, and a replica for every log entry that isn't redacted (a redacted
+one is checked as in [§4.6](#46-log-entries-and-redaction)), MUST check,
+and refuse the event unless all hold:
 
 1. `event.v` is a protocol version it speaks (`1`).
 2. `event.space` and `event.author` are valid ids ([§2.4](#24-identifiers)).
@@ -322,23 +322,59 @@ unless all hold:
 7. `sig` verifies ([§3.4](#34-verifying)) with the device's public key.
 
 A host also applies the rules of [§6](#6-applying-events) before it gives
-the event a seq.
+the event a seq, and the rules for new events only: a card's buttons name
+only the actions of [§5.13](#513-cards). Replicas don't repeat the
+new-event rules, so events signed before such a rule keep applying.
 
 ### 4.6 Log entries and redaction
 
-A host's log is a sequence of entries, each `{seq, event, redacted?}`:
-`seq` is a positive integer, strictly increasing along the log; `event` is
-the signed event; `redacted` is present and `true` only on a redacted
-entry.
+A host's log is a sequence of entries, each `{seq, event, redacted?,
+redaction?}`: `seq` is a positive integer, strictly increasing along the
+log; `event` is the signed event; `redacted` is present and `true` only on
+a redacted entry; `redaction` is present only on a redacted entry.
 
 When a post or comment is deleted ([§5.12](#512-delete)), the host
 **redacts** the entries that carried its words: in each `post_create`,
 `post_edit`, `comment_create` and `comment_edit` entry for that post or
-comment it replaces `op.title` and `op.body` (where present) with
-`"[deleted]"` and marks the entry `redacted: true`. A redacted entry keeps
-its id, seq and structure but no longer verifies. A replica MUST NOT
-expect a valid signature on a redacted entry, and MUST apply it to keep the
-structure (ids, parents, comment paths) its later entries need.
+comment (for a post, also those of every comment on it) it replaces
+`op.title` and `op.body` (where present) with `"[deleted]"`, removes
+`op.card`, and marks the entry `redacted: true`. Everything else stays as
+signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
+and `sig`. A host MUST NOT redact entries of any other kind.
+
+A redacted entry no longer verifies: its signature covers words that are
+gone, and no hash of the rest can stand in for them, because both the id
+and the signature are over the whole canonical event. So the host MUST
+send, as the entry's `redaction`, the signed `delete` that redacted it
+(the first one, when several apply), and a replica MUST refuse a redacted
+entry unless all hold:
+
+1. `redaction` is present and verifies as an event ([§4.5](#45-verifying-an-event)),
+   and its op is a `delete` in the entry's space.
+2. The delete's `target` is the entry's post (`post_create`, `post_edit`)
+   or comment (`comment_create`, `comment_edit`), or the post that comment
+   is on.
+3. The entry is one of those four kinds; its `op.title` and `op.body`,
+   where present, are exactly `"[deleted]"`; and it has no `op.card`. So a
+   host can't put words in a redacted entry.
+4. Checks 1 to 4 of [§4.5](#45-verifying-an-event) hold for the entry: its
+   version, ids and device are what an event of its author's would have.
+
+The replica then applies the entry, to keep the structure (ids, parents,
+comment paths) its later entries need, and remembers which delete backs
+it. The delete itself comes later in the log. When the replica applies it,
+in log order, it MUST check that the delete's author was allowed to delete
+its target ([§6.4](#64-permissions)) if any redacted entry it accepted is
+backed by that delete, and refuse the delete otherwise. A replica that has
+caught up with the host and still holds a redacted entry whose delete it
+hasn't applied SHOULD treat that as a fault of the host and tell the
+person.
+
+What a redacted entry proves: a device of someone allowed to delete the
+item signed the delete, and the entry claims the author, device, time and
+structure of an event that existed. It can't prove the structure is
+unchanged (which parent, which kind); anyone who kept the original event
+can still check it against the id.
 
 ## 5. Operations
 
@@ -633,8 +669,27 @@ An action is `{id, label, action, params}`:
 | `action` | string | always | 1 to 60 of ASCII letters, digits, `_`, `-`, `.`: the client action the button runs |
 | `params` | object | omit when absent | its JSON text at most 2000 bytes |
 
-A card is part of the signed event. A client shows only the buttons whose
-`action` it knows, and MAY ask for input the action needs before running it
+A card is part of the signed event. A button's `action` MUST be one of
+these client actions, each of which acts only on the post the card is on,
+or only reads:
+
+| Action | What a press does |
+| --- | --- |
+| `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to |
+| `form_submissions` | list a form's responses (space admins) |
+| `meeting_tasks` | make the meeting's action items to-dos on the post |
+| `react` | react to the post or comment |
+| `resolve` | resolve the post |
+| `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
+
+Clients MUST check this when they make an event and hosts when they take a
+new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
+events signed before the rule still verify and apply. A client shows only
+the buttons whose `action` it knows, and MAY ask for input the action
+needs before running it. It runs a button only when the person presses
+it, on the post the card is on (whatever the params say), and asks before
+one that changes something outside Blastfurnace or can't simply be undone
 (see [§12](#12-security-considerations)).
 
 ## 6. Applying events
@@ -782,7 +837,8 @@ branch title; further replies to a moved comment are refused.
 Deleting a post erases its title, body and card, erases every comment on
 it, and cancels its tasks. Deleting a comment erases its body and card.
 Both remove the item's reactions and earlier versions, and the host
-redacts the log entries that carried the words ([§4.6](#46-log-entries-and-redaction)).
+redacts the log entries that carried the words and cards
+([§4.6](#46-log-entries-and-redaction)).
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes
@@ -939,7 +995,9 @@ name; servers announce or don't.
 ### 8.2 Errors
 
 An error answer has a 4xx or 5xx status and a JSON body with a non-empty
-human-readable `error` string:
+human-readable `error` string. This holds for every request under `/v1/`,
+including ones a server can't read: a body that isn't JSON or lacks a
+member, an unknown path or method.
 
 ```json
 { "error": "forbidden: only space admins can change the space" }
@@ -947,12 +1005,14 @@ human-readable `error` string:
 
 | Status | When |
 | --- | --- |
-| 400 | The request is malformed or breaks a rule not covered below |
+| 400 | The request is malformed (including a JSON body of the wrong shape) or breaks a rule not covered below |
 | 401 | No token, an unknown or ended token, or wrong credentials |
 | 403 | The account may not do this |
 | 404 | No such thing, or one the account may not know of ([§6.3](#63-space-kinds-and-visibility)) |
-| 413 | Too many events in one batch ([§8.5](#85-sync)) |
-| 429 | Rate limited ([§8.3](#83-rate-limits)) |
+| 405 | The path doesn't take that method |
+| 413 | Too many events in one batch ([§8.5](#85-sync)), or a body over the server's limit |
+| 415 | A request with a body didn't send `Content-Type: application/json` |
+| 429 | Rate limited ([§8.3](#83-rate-limits)); the error starts `slow down` or says to try again later |
 | 5xx | The server failed |
 
 The `error` text MAY start with a lower-case class and a colon:
@@ -965,13 +1025,18 @@ results ([§8.5](#85-sync)) whose `error` follows the same rules.
 
 ### 8.3 Rate limits
 
-A server SHOULD limit sign-in attempts. The reference server allows 20
-calls of `POST /v1/register` and `POST /v1/login` (and the OAuth sign-in of
-the `mcp.remote` feature) per client address in any 5 minutes, counting
+A server SHOULD limit sign-in attempts, which include every check of a
+password. The reference server allows 20 calls of `POST /v1/register`,
+`POST /v1/login` and `POST /v1/password` (and the OAuth sign-in of the
+`mcp.remote` feature) per client address in any 5 minutes, counting
 successes and failures, and answers more with 429; the number is an admin
 setting. Feature APIs MAY have their own limits (the reference server's
 discovery table answers 600 messages per address per 5 minutes; its AI
-answers 60 per person per hour). A client that gets 429 SHOULD wait before
+answers 60 per person per hour).
+
+A server MUST answer a request refused by any rate limit with 429, not
+400, and SHOULD send `Retry-After` (seconds; the reference server sends
+60). A client that gets 429 SHOULD wait that long, or a while, before
 trying again.
 
 ### 8.4 Accounts, sessions and devices
@@ -1010,8 +1075,10 @@ another account, or that was revoked: refused (4xx).
 
 **`GET /v1/me`**: `{"account", "device", "admin", "devices": [device]}`.
 
-**`POST /v1/password`**: `{old, new}`. A wrong `old` is 401. On success
-every session of the account ends.
+**`POST /v1/password`**: `{old, new}`. A wrong `old` is 401. It counts
+toward the sign-in limit ([§8.3](#83-rate-limits)), so a stolen session
+can't be used to guess the password. On success every session of the
+account ends.
 
 **`POST /v1/devices/{id}/revoke`**: revoke one of the account's own devices.
 Its sessions end at once; it is marked revoked in the directory; it can't
@@ -1054,6 +1121,11 @@ ones with 413. It applies the events one by one, in order, and answers
 - An event's `author` and `device` MUST be the session's account and
   device; otherwise the result is an error starting `forbidden:`.
 - A refused event is not stored, and doesn't stop the events after it.
+- An element of `events` that isn't a well-formed signed event (an unknown
+  op `kind`, a missing member, a wrong type) is refused as its own result,
+  with an error starting `invalid:` and `id` as the element's `id` (null
+  if it has none); the others are applied. Only a body that isn't
+  `{"events": [ … ]}` at all is an HTTP error ([§8.2](#82-errors)).
 - A server MAY refuse an event by local policy (the reference server's
   secret firewall refuses content with keys or passwords in it, with an
   error starting `secret:`).
@@ -1068,12 +1140,14 @@ of every space the account is a member of, oldest first, plus any
   `wait` seconds and answers as soon as an event it may send is stored.
 
 ```json
-{ "entries": [ { "seq": 41, "event": { … } }, { "seq": 42, "event": { … }, "redacted": true } ],
+{ "entries": [ { "seq": 41, "event": { … } },
+               { "seq": 42, "event": { … }, "redacted": true, "redaction": { "id": "e_…", "event": { … }, "sig": "…" } } ],
   "next": 42, "more": false, "directory_version": 12, "capabilities": "3f1c0a9e5b7d2c44" }
 ```
 
 - `entries[].event` MUST be the signed event as stored, member for member
-  (redacted entries excepted).
+  (redacted entries excepted: they are as [§4.6](#46-log-entries-and-redaction)
+  says, with the signed delete that redacted them as `redaction`).
 - `next` is the seq to send as `since` next time: the last entry's seq, or,
   with no entries, a seq at least `since`.
 - `more` is true when the answer was cut by `limit`.
@@ -1195,7 +1269,10 @@ from: nothing between the company and the reader is trusted.
 
 *Feature `dht`*: **`GET /v1/company`** (no token) answers
 `{"id": "c_…", "record": record | null, "signpost_key": hex | null}`.
-`record` is null when the server has no public URL.
+`record` is null when the server has no public URL. Reading it SHOULD NOT
+change anything: a server serves the record it last signed while its name
+and endpoints are unchanged and it has more than half its lifetime left,
+and only then signs a new one with the next `seq`.
 
 ### 10.2 The discovery table
 
@@ -1331,16 +1408,20 @@ output).
   sign as it. Fingerprints ([§3.2](#32-device-ids-and-fingerprints)) let
   people compare keys out of band; apps SHOULD show when a device is added
   to an account.
-- **Redacted entries carry no signature.** A replica accepts a redacted
-  entry without checking a signature ([§4.6](#46-log-entries-and-redaction)),
-  so a dishonest host could insert unsigned structure. A replica SHOULD
-  confirm a redacted entry by a signed `delete` of its post or comment
-  later in the log, and SHOULD show unconfirmed ones as unverified.
+- **Redacted entries.** A redacted entry's own signature no longer
+  verifies, so a replica checks the signed `delete` that comes with it
+  instead, and that its words are gone ([§4.6](#46-log-entries-and-redaction)).
+  A host can't slip in an unsigned event this way, nor put words in one;
+  it could still change the structure (parent, kind) of an event that was
+  deleted, and a replica that never saw the original can't tell.
 - **Cards run client actions.** Any writer can put a card on a post, and a
-  card's buttons name client actions with parameters. Clients MUST NOT run
-  a card action without the person pressing it, SHOULD show what the action
-  will do when it changes or removes anything, and MAY limit which actions
-  cards may name.
+  card's buttons name client actions with parameters. New cards may name
+  only the actions of [§5.13](#513-cards). Clients MUST NOT run a card
+  action without the person pressing it, MUST run it on the post the card
+  is on, and SHOULD ask before one that changes or removes anything
+  outside Blastfurnace (the reference client needs `confirmed: true` for
+  those). A card signed before the list existed may name other actions;
+  clients MUST NOT run those.
 - **Content is readable by the host.** This version has no end-to-end
   encryption; the host stores and can read every event of the spaces it
   hosts.
@@ -1388,7 +1469,10 @@ cargo run -p blastfurnace-conformance -- --server http://127.0.0.1:8640
 With `--json` it prints a JSON report; it exits non-zero when a check
 fails. A server without open registration needs `--invite <code>` (twice,
 for the checks that need two accounts). Each run makes about 10 sign-in
-calls, well within the limit of [§8.3](#83-rate-limits).
+calls, well within the limit of [§8.3](#83-rate-limits). With
+`--rate-limits` it also checks that limit, by checking wrong passwords
+until it gets 429; that uses up the limit for its address for a few
+minutes.
 
 Passing the suite doesn't make a server conforming: it checks the most
 important rules, not all of them.
@@ -1454,41 +1538,54 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 Found while writing this draft from the code (0.5.0). They are listed so
 they can be fixed in the code or in this document before 1.0.
 
-1. **Canonical key order.** `canonical.rs` says it matches RFC 8785 for the
-   values events carry; it sorts keys by UTF-8 bytes, where RFC 8785 sorts
-   by UTF-16 code units ([§2.2](#22-canonical-json)). Only keys of
-   `list_item_set.values` and card `params` are free text, so the
-   difference is reachable but rare. This document specifies UTF-8 order.
+1. **Canonical key order.** *Resolved:* the code sorts keys by UTF-8 bytes,
+   which this document specifies ([§2.2](#22-canonical-json)); the comment
+   in `canonical.rs` that claimed RFC 8785 now says it differs from JCS.
+   The order stays, since changing it would break every signature. Only
+   keys of `list_item_set.values` and card `params` are free text, so the
+   difference is reachable but rare.
 2. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
    This is by design today, but means a new optional member always needs a
    feature, and events using it can't be checked by older replicas.
-3. **Redacted log entries are accepted without any signature** by replicas
-   ([§12](#12-security-considerations)); nothing yet confirms them against
-   the later signed `delete`.
-4. **Redaction leaves cards.** Deleting a post or comment erases its card
-   from the state, but the redacted log entry keeps `op.card` (only
-   `op.title` and `op.body` are replaced).
-5. **Error bodies.** Requests the framework rejects before the handler
+3. **Redacted log entries were accepted without any signature** by
+   replicas, so a dishonest host could slip in unsigned events.
+   *Resolved:* a redacted entry now carries the signed `delete` that
+   redacted it, which replicas check, along with what the entry may still
+   say, and the delete's author's right to delete it when the delete
+   arrives ([§4.6](#46-log-entries-and-redaction)). Hosts from before this
+   don't send `redaction`, so new replicas refuse their redacted entries.
+4. **Redaction left cards.** Deleting a post or comment erased its card
+   from the state, but the redacted log entry kept `op.card`. *Resolved:*
+   redaction removes `op.card` too, and a replica refuses a redacted entry
+   that has one; the reference server strips cards from entries it
+   redacted earlier when it upgrades.
+5. **Error bodies.** Requests the framework rejected before the handler
    (a body that isn't JSON, an unknown op `kind` anywhere in a batch,
-   a missing member) get a plain-text answer (400, 415 or 422), not the
-   JSON error of [§8.2](#82-errors). One malformed event in a
-   `POST /v1/events` batch fails the whole batch this way, instead of one
-   result.
-6. **Rate-limit status.** Sign-in limits answer 429, but the discovery
-   table, the Counter and the AI limits answer 400 (their errors start
-   `slow down`).
-7. **`GET /v1/company`** needs no token but signs a fresh record with a new
-   `seq`, and writes to the database, on every call.
-8. **`closed` spaces** are described in the code as "listed", but only
-   `open` spaces are joinable or listed to non-members.
+   a missing member) got a plain-text answer (400, 415 or 422), not the
+   JSON error of [§8.2](#82-errors), and one malformed event in a
+   `POST /v1/events` batch failed the whole batch. *Resolved:* every error
+   under `/v1/` is JSON (a body of the wrong shape is 400, no longer 422),
+   and a malformed event is one refused result ([§8.5](#85-sync)).
+6. **Rate-limit status.** Sign-in limits answered 429, but the discovery
+   table, the Counter and the AI limits answered 400 (their errors start
+   `slow down`). *Resolved:* every limit answers 429 with `Retry-After`
+   ([§8.3](#83-rate-limits)), and `POST /v1/password` now counts toward
+   the sign-in limit.
+7. **`GET /v1/company`** needs no token but signed a fresh record with a
+   new `seq`, and wrote to the database, on every call. *Resolved:* the
+   last record is served again until it changes or passes half its
+   lifetime ([§10.1](#101-company-ids-and-records)).
+8. **`closed` spaces.** *Resolved:* the code called them "listed", but only
+   `open` spaces are joinable or listed to non-members, which this document
+   specifies ([§6.3](#63-space-kinds-and-visibility)); the comment now says so.
 9. **PROTOCOL.md** lists the role list without `reviewer`, a post state
    `closed`, run state `cancelled`, comment kinds `reply` and `review`,
    and omits `node_set`, `list_set` and `list_item_set`; this document
    follows the code. ARCHITECTURE.md had post type `note` and the same
    role, comment-kind and run-state differences. (Both fixed alongside
    this draft.)
-10. **The anchor payload** is 45 bytes; a comment in
-    `blastfurnace-proto/src/anchor.rs` says 39.
+10. **The anchor payload** is 45 bytes ([§11.3](#113-on-chain-payload)).
+    *Resolved:* a comment in `blastfurnace-proto/src/anchor.rs` said 39.
 11. **Comment paths** use at least six digits per level; a post or comment
     with more than 999999 direct replies would sort out of order.
 12. **System comments** may be posted by `agent`, `admin` and `owner`, but

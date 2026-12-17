@@ -29,6 +29,7 @@ struct Resp {
     status: u16,
     body: Value,
     text: String,
+    retry_after: Option<String>,
 }
 
 impl Resp {
@@ -99,9 +100,19 @@ impl Http {
             .send()
             .with_context(|| format!("{method} {path}: no answer"))?;
         let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let text = resp.text().unwrap_or_default();
         let body = serde_json::from_str(&text).unwrap_or(Value::Null);
-        Ok(Resp { status, body, text })
+        Ok(Resp {
+            status,
+            body,
+            text,
+            retry_after,
+        })
     }
 
     fn get(&self, path: &str, token: Option<&str>) -> Result<Resp> {
@@ -534,6 +545,7 @@ pub fn run(opts: &Options) -> Report {
     permissions(&mut c);
     features(&mut c);
     sessions_end(&mut c);
+    rate_limits(&mut c);
     Report {
         server: c.opts.server.clone(),
         software: c.wk["software"].as_str().map(str::to_string),
@@ -658,6 +670,30 @@ fn well_known(c: &mut Ctx) {
             c.http
                 .post("/v1/events", None, &json!({ "events": [] }))?
                 .error(&[401])?;
+            pass()
+        },
+    );
+    c.check(
+        "errors.json-body",
+        "8.2",
+        "Requests the server can't read get a JSON error too: a body that isn't JSON, a missing member, an unknown path",
+        None,
+        |c| {
+            let r = c
+                .http
+                .send("POST", "/v1/login", None, Some(b"not json".to_vec()), &[])?;
+            r.error(&[400, 415, 422])?;
+            let r = c.http.post("/v1/login", None, &json!({"handle": "x"}))?;
+            r.error(&[400, 422])?;
+            let r = c.http.send(
+                "POST",
+                "/v1/login",
+                None,
+                None,
+                &[("content-type", "text/plain")],
+            )?;
+            r.error(&[400, 415])?;
+            c.http.get("/v1/no-such-endpoint", None)?.error(&[404])?;
             pass()
         },
     );
@@ -1067,6 +1103,49 @@ fn sync(c: &mut Ctx) {
             )?;
             if big.status != 200 {
                 big.error(&[413])?;
+            }
+            pass()
+        },
+    );
+    c.check(
+        "sync.malformed-in-batch",
+        "8.5",
+        "A malformed event in a batch is refused as one result; the others are applied",
+        None,
+        |c| {
+            let a = c.a()?;
+            let (space, post) = c.closed()?;
+            let good1 = a.ev(&space, comment_op(&new_id("c"), &post, None, "Before"));
+            let good2 = a.ev(&space, comment_op(&new_id("c"), &post, None, "After"));
+            let mut unknown =
+                serde_json::to_value(a.ev(&space, comment_op(&new_id("c"), &post, None, "Odd")))?;
+            unknown["event"]["op"]["kind"] = json!("no_such_op");
+            let mut missing = serde_json::to_value(a.ev(&space, post_op(&new_id("p"), "x", None)))?;
+            missing["event"]
+                .as_object_mut()
+                .context("event")?
+                .remove("author");
+            let r = c.submit(
+                &a,
+                &[
+                    serde_json::to_value(&good1)?,
+                    unknown.clone(),
+                    missing.clone(),
+                    serde_json::to_value(&good2)?,
+                ],
+            )?;
+            accepted(&r[0]).context("the event before")?;
+            refused(&r[1]).context("an unknown op kind")?;
+            refused(&r[2]).context("a missing author")?;
+            accepted(&r[3]).context("the event after")?;
+            ensure!(
+                r[1]["id"] == unknown["id"],
+                "the refused result names the event's id"
+            );
+            for v in [&unknown, &missing] {
+                if let Some(id) = v["id"].as_str() {
+                    c.refused.push(id.to_string());
+                }
             }
             pass()
         },
@@ -1968,6 +2047,13 @@ fn features(c: &mut Ctx) {
             let r: CompanyRecord = serde_json::from_value(v["record"].clone())?;
             r.verify(now_ms())?;
             ensure!(r.id == id, "the record is the company's");
+            let again = c.http.get("/v1/company", None)?.ok()?;
+            if again["record"] != v["record"] {
+                return Ok(Verdict::Warn(
+                    "a second read gave a newly signed record; reading it SHOULD NOT change it"
+                        .into(),
+                ));
+            }
             pass()
         },
     );
@@ -2158,6 +2244,43 @@ fn sessions_end(c: &mut Ctx) {
                 )?
                 .ok()?;
             pass()
+        },
+    );
+}
+
+/// Uses up the sign-in limit of this address, so it runs last and only
+/// when asked (`--rate-limits`).
+fn rate_limits(c: &mut Ctx) {
+    if !c.opts.rate_limits {
+        return;
+    }
+    c.check(
+        "limits.sign-in",
+        "8.3",
+        "Password checks are rate-limited: past the limit, 429 with a JSON error",
+        None,
+        |c| {
+            let a = c.a()?;
+            for n in 1..=200 {
+                let r = c.http.post(
+                    "/v1/password",
+                    Some(&a.token),
+                    &json!({"old": "not the password", "new": "whatever whatever"}),
+                )?;
+                if r.status == 429 {
+                    r.error(&[429])?;
+                    if r.retry_after.is_none() {
+                        return Ok(Verdict::Warn(format!(
+                            "429 after {n} tries, without Retry-After"
+                        )));
+                    }
+                    return Ok(Verdict::Pass(format!("429 after {n} tries")));
+                }
+                r.error(&[401, 403])?;
+            }
+            Ok(Verdict::Warn(
+                "200 wrong passwords in a row weren't limited".into(),
+            ))
         },
     );
 }
