@@ -9,6 +9,33 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Communities and bot apps** (features `community`,
+  `community.directory`, `community.templates`, `apps`, `apps.commands`,
+  `apps.queue`). Products can launch inside a Blastfurnace community the
+  way bots launched in Slack and Discord.
+  - **Community spaces.** Join links with a web join page; lightweight
+    guest accounts; verification (none, email or approval); slow mode;
+    mute, timeout and ban; a report queue; proof-of-work stamps from the
+    Counter.
+  - **Self-serve.** Anyone may make a community or an app, under a
+    server policy (open, approval or off), with caps per person.
+  - **Directories.** Communities and apps, searchable by category, tag
+    and language, across federated servers.
+  - **Templates**, and **forks**: a signed export bundle, import on
+    another server, and `forked_from`/`moved_to` records.
+  - **Bot apps.** Apps with manifests and their own slash commands
+    (typed options checked by the server, `/app:command` when names
+    clash, autocomplete). Delivery by signed webhook or by polling, with
+    15-minute interaction tokens; streamed edits, files, cards and
+    `app_action` buttons (a new card action) whose `custom_id` comes back
+    to the app.
+  - **The queue.** Round robin between people, with concurrency limits,
+    quotas, cancel and a credits ledger.
+  - **Docs and checks.** A guide for product makers in
+    [docs/COMMUNITIES.md](docs/COMMUNITIES.md), and conformance checks
+    for the community and app endpoints.
+  - No new ops and no engine migration.
+
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry
   `via: {kind: connector | integration | space_hook, name}` next to

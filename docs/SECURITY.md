@@ -519,6 +519,44 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   database and never reach devices. OAuth sign-in uses a signed state that
   expires in 15 minutes.
 
+## Communities and bot apps
+
+- Guests (the `guest` role, and accounts made by a join link) can't see
+  member-only content: they are in the community's space and no other.
+  Hosts refuse guest comments where the community doesn't allow them,
+  guest attachments without `guest_uploads`, and more than 20 guest
+  writes a minute. Link-made accounts can't make spaces (other than
+  direct messages) or register apps. Mutes, timeouts, bans and slow mode
+  are host checks on every event, so a modified client can't skip them.
+- Joining can need proof-of-work stamps (the Counter's scheme), an
+  emailed code, or a moderator's yes. A ban removes the person and stops
+  links letting them back.
+- App tokens (`bfapp_…`) reach only the app routes, interactions and
+  uploads. Interaction tokens (`bfin_…`) reach only their one
+  invocation, and expire after 15 minutes. The server stores only
+  hashes of both. Webhooks are HMAC-signed with a timestamp (apps
+  should refuse ones more than 5 minutes old, and repeated ids). They go
+  only to `https` addresses, without following redirects.
+- An app reads only spaces that installed it with `read`, and posts on
+  its own only with `post`. Installs, uninstalls, scope and quota
+  changes, key rotations and credit grants are in the audit log.
+- Options are checked against the manifest on the server: types,
+  choices, `user` options that are members of the space, and `file`
+  options the invoker uploaded. An app's files must be its own uploads,
+  not yet attached.
+- App cards (`app_reply`, `app_card`) are untrusted content for agents.
+  Their first field is always the server's `Source: <app>`. Their
+  buttons are only `app_action`, and a press reaches an app only from a
+  card that app's own bot signed.
+- "Ephemeral" answers go to a direct message, because a shared space's
+  log is readable by all its members.
+- Directory entries from other servers are cut down to plain fields, and
+  a join link is kept only when it is on the server that listed it.
+  Fetches have a short timeout and a size cap.
+- Community bundles and templates carry no tokens, secrets, passwords or
+  notify URLs. Importers check the bundle's signature and every event's
+  signature.
+
 ## Messaging channels
 
 - Bot tokens, access tokens, app and channel secrets stay in the server's
