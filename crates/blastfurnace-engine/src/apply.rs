@@ -232,6 +232,26 @@ impl Store {
         Ok(Some(applied))
     }
 
+    /// Apply a log entry received from another server's host, as the next
+    /// entry of this store's own log (spec §14.6): a federation partner
+    /// keeps the host's order but numbers entries in its own log, which
+    /// holds its own spaces too. Checks are those of [`Store::replica_apply`].
+    pub fn replica_apply_next(&mut self, e: &LogEntry) -> Result<Option<Applied>> {
+        let s = &e.event;
+        if self.has_event(&s.id)? {
+            return Ok(None);
+        }
+        let by = if e.redacted {
+            Some(self.check_redacted(e)?)
+        } else {
+            self.verify(s)?;
+            None
+        };
+        let seq = self.last_seq()? + 1;
+        let applied = self.apply_at(seq, s, Mode::Replica, by.as_deref())?;
+        Ok(Some(applied))
+    }
+
     /// Checks a redacted entry (spec §4.6) and returns the id of the delete
     /// that backs it. A redacted entry is accepted only when:
     ///
