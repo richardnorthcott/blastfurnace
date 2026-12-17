@@ -20,7 +20,9 @@ use std::sync::Arc;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-pub fn config(cert: &Path, key: &Path, pq_only: bool) -> Result<Arc<rustls::ServerConfig>> {
+type Pem = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+
+fn read_pem(cert: &Path, key: &Path) -> Result<Pem> {
     let certs = CertificateDer::pem_file_iter(cert)
         .with_context(|| format!("opening {}", cert.display()))?
         .collect::<Result<Vec<_>, _>>()
@@ -30,7 +32,68 @@ pub fn config(cert: &Path, key: &Path, pq_only: bool) -> Result<Arc<rustls::Serv
     }
     let key = PrivateKeyDer::from_pem_file(key)
         .with_context(|| format!("reading the private key in {}", key.display()))?;
+    Ok((certs, key))
+}
 
+/// A certificate that can be swapped while the server runs (one that is
+/// renewed, such as Tailscale's).
+#[derive(Debug)]
+pub struct Reloading {
+    current: std::sync::RwLock<Arc<rustls::sign::CertifiedKey>>,
+}
+
+impl Reloading {
+    fn load(cert: &Path, key: &Path) -> Result<Arc<rustls::sign::CertifiedKey>> {
+        let (certs, key) = read_pem(cert, key)?;
+        let signer =
+            aws_lc_rs::sign::any_supported_type(&key).context("unsupported private key")?;
+        Ok(Arc::new(rustls::sign::CertifiedKey::new(certs, signer)))
+    }
+
+    /// Reads the files again; the next connection uses them.
+    pub fn reload(&self, cert: &Path, key: &Path) -> Result<()> {
+        let k = Self::load(cert, key)?;
+        *self
+            .current
+            .write()
+            .map_err(|_| anyhow::anyhow!("certificate lock"))? = k;
+        Ok(())
+    }
+}
+
+impl rustls::server::ResolvesServerCert for Reloading {
+    fn resolve(
+        &self,
+        _: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        self.current.read().ok().map(|k| k.clone())
+    }
+}
+
+/// Like [`config`], with a certificate that can be reloaded.
+pub fn config_reloading(
+    cert: &Path,
+    key: &Path,
+    pq_only: bool,
+) -> Result<(Arc<rustls::ServerConfig>, Arc<Reloading>)> {
+    let r = Arc::new(Reloading {
+        current: std::sync::RwLock::new(Reloading::load(cert, key)?),
+    });
+    let mut cfg = builder(pq_only)?.with_cert_resolver(r.clone());
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok((Arc::new(cfg), r))
+}
+
+pub fn config(cert: &Path, key: &Path, pq_only: bool) -> Result<Arc<rustls::ServerConfig>> {
+    let (certs, key) = read_pem(cert, key)?;
+    let mut cfg = builder(pq_only)?.with_single_cert(certs, key)?;
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(Arc::new(cfg))
+}
+
+fn builder(
+    pq_only: bool,
+) -> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::server::WantsServerCert>> {
     let mut provider = aws_lc_rs::default_provider();
     provider.kx_groups = if pq_only {
         vec![aws_lc_rs::kx_group::X25519MLKEM768]
@@ -42,16 +105,15 @@ pub fn config(cert: &Path, key: &Path, pq_only: bool) -> Result<Arc<rustls::Serv
         ]
     };
     static TLS13_ONLY: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
-    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(if pq_only {
-            TLS13_ONLY
-        } else {
-            rustls::DEFAULT_VERSIONS
-        })?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)?;
-    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(Arc::new(cfg))
+    Ok(
+        rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(if pq_only {
+                TLS13_ONLY
+            } else {
+                rustls::DEFAULT_VERSIONS
+            })?
+            .with_no_client_auth(),
+    )
 }
 
 pub async fn serve_tls(

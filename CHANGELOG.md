@@ -34,6 +34,14 @@ All notable changes are recorded here. The format follows
   company record), address or company name. Servers file their company
   record under their name in the discovery table (`find_name`,
   `store_name`; feature `discovery.names`).
+- Servers announce themselves on the local network (Bonjour/mDNS,
+  `_blastfurnace._tcp`), and `find_server` with an empty query lists them
+  and the Blastfurnace servers on your Tailscale network.
+- Servers on a Tailscale network serve HTTPS on their tailnet address with
+  Tailscale's Let's Encrypt certificate, renewed while running
+  (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
+  on). `--https-listen` serves a certificate on a second address (such as
+  `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
 
 ### Changed
 

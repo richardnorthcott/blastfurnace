@@ -37,6 +37,26 @@ cargo build --release -j2 -p blastfurnace-server
 - Behind a TLS-terminating proxy, listen on loopback, or pass
   `--insecure-http` if the proxy is on another host.
 
+### Reaching it from other machines
+
+- **Tailscale (on by default).** On a machine on a Tailscale network, the
+  server also listens on its Tailscale address with HTTPS, using the
+  `*.ts.net` certificate `tailscale cert` fetches from Let's Encrypt, and
+  takes `https://NAME.TAILNET.ts.net:8640` as its public URL. Turn on HTTPS
+  certificates in the Tailscale admin console (DNS page) first; the
+  certificate is kept in `<data>/tls` and fetched again every day.
+  `--tailscale on` fails when this can't work, `off` turns it off, and
+  `--tailscale-port 443` picks another port.
+- **The web.** With a certificate for a public name,
+  `--https-listen 0.0.0.0:443 --tls-cert … --tls-key …` adds an HTTPS
+  listener for everyone while `--listen` stays on loopback, and becomes the
+  public URL unless `--public-url` says otherwise.
+- **The local network.** The server announces itself with Bonjour (mDNS)
+  as `_blastfurnace._tcp`, so apps list it under nearby servers. On Linux
+  this needs UDP port 5353 open; `--no-bonjour` turns it off. The
+  announcement carries the public URL, so devices on the network still
+  need a way to reach that address (Tailscale, or a public name).
+
 Accounts from the command line (the password comes from
 `BLASTFURNACE_PASSWORD` or the first line of standard input):
 

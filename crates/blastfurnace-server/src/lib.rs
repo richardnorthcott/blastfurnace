@@ -12,6 +12,7 @@
 pub mod ai;
 pub mod anchor;
 pub mod bellows;
+pub mod bonjour;
 pub mod calendar;
 pub mod db;
 pub mod desk;
@@ -26,6 +27,7 @@ pub mod readstate;
 pub mod search;
 pub mod signpost;
 pub mod spend;
+pub mod tailscale;
 pub mod tls;
 pub mod tools;
 pub mod web;
@@ -1388,6 +1390,15 @@ pub async fn serve(
     listener: tokio::net::TcpListener,
     tls: Option<Arc<rustls::ServerConfig>>,
 ) -> Result<()> {
+    serve_all(srv, vec![(listener, tls)]).await
+}
+
+/// One address the server answers on, with TLS or without.
+pub type Listener = (tokio::net::TcpListener, Option<Arc<rustls::ServerConfig>>);
+
+/// Serves on several listeners at once (say, plain HTTP on loopback and
+/// HTTPS on the tailnet); returns when any of them stops.
+pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     calendar::spawn(srv.clone());
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
@@ -1397,18 +1408,28 @@ pub async fn serve(
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
     let app = router(srv);
-    match tls {
-        None => {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await?;
-        }
-        Some(cfg) => tls::serve_tls(listener, app, cfg).await?,
+    let mut set = tokio::task::JoinSet::new();
+    for (listener, tls) in listeners {
+        let app = app.clone();
+        set.spawn(async move {
+            match tls {
+                None => {
+                    axum::serve(
+                        listener,
+                        app.into_make_service_with_connect_info::<SocketAddr>(),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = tokio::signal::ctrl_c().await;
+                    })
+                    .await?;
+                    Ok::<(), anyhow::Error>(())
+                }
+                Some(cfg) => tls::serve_tls(listener, app, cfg).await,
+            }
+        });
+    }
+    if let Some(r) = set.join_next().await {
+        r??;
     }
     Ok(())
 }

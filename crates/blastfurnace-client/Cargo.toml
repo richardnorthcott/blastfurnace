@@ -24,6 +24,7 @@ blastfurnace-proto.workspace = true
 blastfurnace-engine.workspace = true
 blastfurnace-search.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "http2"] }
+mdns-sd = "0.23"
 
 [dev-dependencies]
 tempfile.workspace = true

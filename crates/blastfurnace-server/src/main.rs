@@ -70,6 +70,21 @@ enum Cmd {
         /// A signpost key (hex) to find Blastfurnace nodes through (repeat for more).
         #[arg(long)]
         signpost_key: Vec<String>,
+        /// Also serve HTTPS here (say 0.0.0.0:443, to open the server to the
+        /// web), with --tls-cert/--tls-key, while --listen stays as it is.
+        #[arg(long)]
+        https_listen: Option<String>,
+        /// Serve on this machine's Tailscale network with Tailscale's HTTPS
+        /// certificate: auto (when Tailscale is connected and HTTPS
+        /// certificates are on), on (fail if it can't) or off.
+        #[arg(long, default_value = "auto")]
+        tailscale: String,
+        /// Port for the Tailscale listener (default: the --listen port).
+        #[arg(long)]
+        tailscale_port: Option<u16>,
+        /// Don't announce the server on the local network (Bonjour, mDNS).
+        #[arg(long)]
+        no_bonjour: bool,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
     /// The command gets BLASTFURNACE_ANCHOR_HEX (the 39 bytes to write) and prints a
@@ -226,6 +241,15 @@ fn read_password() -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+/// The Tailscale listener: address, name, TLS, the CLI and the live certificate.
+type Tailnet = (
+    std::net::SocketAddr,
+    String,
+    std::sync::Arc<rustls::ServerConfig>,
+    PathBuf,
+    std::sync::Arc<blastfurnace_server::tls::Reloading>,
+);
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
@@ -243,9 +267,14 @@ fn main() -> Result<()> {
             dht_peer,
             signpost,
             signpost_key,
+            https_listen,
+            tailscale,
+            tailscale_port,
+            no_bonjour,
         } => {
             let addr: std::net::SocketAddr =
                 listen.parse().context("--listen must be address:port")?;
+            let tls_dir = cli.data.join("tls");
             if let Some(v) = &library_vault {
                 std::fs::create_dir_all(v)?;
                 eprintln!(
@@ -260,16 +289,70 @@ fn main() -> Result<()> {
                     v.display()
                 );
             }
-            let tls = match (&tls_cert, &tls_key) {
+            let cert_tls = match (&tls_cert, &tls_key) {
                 (Some(c), Some(k)) => Some(blastfurnace_server::tls::config(c, k, pq_only)?),
                 (None, None) => None,
                 _ => bail!("give both --tls-cert and --tls-key"),
+            };
+            // With --https-listen the certificate goes there and --listen
+            // keeps plain HTTP; without it, --listen itself uses it.
+            let https_addr: Option<std::net::SocketAddr> = match &https_listen {
+                Some(a) => {
+                    ensure!(
+                        cert_tls.is_some(),
+                        "--https-listen needs --tls-cert and --tls-key"
+                    );
+                    Some(a.parse().context("--https-listen must be address:port")?)
+                }
+                None => None,
+            };
+            let tls = if https_addr.is_some() {
+                None
+            } else {
+                cert_tls.clone()
             };
             if tls.is_none() && !addr.ip().is_loopback() && !insecure_http {
                 bail!("refusing plain HTTP on {addr}: give --tls-cert/--tls-key, or --insecure-http behind a TLS proxy");
             }
             let scheme = if tls.is_some() { "https" } else { "http" };
-            let public_url = public_url.unwrap_or_else(|| format!("{scheme}://{addr}"));
+
+            // Tailscale: HTTPS on the tailnet address with Tailscale's certificate.
+            let ts_port = tailscale_port.unwrap_or(addr.port());
+            let mut ts: Option<Tailnet> = None;
+            if tailscale != "off" {
+                let want = tailscale == "on";
+                ensure!(
+                    matches!(tailscale.as_str(), "auto" | "on"),
+                    "--tailscale is auto, on or off"
+                );
+                let r = (|| -> Result<_> {
+                    use blastfurnace_server::tailscale as t;
+                    let cli = t::cli().context("Tailscale isn't installed")?;
+                    let node = t::status(&cli)?;
+                    ensure!(node.certs, "HTTPS certificates are off for this tailnet (turn them on in Tailscale's admin console, DNS page)");
+                    ensure!(!addr.ip().is_unspecified() || addr.port() != ts_port, "--listen {addr} already covers the Tailscale address; give --tailscale-port");
+                    let (cert, key) = t::fetch_cert(&cli, &node.dns, &tls_dir)?;
+                    let (cfg, live) =
+                        blastfurnace_server::tls::config_reloading(&cert, &key, pq_only)?;
+                    Ok((
+                        std::net::SocketAddr::new(node.ip, ts_port),
+                        node.dns,
+                        cfg,
+                        cli,
+                        live,
+                    ))
+                })();
+                match r {
+                    Ok(v) => ts = Some(v),
+                    Err(e) if want => return Err(e.context("--tailscale on")),
+                    Err(e) => eprintln!("Not serving on Tailscale: {e:#}"),
+                }
+            }
+            let public_url = public_url.unwrap_or_else(|| match (&https_addr, &ts) {
+                (Some(a), _) => format!("https://{a}"),
+                (None, Some((_, dns, ..))) => format!("https://{dns}:{ts_port}"),
+                _ => format!("{scheme}://{addr}"),
+            });
             let store = open(&cli.data)?;
             let srv = Server::new(
                 store,
@@ -289,21 +372,68 @@ fn main() -> Result<()> {
                 .worker_threads(2)
                 .enable_all()
                 .build()?;
+            let pq = if pq_only {
+                ", post-quantum TLS only"
+            } else {
+                ", post-quantum TLS preferred"
+            };
             rt.block_on(async move {
-                let listener = tokio::net::TcpListener::bind(addr).await?;
+                let mut listeners = vec![(tokio::net::TcpListener::bind(addr).await?, tls.clone())];
                 eprintln!(
                     "Blastfurnace server on {scheme}://{addr} (public URL {public_url}){}",
-                    if tls.is_some() {
-                        if pq_only {
-                            ", post-quantum TLS only"
-                        } else {
-                            ", post-quantum TLS preferred"
-                        }
-                    } else {
-                        ""
-                    }
+                    if tls.is_some() { pq } else { "" }
                 );
-                blastfurnace_server::serve(srv, listener, tls).await
+                if let (Some(a), Some(cfg)) = (https_addr, cert_tls) {
+                    listeners.push((tokio::net::TcpListener::bind(a).await?, Some(cfg)));
+                    eprintln!("Also on https://{a}{pq}");
+                }
+                if let Some((a, dns, cfg, ts_cli, live)) = ts {
+                    match tokio::net::TcpListener::bind(a).await {
+                        Ok(l) => {
+                            listeners.push((l, Some(cfg)));
+                            eprintln!("Also on your tailnet at https://{dns}:{}{pq}", a.port());
+                            blastfurnace_server::tailscale::spawn_renewal(
+                                ts_cli, dns, tls_dir, live,
+                            );
+                        }
+                        Err(e) => eprintln!("Not serving on Tailscale ({a}): {e}"),
+                    }
+                }
+                // Announce on the local network, on the port of the public URL.
+                let _mdns = if no_bonjour {
+                    None
+                } else {
+                    let port = public_url
+                        .rsplit_once(':')
+                        .and_then(|(_, p)| p.trim_end_matches('/').parse::<u16>().ok())
+                        .unwrap_or(if public_url.starts_with("https://") {
+                            443
+                        } else {
+                            80
+                        });
+                    let company: String = srv
+                        .with_store(|s| blastfurnace_server::dht::company_id(s))
+                        .unwrap_or_default();
+                    match blastfurnace_server::bonjour::announce(
+                        &srv.config.name,
+                        &public_url,
+                        &company,
+                        port,
+                    ) {
+                        Ok(d) => {
+                            eprintln!(
+                                "Announced on the local network as {}",
+                                blastfurnace_server::bonjour::SERVICE
+                            );
+                            Some(d)
+                        }
+                        Err(e) => {
+                            eprintln!("Not announced on the local network: {e}");
+                            None
+                        }
+                    }
+                };
+                blastfurnace_server::serve_all(srv, listeners).await
             })
         }
         Cmd::User { cmd } => {

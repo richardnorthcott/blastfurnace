@@ -193,7 +193,22 @@ The client core's `find_server {query, via?}` does all of this before
 sign-in: a domain is looked up in DNS (the system's own resolvers) and at
 `https://DOMAIN`, `https://blastfurnace.DOMAIN` and `https://smithy.DOMAIN`;
 a company name through the table, starting from `via`, servers the device
-already knows and `BLASTFURNACE_SEEDS`.
+already knows and `BLASTFURNACE_SEEDS`. Domains are also tried on port
+8640, the server's default.
+
+### Nearby servers
+
+Servers announce themselves on the local network with multicast DNS
+service discovery (Bonjour on Apple systems, Avahi on Linux, built into
+Windows 10 and later): service type `_blastfurnace._tcp`, TXT keys `v=1`,
+`url` (the public URL; connect there, not to the address the announcement
+came from), `id` (the company id) and `name`. Anyone on the network can
+announce anything, so the announcement is a hint and the server's signed
+company record decides. Servers started with `--no-bonjour` stay quiet.
+
+`find_server` with an empty query lists the servers announced nearby and
+the machines on the device's Tailscale network that answer at
+`https://NAME:8640`; a name query includes those whose name matches.
 
 ## Anchoring
 

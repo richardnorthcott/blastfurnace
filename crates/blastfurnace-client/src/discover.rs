@@ -10,6 +10,11 @@
 //! id in the domain's TXT record matches the server's own signed company
 //! record (`/v1/company`).
 //!
+//! Nearby: servers announced on the local network (Bonjour/mDNS,
+//! `_blastfurnace._tcp`) and machines on your Tailscale network answering
+//! on port 8640. An empty query lists these; a name query includes the
+//! ones whose name matches.
+//!
 //! By company name: through the discovery table (feature
 //! `discovery.names`), starting from servers the caller names (`via`),
 //! the servers this library already knows, and `BLASTFURNACE_SEEDS`. Every
@@ -31,7 +36,7 @@ pub struct Found {
     pub url: String,
     pub company: Option<String>,
     pub software: Option<String>,
-    /// dns, well_known or dht_name.
+    /// dns, well_known, dht_name, local (Bonjour/mDNS) or tailnet.
     pub how: &'static str,
     pub verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,6 +170,145 @@ fn txt_query(server: SocketAddr, name: &str) -> Result<Vec<String>> {
     }
 }
 
+/// The port servers listen on unless told otherwise.
+pub const DEFAULT_PORT: u16 = 8640;
+
+/// Servers announced on the local network (Bonjour, mDNS), listened for
+/// for `wait`.
+pub fn local_servers(wait: Duration) -> Vec<Found> {
+    let Ok(mdns) = mdns_sd::ServiceDaemon::new() else {
+        return vec![];
+    };
+    let Ok(rx) = mdns.browse("_blastfurnace._tcp.local.") else {
+        return vec![];
+    };
+    let end = std::time::Instant::now() + wait;
+    let mut urls: Vec<(String, String)> = vec![];
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
+                if let Some(url) = info.get_property_val_str("url") {
+                    if (url.starts_with("https://") || url.starts_with("http://"))
+                        && !urls.iter().any(|(u, _)| u == url)
+                    {
+                        urls.push((
+                            url.to_string(),
+                            info.get_property_val_str("name")
+                                .unwrap_or_default()
+                                .to_string(),
+                        ));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = mdns.shutdown();
+    let h = http();
+    urls.into_iter()
+        .take(16)
+        .filter_map(|(url, name)| {
+            let (wk, rec) = probe(&h, &url)?;
+            Some(Found {
+                name: wk["server"].as_str().map(str::to_string).unwrap_or(name),
+                url: url.trim_end_matches('/').to_string(),
+                company: rec.map(|r| r.id),
+                software: wk["software"].as_str().map(str::to_string),
+                how: "local",
+                verified: false,
+                note: Some("announced on your local network".into()),
+            })
+        })
+        .collect()
+}
+
+fn tailscale_cli() -> Option<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("tailscale"))
+                .collect()
+        })
+        .unwrap_or_default();
+    places.push("/Applications/Tailscale.app/Contents/MacOS/Tailscale".into());
+    places.into_iter().find(|p| p.is_file())
+}
+
+/// Machines on your Tailscale network that answer as Blastfurnace servers
+/// on the default port (asked in parallel; none where Tailscale's command
+/// line isn't available, as on iOS).
+pub fn tailnet_servers() -> Vec<Found> {
+    let Some(cli) = tailscale_cli() else {
+        return vec![];
+    };
+    let Ok(out) = std::process::Command::new(cli)
+        .args(["status", "--json"])
+        .output()
+    else {
+        return vec![];
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = v["Peer"]
+        .as_object()
+        .map(|m| {
+            m.values()
+                .filter(|p| p["Online"].as_bool().unwrap_or(false))
+                .filter_map(|p| {
+                    p["DNSName"]
+                        .as_str()
+                        .map(|d| d.trim_end_matches('.').to_string())
+                })
+                .filter(|d| !d.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(me) = v["Self"]["DNSName"].as_str() {
+        names.push(me.trim_end_matches('.').to_string());
+    }
+    names.truncate(64);
+    let handles: Vec<_> = names
+        .into_iter()
+        .map(|dns| {
+            std::thread::spawn(move || {
+                let h = reqwest::blocking::Client::builder()
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .ok()?;
+                let url = format!("https://{dns}:{DEFAULT_PORT}");
+                let (wk, rec) = probe(&h, &url)?;
+                Some(Found {
+                    name: wk["server"].as_str().unwrap_or_default().to_string(),
+                    url,
+                    company: rec.map(|r| r.id),
+                    software: wk["software"].as_str().map(str::to_string),
+                    how: "tailnet",
+                    verified: false,
+                    note: Some("on your Tailscale network".into()),
+                })
+            })
+        })
+        .collect();
+    handles
+        .into_iter()
+        .filter_map(|h| h.join().ok().flatten())
+        .collect()
+}
+
+/// Local and tailnet servers, at once.
+fn nearby() -> Vec<Found> {
+    let t = std::thread::spawn(tailnet_servers);
+    let mut v = local_servers(Duration::from_millis(1500));
+    for f in t.join().unwrap_or_default() {
+        if !v.iter().any(|x| x.url == f.url) {
+            v.push(f);
+        }
+    }
+    v
+}
+
 fn http() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -212,6 +356,9 @@ fn by_domain(dns: &dyn Txt, domain: &str, scheme: &str) -> Vec<Found> {
         .collect();
     for prefix in ["", "blastfurnace.", "smithy."] {
         urls.push((format!("{scheme}://{prefix}{domain}"), false));
+        if !domain.contains(':') {
+            urls.push((format!("{scheme}://{prefix}{domain}:{DEFAULT_PORT}"), false));
+        }
     }
     let mut seen = HashSet::new();
     let mut out = vec![];
@@ -342,7 +489,7 @@ fn by_name(dns: &dyn Txt, name: &str, seeds: &[String]) -> Vec<Found> {
 pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec<Found> {
     let q = query.trim();
     if q.is_empty() {
-        return vec![];
+        return nearby();
     }
     let mut out = if let Some(rest) = q
         .strip_prefix("https://")
@@ -396,7 +543,27 @@ pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec
                     .map(str::to_string),
             );
         }
-        by_name(dns, q, &seeds)
+        let mut found = by_name(dns, q, &seeds);
+        // Nearby servers whose name matches too.
+        let want = dht::normalize_name(q);
+        for f in nearby() {
+            let have = dht::normalize_name(&f.name);
+            let host = f
+                .url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split(['.', ':'])
+                .next()
+                .unwrap_or("")
+                .to_lowercase();
+            if (!want.is_empty() && (have.contains(&want) || host == want))
+                && !found.iter().any(|x| x.url == f.url)
+            {
+                found.push(f);
+            }
+        }
+        found
     };
     // Verified first, then DNS, well-known, name.
     out.sort_by_key(|f| {
@@ -405,7 +572,9 @@ pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec
             match f.how {
                 "dns" => 0,
                 "well_known" => 1,
-                _ => 2,
+                "tailnet" => 2,
+                "local" => 3,
+                _ => 4,
             },
         )
     });
@@ -414,7 +583,7 @@ pub fn find(dns: &dyn Txt, query: &str, via: &[String], known: &[String]) -> Vec
 
 /// The `find_server` action.
 pub fn action(r: &Value, known: &[String]) -> Result<Value> {
-    let q = r["query"].as_str().context("invalid: query is required")?;
+    let q = r["query"].as_str().unwrap_or("");
     let via: Vec<String> = r["via"]
         .as_array()
         .map(|a| {
