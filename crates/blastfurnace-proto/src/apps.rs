@@ -21,9 +21,7 @@ use sha2::{Digest, Sha256};
 pub const APP_SCOPES: &[&str] = &["commands", "post", "read"];
 
 /// The types a command option may have.
-pub const OPTION_TYPES: &[&str] = &[
-    "bool", "choice", "file", "int", "number", "string", "user",
-];
+pub const OPTION_TYPES: &[&str] = &["bool", "choice", "file", "int", "number", "string", "user"];
 
 /// Command names the clients and server keep for themselves; an app can't
 /// define them.
@@ -54,6 +52,10 @@ pub struct Manifest {
     pub homepage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// The app directory's category, as communities' (`art`, `gaming`,
+    /// `software`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     pub delivery: Delivery,
     /// How many invocations the app works on at once (1 to 32; default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,8 +167,8 @@ impl Manifest {
     /// Reads a manifest; unknown members are ignored, so a manifest written
     /// for a newer server still registers on an older one.
     pub fn from_json(v: &Value) -> Result<Manifest> {
-        let m: Manifest =
-            serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: manifest: {e}"))?;
+        let m: Manifest = serde_json::from_value(v.clone())
+            .map_err(|e| anyhow::anyhow!("invalid: manifest: {e}"))?;
         m.validate()?;
         Ok(m)
     }
@@ -430,10 +432,7 @@ impl Command {
                 .iter()
                 .find(|o| o.name == k)
                 .with_context(|| format!("invalid: /{} has no option {k}", self.name))?;
-            ensure!(
-                !out.contains_key(&k),
-                "invalid: option {k} is given twice"
-            );
+            ensure!(!out.contains_key(&k), "invalid: option {k} is given twice");
             if v.is_null() {
                 continue;
             }
@@ -470,7 +469,10 @@ impl CommandOption {
                 if self.kind == "user" {
                     json!(t.trim_start_matches('@'))
                 } else if self.kind == "file" {
-                    ensure!(t.starts_with("f_"), "invalid: {n} is an uploaded file's f_ id");
+                    ensure!(
+                        t.starts_with("f_"),
+                        "invalid: {n} is an uploaded file's f_ id"
+                    );
                     json!(t)
                 } else {
                     json!(t)
@@ -497,12 +499,17 @@ impl CommandOption {
             let hit = cs.iter().find(|c| {
                 c.value == out
                     || c.value.as_f64().is_some() && c.value.as_f64() == out.as_f64()
-                    || out.as_str().is_some_and(|t| t.eq_ignore_ascii_case(&c.name))
+                    || out
+                        .as_str()
+                        .is_some_and(|t| t.eq_ignore_ascii_case(&c.name))
             });
             let c = hit.with_context(|| {
                 format!(
                     "invalid: {n} is one of {}",
-                    cs.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+                    cs.iter()
+                        .map(|c| c.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )
             })?;
             return Ok(c.value.clone());
@@ -550,9 +557,7 @@ pub fn parse_text(text: &str) -> Result<(String, Option<String>, Value)> {
                     let mut idx = 0;
                     for w in after.split_whitespace() {
                         let at = after[idx..].find(w).map(|p| p + idx).unwrap_or(idx);
-                        if at > 0
-                            && w.find(':').is_some_and(|c| c > 0 && valid_name(&w[..c]))
-                        {
+                        if at > 0 && w.find(':').is_some_and(|c| c > 0 && valid_name(&w[..c])) {
                             end = at;
                             break;
                         }
