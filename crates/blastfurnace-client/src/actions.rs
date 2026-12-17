@@ -42,9 +42,17 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post, title, comment?, task?, owner?, due?, status?, priority?, labels?}"),
+    ("task", "{post, title, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?}: due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
     ("task_status", "{task, status}"),
-    ("tasks", "{space?, mine?, status?, include_closed?}"),
+    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on and goals"),
+    ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused"),
+    ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals"),
+    ("goal", "{space or goal, title?, description?, target?, owner?, status?: on_track|at_risk|off_track|done, progress?, archived?}: make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks"),
+    ("goals", "{space?, goal?, archived?}: goals with progress, tasks done of total, owner and linked tasks and posts"),
+    ("goal_link", "{goal, target, on?}: link a task or post in the goal's space to it (a post brings its tasks); on false unlinks"),
+    ("portfolios", "Portfolios you made or that are shared with everyone, with the spaces you can see in each"),
+    ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
+    ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
@@ -292,6 +300,87 @@ fn urlencoding(v: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A task as the replica has it, as a `task_set` that changes nothing:
+/// its plan (start, milestone, dependencies) is left out, so it keeps.
+fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
+    let row = c.with_store(|st| {
+        st.conn()
+            .query_row(
+                "SELECT space, post, comment, title, owner, due, status, priority, labels FROM tasks WHERE id = ?1",
+                [task],
+                |x| {
+                    Ok((
+                        x.get::<_, String>(0)?,
+                        x.get::<_, String>(1)?,
+                        x.get::<_, Option<String>>(2)?,
+                        x.get::<_, String>(3)?,
+                        x.get::<_, Option<String>>(4)?,
+                        x.get::<_, Option<i64>>(5)?,
+                        x.get::<_, String>(6)?,
+                        x.get::<_, i64>(7)?,
+                        x.get::<_, String>(8)?,
+                    ))
+                },
+            )
+            .map_err(|_| anyhow!("not found: no such task"))
+    })?;
+    let (space, post, comment, title, owner, due, status, priority, labels) = row;
+    let op = Op::TaskSet {
+        task: task.into(),
+        post,
+        comment,
+        title,
+        owner,
+        due,
+        status: serde_json::from_value(json!(status)).unwrap_or_default(),
+        priority: priority as u8,
+        labels: serde_json::from_str(&labels).unwrap_or_default(),
+        start: None,
+        milestone: None,
+        depends_on: None,
+        clear: vec![],
+    };
+    Ok((space, op))
+}
+
+/// A time in ms, as a number or a string of digits (agents send either).
+fn ms_of(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_str().and_then(|x| x.trim().parse().ok()))
+}
+
+/// `depends_on`: task ids, `{task, lag_days?}` objects, or a comma-separated
+/// string of ids. Null or left out: None (keep).
+fn deps_of(v: &Value) -> Result<Option<Vec<TaskDep>>> {
+    let one = |x: &Value| -> Result<TaskDep> {
+        match x {
+            Value::String(t) => Ok(TaskDep {
+                task: t.trim().to_string(),
+                lag_days: 0,
+            }),
+            Value::Object(_) => {
+                serde_json::from_value(x.clone()).map_err(|_| anyhow!("bad depends_on: {x}"))
+            }
+            _ => bail!("bad depends_on: {x}"),
+        }
+    };
+    Ok(match v {
+        Value::Null => None,
+        Value::String(s) => Some(
+            s.split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| TaskDep {
+                    task: t.into(),
+                    lag_days: 0,
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Some(a.iter().map(one).collect::<Result<_>>()?),
+        x => bail!("bad depends_on: {x}"),
+    })
 }
 
 fn os(v: &Value, k: &str) -> Option<String> {
@@ -823,6 +912,11 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 Some(o) => Some(c.account_id(&o)?),
                 None => None,
             };
+            let (start, clear) = match r.get("start") {
+                None => (None, vec![]),
+                Some(Value::Null) => (None, vec!["start".to_string()]),
+                Some(v) => (Some(ms_of(v).context("bad start: give ms since 1970")?), vec![]),
+            };
             let op = Op::TaskSet {
                 task: task.clone(),
                 post: post.into(),
@@ -833,49 +927,22 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 status: enum_from(r, "status")?.unwrap_or_default(),
                 priority: r["priority"].as_u64().unwrap_or(0).min(3) as u8,
                 labels: enum_from(r, "labels")?.unwrap_or_default(),
+                start,
+                milestone: r["milestone"].as_bool(),
+                depends_on: deps_of(&r["depends_on"])?,
+                clear,
             };
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
             Ok(out)
         }
         "task_status" => {
-            let task = s(r, "task")?;
             let status: TaskStatus = enum_from(r, "status")?.context("status is required")?;
-            let row = c.with_store(|st| {
-                st.conn()
-                    .query_row(
-                        "SELECT space, post, comment, title, owner, due, priority, labels FROM tasks WHERE id = ?1",
-                        [task],
-                        |x| {
-                            Ok((
-                                x.get::<_, String>(0)?,
-                                x.get::<_, String>(1)?,
-                                x.get::<_, Option<String>>(2)?,
-                                x.get::<_, String>(3)?,
-                                x.get::<_, Option<String>>(4)?,
-                                x.get::<_, Option<i64>>(5)?,
-                                x.get::<_, i64>(6)?,
-                                x.get::<_, String>(7)?,
-                            ))
-                        },
-                    )
-                    .map_err(|_| anyhow!("not found: no such task"))
-            })?;
-            let (space, post, comment, title, owner, due, priority, labels) = row;
-            c.submit_now(
-                &space,
-                Op::TaskSet {
-                    task: task.into(),
-                    post,
-                    comment,
-                    title,
-                    owner,
-                    due,
-                    status,
-                    priority: priority as u8,
-                    labels: serde_json::from_str(&labels).unwrap_or_default(),
-                },
-            )
+            let (space, mut op) = current_task(c, s(r, "task")?)?;
+            if let Op::TaskSet { status: st, .. } = &mut op {
+                *st = status;
+            }
+            c.submit_now(&space, op)
         }
         "tasks" => {
             let sess = c.require_session()?;
@@ -886,6 +953,135 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 include_closed: r["include_closed"].as_bool().unwrap_or(false),
             };
             c.with_store(|st| Ok(serde_json::to_value(st.tasks(&sess.account, &q, None)?)?))
+        }
+        "task_depend" => {
+            let task = s(r, "task")?;
+            let on = s(r, "waits_for")?;
+            let (space, mut op) = current_task(c, task)?;
+            let mut deps: Vec<TaskDep> = c
+                .with_store(|st| st.task_plan(task))?
+                .depends_on
+                .into_iter()
+                .map(|d| TaskDep { task: d.task, lag_days: d.lag_days as i32 })
+                .filter(|d| d.task != on)
+                .collect();
+            if !r["remove"].as_bool().unwrap_or(false) {
+                deps.push(TaskDep { task: on.into(), lag_days: r["lag_days"].as_i64().unwrap_or(0) as i32 });
+            }
+            if let Op::TaskSet { depends_on, .. } = &mut op {
+                *depends_on = Some(deps);
+            }
+            c.submit_now(&space, op)
+        }
+        "gantt" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            c.with_store(|st| Ok(serde_json::to_value(st.gantt(&sess.account, space, now_ms())?)?))
+        }
+        "goal" => {
+            let sess = c.require_session()?;
+            let old = match os(r, "goal") {
+                Some(g) => Some(
+                    c.with_store(|st| st.goals(&sess.account, None, Some(&g), true))?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| anyhow!("not found: no such goal"))?,
+                ),
+                None => None,
+            };
+            let (goal, space) = match &old {
+                Some(g) => (g.id.clone(), g.space.clone()),
+                None => (new_id("g"), s(r, "space")?.to_string()),
+            };
+            // Left out keeps the goal's value; null clears it.
+            let owner = match r.get("owner") {
+                None => old.as_ref().and_then(|g| g.owner.as_ref().map(|p| p.id.clone())),
+                Some(Value::Null) => None,
+                Some(_) => Some(c.account_id(s(r, "owner")?)?),
+            };
+            let target = match r.get("target") {
+                None => old.as_ref().and_then(|g| g.target),
+                Some(v) => ms_of(v),
+            };
+            let progress = match r.get("progress") {
+                None => old.as_ref().filter(|g| g.progress_set).map(|g| g.progress),
+                Some(Value::Null) => None,
+                Some(v) => Some(v.as_u64().filter(|p| *p <= 100).context("progress is 0 to 100")? as u8),
+            };
+            let status: GoalStatus = match enum_from(r, "status")? {
+                Some(st) => st,
+                None => old.as_ref().map(|g| serde_json::from_value(json!(g.status))).transpose()?.unwrap_or_default(),
+            };
+            let op = Op::GoalSet {
+                goal: goal.clone(),
+                title: match (os(r, "title"), &old) {
+                    (Some(t), _) => t.trim().to_string(),
+                    (None, Some(g)) => g.title.clone(),
+                    (None, None) => bail!("invalid: a new goal needs a title"),
+                },
+                description: r["description"].as_str().map(str::to_string).or_else(|| old.as_ref().map(|g| g.description.clone())).unwrap_or_default(),
+                target,
+                owner,
+                status,
+                progress,
+                archived: r["archived"].as_bool().or(old.as_ref().map(|g| g.archived)).unwrap_or(false),
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["goal"] = json!(goal);
+            Ok(out)
+        }
+        "goals" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| {
+                Ok(serde_json::to_value(st.goals(
+                    &sess.account,
+                    r["space"].as_str(),
+                    r["goal"].as_str(),
+                    r["archived"].as_bool().unwrap_or(false),
+                )?)?)
+            })
+        }
+        "goal_link" => {
+            let goal = s(r, "goal")?;
+            let space: String = c.with_store(|st| {
+                st.conn()
+                    .query_row("SELECT space FROM goals WHERE id = ?1", [goal], |x| x.get(0))
+                    .map_err(|_| anyhow!("not found: no such goal"))
+            })?;
+            let op = Op::GoalLink { goal: goal.into(), target: s(r, "target")?.into(), on: r["on"].as_bool().unwrap_or(true) };
+            c.submit_now(&space, op)
+        }
+        "portfolios" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/portfolios", Duration::from_secs(20))
+        }
+        "portfolio" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/portfolios/{}", s(r, "portfolio")?), Duration::from_secs(30))
+        }
+        "set_portfolio" => {
+            let sess = c.require_session()?;
+            let id = os(r, "portfolio");
+            if r["remove"].as_bool().unwrap_or(false) {
+                let id = id.context("invalid: which portfolio?")?;
+                return c.delete(&sess, &format!("/v1/portfolios/{id}"));
+            }
+            let old = match &id {
+                Some(id) => c.get(&sess, "/v1/portfolios", Duration::from_secs(20))?["portfolios"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|p| p["id"] == id.as_str()).cloned()),
+                None => None,
+            };
+            let name = os(r, "name").or_else(|| old.as_ref().and_then(|p| p["name"].as_str().map(str::to_string)));
+            let body = json!({
+                "id": id,
+                "name": name.context("invalid: a portfolio needs a name")?,
+                "spaces": r.get("spaces").filter(|v| !v.is_null()).or(old.as_ref().map(|p| &p["spaces"])).cloned().unwrap_or(json!([])),
+                "shared": r["shared"].as_bool().or(old.as_ref().and_then(|p| p["shared"].as_bool())).unwrap_or(false),
+            });
+            let mut out = c.put(&sess, "/v1/portfolios", &body)?;
+            out["portfolio"] = out["id"].clone();
+            Ok(out)
         }
         "lists" => {
             let sess = c.require_session()?;

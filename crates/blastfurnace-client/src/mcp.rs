@@ -97,9 +97,10 @@ fn schema(about: &str) -> Value {
                 continue;
             }
             let ty = match name {
-                "limit" | "days" | "until" | "due" | "priority" | "wait" => "integer",
+                "limit" | "days" | "until" | "due" | "priority" | "wait" | "progress"
+                | "lag_days" => "integer",
                 "on" | "all_day" | "no_bump" | "team" | "accepting" | "move" | "mine"
-                | "include_closed" | "exempt_dms" => "boolean",
+                | "include_closed" | "exempt_dms" | "milestone" | "shared" | "remove" => "boolean",
                 _ => "string",
             };
             let mut p = json!({"type": ty});

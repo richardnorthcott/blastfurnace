@@ -353,6 +353,10 @@ fn tasks_runs_and_permissions() {
             status: TaskStatus::Todo,
             priority: 2,
             labels: vec!["ci".into()],
+            start: None,
+            milestone: None,
+            depends_on: None,
+            clear: vec![],
         },
     ))
     .unwrap();
@@ -865,4 +869,304 @@ fn thread_events_cover_the_thread() {
     assert_eq!(all.len(), 4);
     let early = s.thread_events("p_1", 3).unwrap();
     assert_eq!(early.len(), 1);
+}
+
+fn task(id: &str, title: &str, due: Option<i64>, deps: Option<Vec<&str>>) -> Op {
+    task_on("p_1", id, title, due, deps)
+}
+
+fn task_on(post: &str, id: &str, title: &str, due: Option<i64>, deps: Option<Vec<&str>>) -> Op {
+    Op::TaskSet {
+        task: id.into(),
+        post: post.into(),
+        comment: None,
+        title: title.into(),
+        owner: None,
+        due,
+        status: TaskStatus::Todo,
+        priority: 0,
+        labels: vec![],
+        start: None,
+        milestone: None,
+        depends_on: deps.map(|d| {
+            d.into_iter()
+                .map(|t| TaskDep {
+                    task: t.into(),
+                    lag_days: 0,
+                })
+                .collect()
+        }),
+        clear: vec![],
+    }
+}
+
+/// A task op with a start, milestone flag or fields to clear.
+fn planned(mut op: Op, at: Option<i64>, ms: Option<bool>, clr: &[&str]) -> Op {
+    if let Op::TaskSet {
+        start,
+        milestone,
+        clear,
+        ..
+    } = &mut op
+    {
+        *start = at;
+        *milestone = ms;
+        *clear = clr.iter().map(|c| c.to_string()).collect();
+    }
+    op
+}
+
+#[test]
+fn task_dependencies_refuse_loops() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    space(&mut s, &aiko, "s_a");
+    space(&mut s, &aiko, "s_b");
+    s.host_apply(&aiko.ev("s_a", post("p_1", "Launch")))
+        .unwrap();
+    s.host_apply(&aiko.ev("s_b", post("p_2", "Elsewhere")))
+        .unwrap();
+    for (id, deps) in [
+        ("t_a", None),
+        ("t_b", Some(vec!["t_a"])),
+        ("t_c", Some(vec!["t_b"])),
+    ] {
+        s.host_apply(&aiko.ev("s_a", task(id, id, None, deps)))
+            .unwrap();
+    }
+    // a waits for c, which waits for b, which waits for a: a loop.
+    let e = s
+        .host_apply(&aiko.ev("s_a", task("t_a", "t_a", None, Some(vec!["t_c"]))))
+        .unwrap_err();
+    assert!(e.to_string().contains("loop"), "{e}");
+    // Nor can a task wait for itself, or a task that doesn't exist.
+    assert!(s
+        .host_apply(&aiko.ev("s_a", task("t_a", "t_a", None, Some(vec!["t_a"]))))
+        .is_err());
+    assert!(s
+        .host_apply(&aiko.ev("s_a", task("t_a", "t_a", None, Some(vec!["t_nope"]))))
+        .is_err());
+    // Nor wait for a task in another space.
+    s.host_apply(&aiko.ev("s_b", task_on("p_2", "t_x", "Other", None, None)))
+        .unwrap();
+    let e = s
+        .host_apply(&aiko.ev("s_a", task("t_a", "t_a", None, Some(vec!["t_x"]))))
+        .unwrap_err();
+    assert!(e.to_string().contains("same space"), "{e}");
+    // A detour that doesn't loop is fine: c also waits for a.
+    s.host_apply(&aiko.ev("s_a", task("t_c", "t_c", None, Some(vec!["t_b", "t_a"]))))
+        .unwrap();
+    assert_eq!(s.task_plan("t_c").unwrap().depends_on.len(), 2);
+    // Re-saving a task without the field keeps its dependencies.
+    s.host_apply(&aiko.ev("s_a", task("t_c", "renamed", None, None)))
+        .unwrap();
+    assert_eq!(s.task_plan("t_c").unwrap().depends_on.len(), 2);
+    // [] clears them.
+    s.host_apply(&aiko.ev("s_a", task("t_c", "t_c", None, Some(vec![]))))
+        .unwrap();
+    assert!(s.task_plan("t_c").unwrap().depends_on.is_empty());
+}
+
+#[test]
+fn old_task_events_still_verify_and_keep_plans() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    space(&mut s, &aiko, "s_a");
+    s.host_apply(&aiko.ev("s_a", post("p_1", "Launch")))
+        .unwrap();
+    s.host_apply(&aiko.ev("s_a", task("t_a", "Design", None, None)))
+        .unwrap();
+    let day = 86_400_000;
+    let due = now_ms() + 10 * day;
+    s.host_apply(&aiko.ev(
+        "s_a",
+        planned(
+            task("t_b", "Build", Some(due), Some(vec!["t_a"])),
+            Some(due - 3 * day),
+            None,
+            &[],
+        ),
+    ))
+    .unwrap();
+
+    // A task_set signed by an app from before tasks.dependencies: exactly
+    // the bytes it signed, with none of the new fields.
+    let ev = serde_json::json!({
+        "v": 1, "space": "s_a", "author": aiko.id, "device": aiko.key.public().id(),
+        "ts": now_ms(),
+        "op": {"kind": "task_set", "task": "t_b", "post": "p_1", "title": "Build it",
+               "due": due, "status": "doing", "priority": 1, "labels": ["web"]}
+    });
+    let bytes = canonical::to_vec(&ev);
+    let parsed: Event = serde_json::from_value(ev.clone()).unwrap();
+    assert_eq!(
+        parsed.canonical_bytes(),
+        bytes,
+        "re-serialising changed the bytes"
+    );
+    let signed = Signed {
+        id: parsed.id(),
+        event: parsed,
+        sig: b64(&aiko.key.sign(EVENT_CTX, &bytes)),
+    };
+    let wire: Signed = serde_json::from_str(&serde_json::to_string(&signed).unwrap()).unwrap();
+    s.host_apply(&wire).unwrap();
+    // The old app changed what it knows about and left the plan alone.
+    let plan = s.task_plan("t_b").unwrap();
+    assert_eq!(plan.start, Some(due - 3 * day));
+    assert_eq!(plan.depends_on[0].task, "t_a");
+    let rows = s
+        .tasks(&aiko.id, &TaskQuery::default(), Some("p_1"))
+        .unwrap();
+    let b = rows.iter().find(|t| t.id == "t_b").unwrap();
+    assert_eq!(b.title, "Build it");
+    assert_eq!(b.status, "doing");
+    assert_eq!(b.start, Some(due - 3 * day));
+
+    // Starting after the due date is refused; clearing start works.
+    assert!(s
+        .host_apply(&aiko.ev(
+            "s_a",
+            planned(
+                task("t_b", "Build", Some(due), None),
+                Some(due + day),
+                None,
+                &[]
+            ),
+        ))
+        .is_err());
+    s.host_apply(&aiko.ev(
+        "s_a",
+        planned(
+            task("t_b", "Build", Some(due), None),
+            None,
+            None,
+            &["start"],
+        ),
+    ))
+    .unwrap();
+    assert_eq!(s.task_plan("t_b").unwrap().start, None);
+}
+
+#[test]
+fn goals_gantt_and_rollup() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    let ken = User::new(&s, "ken");
+    let ext = User::new(&s, "ext");
+    space(&mut s, &aiko, "s_a");
+    add(&mut s, &aiko, "s_a", &ken);
+    s.host_apply(&aiko.ev("s_a", post("p_1", "Launch")))
+        .unwrap();
+    let day = 86_400_000;
+    let now = now_ms();
+    s.host_apply(&aiko.ev("s_a", task("t_a", "Design", Some(now - day), None)))
+        .unwrap();
+    s.host_apply(&aiko.ev(
+        "s_a",
+        task("t_b", "Build", Some(now + 3 * day), Some(vec!["t_a"])),
+    ))
+    .unwrap();
+    s.host_apply(&aiko.ev(
+        "s_a",
+        planned(
+            task("t_m", "Beta", Some(now + 5 * day), Some(vec!["t_b"])),
+            Some(now),
+            Some(true),
+            &[],
+        ),
+    ))
+    .unwrap();
+    // A milestone has no start.
+    assert_eq!(s.task_plan("t_m").unwrap().start, None);
+    assert!(s.task_plan("t_m").unwrap().milestone);
+
+    let goal = |progress: Option<u8>, status: GoalStatus| Op::GoalSet {
+        goal: "g_1".into(),
+        title: "Ship the beta".into(),
+        description: "Before the conference".into(),
+        target: Some(now + 5 * day),
+        owner: Some(ken.id.clone()),
+        status,
+        progress,
+        archived: false,
+    };
+    s.host_apply(&aiko.ev("s_a", goal(None, GoalStatus::OnTrack)))
+        .unwrap();
+    // Only members can own goals, and only writers set them.
+    assert!(s
+        .host_apply(&ext.ev("s_a", goal(None, GoalStatus::OnTrack)))
+        .is_err());
+    let link = |target: &str, on: bool| Op::GoalLink {
+        goal: "g_1".into(),
+        target: target.into(),
+        on,
+    };
+    s.host_apply(&aiko.ev("s_a", link("t_a", true))).unwrap();
+    s.host_apply(&aiko.ev("s_a", link("t_b", true))).unwrap();
+    assert!(s.host_apply(&aiko.ev("s_a", link("t_nope", true))).is_err());
+    let g = &s.goals(&ken.id, Some("s_a"), None, false).unwrap()[0];
+    assert_eq!((g.tasks_total, g.tasks_done, g.progress), (2, 0, 0));
+    assert_eq!(g.owner.as_ref().unwrap().id, ken.id);
+    assert_eq!(g.links.len(), 2);
+    // Finishing one moves it to half.
+    let mut done = task("t_a", "Design", Some(now - day), None);
+    if let Op::TaskSet { status, .. } = &mut done {
+        *status = TaskStatus::Done;
+    }
+    s.host_apply(&aiko.ev("s_a", done)).unwrap();
+    assert_eq!(
+        s.goals(&ken.id, None, Some("g_1"), false).unwrap()[0].progress,
+        50
+    );
+    // Linking the post brings all its tasks (t_m too).
+    s.host_apply(&aiko.ev("s_a", link("p_1", true))).unwrap();
+    assert_eq!(
+        s.goals(&ken.id, None, Some("g_1"), false).unwrap()[0].tasks_total,
+        3
+    );
+    // Progress set by hand wins.
+    s.host_apply(&aiko.ev("s_a", goal(Some(80), GoalStatus::AtRisk)))
+        .unwrap();
+    let g = &s.goals(&ken.id, None, Some("g_1"), false).unwrap()[0];
+    assert_eq!(
+        (g.progress, g.progress_set, g.status.as_str()),
+        (80, true, "at_risk")
+    );
+    // Outsiders see nothing.
+    assert!(s.goals(&ext.id, None, None, true).unwrap().is_empty());
+    assert!(s
+        .task_plan("t_b")
+        .unwrap()
+        .goals
+        .contains(&"g_1".to_string()));
+
+    let gantt = s.gantt(&ken.id, "s_a", now).unwrap();
+    assert_eq!(gantt.tasks.len(), 3);
+    let m = gantt.tasks.iter().find(|t| t.id == "t_m").unwrap();
+    assert!(m.milestone && m.waiting);
+    assert_eq!(m.depends_on[0].task, "t_b");
+    assert!(!gantt.tasks.iter().find(|t| t.id == "t_b").unwrap().waiting);
+    assert_eq!(gantt.goals.len(), 1);
+    assert!(s.gantt(&ext.id, "s_a", now).is_err());
+
+    let r = s.space_rollup(&ken.id, "s_a", now).unwrap().unwrap();
+    assert_eq!((r.open, r.done, r.overdue), (2, 1, 0));
+    assert_eq!(r.milestones[0].task, "t_m");
+    assert_eq!(r.goals.at_risk, 1);
+    assert_eq!(r.heat, "hot");
+    assert_eq!(r.risk, "at_risk", "{:?}", r.reasons);
+    assert!(s.space_rollup(&ext.id, "s_a", now).unwrap().is_none());
+    // An overdue milestone puts the project off track.
+    let r = s
+        .space_rollup(&ken.id, "s_a", now + 6 * day)
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.risk, "off_track", "{:?}", r.reasons);
+    assert_eq!(
+        s.portfolio_rollup(&ext.id, &["s_a".into()], now)
+            .unwrap()
+            .len(),
+        0
+    );
 }

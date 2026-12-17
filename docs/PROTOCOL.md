@@ -27,7 +27,7 @@ reference types are in `crates/blastfurnace-proto`.
   context. Both must verify.
 - `ts` is the author's clock. Order comes from the host's sequence number.
 - Ids: `s_` space, `a_` account, `d_` device, `p_` post, `c_` comment,
-  `t_` task, `r_` run, `e_` event. New ids are 96 random bits in hex.
+  `t_` task, `g_` goal, `r_` run, `e_` event. New ids are 96 random bits in hex.
   Ids derived during a branch copy are a hash of the source and target,
   so every replica derives the same ones.
 - Limits: body 256 KiB, title 300 characters.
@@ -45,7 +45,9 @@ reference types are in `crates/blastfurnace-proto`.
 | `comment_create` | comment, post, parent?, body, comment_kind, anchor?, card? |
 | `comment_edit` | comment, body |
 | `branch` | new_post, from_post, from_comment, title, mode (copy, move) |
-| `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels |
+| `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels, start?, milestone?, depends_on?, clear? (see [Plans](#plans-dependencies-goals-and-portfolios)) |
+| `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
+| `goal_link` | goal, target (a task or post), on |
 | `react` | target, emoji, on |
 | `run_set` | run, post, agent, state, steps, summary?, request_comment?, result_comment? |
 | `delete` | target (post or comment) |
@@ -71,6 +73,71 @@ for missing input (a comment's text, say) before running it. The server
 puts cards on posts it makes from pull requests and issues, and keeps their
 State and buttons current. Cards are part of the signed event: an app
 from before `cards` (0.5.0) can't verify an event that carries one.
+
+### Plans: dependencies, goals and portfolios
+
+The data an app needs to draw a Gantt chart or a portfolio. The drawing is
+the app's; times are milliseconds since 1970, like `due`.
+
+**Task plans** (feature `tasks.dependencies`). `task_set` carries four more
+fields. Unlike the others, each one left out keeps the task's current
+value, so events signed before them keep their bytes and signatures, and
+an app from before them that re-saves a task (to change its status, say)
+doesn't wipe its plan:
+
+```json
+{ "kind": "task_set", "task": "t_…", "post": "p_…", "title": "Build", "due": 1797800000000,
+  "status": "todo", "priority": 0, "labels": [],
+  "start": 1797540000000, "milestone": false,
+  "depends_on": [{ "task": "t_…", "lag_days": 1 }], "clear": ["start"] }
+```
+
+- `start`: when work starts. Must not be after `due`.
+- `milestone`: a zero-length task. It has no start; it sits on its due date.
+- `depends_on`: every task this one waits for (finish-to-start), with an
+  optional `lag_days` (-365 to 365; left out when 0). `[]` clears them.
+  At most 50; each must be a task in the same space, not the task itself,
+  and none may make a loop. Every replica checks.
+- `clear`: fields to empty that have no empty value; only `"start"`.
+
+**Goals** (feature `goals`) are signed team data, like tasks. `goal_set`
+replaces the goal (an app sends every field; `progress` left out means
+worked out from linked work, else 0 to 100 set by hand). `goal_link` links
+a task or a post in the same space (a post brings all its tasks) or, with
+`on: false`, unlinks it. Ids start `g_`. Agents and up may set goals; the
+owner must be a member of the space.
+
+**Portfolios** (feature `portfolios`) span spaces, so they aren't events:
+the server keeps them for the person who made them, who may share one
+with everyone on the server (`GET/PUT /v1/portfolios`, `GET/DELETE
+/v1/portfolios/{id}`). Opening one rolls up only the spaces the viewer is
+in; the rest are counted in `hidden`.
+
+Client actions and their answers:
+
+| Action | Answer |
+| --- | --- |
+| `task {…, start?, milestone?, depends_on?}` | `start: null` clears; `depends_on` takes ids, `{task, lag_days?}` objects or a comma-separated string |
+| `task_depend {task, waits_for, lag_days?, remove?}` | Adds or removes one dependency |
+| `tasks`, `tree` | Each task also has `start`, `milestone`, `depends_on: [{task, lag_days}]`, `goals: [g_…]` |
+| `gantt {space}` | `{space, space_name, now, tasks: [{id, title, post, post_title, start, due, milestone, depends_on, owner, status, priority, labels, goals, late, waiting}], goals: [goal]}`. Cancelled tasks are left out; scheduled ones first. `late`: open and past due. `waiting`: open and waits for a task that isn't done |
+| `goal {space or goal, title?, description?, target?, owner?, status?, progress?, archived?}` | `{goal}`. Changing one: fields left out keep; `progress: null` goes back to worked out |
+| `goals {space?, goal?, archived?}` | `[{id, space, space_name, title, description, target, owner, status, progress, progress_set, tasks_total, tasks_done, archived, links: [{target, kind, title, status}], created_by, updated_at}]` |
+| `goal_link {goal, target, on?}` | |
+| `portfolios` | `{portfolios: [{id, name, owner, shared, mine, spaces, hidden, updated_at}]}` |
+| `portfolio {portfolio}` | The same, with `now`, `totals: {open, done, overdue, milestones, on_track, at_risk, off_track}` and `spaces: [{space, name, project, archived, open, done, overdue, milestones: [{task, title, due}], goals: {on_track, at_risk, off_track, done}, heat, last_activity, events_week, risk, reasons}]` |
+| `set_portfolio {portfolio?, name?, spaces?, shared?, remove?}` | `{portfolio}` |
+
+A goal's worked-out progress is done tasks over all its tasks (linked
+ones and those of linked posts, cancelled ones left out), rounded down; a
+goal with no tasks is 0, or 100 when done. A space's `heat` is the
+Bellows' scale from its last activity: hot (under a day), warm (3 days),
+cooling (7 days), cold. Its `risk` is `off_track` when a goal is off
+track, a milestone is overdue, or at least 3 and a quarter of the open
+tasks are overdue; `at_risk` when a goal is at risk, a task is overdue, a
+task due within a week waits for unfinished work, or nothing has happened
+for a week with tasks open; else `on_track`. `reasons` says which, worst
+first.
 
 ## Versions and capabilities
 
@@ -142,6 +209,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`) |
 | `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
+| `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
 | `GET/PUT /v1/readstate` | Your read, follow and snooze marks across devices (`readstate`): PUT `{marks: [{post, seen?, followed?, snoozed?}]}`, each part `{value, at}`, latest change per part wins; GET `?since=rev` returns the parts that changed |
 | `GET/PUT /v1/forge/token` | `{host, token}`: your own token for a forge host; GET lists hosts, never tokens |
 | `GET/PUT /v1/admin/ai`, `/v1/admin/firewall`, `/v1/admin/anchor`, `/v1/admin/maesters` | Server settings (Master Smiths) |

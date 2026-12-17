@@ -29,6 +29,7 @@ pub mod library;
 pub mod logs;
 pub mod mcp;
 pub mod meetings;
+pub mod portfolios;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
@@ -299,6 +300,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(connect::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
+        .merge(portfolios::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
@@ -333,6 +335,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.write", 1),
+    ("goals", 1),
     ("invites", 1),
     ("library", 1),
     ("lists", 1),
@@ -342,6 +345,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("meetings", 1),
     ("memory", 1),
     ("nodes", 1),
+    ("portfolios", 1),
     ("posts", 1),
     ("readstate", 1),
     ("reminders", 1),
@@ -349,6 +353,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("search", 1),
     ("spend", 1),
     ("tasks", 1),
+    ("tasks.dependencies", 1),
     ("tools", 1),
     ("view", 1),
     ("workflows", 1),

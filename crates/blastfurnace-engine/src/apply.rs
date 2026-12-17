@@ -12,7 +12,7 @@ use crate::Store;
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
     derived_id, text, BranchMode, CommentKind, Op, PostState, PostType, Role, RunState, Signed,
-    SpaceKind,
+    SpaceKind, TaskDep,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -713,6 +713,10 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             status,
             priority,
             labels,
+            start,
+            milestone,
+            depends_on,
+            clear,
         } => {
             need(can_write, "you can't make tasks in this space")?;
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
@@ -748,6 +752,16 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     serde_json::to_string(labels)?, me, ts, seq
                 ],
             )?;
+            set_task_plan(
+                c,
+                task,
+                space,
+                *due,
+                *start,
+                *milestone,
+                depends_on.as_deref(),
+                clear,
+            )?;
             if let Some(cid) = comment {
                 c.execute(
                     "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -756,6 +770,87 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             }
             out.post = Some(post.clone());
             out.reply_to = owner.clone().filter(|o| o != me);
+        }
+        Op::GoalSet {
+            goal,
+            title,
+            description,
+            target,
+            owner,
+            status,
+            progress,
+            archived,
+        } => {
+            need(can_write, "you can't set goals in this space")?;
+            if let Some(o) = owner {
+                need(
+                    role_of(c, space, o)?.is_some(),
+                    "the owner must be a member of the space",
+                )?;
+            }
+            let existing: Option<String> = c
+                .query_row("SELECT space FROM goals WHERE id = ?1", [goal], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(s) = &existing {
+                ensure!(s == space, "the goal belongs to another space");
+            }
+            c.execute(
+                "INSERT INTO goals(id, space, title, description, target, owner, status, progress, archived,
+                                   created_by, created_at, updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)
+                 ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
+                   target = excluded.target, owner = excluded.owner, status = excluded.status,
+                   progress = excluded.progress, archived = excluded.archived,
+                   updated_at = excluded.updated_at, seq = excluded.seq",
+                params![
+                    goal, space, title, description, target, owner, enum_str(status), progress,
+                    archived, me, ts, seq
+                ],
+            )?;
+            out.reply_to = owner.clone().filter(|o| o != me);
+        }
+        Op::GoalLink { goal, target, on } => {
+            need(can_write, "you can't link work to goals in this space")?;
+            let gs: Option<String> = c
+                .query_row("SELECT space FROM goals WHERE id = ?1", [goal], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            ensure!(gs.as_deref() == Some(space), "no such goal");
+            if *on {
+                let task_space: Option<String> = c
+                    .query_row("SELECT space FROM tasks WHERE id = ?1", [target], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                let kind = match task_space {
+                    Some(task_sp) => {
+                        ensure!(task_sp == space, "the task is in another space");
+                        "task"
+                    }
+                    None => {
+                        let p =
+                            post_row(c, target)?.ok_or_else(|| anyhow!("link a task or a post"))?;
+                        ensure!(
+                            p.space == space && !p.deleted,
+                            "the post is in another space"
+                        );
+                        out.post = Some(target.clone());
+                        "post"
+                    }
+                };
+                c.execute(
+                    "INSERT OR IGNORE INTO goal_links(goal, target, kind, seq) VALUES (?1, ?2, ?3, ?4)",
+                    params![goal, target, kind, seq],
+                )?;
+            } else {
+                c.execute(
+                    "DELETE FROM goal_links WHERE goal = ?1 AND target = ?2",
+                    params![goal, target],
+                )?;
+            }
         }
         Op::ListSet {
             list,
@@ -1046,6 +1141,78 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
 }
 
 /// System and run-result comments come from agents and integrations.
+/// Applies the scheduling half of a `task_set`: start, milestone and
+/// dependencies. Fields the op leaves out keep their values. Dependencies
+/// must be tasks in the same space and may not make a loop.
+#[allow(clippy::too_many_arguments)]
+fn set_task_plan(
+    c: &Connection,
+    task: &str,
+    space: &str,
+    due: Option<i64>,
+    start: Option<i64>,
+    milestone: Option<bool>,
+    depends_on: Option<&[TaskDep]>,
+    clear: &[String],
+) -> Result<()> {
+    let (old_start, old_milestone): (Option<i64>, bool) = c.query_row(
+        "SELECT start, milestone FROM tasks WHERE id = ?1",
+        [task],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let milestone = milestone.unwrap_or(old_milestone);
+    let mut start = if clear.iter().any(|f| f == "start") {
+        None
+    } else {
+        start.or(old_start)
+    };
+    // A milestone has no length: it sits on its due date.
+    if milestone {
+        start = None;
+    }
+    if let (Some(st), Some(d)) = (start, due) {
+        ensure!(st <= d, "a task can't start after it's due");
+    }
+    c.execute(
+        "UPDATE tasks SET start = ?2, milestone = ?3 WHERE id = ?1",
+        params![task, start, milestone],
+    )?;
+    let Some(deps) = depends_on else {
+        return Ok(());
+    };
+    for d in deps {
+        let ds: Option<String> = c
+            .query_row("SELECT space FROM tasks WHERE id = ?1", [&d.task], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        ensure!(
+            ds.as_deref() == Some(space),
+            "a task can only wait for tasks in the same space"
+        );
+        // Walk what the dependency itself waits for: reaching this task
+        // would make a loop.
+        let loops: bool = c.query_row(
+            "WITH RECURSIVE up(t) AS (
+                 SELECT ?1
+                 UNION SELECT d.depends_on FROM task_deps d JOIN up ON d.task = up.t AND d.task != ?2
+             )
+             SELECT EXISTS(SELECT 1 FROM up WHERE t = ?2)",
+            params![d.task, task],
+            |r| r.get(0),
+        )?;
+        ensure!(!loops, "that dependency would make a loop");
+    }
+    c.execute("DELETE FROM task_deps WHERE task = ?1", [task])?;
+    for d in deps {
+        c.execute(
+            "INSERT INTO task_deps(task, depends_on, lag_days) VALUES (?1, ?2, ?3)",
+            params![task, d.task, d.lag_days],
+        )?;
+    }
+    Ok(())
+}
+
 fn host_or_system_ok(kind: &CommentKind, role: Option<Role>) -> bool {
     match kind {
         CommentKind::System | CommentKind::RunResult => matches!(
