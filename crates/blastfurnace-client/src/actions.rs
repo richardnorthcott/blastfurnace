@@ -238,6 +238,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
+    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
+    ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
+    ("smelter_jobs", "Your imports, newest first: [{id, source, state: queued|running|done|failed|cancelled, counts, errors, error, request, created_at, finished_at}]"),
+    ("smelter_job", "{id}: one import's progress, counts and errors"),
+    ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
@@ -2497,6 +2503,54 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 b["attendees"] = a.clone();
             }
             c.post_long(&sess, "/v1/meetings/import", &b, std::time::Duration::from_secs(200))
+        }
+        "smelter_upload" => {
+            let sess = c.require_session()?;
+            c.smelter_upload(&sess, s(r, "local_file")?)
+        }
+        "smelter_preview" | "smelter_import" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"source": s(r, "source")?});
+            for k in ["space", "file", "token", "project", "connection", "email", "site", "key", "account", "team_url", "base"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            if let Some(m) = r.get("mapping").filter(|m| m.is_object()) {
+                b["mapping"] = m.clone();
+            }
+            if let Some(f) = os(r, "local_file") {
+                let up = c.smelter_upload(&sess, &f)?;
+                b["file"] = up["upload"].clone();
+            }
+            if r["action"] == "smelter_import" {
+                // @furnace signs the imported posts.
+                let mut spaces: Vec<String> = os(r, "space").into_iter().collect();
+                if let Some(m) = r["mapping"]["spaces"].as_object() {
+                    spaces.extend(m.values().filter_map(|v| v.as_str()).filter(|v| v.starts_with("s_")).map(str::to_string));
+                }
+                let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+                for space in spaces {
+                    if c.with_store(|st| Ok(st.role(&space, &bot)?.is_none() && st.role(&space, &sess.account)?.is_some()))? {
+                        c.submit_now(&space, Op::MemberSet { account: bot.clone(), role: Role::Agent })?;
+                    }
+                }
+                c.post(&sess, "/v1/smelter/import", &b)
+            } else {
+                c.post_long(&sess, "/v1/smelter/preview", &b, std::time::Duration::from_secs(900))
+            }
+        }
+        "smelter_jobs" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/smelter/jobs", std::time::Duration::from_secs(20))
+        }
+        "smelter_job" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/smelter/jobs/{}", urlencoding(s(r, "id")?)), std::time::Duration::from_secs(20))
+        }
+        "smelter_cancel" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/smelter/jobs/{}/cancel", urlencoding(s(r, "id")?)), &json!({}))
         }
         "meeting_tasks" => {
             let sess = c.require_session()?;

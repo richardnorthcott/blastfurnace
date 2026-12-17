@@ -972,8 +972,8 @@ and are informative in this draft: `admin.health`, `admin.keys`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
 `counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
-`search`, `spend`, `tongs`, `tools`, `workflows.bellows`, `workflows.forms`,
-`workflows.simulate`.
+`search`, `smelter`, `spend`, `tongs`, `tools`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
 name; servers announce or don't.

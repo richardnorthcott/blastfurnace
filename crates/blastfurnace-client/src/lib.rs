@@ -96,6 +96,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("runs", 1),
     ("search", 1),
     ("slack", 1),
+    ("smelter", 1),
     ("spend", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
@@ -446,5 +447,7 @@ pub fn normalize_server(url: &str) -> Result<String> {
     Ok(u)
 }
 
+#[cfg(test)]
+mod smelter_tests;
 #[cfg(test)]
 mod tests;

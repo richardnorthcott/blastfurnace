@@ -530,6 +530,103 @@ pub async fn projects(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> 
     Ok(json!(list.iter().map(Choice::json).collect::<Vec<_>>()))
 }
 
+/// A project's whole history, read for an import (the Smelter).
+pub(crate) struct History {
+    pub tool: Tool,
+    pub project: Choice,
+    pub people: Vec<Choice>,
+    pub items: Vec<Item>,
+    /// Items whose comments weren't read (over the limit).
+    pub unread_comments: usize,
+}
+
+/// Items whose comments one import reads, at most.
+const HISTORY_COMMENT_READS: usize = 5_000;
+
+/// Every item of the project a token can see, with comments. The tools'
+/// own clients are used with an `updated since 1970` window, which pages
+/// further than a first sync does.
+pub(crate) async fn history_with_token(req: &AddReq) -> Result<History> {
+    let (tool, cfg, sec) = config_of(req)?;
+    let want = req
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .context("invalid: say which project to import (project); tool_projects lists them")?;
+    let mut a = Api::new(tool, cfg, sec, String::new())?;
+    let list: Vec<Choice> = each!(&a, projects())?;
+    let p = list
+        .iter()
+        .find(|c| c.matches(want))
+        .with_context(|| {
+            format!(
+                "not found: no {} project {want} for that token",
+                tool.name()
+            )
+        })?
+        .clone();
+    a.project = p.id.clone();
+    history_of(&a, p).await
+}
+
+/// The same, with a connection's stored token: (its space, the history).
+pub(crate) async fn history_of_connection(srv: &Shared, id: &str) -> Result<(String, History)> {
+    let c = load(srv, id)?;
+    let name: String = srv.with_store(|s| {
+        Ok(s.conn()
+            .query_row(
+                "SELECT project_name FROM srv_tongs WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
+    })?;
+    let p = Choice::new(&c.api.project, name);
+    Ok((c.space.clone(), history_of(&c.api, p).await?))
+}
+
+async fn history_of(a: &Api, project: Choice) -> Result<History> {
+    let mut items: Vec<Item> = each!(a, items(Some(1)))?;
+    items.sort_by_key(|i| i.updated);
+    let people: Vec<Choice> = each!(a, people()).unwrap_or_default();
+    let mut reads = 0;
+    let mut unread = 0;
+    for it in items.iter_mut() {
+        if it.comments.is_none() {
+            if reads < HISTORY_COMMENT_READS {
+                reads += 1;
+                let cs: Vec<Comment> = each!(a, comments(&it.id))?;
+                it.comments = Some(cs);
+            } else {
+                unread += 1;
+            }
+        }
+    }
+    Ok(History {
+        tool: a.tool,
+        project,
+        people,
+        items,
+        unread_comments: unread,
+    })
+}
+
+/// Whether an item is already a post through a connection to this tool
+/// (in any space): its post.
+pub(crate) fn linked_post(s: &Store, tool: Tool, id: &str) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT l.post FROM srv_forge_links l JOIN srv_tongs t ON t.id = l.hook
+             JOIN posts p ON p.id = l.post AND p.deleted = 0
+             WHERE l.kind = 'tg_item' AND l.key = ?1 AND t.tool = ?2 LIMIT 1",
+            params![id, tool.id()],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 pub async fn add(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
     check_space(srv, &req.space, actor, true)?;
     let (tool, cfg, sec) = config_of(req)?;
@@ -820,7 +917,22 @@ fn apply_items(
     let tn = tool.name();
     for it in items {
         let card = card_for(tool, it, statuses);
-        let post = match cx.link("tg_item", &it.id)? {
+        let mut found = cx.link("tg_item", &it.id)?;
+        if found.is_none() {
+            // Imported before the tool was connected: carry on with that post.
+            if let Some((post, _)) = crate::smelter::adopt(
+                cx.store,
+                tool.id(),
+                "item",
+                &it.id,
+                it.key.as_deref(),
+                space,
+            )? {
+                cx.set_link("tg_item", &it.id, &post, None)?;
+                found = Some(post);
+            }
+        }
+        let post = match found {
             None => {
                 if first && it.done {
                     continue;
@@ -882,6 +994,12 @@ fn apply_items(
         };
         for c in it.comments.iter().flatten() {
             if cx.link("tg_comment", &c.id)?.is_some() {
+                continue;
+            }
+            if let Some((p, _)) =
+                crate::smelter::adopt(cx.store, tool.id(), "comment", &c.id, Some(&c.body), space)?
+            {
+                cx.set_link("tg_comment", &c.id, &p, None)?;
                 continue;
             }
             cx.apply(Op::CommentCreate {

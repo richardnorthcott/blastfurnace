@@ -1030,16 +1030,32 @@ pub fn card_of(m: &Msg) -> Card {
     }
 }
 
-/// A message already filed: (kind, post, comment).
+/// A message already filed: (kind, post, comment). Messages the Smelter
+/// imported from an export count too, so a reply in an old thread lands on
+/// the imported post.
 fn find(s: &Store, conn: &str, key: &str) -> Result<Option<(String, String, Option<String>)>> {
-    Ok(s.conn()
+    let found = s
+        .conn()
         .query_row(
             "SELECT l.kind, l.post, l.sha FROM srv_forge_links l JOIN posts p ON p.id = l.post AND p.deleted = 0
              WHERE l.hook = ?1 AND l.key = ?2 AND l.kind IN ('slack_post', 'slack_post_out', 'slack_comment', 'slack_comment_out')",
             params![conn, key],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .optional()?)
+        .optional()?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    Ok(
+        crate::smelter::imported_slack(s, key)?.map(|(post, comment)| {
+            let kind = if comment.is_some() {
+                "slack_comment"
+            } else {
+                "slack_post"
+            };
+            (kind.to_string(), post, comment)
+        }),
+    )
 }
 
 fn ctx<'a>(s: &'a mut Store, bot: &'a db::Bot, conn: &'a str, space: &'a str) -> Ctx<'a> {

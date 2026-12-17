@@ -512,6 +512,22 @@ fn set_card(cx: &mut Ctx, post: &str, mut card: Card) -> Result<()> {
     })
 }
 
+/// A post the Smelter imported for this recording before Basecamp was
+/// connected: linked now, so it isn't posted twice.
+fn adopted(cx: &mut Ctx, kind: &str, key: &str, space: &str) -> Result<Option<String>> {
+    let what = if kind == "bc_comment" {
+        "comment"
+    } else {
+        "item"
+    };
+    let Some((post, _)) = crate::smelter::adopt(cx.store, "basecamp", what, key, None, space)?
+    else {
+        return Ok(None);
+    };
+    cx.set_link(kind, key, &post, None)?;
+    Ok(Some(post))
+}
+
 /// Turns recordings into posts and comments. Returns events applied.
 fn apply_recordings(
     s: &mut Store,
@@ -535,7 +551,11 @@ fn apply_recordings(
             "Todo" => {
                 let key = format!("todo:{rid}");
                 let open = !r["completed"].as_bool().unwrap_or(false);
-                match cx.link("bc_todo", &key)? {
+                let mut found = cx.link("bc_todo", &key)?;
+                if found.is_none() {
+                    found = adopted(&mut cx, "bc_todo", &key, space)?;
+                }
+                match found {
                     None => {
                         let card = card_for("todo", r, open);
                         let body = text_of(r["description"].as_str().unwrap_or(""));
@@ -578,7 +598,9 @@ fn apply_recordings(
             }
             "Message" => {
                 let key = format!("message:{rid}");
-                if cx.link("bc_message", &key)?.is_none() {
+                if cx.link("bc_message", &key)?.is_none()
+                    && adopted(&mut cx, "bc_message", &key, space)?.is_none()
+                {
                     let card = card_for("message", r, true);
                     let post = cx.create(
                         "bc_message",
@@ -595,7 +617,9 @@ fn apply_recordings(
             _ => {
                 // A comment: on a to-do or message we follow, once.
                 let key = format!("comment:{rid}");
-                if cx.link("bc_comment", &key)?.is_some() {
+                if cx.link("bc_comment", &key)?.is_some()
+                    || adopted(&mut cx, "bc_comment", &key, space)?.is_some()
+                {
                     continue;
                 }
                 let pid = r["parent"]["id"].to_string();
@@ -621,6 +645,73 @@ fn apply_recordings(
         }
     }
     Ok(cx.applied.len())
+}
+
+/// Every to-do, message and comment Basecamp has, oldest first, for an
+/// import (the Smelter): through a signed-in connection, or an access
+/// token and the account's number. Answers (type, recording) and the
+/// connection's space when there is one.
+pub(crate) async fn history(
+    srv: &Shared,
+    conn: Option<&str>,
+    token: Option<&str>,
+    account: Option<&str>,
+    base: Option<&str>,
+) -> Result<(Option<String>, Vec<(&'static str, Value)>)> {
+    let (space, api, token) = match conn {
+        Some(id) => {
+            let mut c = load(srv, id)?;
+            let api = c.api.clone().context("Basecamp needs signing in")?;
+            let t = access(srv, id, &mut c).await?;
+            (Some(c.space), api, t)
+        }
+        None => {
+            let t = token
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && t.len() < 4096)
+                .context("invalid: Basecamp needs connection, or token and account")?;
+            let acct = account
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))
+                .context("invalid: account is the number in your Basecamp address")?;
+            let api = match base {
+                Some(b) if cfg!(debug_assertions) && b.starts_with("http://127.0.0.1:") => {
+                    format!("{}/{acct}", b.trim_end_matches('/'))
+                }
+                Some(_) => bail!("invalid: base is only for tests"),
+                None => format!("https://3.basecampapi.com/{acct}"),
+            };
+            (None, api, t.to_string())
+        }
+    };
+    ensure!(safe_base(&api), "invalid: Basecamp's address");
+    let h = http()?;
+    let mut out = vec![];
+    for kind in TYPES {
+        for page in 1..=200 {
+            let r = h
+                .get(format!(
+                    "{api}/projects/recordings.json?type={kind}&sort=created_at&direction=asc&page={page}"
+                ))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|e| anyhow!("Basecamp didn't answer: {}", e.without_url()))?;
+            ensure!(r.status().is_success(), "Basecamp answered {}", r.status());
+            let more = r
+                .headers()
+                .get("link")
+                .and_then(|l| l.to_str().ok())
+                .is_some_and(|l| l.contains("rel=\"next\""));
+            let items: Vec<Value> = r.json().await?;
+            let empty = items.is_empty();
+            out.extend(items.into_iter().map(|i| (kind, i)));
+            if empty || !more {
+                break;
+            }
+        }
+    }
+    Ok((space, out))
 }
 
 /// Reads what changed in Basecamp since last time.

@@ -184,6 +184,20 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   People link their Slack identity with a one-time code; recent history
   can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
   `slack_link_me`). Feature `slack`.
+- **The Smelter: bring your history.** Import a Slack workspace export
+  (channels to spaces, messages to posts, thread replies to comments,
+  reactions, files as links, people matched to accounts), or Jira, Asana,
+  Trello, monday.com, Linear, ClickUp and Basecamp projects through their
+  API or an export file (Trello JSON; Jira, Asana, Linear, ClickUp and
+  monday.com CSV): issues become Request posts with a task (status,
+  assignee, due date, priority, labels), comments follow. A preview shows
+  the counts, which space each channel or project goes to, who matched
+  and how statuses map, and can be changed before importing. Imported
+  posts are signed by @furnace with an `imported` card (source, original
+  author, date, link). Imports run in the background, can be cancelled,
+  and are safe to run again; connecting the live tool afterwards carries
+  on with the imported posts instead of posting them twice
+  (`smelter_preview`, `smelter_import`, `smelter_jobs`). Feature `smelter`.
 - **Remote MCP servers.** Add Cloudflare's MCP servers, or any remote MCP
   server, once per space and sign in with OAuth; grant each to the
   Apprentices that may use it. Calls go through the server, which holds
