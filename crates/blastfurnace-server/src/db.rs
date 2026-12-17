@@ -137,6 +137,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::slack::SCHEMA)?;
     s.conn().execute_batch(crate::flux::SCHEMA)?;
     s.conn().execute_batch(crate::connect::SCHEMA)?;
+    s.conn().execute_batch(crate::integrations::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
     s.conn().execute_batch(crate::meetings::SCHEMA)?;
     s.conn().execute_batch(crate::portfolios::SCHEMA)?;

@@ -98,6 +98,18 @@ puts cards on posts it makes from pull requests and issues, and keeps their
 State and buttons current. Cards are part of the signed event: an app
 from before `cards` (0.5.0) can't verify an event that carries one.
 
+**Links in fields** (feature `cards.links`). A field whose value is one
+URI (`scheme:rest`, no spaces) is a link. New cards may not carry
+`javascript:`, `vbscript:`, `data:`, `file:`, `blob:` or `filesystem:`
+links (every replica checks, like the button rule). Apps open `http` and
+`https` links, open app links whose scheme the server lists in
+`link_schemes` at `/.well-known/blastfurnace` (the admin's Settings ▸
+Integrations ▸ "App links in cards"; `blastfurnace`, `butter` and `mailto`
+unless changed), **ask the person before opening any other scheme**, and
+never open a refused one, even from an old event. Anything else in a
+value is text. Apps should use the same rules for Markdown links in
+bodies.
+
 ### Plans: dependencies, goals and portfolios
 
 The data an app needs to draw a Gantt chart or a portfolio. The drawing is
@@ -141,7 +153,7 @@ Client actions and their answers:
 
 | Action | Answer |
 | --- | --- |
-| `task {…, start?, milestone?, depends_on?}` | `start: null` clears; `depends_on` takes ids, `{task, lag_days?}` objects or a comma-separated string |
+| `task {…, start?, milestone?, depends_on?}` | `start: null` clears; `depends_on` takes ids, `{task, lag_days?}` objects or a comma-separated string. With `space` and no `post`, the task gets a `request` post of its own (titled like the task, `body` its text), answered as `post` |
 | `task_depend {task, waits_for, lag_days?, remove?}` | Adds or removes one dependency |
 | `tasks`, `tree` | Each task also has `start`, `milestone`, `depends_on: [{task, lag_days}]`, `goals: [g_…]` |
 | `gantt {space}` | `{space, space_name, now, tasks: [{id, title, post, post_title, start, due, milestone, depends_on, owner, status, priority, labels, goals, late, waiting}], goals: [goal]}`. Cancelled tasks are left out; scheduled ones first. `late`: open and past due. `waiting`: open and waits for a task that isn't done |
@@ -581,6 +593,9 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
 | `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores (ids `fs_…`) |
 | `POST /v1/files/uploads`, `POST/DELETE /v1/files/uploads/{id}`, `POST /v1/files/uploads/{id}/finish`, `GET /v1/files/{id}` (ids `f_…`), `GET /v1/files/{id}/info`, `GET /v1/files/{id}/text`, `GET /v1/files/attached`, `POST /v1/files/{id}/library` | File attachments (`files.attachments`); see below |
+| `GET/POST /v1/integrations`, `DELETE /v1/integrations/{id}`, `GET/PUT /v1/spaces/{id}/integrations`, `GET/DELETE /v1/admin/integrations[/{id}]` | Integration tokens (`integrations`); see below |
+| `POST /v1/spaces/{id}/posts`, `POST /v1/posts/{id}/comments`, `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks`, `GET /v1/posts/{id}`, `GET /v1/integration` | REST writes for integration and connector tokens (`rest.writes`); see below |
+| `GET/POST /v1/space-hooks`, `POST/DELETE /v1/space-hooks/{id}` | Incoming space hooks (`space_hooks`); see below |
 | `GET/POST /v1/tools`, `PUT /v1/tools/{id}/files`, `POST /v1/tools/{id}/review`, `POST /v1/tools/{id}/install` | Make me a tool |
 | `GET /v1/runs`, `GET /v1/reviews/inbox`, `POST /v1/runs/{id}/control`, `POST /v1/runs/{id}/review`, `POST /v1/agents/start` | Forge Floor (`floor`); see below |
 
@@ -822,6 +837,18 @@ or the name say, else `application/octet-stream`; a file whose bytes are
 HTML, SVG or XML but that says it is an image, plain text, CSV, JSON or
 PDF is refused. `width` and `height` are read from PNG, GIF and JPEG
 headers. A finished file nobody attaches is deleted after a day.
+
+**In one request** (`files.attachments` 2): `POST
+/v1/files/uploads?name=report.pdf&mime=application/pdf&sha256=<hex>`
+with the whole file as the body (under the request limit) finishes it at
+once and answers `{file, url}`. `mime` may come from `Content-Type`
+instead; without `sha256` the server hashes what it got. The upload
+routes take a person's session token, an integration token with the
+`upload` scope, or a connector's access token (the OAuth bearer `/mcp`
+uses), so an app signed in as a connector uploads with the same token
+and then attaches with `post`/`comment` `files: ["f_…"]`, over `/mcp` or
+the REST writes. A connector's `files` are `f_` ids or file objects; a
+path is refused (it would name a file on the server's machine).
 
 **Attaching** is the `attach` op:
 
@@ -1497,6 +1524,166 @@ A connector is a device of the person's account named after the client
 ("Claude (Studio)"). Client actions: `connector_url {space?}`,
 `connectors`, `disconnect_connector {connector}`. `blastfurnace mcp
 space=<id>` keeps a stdio session to one workspace the same way.
+
+## Integrations (`integrations`, `rest.writes`, `space_hooks`)
+
+For apps that write into Blastfurnace without a device key of their own:
+a mail client sending mail to a space, a monitor raising an alarm, a
+script. The signed-event API stays canonical; everything here becomes
+ordinary signed events, checked like any other. A guide for app makers is
+in [INTEGRATIONS.md](INTEGRATIONS.md).
+
+**Integration tokens** (`integrations`). A person makes one for an app,
+for some of their spaces and some scopes; it is shown once and stored as
+a SHA-256 hash. The server makes the token a device of that person,
+named `<name> (integration)`, and signs what it writes, like a
+connector's.
+
+| Scope | Allows |
+|---|---|
+| `post` | `POST /v1/spaces/{id}/posts` |
+| `comment` | `POST /v1/posts/{id}/comments` |
+| `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks` |
+| `upload` | the upload routes, `/v1/files/uploads…` |
+| `read` | `GET /v1/posts/{id}` (the post and its comments) |
+
+```json
+POST /v1/integrations
+{"name": "Butter", "spaces": ["s_…"], "scopes": ["post", "comment", "task", "upload"], "expires": 1830000000000}
+→ {"token": "bfit_…",
+   "integration": {"id": "it_…", "kind": "token", "name": "Butter", "account": "a_…", "handle": "aiko",
+                   "device": "d_…", "spaces": ["s_…"], "scopes": ["comment", "post", "task", "upload"],
+                   "created_at": 1797…, "expires_at": 1830000000000, "expired": false,
+                   "last_used": null, "revoked": false, "revoked_at": null}}
+```
+
+- Every space named must be one the person is in (not as a guest). A
+  space admin may keep tokens to admins: `PUT /v1/spaces/{id}/integrations
+  {who: "admins"}` (default `members`); `GET` lists the tokens and hooks
+  naming the space with the setting. The setting applies when a token is
+  made; a space admin may revoke any token naming their space.
+- `GET /v1/integrations`: yours, and those naming spaces you're an admin
+  of (`mine` marks yours). `DELETE /v1/integrations/{id}` revokes (the
+  record stays, `revoked: true`) and signs its device out at once.
+  `GET /v1/admin/integrations` and `DELETE /v1/admin/integrations/{id}`
+  do the same for every token and hook (server admins and admin keys).
+- Tokens and hooks are made only by a person's own session: never with an
+  admin key, a connector's or integration's device, or over `/mcp`.
+- An integration token reaches `/v1/integration`, `/v1/files/uploads…`,
+  the REST writes and `GET /v1/posts/{id}` only; anything else, `/mcp`
+  included, is `403`. Each token, connector or hook may write 60 times a
+  minute (`429` with `Retry-After`).
+- Creating, revoking and policy changes are in the audit log
+  (`integration_token_created`, `integration_token_revoked`,
+  `space_hook_created`, `space_hook_deleted`, `integration_policy`).
+
+**REST writes** (`rest.writes`). For an integration token or a
+connector's access token (a person's own session is refused with `401`:
+apps sign events). Each is the client action of the same name run by the
+token's device, so membership, roles, the prompt firewall, card rules and
+attachment checks all apply. Errors are `{"error": "forbidden: …"}` with
+the usual statuses (`400` invalid, `401` no or dead token, `403` wrong
+space or scope, `404` no such post, `429` slow down).
+
+```json
+POST /v1/spaces/s_…/posts   Authorization: Bearer bfit_…
+{"title": "Invoice from Kim", "body": "…\n\n[Open in Butter](butter://message/12?mid=%3Cabc%40x%3E)",
+ "type": "request", "files": ["f_…"],
+ "card": {"kind": "mail", "title": "Invoice 41", "fields": [{"label": "From", "value": "Kim"}, {"label": "Open", "value": "butter://message/12"}]}}
+→ {"post": "p_…", "event": "e_…", "pending": false, "link": "blastfurnace://post/p_…", "via": "Butter",
+   "files": [{"file": {"id": "f_…", "name": "invoice.pdf", "…": "…"}, "event": "e_…"}]}
+
+POST /v1/posts/p_…/comments  {"body": "Kim wrote again", "parent": "c_…", "files": ["f_…"]}
+→ {"comment": "c_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+POST /v1/posts/p_…/tasks     {"title": "Pay Kim", "owner": "aiko", "due": 1797800000000, "priority": 2}
+→ {"task": "t_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+POST /v1/spaces/s_…/tasks    {"title": "Renew the domain", "body": "From Butter", "due": 1797800000000}
+→ {"task": "t_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+GET /v1/integration
+→ {"id": "it_…", "kind": "integration", "integration": "Butter", "account": "a_…", "handle": "aiko", "name": "Aiko",
+   "spaces": [{"id": "s_…", "name": "Studio", "role": "owner", "member": true}],
+   "scopes": ["comment", "post", "task", "upload"], "expires_at": null}
+```
+
+Task fields are those of the `task` action (`title`, `owner` as a handle
+or id, `due`/`start` in ms, `status`, `priority` 0 to 3, `labels`,
+`milestone`, `depends_on`, `comment`). `files` are `f_` ids of files the
+token's account uploaded and hasn't attached anywhere yet; anything else
+is refused, so a token can't move a file between spaces. With a
+connector's token, the connector's own workspace limit applies.
+
+**Tasks without a post.** A task always hangs off a post: the post is
+where its discussion, files and history live, and every replica, Gantt
+chart and goal link expects one. `POST /v1/spaces/{id}/tasks` (and the
+`task` action with `space` and no `post`) makes a `request` post titled
+like the task, then the task on it, in one call. No new op, no migration.
+
+**Who wrote it.** `GET /v1/directory` marks the devices the server signs
+for with `via: {kind: connector | integration | space_hook, name}`; their
+names end in `(integration)` or `(space hook)` too. Apps show "via Butter"
+next to the author on what such a device signed.
+
+**Space hooks** (`space_hooks`). An incoming webhook per space, made by a
+space admin without a workflow:
+
+```json
+POST /v1/space-hooks  {"space": "s_…", "name": "Butter rules", "kind": "post"}
+→ {"hook": {"id": "sh_…", "kind": "space_hook", "hook_kind": "post", "space": "s_…", "name": "Butter rules",
+            "url": "https://bf.example.com/v1/space-hooks/sh_…", "handle": "aiko", "…": "…"},
+   "secret": "…"}
+```
+
+`kind` is `post`, `comment` (into `thread`) or `card` (a post that is
+mostly its card). The sender signs each delivery:
+
+```
+POST /v1/space-hooks/sh_…
+X-Blastfurnace-Timestamp: 1797529909
+X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256(secret, "1797529909" + "." + body)>
+
+{"title": "Contract from Kim", "body": "Please sign by Friday.",
+ "fields": [{"label": "From", "value": "Kim <kim@example.com>"}],
+ "links": [{"label": "Open in Butter", "url": "butter://message/7?mid=abc"}],
+ "due": 1797800000000, "owner": "aiko"}
+→ {"post": "p_…", "task": "t_…", "event": "e_…", "link": "blastfurnace://post/p_…"}
+```
+
+A timestamp more than 5 minutes off is refused (`401`), as is a bad
+signature; the same signature twice within the window is `409`. Unknown
+members, `card` and `actions` are refused: hooks never carry buttons.
+Links must be `http(s)` or a scheme in `link_schemes`. The post carries a
+`space_hook` card whose first field is `Source: <hook name>`; agents get
+its text fenced as untrusted, like Slack's. The hook posts as the space
+admin who made it, through a device named `<name> (space hook)`, and stops
+when they stop being an admin of the space. It doesn't post as @furnace:
+the bot signs only what the server itself makes (forge events, workflows),
+and a hook is a person's decision to let a system speak in their space.
+
+Client actions: `integration_tokens {all?}`, `integration_token_create
+{name, spaces, scopes, expires?}`, `integration_token_revoke {id}`,
+`integration_policy {space, who?}`, `space_hooks {space}`,
+`space_hook_create {space, name, kind}`, `space_hook_delete {id}`.
+`integration_token_create` and `space_hook_create` are person-only: never
+offered over MCP.
+
+### Opening Blastfurnace from another app (a client convention)
+
+Not part of the server. Apps that handle `blastfurnace:` URLs agree on:
+
+| URL | Opens |
+|---|---|
+| `blastfurnace://post/<p_…>` | the post (what the writes answer as `link`) |
+| `blastfurnace://compose?space=<s_…>&title=…&body=…&type=…&server=…` | a new post, filled in, for the person to finish and send |
+
+Values are percent-encoded UTF-8; `server` names the server when the app
+knows several. A compose link only ever makes a draft: nothing is posted
+until the person sends it. The app shows which space it is for, ignores
+unknown parameters, strips control and text-direction characters from the
+title, and cuts the title at 300 characters and the body at 256 KiB
+(saying so).
 
 ## Remote MCP servers (`mcp`)
 

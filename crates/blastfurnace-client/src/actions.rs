@@ -43,7 +43,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post, title, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?}: due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
     ("task_status", "{task, status}"),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on and goals"),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused"),
@@ -260,6 +260,13 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
     ("disconnect_connector", "{connector}: sign a connector out for good (its device too)"),
     ("connector_url", "{space?}: the address to add as a connector in Claude or ChatGPT (one workspace with space)"),
+    ("integration_tokens", "{all?}: integration tokens (bfit_…) for apps such as Butter: yours and those naming spaces you're an admin of; all: true lists every token and space hook on the server (server admins): [{id, kind, name, account, handle, spaces, scopes, device, created_at, expires_at, last_used, revoked}]"),
+    ("integration_token_create", "{name, spaces, scopes, expires?}: a token an app posts with as you, through a device of its own: spaces a list of space ids, scopes from post, comment, task, upload, read; expires in ms since 1970. The token is shown once: {token, integration}"),
+    ("integration_token_revoke", "{id}: revoke an integration token (yours, one naming a space you're an admin of, or any as a server admin) or delete a space hook; its device is signed out at once"),
+    ("integration_policy", "{space, who?: members|admins}: who may make integration tokens for the space, and the tokens and hooks that name it (space admins)"),
+    ("space_hooks", "{space}: the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}]"),
+    ("space_hook_create", "{space, name, kind: post|comment|card}: an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). The secret is shown once: {hook, secret}"),
+    ("space_hook_delete", "{id}: delete a space hook"),
     ("admin_health", "Server admins: the server's health, {status: ok|warning|error, checks: [{id, label, value, status: ok|warning|error|off, detail?}]}"),
     ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, options?: [{value, label}], help?, restart}]}"),
     ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start"),
@@ -536,6 +543,7 @@ fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
                 serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: card: {e}"))?;
             c.validate().map_err(|e| anyhow!("invalid: {e}"))?;
             c.check_actions().map_err(|e| anyhow!("invalid: {e}"))?;
+            c.check_links().map_err(|e| anyhow!("invalid: {e}"))?;
             Ok(Some(c))
         }
     }
@@ -1144,8 +1152,32 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(out)
         }
         "task" => {
-            let post = s(r, "post")?;
-            let space = c.space_of_post(post)?;
+            // A task always hangs off a post. Given only a space, the task
+            // gets a request post of its own, where its discussion goes.
+            let made_post = match (os(r, "post"), os(r, "space")) {
+                (None, Some(space)) if os(r, "task").is_none() => {
+                    let post = new_id("p");
+                    let op = Op::PostCreate {
+                        post: post.clone(),
+                        title: s(r, "title")?.trim().to_string(),
+                        body: r["body"].as_str().unwrap_or("").to_string(),
+                        post_type: blastfurnace_proto::PostType::Request,
+                        no_bump: false,
+                        card: None,
+                    };
+                    c.submit_now(&space, op)?;
+                    Some((post, space))
+                }
+                _ => None,
+            };
+            let (post_id, space) = match &made_post {
+                Some((p, sp)) => (p.clone(), sp.clone()),
+                None => {
+                    let p = s(r, "post")?;
+                    (p.to_string(), c.space_of_post(p)?)
+                }
+            };
+            let post = post_id.as_str();
             let task = os(r, "task").unwrap_or_else(|| new_id("t"));
             let owner = match os(r, "owner") {
                 Some(o) => Some(c.account_id(&o)?),
@@ -1173,6 +1205,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
+            if made_post.is_some() {
+                out["post"] = json!(post);
+            }
             Ok(out)
         }
         "task_status" => {
@@ -2817,6 +2852,44 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 cur["every_minutes"] = json!(n);
             }
             c.put(&sess, "/v1/admin/anchor", &cur)
+        }
+        "integration_tokens" => {
+            let sess = c.require_session()?;
+            let path = if r["all"].as_bool().unwrap_or(false) { "/v1/admin/integrations" } else { "/v1/integrations" };
+            c.get(&sess, path, std::time::Duration::from_secs(20))
+        }
+        "integration_token_create" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"name": s(r, "name")?, "spaces": r["spaces"].clone(), "scopes": r["scopes"].clone()});
+            if !r["expires"].is_null() {
+                b["expires"] = r["expires"].clone();
+            }
+            c.post(&sess, "/v1/integrations", &b)
+        }
+        "integration_token_revoke" | "space_hook_delete" => {
+            let sess = c.require_session()?;
+            let id = s(r, "id")?;
+            if action == "space_hook_delete" {
+                c.delete(&sess, &format!("/v1/space-hooks/{}", urlencoding(id)))
+            } else {
+                c.delete(&sess, &format!("/v1/integrations/{}", urlencoding(id)))
+            }
+        }
+        "integration_policy" => {
+            let sess = c.require_session()?;
+            let path = format!("/v1/spaces/{}/integrations", urlencoding(s(r, "space")?));
+            match os(r, "who") {
+                Some(who) => c.put(&sess, &path, &json!({"who": who})),
+                None => c.get(&sess, &path, std::time::Duration::from_secs(20)),
+            }
+        }
+        "space_hooks" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/space-hooks?space={}", urlencoding(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "space_hook_create" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/space-hooks", &json!({"space": s(r, "space")?, "name": s(r, "name")?, "kind": os(r, "kind").unwrap_or_else(|| "post".into())}))
         }
         "create_admin_key" => {
             let sess = c.require_session()?;
