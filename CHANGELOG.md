@@ -9,6 +9,26 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Federation** (feature `federation`): two companies' servers can
+  share a space. A space admin invites a domain (`federation_invite`);
+  the other server's admin sees the request with the space's rules and a
+  verification code and accepts with a policy (retention, AI use, legal
+  hold, agents) or declines. The host orders the space and pushes to
+  partners, which pull to catch up, forward their own people's posts at
+  once and queue them for up to 7 days while the host is away. Each
+  company adds and removes only its own people; the host can mute or
+  remove a partner company and either side can disconnect and keep its
+  copy. Servers find each other by DNS SRV `_blastfurnace._tcp`, the
+  well-known document or the discovery table, pin each other's federation
+  keys (rotations are signed by the old key), and sign every request with
+  RFC 9421 HTTP signatures, refusing unsigned, replayed and unlinked
+  requests. Off until a server admin turns it on; per-peer rate limits,
+  size caps and a domain and key blocklist. New actions
+  `federation_status`, `federation_settings`, `federation_invite`,
+  `federation_requests`, `federation_accept`, `federation_decline`,
+  `federation_links`, `federation_mute`, `federation_disconnect`,
+  `federation_block`, `federation_rotate_key`, `federation_sync`;
+  spec §14; conformance checks with `--peer <url>`.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every

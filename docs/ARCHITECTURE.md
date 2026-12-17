@@ -123,7 +123,7 @@ logs, the second lock, anchoring and discovery.
 ## What is not built yet
 
 - Reference apps (a basic web client is at `/web`)
-- Federation between servers (events are self-certifying and discovery is built; server-to-server sync is not)
+- Federation beyond sharing spaces: handing a space's hosting to another company, cross-company abuse reports, DNSSEC (shared spaces between two companies' servers are built; see PROTOCOL.md)
 - End-to-end encrypted spaces (MLS); today the server can read content
 - Push notifications (APNs, FCM, Web Push)
 - Hardware keys (FIDO2) for the second lock
