@@ -8,7 +8,7 @@
 //! host can judge (membership of spaces the replica can't see) are the host's
 //! job, which is what the design calls "the host orders and checks".
 
-use crate::Store;
+use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
     derived_id, text, BranchMode, CommentKind, Op, PostState, PostType, Role, RunState, Signed,
@@ -41,6 +41,9 @@ pub struct Applied {
 const MAX_FUTURE_MS: i64 = 5 * 60 * 1000;
 
 const SEG: usize = 6;
+
+/// What a redacted entry's title and body become (spec §4.6).
+pub const REDACTED: &str = "[deleted]";
 
 fn seg(n: i64) -> String {
     format!("{n:0SEG$}")
@@ -196,40 +199,183 @@ impl Store {
             bail!("duplicate:{seq}");
         }
         self.verify(s)?;
+        // Rules for new events only; replicas don't repeat them, so events
+        // signed before a rule keep applying.
+        s.event.op.check_new()?;
         ensure!(
             s.event.ts <= blastfurnace_proto::now_ms() + MAX_FUTURE_MS,
             "event is dated in the future"
         );
         let seq = self.last_seq()? + 1;
-        self.apply_at(seq, s, Mode::Host)
+        self.apply_at(seq, s, Mode::Host, None)
     }
 
-    /// Apply an event received from the host, at the host's sequence number.
-    /// Already-applied events are skipped.
+    /// Apply a log entry received from the host, at the host's sequence
+    /// number. Already-applied events are skipped.
     ///
-    /// `redacted` events are ones whose content the host erased after a later
-    /// delete: they carry structure only (ids, parents) and no valid
-    /// signature, and the signed delete that follows confirms them.
-    pub fn replica_apply(
-        &mut self,
-        seq: i64,
-        s: &Signed,
-        redacted: bool,
-    ) -> Result<Option<Applied>> {
+    /// A redacted entry (its words erased after a later delete) no longer
+    /// verifies, so it must carry the signed `delete` that redacted it, which
+    /// is checked instead ([`Store::check_redacted`]); the delete itself
+    /// arrives later in the log and is checked again then.
+    pub fn replica_apply(&mut self, e: &LogEntry) -> Result<Option<Applied>> {
+        let s = &e.event;
         if self.has_event(&s.id)? {
             return Ok(None);
         }
-        if !redacted {
+        let by = if e.redacted {
+            Some(self.check_redacted(e)?)
+        } else {
             self.verify(s)?;
-        }
-        self.apply_at(seq, s, Mode::Replica).map(Some)
+            None
+        };
+        let applied = self.apply_at(e.seq, s, Mode::Replica, by.as_deref())?;
+        Ok(Some(applied))
     }
 
-    fn apply_at(&mut self, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
+    /// Checks a redacted entry (spec §4.6) and returns the id of the delete
+    /// that backs it. A redacted entry is accepted only when:
+    ///
+    /// - it carries `redaction`, a `delete` that verifies like any event,
+    ///   in the same space;
+    /// - the delete names the entry's post or comment, or the post a
+    ///   redacted comment is on;
+    /// - it is a `post_create`, `post_edit`, `comment_create` or
+    ///   `comment_edit` (the only kinds a delete redacts) whose words are
+    ///   exactly `[deleted]` and that has no card, so the host can't put
+    ///   words in it;
+    /// - its id, author and device are well formed, and the device is the
+    ///   author's and isn't revoked.
+    ///
+    /// Whether the delete's author was allowed to delete it is checked when
+    /// the delete is applied, in log order (see `Op::Delete`).
+    pub fn check_redacted(&self, e: &LogEntry) -> Result<String> {
+        let s = &e.event;
+        let d = e.redaction.as_ref().ok_or_else(|| {
+            anyhow!(
+                "unverified: redacted entry {} carries no signed delete",
+                s.id
+            )
+        })?;
+        self.verify(d)?;
+        let Op::Delete { target } = &d.event.op else {
+            bail!("unverified: the redaction of {} isn't a delete", s.id);
+        };
+        ensure!(
+            d.event.space == s.event.space && d.id != s.id,
+            "unverified: the delete backing {} is of another space",
+            s.id
+        );
+        let deleted = |t: &Option<String>| t.as_deref().is_none_or(|t| t == REDACTED);
+        let names: Vec<String> = match &s.event.op {
+            Op::PostCreate {
+                post,
+                title,
+                body,
+                card,
+                ..
+            } => {
+                ensure!(
+                    title == REDACTED && body == REDACTED && card.is_none(),
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                vec![post.clone()]
+            }
+            Op::PostEdit {
+                post,
+                title,
+                body,
+                card,
+            } => {
+                ensure!(
+                    deleted(title) && deleted(body) && card.is_none(),
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                vec![post.clone()]
+            }
+            Op::CommentCreate {
+                comment,
+                post,
+                body,
+                card,
+                ..
+            } => {
+                ensure!(
+                    body == REDACTED && card.is_none(),
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                vec![comment.clone(), post.clone()]
+            }
+            Op::CommentEdit { comment, body } => {
+                ensure!(
+                    body == REDACTED,
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                let post: Option<String> = self
+                    .conn
+                    .query_row("SELECT post FROM comments WHERE id = ?1", [comment], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                std::iter::once(comment.clone()).chain(post).collect()
+            }
+            _ => bail!(
+                "unverified: a {} entry can't be redacted",
+                s.event.op.name()
+            ),
+        };
+        ensure!(
+            names.contains(target),
+            "unverified: the delete backing {} names something else",
+            s.id
+        );
+        ensure!(
+            s.event.v == blastfurnace_proto::PROTOCOL_VERSION
+                && s.id.starts_with("e_")
+                && blastfurnace_proto::check_id(&s.event.space).is_ok()
+                && blastfurnace_proto::check_id(&s.event.author).is_ok(),
+            "unverified: redacted entry {} is malformed",
+            s.id
+        );
+        let Some(dev) = self.device(&s.event.device)? else {
+            bail!("unknown device {}", s.event.device);
+        };
+        ensure!(
+            dev.account == s.event.author,
+            "device does not belong to the author"
+        );
+        ensure!(!dev.revoked, "device has been revoked");
+        Ok(d.id.clone())
+    }
+
+    /// Redacted entries whose delete hasn't been applied here. Once a
+    /// replica has caught up with the host this should be none: the delete
+    /// always comes later in the log than what it redacted.
+    pub fn unconfirmed_redactions(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(
+            "SELECT id FROM events e WHERE redacted_by IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM events d WHERE d.id = e.redacted_by)
+             ORDER BY seq",
+        )?;
+        let ids = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
+    }
+
+    fn apply_at(
+        &mut self,
+        seq: i64,
+        s: &Signed,
+        mode: Mode,
+        redacted_by: Option<&str>,
+    ) -> Result<Applied> {
         let tx = self.conn.transaction()?;
         let applied = apply(&tx, seq, s, mode)?;
         tx.execute(
-            "INSERT INTO events(seq, id, space, author, kind, json, received) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO events(seq, id, space, author, kind, json, received, redacted, redacted_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 seq,
                 s.id,
@@ -237,7 +383,9 @@ impl Store {
                 s.event.author,
                 s.event.op.name(),
                 serde_json::to_string(s)?,
-                blastfurnace_proto::now_ms()
+                blastfurnace_proto::now_ms(),
+                redacted_by.is_some(),
+                redacted_by
             ],
         )?;
         tx.commit()?;
@@ -1094,10 +1242,9 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
         Op::Delete { target } => {
             if let Some(p) = post_row(c, target)? {
                 ensure!(p.space == space, "no such post");
-                need(
-                    p.author == me || can_manage,
-                    "only the author or an admin can delete a post",
-                )?;
+                let allowed = p.author == me || can_manage;
+                need(allowed, "only the author or an admin can delete a post")?;
+                backs_redactions(c, &s.id, allowed)?;
                 c.execute(
                     "UPDATE posts SET deleted = 1, title = '', body = '', card = NULL WHERE id = ?1",
                     [target],
@@ -1107,7 +1254,7 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
                     .query_map([target], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
                 for id in ids.iter().chain(std::iter::once(target)) {
-                    erase(c, id)?;
+                    erase(c, id, &s.id)?;
                 }
                 c.execute(
                     "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE post = ?1",
@@ -1121,15 +1268,14 @@ fn apply(c: &Connection, seq: i64, s: &Signed, mode: Mode) -> Result<Applied> {
             } else if let Some(cr) = comment_row(c, target)? {
                 let p = post_row(c, &cr.post)?.ok_or_else(|| anyhow!("no such post"))?;
                 ensure!(p.space == space, "no such comment");
-                need(
-                    cr.author == me || can_manage,
-                    "only the author or an admin can delete a comment",
-                )?;
+                let allowed = cr.author == me || can_manage;
+                need(allowed, "only the author or an admin can delete a comment")?;
+                backs_redactions(c, &s.id, allowed)?;
                 c.execute(
                     "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE id = ?1",
                     [target],
                 )?;
-                erase(c, target)?;
+                erase(c, target, &s.id)?;
                 out.post = Some(cr.post);
             } else {
                 bail!("nothing to delete");
@@ -1223,16 +1369,38 @@ fn host_or_system_ok(kind: &CommentKind, role: Option<Role>) -> bool {
     }
 }
 
+/// A replica took entries redacted on the strength of this delete (before
+/// it arrived): now that it is here, in log order, its author must have been
+/// allowed to make it, or the host vouched for redactions nobody could make.
+fn backs_redactions(c: &Connection, delete: &str, allowed: bool) -> Result<()> {
+    if allowed {
+        return Ok(());
+    }
+    let backs: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE redacted_by = ?1)",
+        [delete],
+        |r| r.get(0),
+    )?;
+    ensure!(
+        !backs,
+        "forbidden: a delete by someone who may not delete it backs redacted entries"
+    );
+    Ok(())
+}
+
 /// Remove every trace of a deleted item's content: search, mentions,
-/// earlier versions and reactions.
-fn erase(c: &Connection, id: &str) -> Result<()> {
-    // The log keeps the event's structure but not its words.
+/// earlier versions and reactions. `by` is the delete's event id.
+fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
+    // The log keeps the event's structure but not its words (spec §4.6),
+    // and notes which delete redacted it, so replicas can check that.
     c.execute(
-        "UPDATE events SET redacted = 1,
-             json = json_replace(json, '$.event.op.body', '[deleted]', '$.event.op.title', '[deleted]')
+        "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
+             json = json_remove(
+                 json_replace(json, '$.event.op.body', ?3, '$.event.op.title', ?3),
+                 '$.event.op.card')
          WHERE (kind IN ('post_create', 'post_edit') AND json_extract(json, '$.event.op.post') = ?1)
             OR (kind IN ('comment_create', 'comment_edit') AND json_extract(json, '$.event.op.comment') = ?1)",
-        [id],
+        params![id, by, REDACTED],
     )?;
     c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;

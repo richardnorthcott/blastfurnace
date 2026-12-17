@@ -308,9 +308,9 @@ cover the whole event object (`v`, `space`, `author`, `device`, `ts` and
 
 ### 4.5 Verifying an event
 
-A host, and a replica for every log entry that isn't redacted
-([§4.6](#46-log-entries-and-redaction)), MUST check, and refuse the event
-unless all hold:
+A host, and a replica for every log entry that isn't redacted (a redacted
+one is checked as in [§4.6](#46-log-entries-and-redaction)), MUST check,
+and refuse the event unless all hold:
 
 1. `event.v` is a protocol version it speaks (`1`).
 2. `event.space` and `event.author` are valid ids ([§2.4](#24-identifiers)).
@@ -322,23 +322,59 @@ unless all hold:
 7. `sig` verifies ([§3.4](#34-verifying)) with the device's public key.
 
 A host also applies the rules of [§6](#6-applying-events) before it gives
-the event a seq.
+the event a seq, and the rules for new events only: a card's buttons name
+only the actions of [§5.13](#513-cards). Replicas don't repeat the
+new-event rules, so events signed before such a rule keep applying.
 
 ### 4.6 Log entries and redaction
 
-A host's log is a sequence of entries, each `{seq, event, redacted?}`:
-`seq` is a positive integer, strictly increasing along the log; `event` is
-the signed event; `redacted` is present and `true` only on a redacted
-entry.
+A host's log is a sequence of entries, each `{seq, event, redacted?,
+redaction?}`: `seq` is a positive integer, strictly increasing along the
+log; `event` is the signed event; `redacted` is present and `true` only on
+a redacted entry; `redaction` is present only on a redacted entry.
 
 When a post or comment is deleted ([§5.12](#512-delete)), the host
 **redacts** the entries that carried its words: in each `post_create`,
 `post_edit`, `comment_create` and `comment_edit` entry for that post or
-comment it replaces `op.title` and `op.body` (where present) with
-`"[deleted]"` and marks the entry `redacted: true`. A redacted entry keeps
-its id, seq and structure but no longer verifies. A replica MUST NOT
-expect a valid signature on a redacted entry, and MUST apply it to keep the
-structure (ids, parents, comment paths) its later entries need.
+comment (for a post, also those of every comment on it) it replaces
+`op.title` and `op.body` (where present) with `"[deleted]"`, removes
+`op.card`, and marks the entry `redacted: true`. Everything else stays as
+signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
+and `sig`. A host MUST NOT redact entries of any other kind.
+
+A redacted entry no longer verifies: its signature covers words that are
+gone, and no hash of the rest can stand in for them, because both the id
+and the signature are over the whole canonical event. So the host MUST
+send, as the entry's `redaction`, the signed `delete` that redacted it
+(the first one, when several apply), and a replica MUST refuse a redacted
+entry unless all hold:
+
+1. `redaction` is present and verifies as an event ([§4.5](#45-verifying-an-event)),
+   and its op is a `delete` in the entry's space.
+2. The delete's `target` is the entry's post (`post_create`, `post_edit`)
+   or comment (`comment_create`, `comment_edit`), or the post that comment
+   is on.
+3. The entry is one of those four kinds; its `op.title` and `op.body`,
+   where present, are exactly `"[deleted]"`; and it has no `op.card`. So a
+   host can't put words in a redacted entry.
+4. Checks 1 to 4 of [§4.5](#45-verifying-an-event) hold for the entry: its
+   version, ids and device are what an event of its author's would have.
+
+The replica then applies the entry, to keep the structure (ids, parents,
+comment paths) its later entries need, and remembers which delete backs
+it. The delete itself comes later in the log. When the replica applies it,
+in log order, it MUST check that the delete's author was allowed to delete
+its target ([§6.4](#64-permissions)) if any redacted entry it accepted is
+backed by that delete, and refuse the delete otherwise. A replica that has
+caught up with the host and still holds a redacted entry whose delete it
+hasn't applied SHOULD treat that as a fault of the host and tell the
+person.
+
+What a redacted entry proves: a device of someone allowed to delete the
+item signed the delete, and the entry claims the author, device, time and
+structure of an event that existed. It can't prove the structure is
+unchanged (which parent, which kind); anyone who kept the original event
+can still check it against the id.
 
 ## 5. Operations
 
@@ -633,8 +669,27 @@ An action is `{id, label, action, params}`:
 | `action` | string | always | 1 to 60 of ASCII letters, digits, `_`, `-`, `.`: the client action the button runs |
 | `params` | object | omit when absent | its JSON text at most 2000 bytes |
 
-A card is part of the signed event. A client shows only the buttons whose
-`action` it knows, and MAY ask for input the action needs before running it
+A card is part of the signed event. A button's `action` MUST be one of
+these client actions, each of which acts only on the post the card is on,
+or only reads:
+
+| Action | What a press does |
+| --- | --- |
+| `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to |
+| `form_submissions` | list a form's responses (space admins) |
+| `meeting_tasks` | make the meeting's action items to-dos on the post |
+| `react` | react to the post or comment |
+| `resolve` | resolve the post |
+| `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
+
+Clients MUST check this when they make an event and hosts when they take a
+new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
+events signed before the rule still verify and apply. A client shows only
+the buttons whose `action` it knows, and MAY ask for input the action
+needs before running it. It runs a button only when the person presses
+it, on the post the card is on (whatever the params say), and asks before
+one that changes something outside Blastfurnace or can't simply be undone
 (see [§12](#12-security-considerations)).
 
 ## 6. Applying events
@@ -782,7 +837,8 @@ branch title; further replies to a moved comment are refused.
 Deleting a post erases its title, body and card, erases every comment on
 it, and cancels its tasks. Deleting a comment erases its body and card.
 Both remove the item's reactions and earlier versions, and the host
-redacts the log entries that carried the words ([§4.6](#46-log-entries-and-redaction)).
+redacts the log entries that carried the words and cards
+([§4.6](#46-log-entries-and-redaction)).
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes
@@ -1068,12 +1124,14 @@ of every space the account is a member of, oldest first, plus any
   `wait` seconds and answers as soon as an event it may send is stored.
 
 ```json
-{ "entries": [ { "seq": 41, "event": { … } }, { "seq": 42, "event": { … }, "redacted": true } ],
+{ "entries": [ { "seq": 41, "event": { … } },
+               { "seq": 42, "event": { … }, "redacted": true, "redaction": { "id": "e_…", "event": { … }, "sig": "…" } } ],
   "next": 42, "more": false, "directory_version": 12, "capabilities": "3f1c0a9e5b7d2c44" }
 ```
 
 - `entries[].event` MUST be the signed event as stored, member for member
-  (redacted entries excepted).
+  (redacted entries excepted: they are as [§4.6](#46-log-entries-and-redaction)
+  says, with the signed delete that redacted them as `redaction`).
 - `next` is the seq to send as `since` next time: the last entry's seq, or,
   with no entries, a seq at least `since`.
 - `more` is true when the answer was cut by `limit`.
@@ -1331,16 +1389,20 @@ output).
   sign as it. Fingerprints ([§3.2](#32-device-ids-and-fingerprints)) let
   people compare keys out of band; apps SHOULD show when a device is added
   to an account.
-- **Redacted entries carry no signature.** A replica accepts a redacted
-  entry without checking a signature ([§4.6](#46-log-entries-and-redaction)),
-  so a dishonest host could insert unsigned structure. A replica SHOULD
-  confirm a redacted entry by a signed `delete` of its post or comment
-  later in the log, and SHOULD show unconfirmed ones as unverified.
+- **Redacted entries.** A redacted entry's own signature no longer
+  verifies, so a replica checks the signed `delete` that comes with it
+  instead, and that its words are gone ([§4.6](#46-log-entries-and-redaction)).
+  A host can't slip in an unsigned event this way, nor put words in one;
+  it could still change the structure (parent, kind) of an event that was
+  deleted, and a replica that never saw the original can't tell.
 - **Cards run client actions.** Any writer can put a card on a post, and a
-  card's buttons name client actions with parameters. Clients MUST NOT run
-  a card action without the person pressing it, SHOULD show what the action
-  will do when it changes or removes anything, and MAY limit which actions
-  cards may name.
+  card's buttons name client actions with parameters. New cards may name
+  only the actions of [§5.13](#513-cards). Clients MUST NOT run a card
+  action without the person pressing it, MUST run it on the post the card
+  is on, and SHOULD ask before one that changes or removes anything
+  outside Blastfurnace (the reference client needs `confirmed: true` for
+  those). A card signed before the list existed may name other actions;
+  clients MUST NOT run those.
 - **Content is readable by the host.** This version has no end-to-end
   encryption; the host stores and can read every event of the spaces it
   hosts.
@@ -1463,12 +1525,18 @@ they can be fixed in the code or in this document before 1.0.
 2. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
    This is by design today, but means a new optional member always needs a
    feature, and events using it can't be checked by older replicas.
-3. **Redacted log entries are accepted without any signature** by replicas
-   ([§12](#12-security-considerations)); nothing yet confirms them against
-   the later signed `delete`.
-4. **Redaction leaves cards.** Deleting a post or comment erases its card
-   from the state, but the redacted log entry keeps `op.card` (only
-   `op.title` and `op.body` are replaced).
+3. **Redacted log entries were accepted without any signature** by
+   replicas, so a dishonest host could slip in unsigned events.
+   *Resolved:* a redacted entry now carries the signed `delete` that
+   redacted it, which replicas check, along with what the entry may still
+   say, and the delete's author's right to delete it when the delete
+   arrives ([§4.6](#46-log-entries-and-redaction)). Hosts from before this
+   don't send `redaction`, so new replicas refuse their redacted entries.
+4. **Redaction left cards.** Deleting a post or comment erased its card
+   from the state, but the redacted log entry kept `op.card`. *Resolved:*
+   redaction removes `op.card` too, and a replica refuses a redacted entry
+   that has one; the reference server strips cards from entries it
+   redacted earlier when it upgrades.
 5. **Error bodies.** Requests the framework rejects before the handler
    (a body that isn't JSON, an unknown op `kind` anywhere in a batch,
    a missing member) get a plain-text answer (400, 415 or 422), not the

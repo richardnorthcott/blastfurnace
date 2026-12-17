@@ -390,12 +390,40 @@ impl Client {
         Ok(applied)
     }
 
+    /// Caught up with the host: every redacted entry taken on the strength
+    /// of a signed delete should by now have met that delete in the log. One
+    /// that hasn't means the host vouched for a redaction it never logged.
+    fn check_redactions(&self) -> Result<()> {
+        self.with_store(|s| {
+            let open = s.unconfirmed_redactions()?;
+            let known: usize = s
+                .meta_get("unconfirmed_redactions")?
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if open.len() > known {
+                let n: i64 = s
+                    .meta_get("security_warnings")?
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                s.meta_set("security_warnings", &(n + 1).to_string())?;
+                s.meta_set(
+                    "last_security_warning",
+                    &format!(
+                        "redacted event {} was never confirmed by its delete",
+                        open.last().map(String::as_str).unwrap_or("")
+                    ),
+                )?;
+            }
+            s.meta_set("unconfirmed_redactions", &open.len().to_string())
+        })
+    }
+
     fn apply_one(&self, sess: &Session, e: &LogEntry, notes: &mut Vec<Value>) -> Result<bool> {
-        let first = self.with_store(|s| s.replica_apply(e.seq, &e.event, e.redacted));
+        let first = self.with_store(|s| s.replica_apply(e));
         let res = match first {
             Err(err) if err.to_string().starts_with("unknown device") => {
                 self.refresh_directory(sess)?;
-                self.with_store(|s| s.replica_apply(e.seq, &e.event, e.redacted))?
+                self.with_store(|s| s.replica_apply(e))?
             }
             other => other?,
         };
@@ -539,6 +567,7 @@ impl Client {
             }
             wait = 0;
         }
+        self.check_redactions()?;
         // Read, follow and snooze from other devices. A failure here
         // mustn't fail the sync of the events themselves.
         let read_marks = match self.sync_readstate(&sess) {

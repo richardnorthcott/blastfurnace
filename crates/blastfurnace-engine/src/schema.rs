@@ -300,6 +300,24 @@ CREATE TABLE goal_links(
 );
 CREATE INDEX goal_links_target ON goal_links(target);
 "#,
+    // 6: a redacted entry names the delete that redacted it, so replicas
+    // can check it (spec §4.6); and redaction erases cards too. Entries
+    // redacted before this find their delete: the first later one in the
+    // space that names the item, or the post a comment is on.
+    r#"
+ALTER TABLE events ADD COLUMN redacted_by TEXT;
+CREATE INDEX events_redacted_by ON events(redacted_by) WHERE redacted_by IS NOT NULL;
+UPDATE events SET json = json_remove(json, '$.event.op.card') WHERE redacted = 1;
+UPDATE events SET redacted_by = (
+    SELECT d.id FROM events d
+    WHERE d.kind = 'delete' AND d.space = events.space AND d.seq > events.seq
+      AND json_extract(d.json, '$.event.op.target') IN (
+          json_extract(events.json, '$.event.op.post'),
+          json_extract(events.json, '$.event.op.comment'),
+          (SELECT c.post FROM comments c WHERE c.id = json_extract(events.json, '$.event.op.comment')))
+    ORDER BY d.seq LIMIT 1)
+WHERE redacted = 1;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -4361,3 +4361,164 @@ fn slack_channels_bridge_both_ways() {
         false
     );
 }
+
+#[test]
+fn card_buttons_run_only_safe_actions_on_their_own_post() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Kiln"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Another post"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A card can't name an action that isn't safe as a button.
+    for bad in ["delete", "sign_out", "remove_member", "set_firewall"] {
+        let e = err(
+            &aiko,
+            json!({"action": "post", "space": space, "title": "Click", "card": {"kind": "trap", "title": "Click",
+                "actions": [{"id": "go", "label": "Go", "action": bad, "params": {"target": other}}]}}),
+        );
+        assert!(e["error"].as_str().unwrap().contains("can't run"), "{e}");
+    }
+
+    let card = json!({"kind": "deploy", "title": "Staging",
+        "actions": [
+            {"id": "ok", "label": "Looks good", "action": "react", "params": {"emoji": "🎉", "target": other}},
+            {"id": "done", "label": "Done", "action": "resolve", "params": {"post": other}},
+            {"id": "close", "label": "Close", "action": "forge_action", "params": {"do": "close", "post": other}}]});
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Deploying", "card": card}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A press acts on the card's own post, whatever the params say.
+    ok(
+        &aiko,
+        json!({"action": "card_action", "target": post, "id": "ok"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "card_action", "target": post, "id": "done"}),
+    );
+    let tree = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["reactions"][0]["emoji"], "🎉", "{tree}");
+    assert_eq!(tree["card"]["state"], "resolved", "{tree}");
+    let tree = ok(&aiko, json!({"action": "tree", "post": other}));
+    assert!(
+        tree["card"]["reactions"]
+            .as_array()
+            .is_none_or(|r| r.is_empty()),
+        "{tree}"
+    );
+    assert_eq!(tree["card"]["state"], "open", "{tree}");
+
+    // Closing an issue outside needs the person's yes first.
+    let e = err(
+        &aiko,
+        json!({"action": "card_action", "target": post, "id": "close"}),
+    );
+    assert_eq!(e["code"], "confirm", "{e}");
+    // Unknown buttons and posts without cards are refused.
+    err(
+        &aiko,
+        json!({"action": "card_action", "target": post, "id": "nope"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "card_action", "target": other, "id": "ok"}),
+    );
+}
+
+#[test]
+fn deleted_words_and_cards_stay_gone_and_redactions_verify() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let mio = client(&dir, "mio");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &mio,
+        json!({"action": "register", "server": url, "handle": "mio", "name": "Mio", "password": "another long password"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Kiln", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Salary list", "body": "private numbers",
+            "card": {"kind": "hr", "title": "card secret", "fields": [{"label": "Pay", "value": "card field secret"}]}}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let comment = ok(
+        &aiko,
+        json!({"action": "comment", "post": post, "body": "comment secret",
+            "card": {"kind": "hr", "title": "comment card secret"}}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "edit_comment", "comment": comment, "body": "edited secret"}),
+    );
+    ok(&aiko, json!({"action": "delete", "target": post}));
+    // Mio joins afterwards: her replica backfills the redacted history.
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "mio"}),
+    );
+    ok(&mio, json!({"action": "sync"}));
+    let status = ok(&mio, json!({"action": "status"}));
+    assert_eq!(status["security_warnings"], 0, "{status}");
+    let tree = ok(&mio, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["deleted"], true, "{tree}");
+    let text = tree.to_string();
+    for words in [
+        "private numbers",
+        "card secret",
+        "card field secret",
+        "comment secret",
+        "edited secret",
+    ] {
+        assert!(!text.contains(words), "{words}: {text}");
+    }
+    // Nor are they in Mio's copy of the log.
+    let log: Vec<String> = mio
+        .with_store(|s| {
+            let mut st = s.conn().prepare("SELECT json FROM events")?;
+            let rows = st
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    assert!(log.iter().all(|j| !j.contains("secret")), "{log:?}");
+    assert!(mio
+        .with_store(|s| s.unconfirmed_redactions())
+        .unwrap()
+        .is_empty());
+}
