@@ -184,6 +184,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   People link their Slack identity with a one-time code; recent history
   can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
   `slack_link_me`). Feature `slack`.
+- **Weld: work with another company's Slack team.** Link a space with
+  one channel in another company's Slack workspace, like Slack Connect
+  across the two platforms. A server admin makes an invite code; the
+  Slack admin runs `/weld connect <code>` in the channel; both see the
+  other company's name and verified identity and approve. New messages
+  flow both ways: Slack's become posts and comments with a
+  `weld_message` card (Source, Workspace, Channel, From, Link), and the
+  space's posts arrive in Slack from the Weld app labelled "*Name* ·
+  Company · via Blastfurnace", never as the person. A notice goes up in
+  the channel; no history is shared; the other company's messages stay
+  only for the link's retention (never past 90 days on a free Slack
+  workspace); welded spaces default to no cloud AI, and agents read
+  Slack text as untrusted. Through any operator's gateway app or the
+  company's own Slack app (`weld_gateway`, `weld_invite`,
+  `weld_requests`, `weld_accept`, `weld_links`, `weld_disconnect`).
+  Feature `weld`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), or Jira, Asana,

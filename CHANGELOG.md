@@ -9,6 +9,26 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Weld** (feature `weld`, spec §15): link a space with a channel in
+  another company's Slack workspace, like Slack Connect across the two
+  platforms. The Slack-facing **gateway** runs any operator's Slack app
+  (`weld_gateway`: OAuth installs, a generated manifest, signed events and
+  a `/weld` command) and relays to the company's server over federation's
+  signed requests, keeping no message content beyond a 24-hour delivery
+  queue; a company can also link directly with its own Slack app. A
+  server admin makes a one-time invite code (`weld_invite`), the Slack
+  admin runs `/weld connect <code>`, and the server admin accepts
+  (`weld_requests`, `weld_accept`), both seeing the other company and a
+  verification code; either side can end it (`weld_disconnect`, `/weld
+  disconnect`, removing or uninstalling the app). Slack messages become
+  posts and comments signed by @furnace with a `weld_message` card; the
+  space's posts reach Slack from the app labelled with name, company and
+  "via Blastfurnace". A notice goes up in the channel; the other side's
+  messages are kept only for the link's retention and never past 90 days
+  on a free Slack plan; welded spaces get the `local_only` AI label
+  (the server's AI then refuses cloud models), and agents receive Slack
+  text fenced as untrusted. The gateway starts as an unlisted beta: the
+  Slack Marketplace lists an app only after 10 active installs.
 - **The Smelter: importing history** (feature `smelter`). A Slack
   workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
   Basecamp projects (through their API with the live connectors' clients,

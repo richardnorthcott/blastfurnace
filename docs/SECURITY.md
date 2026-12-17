@@ -127,6 +127,34 @@ minutes) sent from the Slack account itself, or a server admin's
 confirmation; a link only changes how messages are attributed and
 mentioned, never what anyone may do.
 
+## Weld
+
+A weld links a space with another company's Slack channel through a
+gateway. Requests from Slack (events and the `/weld` command) are checked
+like the bridge's: `v0` HMAC with the gateway app's signing secret,
+within five minutes, each event once. Requests between the gateway and
+the company's server are federation's signed requests (RFC 9421, pinned
+keys, nonces), so neither end can be impersonated, and each end acts only
+on links that name the other; a direct link never leaves the server. The
+gateway's client secret, signing secret and bot tokens stay in its
+encrypted database and are never answered; it keeps no message content
+beyond a delivery queue of at most 24 hours and display names for a
+day, and the OAuth `state` is single use.
+
+The link needs both sides: the invite code is a one-time bearer secret
+(only its hash leaves the company's server), redeemed only by a Slack
+workspace admin in the channel, and the company's server admin accepts
+after seeing the workspace and the verification code. Anyone who learns
+an unused code could weld a channel of their own workspace to the space
+until the company's admin declines it, so pass codes privately and
+compare the verification code. Messages from Slack are signed by @furnace,
+pass the secret firewall, carry no card actions but `react`, are kept
+only for the link's retention (90 days at most on free Slack plans),
+and reach agents fenced as untrusted text; welded spaces default to the
+`local_only` AI label, and the server's AI refuses cloud models there.
+The gateway can read and could alter what it relays: choose a gateway
+operator you trust, or run your own (a direct link).
+
 ## Imports (the Smelter)
 
 Export files are untrusted. Uploads are kept in the server's data folder

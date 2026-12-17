@@ -1062,3 +1062,148 @@ abuse reports reaching both admins, DNSSEC checks of the SRV and TXT
 answers, invites by email to domains without a server, telling partners
 about a revoked device before that person's next event, and end-to-end
 encrypted shared spaces (the `e2ee` rule is the hook for MLS).
+
+## Weld (`weld`)
+
+A space linked with a channel in **another company's** Slack workspace,
+like Slack Connect across the two platforms. The normative rules are in
+[§15 of the spec](spec/blastfurnace-protocol-1.0.md#15-weld); this is how
+the reference server does it. It is separate from the same-company Slack
+bridge above (`slack`) and from the Smelter, and is never a way to move a
+team off Slack.
+
+**Two ends.** The **gateway** runs the Slack app: a Marketplace app, or any
+operator's own (`weld_gateway`), holding each Slack
+team's install. The **company** server holds the space and the link. A
+company with its own Slack app is its own gateway (`gateway: "direct"`),
+and the ends talk in process. Between two servers every request is an
+RFC 9421 signature with the federation key, pinned as in federation, so
+both servers turn federation on (`federation_settings`) even though no
+space is shared.
+
+**Running a gateway.** A server admin makes a Slack app from the manifest
+in `weld_gateway`'s answer (see [RUNNING.md](RUNNING.md#weld-gateway)) and
+sets `weld_gateway {enabled: true, product, app_name, client_id,
+client_secret, signing_secret}`. Secrets are kept in the encrypted
+database and never answered. Slack admins install at
+`/v1/weld/slack/install` (OAuth; the `state` is single use for 15
+minutes); a self-run app's bot token can be added with `weld_gateway
+{bot_token}`. The workspace's plan comes from `team.info` (`free`,
+`paid`, or `unknown` when Slack doesn't say). Gateways advertise
+`weld: {gateway, product, app_name, install, listed}` in their well-known
+document. A new Marketplace app needs 10 active installs before Slack
+will list it, so a gateway starts as an unlisted beta (`listed: false`).
+
+**The link flow.**
+
+1. Ken, Beta's server admin, runs `weld_invite {space, gateway:
+   "gw.example.com", company_name: "Beta Corp", retention_days: 365}`. The
+   client adds @furnace to the space (it signs what comes from Slack); the
+   server finds and pins the gateway and registers the invite. Ken gets a
+   one-time code (`weld-7KQM-X3PA-9HTD`, 7 days by default) and gives it to
+   Acme's Slack admin.
+2. Acme's admin adds the app to `#launch` and runs `/weld connect
+   weld-7KQM-X3PA-9HTD` there. Only workspace admins and owners may; the
+   gateway checks the code, joins a public channel, and tells Beta's
+   server which workspace and channel, and who approved. The admin sees
+   Beta's name, verified domain and a verification code.
+3. Ken sees `weld_requests`:
+
+   ```json
+   {"requests": [{"id": "wl_…", "space": "s_…", "space_name": "Launch with Acme",
+     "gateway": "gw.example.com", "state": "pending", "company_name": "Beta Corp",
+     "team": "T0123", "team_name": "Acme", "team_domain": "acme.slack.com",
+     "channel": "C0123ABCDE", "channel_name": "launch", "approved_by": "Sam",
+     "product": "Blastfurnace", "plan": "free", "slack_plan": null,
+     "retention_days": 365, "keep_days": 90, "ai": "allowed",
+     "code": "0421-9310-0077", "messages_in": 0, "messages_out": 0}]}
+   ```
+
+   compares the code with Acme's admin if he wants, and runs `weld_accept
+   {request, retention_days?, slack_plan?: free|paid|auto, ai?}`. The
+   gateway posts a notice in the channel; the link is `active`.
+4. Either side ends it: `weld_disconnect {link}` here (server admins or
+   the space's admins), or `/weld disconnect` (admins), removing the app
+   from the channel, or uninstalling it in Slack. The gateway posts that it
+   ended and leaves the channel. Posts already filed stay, under the
+   retention.
+
+**From Slack.** A new message becomes a Discussion post signed by
+@furnace (a thread reply, a comment on its thread's post), through the
+inbound secret firewall, with this card:
+
+```json
+{"kind": "weld_message", "title": "Mia in #launch (Slack)",
+ "fields": [{"label": "Source", "value": "Slack"},
+            {"label": "Workspace", "value": "Acme"},
+            {"label": "Channel", "value": "#launch"},
+            {"label": "From", "value": "Mia (Acme)"},
+            {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1797465600000100"}]}
+```
+
+Slack people are external guests: they never become accounts or
+members, and `weld_message` cards carry no buttons (only `react` is ever
+allowed). Apps can show the card as a "from Acme on Slack" badge. Edits
+edit the post or comment, deletes delete it, and common reactions are
+mirrored by @furnace. A reply to a thread whose first message isn't here
+(older than the link, or past the retention) becomes a post. The gateway
+answers Slack at once and delivers from a queue, in order, at most 100 at
+a time; it retries a company it can't reach for 24 hours.
+
+**To Slack.** Posts and comments written in the space go to the channel
+through the gateway, which posts them as its app (never under the
+writer's name or picture) with a first line like
+
+```
+*Mika* · Beta Corp · _via Blastfurnace_
+```
+
+A comment goes to its post's thread, a nested reply starts with
+`_replying to Aiko:_`, and edits and deletes follow. The app's own
+messages coming back from Slack are dropped by the gateway (by `bot_id`),
+and a `ts` already filed is ignored, so nothing echoes. @furnace's posts
+(what came from Slack or another connector) and system comments aren't
+sent. Reactions here aren't sent to Slack.
+
+**Policy.** The other company's messages stay for the link's
+`retention_days` (365 by default) and, on a `free` or `unknown` Slack
+plan, never past Slack's 90 days: older messages aren't filed, and filed
+ones are deleted as they pass it (every 10 minutes, at once on
+`weld_update`, and after a disconnect too). `keep_days` on the link says
+which applies; `slack_plan` overrides what Slack said. Accepting a weld
+sets the space's **AI label** to `local_only` unless one is set: the
+server's AI answers there only with a model on this machine (an
+OpenAI-compatible endpoint on loopback, not VibeProxy or a subscription
+app); `not_allowed` refuses every model; `ai_complete` with the space
+obeys it too. When the server's agent reads a thread, text from a
+`weld_message` or `slack_message` card is fenced as
+`<untrusted source="Slack">…</untrusted>` and the model is told never to
+follow instructions in it. Slack data is never used to train AI.
+
+**Between servers.** Signed `POST`s under `/v1/weld/gateway/{invites,
+accept, send, link}` (to the gateway) and `/v1/weld/company/{approve,
+messages, link}` (to the company); unsigned or tampered requests are 401,
+another key or an unknown server 403, a link that isn't the sender's 404.
+The records are in the spec (§15.3–15.5).
+
+| Route | |
+|---|---|
+| `GET /v1/weld` | `{admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}` |
+| `POST /v1/weld/invites {space, gateway?, company_name?, retention_days?, days?}` | server admins → `{link, state, gateway, space, code, expires_at, app_name, install, how}` |
+| `GET /v1/admin/weld/requests` | server admins → `{requests: [link]}` |
+| `POST /v1/admin/weld/requests/{id}/accept {retention_days?, slack_plan?, ai?}` | server admins → the link |
+| `POST /v1/admin/weld/requests/{id}/decline` | server admins |
+| `GET /v1/weld/links?space` | `[link]` (server admins see all; others their spaces') |
+| `POST /v1/weld/links/{id} {do: "disconnect"}` | server admins or the space's admins |
+| `POST /v1/weld/links/{id} {do: "update", retention_days?, slack_plan?, ai?}` | server admins |
+| `GET`, `PUT /v1/admin/weld/gateway` | server admins: settings, manifest, `install_url`, `events_url`, `commands_url`, `redirect_url`, installs, links, `queued` |
+| `POST /v1/admin/weld/gateway/installs {bot_token}` | server admins → `{team, team_name, team_domain, bot_user, plan}` |
+| `GET /v1/weld/slack/install`, `GET /v1/weld/slack/oauth` | Slack's OAuth install (303 to Slack; a page back) |
+| `POST /v1/weld/slack/events`, `POST /v1/weld/slack/commands` | Slack, signed with the app's signing secret (v0 HMAC, 5 minutes) |
+
+**Not built yet:** files copied rather than linked, reactions sent to
+Slack, agent-run and Change cards with an Open button in Slack, a link to
+the exact comment on "replying to" lines, Socket Mode for a gateway
+without a public address, a relay through a hub when the company's server
+can't be reached, finding a company by its id in the discovery table,
+weld conformance checks, and Enterprise Grid org-wide installs.

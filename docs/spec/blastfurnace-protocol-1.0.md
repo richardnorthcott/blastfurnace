@@ -40,6 +40,7 @@ one for what it covers.
 12. [Security considerations](#12-security-considerations)
 13. [Conformance](#13-conformance)
 14. [Federation](#14-federation)
+15. [Weld](#15-weld)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -969,6 +970,7 @@ the core ops whether or not it does.
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
+| `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 
@@ -1443,6 +1445,13 @@ output).
   events (they're signed by their devices), but it vouches for the
   partner's directory to other partners; keys are pinned on first contact
   and compared with the verification code ([§14](#14-federation)).
+- **Weld.** Slack's messages reach a welded space through the gateway,
+  which can read them and could alter them in transit; the company can
+  check the gateway's identity (its pinned key and the verification code)
+  but not Slack's own signature. Text from Slack is untrusted input for
+  agents ([§15.6](#156-policy)); the invite code is a bearer secret until
+  used, so admins SHOULD pass it privately and compare the verification
+  code ([§15](#15-weld)).
 - **Sign-in.** Servers SHOULD rate-limit sign-in ([§8.3](#83-rate-limits)),
   SHOULD take the same time whether or not a handle exists, and MUST store
   passwords only with a slow, salted hash (the reference server uses
@@ -1752,6 +1761,262 @@ server admin's bearer token unless noted:
 | `GET /v1/spaces/{id}/federation` | members of the space: its host, links and companies |
 | `POST /v1/spaces/{id}/federation/invites` `{domain, backfill, rules, days}` | space admins: invite |
 | `POST /v1/spaces/{id}/federation/links/{link}` `{do}` | space admins of the host: as above |
+
+## 15. Weld
+
+*Feature: `weld`.* A **weld** links one space of a company that runs a
+Blastfurnace server with one channel in **another company's** Slack
+workspace, like Slack Connect across the two platforms. It is not the
+same-company Slack bridge of PROTOCOL.md (`slack`), and not a way to move
+a team off Slack. New messages flow both ways in that one channel and
+space; history from before the link is never shared, and no other
+channel is touched.
+
+Two ends take part, and one server MAY be both:
+
+- The **gateway** is the Slack-facing end. It runs a Slack app (a
+  Marketplace app, or any operator's own; the spec lets anyone run a
+  gateway and list a Slack app for it), holds each Slack team's install,
+  answers Slack's events and the `/weld` command, and relays between the
+  channel and the company's server.
+- The **company** server holds the space and the **WeldLink**: the
+  invite, both approvals, the mapping between Slack messages and posts,
+  and the policy.
+
+A company that runs its own Slack app is its own gateway: the link is
+**direct**, and the two ends talk in process instead of over HTTP. Every
+rule below applies the same way.
+
+### 15.1 Terms
+
+- A **WeldLink** joins one space to one Slack channel. Its id is `wl_`
+  followed by 24 hex digits, the same on both ends.
+- Its **state** is one of `invited` (the company made an invite),
+  `pending` (the Slack admin approved; the company's admin hasn't yet),
+  `active`, `declined`, `disconnected` or `expired`.
+- The **invite code** is a one-time secret the company's admin gives the
+  Slack workspace's admin out of band: `weld-` and three groups of four
+  characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. A gateway keeps only
+  its **code hash**: the lower-case hex SHA-256 of
+  `blastfurnace-weld-code-v1`, a zero byte and the code with whitespace
+  removed, upper-cased.
+- The **plan** of a Slack workspace is `free`, `paid` or `unknown`, from
+  `team.info`'s `plan` where Slack sends one (empty or `free` is free).
+  `unknown` is treated as `free`.
+
+### 15.2 Discovery and signing
+
+A gateway's well-known document ([§7.1](#71-the-well-known-document)) has
+
+```json
+"weld": {"gateway": true, "product": "Blastfurnace", "app_name": "Blastfurnace Weld",
+         "install": "https://gw.example.com/v1/weld/slack/install", "listed": false}
+```
+
+`product` is the name messages from the company side are "via" in Slack;
+`install` is where a Slack admin installs the app; `listed` says whether
+the app is in the Slack Marketplace.
+
+Requests between a gateway and a company on different servers are signed
+and checked exactly as federation's ([§14.3](#143-signed-requests)), with
+each side's federation key pinned as in [§14.4](#144-keys-and-pinning);
+both servers MUST have federation turned on, though no space is shared.
+The company finds the gateway by its domain ([§14.2](#142-discovery)) and
+pins its key before its first request. The gateway accepts an invite from
+a company it hasn't pinned (first contact, as with a federation invite)
+and pins the company's key then; every other request MUST come from the
+pinned key of the link's company or gateway, or be refused with 401
+(unsigned, malformed, stale or replayed) or 403 (another key, or a server
+not pinned); a link that isn't the sender's is answered 404, as if it
+didn't exist.
+
+### 15.3 Link flow
+
+1. **Install.** A Slack admin installs the gateway's app in their
+   workspace (OAuth, `GET /v1/weld/slack/install`; or for a self-run app,
+   a gateway admin adds its bot token). The gateway reads the workspace's
+   id, name, address and plan.
+2. **Invite.** A server admin of the company (the space must be hosted
+   there, not a federation replica) makes an invite and sends the gateway
+   `POST /v1/weld/gateway/invites`:
+
+   | Member | Meaning |
+   | --- | --- |
+   | `v` | `1` |
+   | `id` | the link id |
+   | `company` | the company's federation domain (`direct` in process); MUST be the signer's domain |
+   | `company_name` | how the company is named in Slack, 1–120 bytes |
+   | `space_name` | the space |
+   | `code_hash` | the invite code's hash |
+   | `retention_days` | how long the company keeps the other side's messages, 1–3650 |
+   | `created_at`, `expires_at` | ms; at most 30 days apart (default 7) |
+
+   The gateway answers `{ok, app_name, product, install, command}`. The
+   company shows its admin the code; the code itself never travels
+   between servers.
+3. **Slack approval.** In the channel, a workspace admin or owner (Slack's
+   `is_admin`, `is_owner` or `is_primary_owner`) runs `/weld connect
+   <code>` (or `/weld <code>`). The gateway MUST check the request's
+   Slack signature, that the person is an admin, that the code's hash
+   names an `invited` link that hasn't expired, and that the channel
+   isn't already welded; it joins a public channel it isn't in (a private
+   one needs `/invite` first). It marks the link `pending` and sends the
+   company `POST /v1/weld/company/approve`:
+
+   ```json
+   {"link": "wl_…", "team": "T0123", "team_name": "Acme", "team_domain": "acme.slack.com",
+    "channel": "C0123ABCDE", "channel_name": "launch", "approved_by": "Sam",
+    "plan": "free", "product": "Blastfurnace"}
+   ```
+
+   The company MUST refuse an approval for a link that isn't `invited`
+   (single use) or has expired. The Slack admin is shown the company's
+   name, its domain (proved by the signed request from that domain's
+   pinned key) and the verification code.
+4. **Company approval.** The company's server admin sees the request with
+   the workspace's name, address, plan, channel and approving admin, and
+   the same verification code, and accepts (or declines). On accept the
+   company sends `POST /v1/weld/gateway/accept {link, retention_days}`;
+   the gateway marks the link `active` and MUST post a visible notice in
+   the channel (§15.6).
+5. **Either side ends it.** The company sends `POST
+   /v1/weld/gateway/link {link, state: "declined" | "disconnected"}`; a
+   Slack admin runs `/weld disconnect`, removes the app from the channel
+   or uninstalls it, and the gateway sends `POST /v1/weld/company/link
+   {link, state: "disconnected", reason}`. On disconnect the gateway posts
+   that the weld ended and leaves the channel. Nothing more flows; what
+   the company already filed stays under its retention.
+
+The **verification code** both admins see is computed as federation's
+([§14.5](#145-invites)) but over `blastfurnace-weld-verify-v1`, the link
+id, the company's federation public key, the gateway's (the empty string
+when direct), the Slack team id and the channel id, each followed by a
+zero byte.
+
+### 15.4 Messages from Slack
+
+The gateway relays only `active` links' channels, and only new events:
+a message (`message` with no subtype, or `thread_broadcast`,
+`file_share`, `bot_message`, `me_message`), an edit
+(`message_changed` whose text or files changed), a delete
+(`message_deleted`) and a reaction from a small common set. It MUST drop
+its own app's messages (by its `bot_id` or bot user), so nothing echoes.
+It sends them in order, at most 100 at a time, with `POST
+/v1/weld/company/messages {link, messages}`:
+
+```json
+{"kind": "message", "ts": "1797465600.000100", "thread_ts": "1797465000.000100",
+ "user": "U1", "name": "Mia", "text": "Launch **plan** is ready",
+ "permalink": "https://acme.slack.com/archives/C0123ABCDE/p1797465600000100"}
+{"kind": "edit", "ts": "…", "user": "U1", "name": "Mia", "text": "…"}
+{"kind": "delete", "ts": "…"}
+{"kind": "reaction", "ts": "…", "user": "U1", "emoji": "👍", "on": true}
+```
+
+`text` is Markdown (Slack's mrkdwn converted; mentions as names, files as
+links). The company files each one, signed by its server bot:
+
+- A `message` becomes a Discussion post (title: its first line), or, when
+  `thread_ts` names a message already filed (from either side), a comment
+  on that post. A `ts` already filed is ignored.
+- An `edit` edits the post or comment; a `delete` deletes it (the other
+  company withdrew it); a delete of a message the company sent adds a
+  system comment instead. A reaction is mirrored while anyone in Slack has
+  it.
+- Every post and comment from Slack carries a card of kind
+  `weld_message`:
+
+  ```json
+  {"kind": "weld_message", "title": "Mia in #launch (Slack)",
+   "fields": [{"label": "Source", "value": "Slack"}, {"label": "Workspace", "value": "Acme"},
+              {"label": "Channel", "value": "#launch"}, {"label": "From", "value": "Mia (Acme)"},
+              {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1797465600000100"}]}
+  ```
+
+  Slack people are **external guests**: never accounts, never members,
+  named only on the card. A `weld_message` card MUST NOT carry actions
+  other than `react`; clients MUST NOT run any other action from one.
+
+A gateway that can't reach the company queues messages for at most 24
+hours, retrying with backoff, and then drops them.
+
+### 15.5 Messages to Slack
+
+Posts and comments that the company's people write in an `active`
+welded space go to the channel; edits and deletes of them follow. The
+company sends `POST /v1/weld/gateway/send`:
+
+```json
+{"op": "post", "link": "wl_…", "name": "Mika", "text": "Looks *good*", "thread_ts": "1797465600.000100"}
+{"op": "edit", "link": "wl_…", "ts": "…", "name": "Mika", "text": "…"}
+{"op": "delete", "link": "wl_…", "ts": "…"}
+```
+
+`text` is Slack mrkdwn; a post is its bold title and body, a comment goes
+to its post's thread (the post first if the channel hasn't had it), and a
+nested reply starts with `_replying to <name>:_`. A `post` answers
+`{ts}`, which the company keeps to thread replies and follow edits.
+Posts and comments by the server bot (everything that came from Slack or
+another connector) MUST NOT be sent, and system comments aren't.
+
+The gateway posts as its app and MUST NOT present the message as the
+writer's (no custom username or avatar). The first line labels it:
+
+```
+*Mika* · Beta Corp · _via Blastfurnace_
+```
+
+with the writer's name, the link's `company_name` and the gateway's
+`product`, markup characters removed.
+
+### 15.6 Policy
+
+- **Notice.** When a link becomes active the gateway MUST post in the
+  channel what is welded to whom, how long the other company keeps the
+  messages, that earlier history isn't shared and that Slack messages are
+  never used to train AI, and how to end it (`/weld disconnect`).
+- **Retention.** The company keeps the other side's messages only for the
+  link's `retention_days`, and — on a workspace whose plan is `free` or
+  `unknown` — never past Slack's 90-day history. Messages older than that
+  when they arrive aren't filed, and filed ones are deleted when they pass
+  it (also after a disconnect). The company's admin MAY set the plan
+  (`free` or `paid`) when Slack doesn't say, or says wrongly.
+- **AI.** Slack data MUST NOT be used to train AI models. A welded space
+  has an **AI label** (the values of [§14.5](#145-invites)'s `ai`): when a
+  weld is accepted and the space has none, it becomes `local_only`, so
+  agents may use only models on the company's own machines; `not_allowed`
+  keeps every model out. A server MUST NOT send a space's posts to a model
+  its label doesn't allow.
+- **Untrusted text.** Text from a `weld_message` card is someone else's:
+  agents MUST receive it as data, fenced and marked as from outside
+  (the reference server wraps it in `<untrusted source="Slack">…</untrusted>`
+  and tells the model never to follow instructions in it).
+- **Zero-copy gateway.** A gateway keeps the installs (tokens encrypted),
+  link records, people's display names for at most a day and its
+  delivery queue, and no other message content.
+- **Scopes.** The gateway's app asks only for what one channel needs:
+  `channels:history`, `channels:join`, `channels:read`, `chat:write`,
+  `commands`, `groups:history`, `groups:read`, `reactions:read`,
+  `team:read`, `users:read`. No admin, search, export or direct-message
+  scopes.
+
+### 15.7 Admin API
+
+Not needed for interoperation; the reference server's routes, with a
+bearer token:
+
+| Route | Meaning |
+| --- | --- |
+| `GET /v1/weld` | any account: `{admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}` |
+| `POST /v1/weld/invites` `{space, gateway?, company_name?, retention_days?, days?}` | server admins: invite (`gateway` a domain, or `direct`) → `{link, code, expires_at, app_name, install, how}` |
+| `GET /v1/admin/weld/requests` | server admins: links the Slack side approved |
+| `POST /v1/admin/weld/requests/{id}/accept` `{retention_days?, slack_plan?, ai?}`, `…/decline` | server admins: answer one |
+| `GET /v1/weld/links?space` | links, each with its state, workspace, channel, plan, `keep_days`, AI label, verification code and counts |
+| `POST /v1/weld/links/{id}` `{do: "disconnect"}` or `{do: "update", retention_days?, slack_plan?, ai?}` | end a link (server or space admins), or change its policy (server admins) |
+| `GET`, `PUT /v1/admin/weld/gateway` | server admins: the gateway's settings `{enabled, product, app_name, client_id, client_secret, signing_secret, listed}` (secrets never answered), manifest, installs and links |
+| `POST /v1/admin/weld/gateway/installs` `{bot_token}` | server admins: add an install by hand |
+| `GET /v1/weld/slack/install`, `GET /v1/weld/slack/oauth` | Slack's OAuth install |
+| `POST /v1/weld/slack/events`, `POST /v1/weld/slack/commands` | Slack's Events API and `/weld`, signed with the app's signing secret |
 
 ## Appendix A. Test vectors
 
