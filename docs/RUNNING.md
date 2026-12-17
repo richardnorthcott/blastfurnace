@@ -185,6 +185,34 @@ URI `<public URL>/v1/basecamp/oauth`, then in a space (as its admin):
 `sign_in` link it answers with. The server needs `--public-url` for the
 sign-in to come back to it.
 
+### Connecting Linear, Jira, Asana, Trello, monday.com or ClickUp
+
+A space admin makes a token in the tool, lists what it can follow with
+`tool_projects`, then connects one:
+`connect_tool space=… tool=linear token=… project=ENG`. Where each
+token is made:
+
+- **Linear**: Settings, Account, Security & access, Personal API keys.
+  `project` is a team's key, name or id.
+- **Jira Cloud**: id.atlassian.com, Security, Create and manage API tokens.
+  Also give `email` (the account's) and `site` (`acme.atlassian.net`).
+  `project` is a project key.
+- **Asana**: the developer console (app.asana.com/0/my-apps), Create new
+  token (a personal access token). `project` is a project's name or id.
+- **Trello**: trello.com/power-ups/admin, make a Power-Up, then API key;
+  open the Token link beside the key to make a token. Give both, as `key`
+  and `token`. `project` is a board's name, short link or id.
+- **monday.com**: your avatar, Developers, My access tokens. `project` is a
+  board's name or id.
+- **ClickUp**: your avatar, Settings, Apps, API Token (`pk_…`). `project`
+  is a list's name or id.
+
+The token acts as the person who made it: comments and changes made from
+Blastfurnace show as theirs in the tool, signed with the member's name. A
+bot or service account keeps that tidy. Tokens are kept encrypted in the
+server's database and never shown again; disconnect and connect again to
+change one.
+
 ### Connecting Gitea, Forgejo, GitHub or GitLab
 
 A space admin runs `connect_forge` (`blastfurnace connect_forge space=s_… forge=gitea`). It returns a URL

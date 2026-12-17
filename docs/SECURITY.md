@@ -105,6 +105,16 @@ with "Make me a tool" are refused outright if their files hold one.
 
 ## Logs (PLE1)
 
+Project tools' tokens (Linear, Jira, Asana, Trello, monday.com, ClickUp)
+are kept only in the server's encrypted database: no route answers them,
+and errors from the tools are reported without request addresses. Only
+space admins connect or disconnect a tool; members act on its items
+through the server, which writes with the connection's token, so a
+member can do in the tool only what the token's owner could. Comments
+sent pass the secret firewall. Test-only API addresses are accepted only
+in debug builds and only on `http://127.0.0.1`; Jira sites must be
+`*.atlassian.net` or `*.jira.com` over HTTPS.
+
 MCP servers' OAuth tokens stay in the server's encrypted database; agents
 reach those servers only through the server, only when granted, and each
 tool call is recorded. `mcp_config` puts this device's session token in

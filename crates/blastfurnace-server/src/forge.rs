@@ -141,7 +141,7 @@ fn stamp(c: &mut Card, post: &str) {
     for a in &mut c.actions {
         if matches!(
             a.action.as_str(),
-            "forge_action" | "basecamp_action" | "meeting_tasks"
+            "forge_action" | "basecamp_action" | "meeting_tasks" | "tool_action"
         ) {
             a.params["post"] = serde_json::json!(post);
         }
