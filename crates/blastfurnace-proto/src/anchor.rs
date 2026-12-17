@@ -6,8 +6,8 @@
 //! A thread's state is the list of ids of the signed events that make it up
 //! (every id is a hash of its event), up to a sequence number. The host
 //! batches the threads marked important into a Merkle tree and writes only
-//! the root to a chain (BCH by default: 39 bytes in an OP_RETURN output, or
-//! whatever chain the host sets). Each thread keeps its proof: the path from
+//! the root to a chain (BCH by default: 45 bytes, the 13-byte tag and the
+//! 32-byte root, in an OP_RETURN output, or whatever chain the host sets). Each thread keeps its proof: the path from
 //! its leaf to the root. Anyone holding the thread can recompute the leaf
 //! and check it against the root on the chain. No content leaves the team.
 

@@ -121,7 +121,9 @@ pub enum SpaceKind {
     /// Anyone on the server can find and join.
     #[default]
     Open,
-    /// Listed, members only.
+    /// Members only, and not listed: only `Open` spaces are listed to
+    /// non-members or joinable. (Today it behaves like `Secret`; apps may
+    /// show the two differently.)
     Closed,
     /// Not listed; members only.
     Secret,

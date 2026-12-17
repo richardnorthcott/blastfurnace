@@ -1454,11 +1454,12 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 Found while writing this draft from the code (0.5.0). They are listed so
 they can be fixed in the code or in this document before 1.0.
 
-1. **Canonical key order.** `canonical.rs` says it matches RFC 8785 for the
-   values events carry; it sorts keys by UTF-8 bytes, where RFC 8785 sorts
-   by UTF-16 code units ([§2.2](#22-canonical-json)). Only keys of
-   `list_item_set.values` and card `params` are free text, so the
-   difference is reachable but rare. This document specifies UTF-8 order.
+1. **Canonical key order.** *Resolved:* the code sorts keys by UTF-8 bytes,
+   which this document specifies ([§2.2](#22-canonical-json)); the comment
+   in `canonical.rs` that claimed RFC 8785 now says it differs from JCS.
+   The order stays, since changing it would break every signature. Only
+   keys of `list_item_set.values` and card `params` are free text, so the
+   difference is reachable but rare.
 2. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
    This is by design today, but means a new optional member always needs a
    feature, and events using it can't be checked by older replicas.
@@ -1479,16 +1480,17 @@ they can be fixed in the code or in this document before 1.0.
    `slow down`).
 7. **`GET /v1/company`** needs no token but signs a fresh record with a new
    `seq`, and writes to the database, on every call.
-8. **`closed` spaces** are described in the code as "listed", but only
-   `open` spaces are joinable or listed to non-members.
+8. **`closed` spaces.** *Resolved:* the code called them "listed", but only
+   `open` spaces are joinable or listed to non-members, which this document
+   specifies ([§6.3](#63-space-kinds-and-visibility)); the comment now says so.
 9. **PROTOCOL.md** lists the role list without `reviewer`, a post state
    `closed`, run state `cancelled`, comment kinds `reply` and `review`,
    and omits `node_set`, `list_set` and `list_item_set`; this document
    follows the code. ARCHITECTURE.md had post type `note` and the same
    role, comment-kind and run-state differences. (Both fixed alongside
    this draft.)
-10. **The anchor payload** is 45 bytes; a comment in
-    `blastfurnace-proto/src/anchor.rs` says 39.
+10. **The anchor payload** is 45 bytes ([§11.3](#113-on-chain-payload)).
+    *Resolved:* a comment in `blastfurnace-proto/src/anchor.rs` said 39.
 11. **Comment paths** use at least six digits per level; a post or comment
     with more than 999999 direct replies would sort out of order.
 12. **System comments** may be posted by `agent`, `admin` and `owner`, but
