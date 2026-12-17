@@ -57,6 +57,18 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`review_inbox`) until you accept it or send it back with a note, which
   queues it again (`run_review`). Agents report artifacts with their step
   updates (`run` with `artifacts`). Feature `floor`.
+- **ACP Apprentices.** Coding agents that speak the Agent Client Protocol
+  (Claude Code and Codex through their ACP adapters, Goose, Gemini CLI,
+  OpenCode and anything in the ACP registry) run a node's runs:
+  `blastfurnace worker acp=all` offers each agent in `acp.json` as runner
+  `acp:<name>` (`acp_agents` lists them). The agent works in the space's
+  checkout or a private folder; its plan and tool calls become the run's
+  steps, its plan an artifact and its last message the result. It reads,
+  writes and runs commands only inside the run's folder. Read-only tools
+  go ahead; for edits and commands it asks on the run's post (a card with
+  the agent's options; the run waits) until who asked or a reviewer
+  answers (`run_permission`, or the card's buttons), or denies after ten
+  minutes. Pause, resume and stop reach it like any worker. Feature `acp`.
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a

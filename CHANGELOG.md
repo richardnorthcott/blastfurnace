@@ -9,6 +9,25 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **ACP Apprentices** (feature `acp`): coding agents that speak the Agent
+  Client Protocol (Claude Code and Codex through their ACP adapters,
+  Goose, Gemini CLI, OpenCode and the ACP registry's others) run a node's
+  runs. `blastfurnace worker acp=all` reads `acp.json` (agents with
+  command, args, an environment allowlist, a checkout per space or agent,
+  Apprentice handles, registry ids, a permission policy) and offers each
+  agent as runner `acp:<name>` in the node's signed `node_set`; Forge
+  Floor shows it and `acp_agents` lists them. A run starts the agent in
+  its own process group, opens a session in the run's folder and sends
+  the ask with the thread fenced as untrusted; plan entries and tool calls
+  become steps, the plan a `plan` artifact, the last message the result
+  comment. File and terminal requests are served inside the run's folder
+  only (no `..`, no symlink escapes, size caps). Permission requests
+  follow the node's policy (read-only allowed, the rest ask) or become an
+  `acp_permission` card on the run's post with the run waiting
+  (`needs_approval`); who asked or a reviewer answers with `run_permission`
+  (a new card action, confirmed before allowing), and ten minutes without
+  an answer denies. Pause suspends the agent's group, stop sends
+  `session/cancel`. `node_runs` now includes runs waiting for approval.
 - **Weld** (feature `weld`, spec §15): link a space with a channel in
   another company's Slack workspace, like Slack Connect across the two
   platforms. The Slack-facing **gateway** runs any operator's Slack app

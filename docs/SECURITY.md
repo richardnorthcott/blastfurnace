@@ -245,6 +245,40 @@ confirming), and each is audited. Nothing approves a request from here:
 T3 Code itself refuses outside approvals, which keeps a stolen
 Blastfurnace session from widening what an agent may do.
 
+## ACP agents on nodes
+
+An ACP agent edits files and runs commands on the machine it runs on, so
+the node keeps it to the run:
+
+- It starts with an empty environment except `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, the node's
+  Blastfurnace folder (and key, if set by variable, so it can call
+  `blastfurnace`), the run's ids and the variables `acp.json` names. Its
+  own process group means pause and stop reach everything it starts,
+  terminals included.
+- File requests must use absolute paths without `..` that resolve, with
+  every symlink followed, inside the run's folder; a new file is made only
+  under a folder that resolves inside it. Reads and writes are capped
+  (1 MiB by default) and terminal output keeps only its end. Commands run
+  without a shell, in a folder inside the run's. A path swapped for a
+  symlink between the check and the use is not caught: the agent can run
+  commands in the folder anyway, so the folder is the boundary that
+  matters, not the file calls.
+- What reaches it from posts (the ask, the post, every comment) is fenced
+  as untrusted text and has secrets taken out; its answer passes the
+  secret firewall before it's posted.
+- Edits, commands and anything not read-only ask first by default. The
+  question is a card on the run's post; only the account that asked for
+  the run or a reviewer of the space can answer it, never an agent account
+  (`run_permission` isn't an MCP tool), and others' replies are
+  ignored by the node (the engine refuses their `run_set`); allowing
+  needs the person's confirmation in apps, and no answer within ten
+  minutes is a no. Anyone could post a lookalike card; `run_permission`
+  only answers the newest card from the run's own node.
+- The agent can still do anything its operating-system user can within
+  what it's allowed: use a checkout and an account you're happy for it to
+  use, and prefer the private folder for runs that don't need one.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)
