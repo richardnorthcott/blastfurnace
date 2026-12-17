@@ -1,10 +1,11 @@
 # Secret scanning (gitleaks). The prompt firewall's tests hold made-up keys
 # on purpose, to check that they're caught. The Slack bridge's tests use a
-# made-up signing secret and Slack's own published example secret.
+# made-up signing secret and Slack's own published example secret. The spec's test vectors are made from fixed,
+# public example keys.
 [extend]
 useDefault = true
 
 [allowlist]
 description = "Fake secrets in tests"
-paths = ['''crates/(blastfurnace|smithy)-proto/src/firewall\.rs''']
+paths = ['''crates/(blastfurnace|smithy)-proto/src/firewall\.rs''', '''docs/spec/vectors\.json''']
 regexes = ['''s3cr3tSigningSecret0123456789ab''', '''8f742231b10e8888abcd99yyyzzz85a5''']
