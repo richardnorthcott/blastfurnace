@@ -13,7 +13,8 @@
 //! surface the CLI and agents use, so a feature added here reaches every
 //! client.
 
-mod actions;
+pub mod actions;
+mod attach;
 mod cards;
 pub mod discover;
 mod e2ee;
@@ -24,6 +25,7 @@ pub mod mcp;
 mod net;
 mod readsync;
 pub mod search;
+pub mod skills;
 pub mod tools;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -77,10 +79,18 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("e2ee", 1),
     ("federation", 1),
     ("files", 1),
+    ("files.attachments", 1),
+    ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.merge", 1),
+    ("forge.queue", 1),
     ("forge.radicle", 1),
+    ("forge.releases", 1),
+    ("forge.review", 1),
+    ("forge.stacks", 1),
+    ("forge.swarms", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -99,14 +109,17 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("spend", 1),
+    ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
@@ -136,6 +149,10 @@ pub struct Client {
     pub(crate) unlocked_at: Mutex<Option<std::time::Instant>>,
     /// MLS state for end-to-end encrypted spaces, loaded on first use.
     pub(crate) mls: Mutex<Option<e2ee::Mls>>,
+    /// Set when this client runs inside a server (a connector's `/mcp`):
+    /// then nothing may name a path on that machine (see
+    /// [`actions::LOCAL_ONLY`]).
+    server_side: std::sync::atomic::AtomicBool,
 }
 
 const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS outbox(
@@ -189,6 +206,7 @@ impl Client {
             allow_secrets: Mutex::new(false),
             unlocked_at: Mutex::new(None),
             mls: Mutex::new(None),
+            server_side: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -362,6 +380,18 @@ impl Client {
     }
 
     /// Run one JSON action. See `actions.rs` for the list.
+    /// Marks this client as running inside a server, on its behalf
+    /// (connectors). From then on every action or parameter that reads or
+    /// writes the local file system is refused. It can't be turned off.
+    pub fn set_server_side(&self) {
+        self.server_side
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_server_side(&self) -> bool {
+        self.server_side.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn call(&self, req: &Value) -> Result<Value> {
         actions::dispatch(self, req)
     }
@@ -501,10 +531,20 @@ pub fn normalize_server(url: &str) -> Result<String> {
 }
 
 #[cfg(test)]
+mod attach_tests;
+#[cfg(test)]
+mod forge_flow_tests;
+#[cfg(test)]
+mod local_paths_tests;
+#[cfg(test)]
+mod skills_tests;
+#[cfg(test)]
 mod smelter_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_e2ee;
+#[cfg(test)]
+mod tests_floor;
 #[cfg(test)]
 mod tests_flux;

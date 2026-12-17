@@ -40,7 +40,8 @@ one for what it covers.
 12. [Security considerations](#12-security-considerations)
 13. [Conformance](#13-conformance)
 14. [Federation](#14-federation)
-15. [End-to-end encrypted spaces](#15-end-to-end-encrypted-spaces)
+15. [Weld](#15-weld)
+16. [End-to-end encrypted spaces](#16-end-to-end-encrypted-spaces)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -243,7 +244,8 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-federation-http-v1` | the RFC 9421 signature base of a server-to-server request | [§14.3](#143-signed-requests) |
 | `blastfurnace-federation-invite-v1` | the canonical bytes of an invite | [§14.5](#145-invites) |
 | `blastfurnace-federation-rotation-v1` | the canonical bytes of a federation key rotation | [§14.4](#144-keys-and-pinning) |
-| `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§15.1](#151-cipher-suite-and-credentials) |
+| `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§16.1](#161-cipher-suite-and-credentials) |
+| `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 
 Other contexts are used by parts of the reference implementation outside
 this specification (encrypted logs). A key MUST NOT sign data for one
@@ -272,7 +274,7 @@ context with another context's string.
 | `device` | id | The device that signed it. Its key MUST belong to `author`. |
 | `ts` | integer | The author's clock ([§2.5](#25-time)). |
 | `op` | object | The operation: a `kind` member naming it, and that kind's members ([§5](#5-operations)). |
-| `e2ee` | object | Omit when absent. Feature `e2ee`: the sealed words of an event in an end-to-end encrypted space ([§15.2](#152-sealed-events)). |
+| `e2ee` | object | Omit when absent. Feature `e2ee`: the sealed words of an event in an end-to-end encrypted space ([§16.2](#162-sealed-events)). |
 
 ### 4.2 Field presence
 
@@ -345,7 +347,10 @@ When a post or comment is deleted ([§5.12](#512-delete)), the host
 `post_edit`, `comment_create` and `comment_edit` entry for that post or
 comment (for a post, also those of every comment on it) it replaces
 `op.title` and `op.body` (where present) with `"[deleted]"`, removes
-`op.card`, and marks the entry `redacted: true`. Everything else stays as
+`op.card`, and marks the entry `redacted: true`. It also redacts every
+`attach` entry ([§5.14](#514-attachments)) whose `target` is that post, one
+of its comments, or that comment, replacing `op.file.name` with
+`"[deleted]"`. Everything else stays as
 signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
 and `sig`. A host MUST NOT redact entries of any other kind.
 
@@ -360,10 +365,12 @@ entry unless all hold:
    and its op is a `delete` in the entry's space.
 2. The delete's `target` is the entry's post (`post_create`, `post_edit`)
    or comment (`comment_create`, `comment_edit`), or the post that comment
+   is on; for `attach`, its `target`, or the post that target (a comment)
    is on.
-3. The entry is one of those four kinds; its `op.title` and `op.body`,
-   where present, are exactly `"[deleted]"`; and it has no `op.card`. So a
-   host can't put words in a redacted entry.
+3. The entry is one of those five kinds; its `op.title` and `op.body`,
+   where present, are exactly `"[deleted]"`; it has no `op.card`; and an
+   `attach` entry's `op.file.name` is exactly `"[deleted]"`. So a host
+   can't put words in a redacted entry.
 4. Checks 1 to 4 of [§4.5](#45-verifying-an-event) hold for the entry: its
    version, ids and device are what an event of its author's would have.
 
@@ -413,7 +420,8 @@ Enumerations are written as lower-case strings:
 | comment kind | `comment`, `decision`, `task`, `question`, `run_result`, `moved`, `system` |
 | task status | `todo`, `doing`, `done`, `cancelled` |
 | goal status | `on_track`, `at_risk`, `off_track`, `done` |
-| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped` |
+| run state | `queued`, `running`, `needs_approval`, `done`, `failed`, `stopped`, `paused` (*feature `floor`*) |
+| review verdict | `accepted`, `sent_back` |
 | branch mode | `copy`, `move` |
 | list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
 
@@ -427,7 +435,7 @@ Enumerations are written as lower-case strings:
 | `topic` | string | always | a body |
 | `space_kind` | space kind | always | |
 | `project` | boolean | always | |
-| `e2ee` | boolean | omit when false | feature `e2ee`: the space is end-to-end encrypted ([§15](#15-end-to-end-encrypted-spaces)) |
+| `e2ee` | boolean | omit when false | feature `e2ee`: the space is end-to-end encrypted ([§16](#16-end-to-end-encrypted-spaces)) |
 
 **`space_update`**: change the space.
 
@@ -604,6 +612,23 @@ agents in the space.
 | `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
 | `accepting` | boolean | always | |
 
+**`run_review`** (*feature `floor`*): who asked for a finished run accepts
+its result or sends it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `verdict` | review verdict | always | |
+| `note` | string | omit when absent | a body |
+| `request_comment` | id | present exactly when `verdict` is `sent_back` | |
+
+**`run_artifacts`** (*feature `floor`*): add what a run made.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `artifacts` | array | always | 1 to 20 of `{kind, title, url?, post?, comment?}`: `kind` one of `plan`, `screenshot`, `walkthrough`, `diff`, `change_post`, `file`; `title` a title-sized string (may be empty); `url` an `http://` or `https://` link of at most 2048 bytes; `post`, `comment` ids; at least one of `url`, `post`, `comment`; absent members omitted |
+
 ### 5.11 Lists
 
 *Feature: `lists`.*
@@ -684,11 +709,13 @@ or only reads:
 | Action | What a press does |
 | --- | --- |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is |
 | `form_submissions` | list a form's responses (space admins) |
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
 | `resolve` | resolve the post |
+| `skill_review` | approve or send back the skill version whose review post the card is on |
+| `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from |
 
 Clients MUST check this when they make an event and hosts when they take a
@@ -698,7 +725,55 @@ the buttons whose `action` it knows, and MAY ask for input the action
 needs before running it. It runs a button only when the person presses
 it, on the post the card is on (whatever the params say), and asks before
 one that changes something outside Blastfurnace or can't simply be undone
-(see [§12](#12-security-considerations)).
+(see [§12](#12-security-considerations)). For `forge_action` that is every
+press whose `do` isn't `comment` (close, reopen, label, merge, review),
+and any button whose params carry `"confirm": true`: the client MUST get
+the person's yes for that press first (in the reference client,
+`card_action` refuses with a `confirm` error until it is pressed again
+with `confirmed: true`). A button's params win over input the person
+gives with the press, so a card can't be pressed into a different action.
+
+(see [§12](#12-security-considerations)). A press of `skill_review` with
+`decision` other than `reject` is such a press: it approves text and
+scripts for every agent the skill is granted to. Clients MUST send the
+card's post with it, and servers MUST refuse it unless that post is the
+named version's review post.
+
+### 5.14 Attachments
+
+*Feature: `files.attachments`.*
+
+**`attach`**: put a file on a post or comment (`on: true`), or take it off
+(`on: false`). The file's bytes are uploaded to the host first
+([§8.8](#88-other-feature-apis)); the event carries a reference that pins
+the content by its hash.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `target` | id | always | a post or comment |
+| `file` | object | always | a file reference, below |
+| `on` | boolean | always | |
+
+A file reference is `{id, name, mime, size, sha256, width?, height?}`:
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `id` | id | always | starts `f_`; given by the host when the upload finished |
+| `name` | string | always | 1 to 255 bytes; no `/`, `\`, control characters or text-direction marks (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069, U+FEFF); no white space at either end; not `.` or `..` |
+| `mime` | string | always | `type/subtype`, each 1 to 63 of lower-case ASCII letters, digits and ``!#$&^_.+-``; no parameters |
+| `size` | integer | always | bytes, 0 to 2^40 |
+| `sha256` | string | always | SHA-256 of the content, 64 lower-case hex digits |
+| `width`, `height` | integer | omit when absent | pixels, 1 to 1000000 |
+
+A file is on a target while the latest `attach` event for that target and
+file id says `on: true` and isn't redacted. Host rules: the author MUST be
+a writer ([§6.2](#62-roles)), the target MUST be in the event's space and
+not deleted, `on: true` needs the target's author, and `on: false` the
+target's author or a manager. Before ordering an `attach` with `on: true`
+the host MUST check that it holds a file with that id whose `sha256`,
+`size`, `mime`, `width` and `height` are the ones given, and that the
+author uploaded it or may already read it ([§12](#12-security-considerations));
+otherwise it refuses the event (`not found:` or `invalid:`).
 
 ## 6. Applying events
 
@@ -757,8 +832,9 @@ starts `forbidden:`.
 | `post_set_state` | the post's author, or checkers |
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
 | `comment_edit` | the comment's author only |
-| `react`, `node_set`, `run_set` | members, and see [§6.10](#610-runs-on-nodes) |
+| `react`, `node_set`, `run_set`, `run_review`, `run_artifacts` | members, and see [§6.10](#610-runs-on-nodes) |
 | `delete` | the author of the post or comment, or managers |
+| `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
 
@@ -808,7 +884,13 @@ each op says.
 - `react`: a set of (target, account, emoji); `on` adds, `off` takes away.
 - `run_set`: replaces `state` and `steps`; `summary`, `result_comment` and
   `node` keep their value when absent. A run stays in its space with its
-  agent.
+  agent. A `run_set` that moves a run into `done`, or from `done`,
+  `failed` or `stopped` into `queued`, clears its review.
+- `run_review`: `accepted` records the verdict, the signer, `note` and
+  the event's `ts`; `sent_back` records them too and sets the run's
+  `state` to `queued` and its `request_comment` to the given one.
+- `run_artifacts`: adds each artifact not already on the run (equal in
+  every member); a run keeps at most 100.
 - Edits of a deleted post or comment are refused.
 
 ### 6.7 Comment paths
@@ -845,8 +927,10 @@ branch title; further replies to a moved comment are refused.
 Deleting a post erases its title, body and card, erases every comment on
 it, and cancels its tasks. Deleting a comment erases its body and card.
 Both remove the item's reactions and earlier versions, and the host
-redacts the log entries that carried the words and cards
-([§4.6](#46-log-entries-and-redaction)).
+redacts the log entries that carried the words and cards, and the
+`attach` entries of the files on them ([§4.6](#46-log-entries-and-redaction)),
+which takes those files off. A host deletes a file's bytes once nothing
+holds it.
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes
@@ -863,6 +947,26 @@ refused. Once a run exists:
   account that asked, or a checker;
 - updates of a run on no node need its agent, the account that asked, or a
   checker.
+
+With *feature `floor`*:
+
+- the account that made a node's `node_set` counts, from any of its
+  devices, as that node for the rules above;
+- a `run_set` that changes the state of a `paused` or `stopped` run needs
+  the account that asked, a checker, or the node's account signing from a
+  device other than the node;
+- `run_review` needs the account that asked or a manager, a run in the
+  event's space whose state is `done` and that has a `result_comment`;
+  with `sent_back`, `request_comment` MUST be a comment on the run's post;
+- `run_artifacts` needs what an update of the run needs (above, without
+  the `paused` rule), and each `post` and `comment` MUST be in the event's
+  space.
+
+A node SHOULD look at the runs placed on it after each sync, start a
+`queued` one it isn't working on, hold one that is `paused` (start
+nothing and suspend work under way), carry on with one it holds that is
+`queued` again, and drop one that is `stopped` or no longer placed on it,
+reporting nothing more for it.
 
 ### 6.11 Task plans
 
@@ -962,7 +1066,9 @@ the core ops whether or not it does.
 | `goals` | `goal_set`, `goal_link` | [§5.8](#58-goals) |
 | `runs` | `run_set` | [§5.10](#510-runs-and-nodes) |
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views (PROTOCOL.md) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
+| `files.attachments` | `attach`, and uploading and downloading files | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
 | `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
@@ -973,7 +1079,8 @@ the core ops whether or not it does.
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
-| `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§15](#15-end-to-end-encrypted-spaces) |
+| `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
+| `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§16](#16-end-to-end-encrypted-spaces) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
@@ -982,9 +1089,11 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
+`counter`, `files`, `forecourt`, `forge.merge`, `forge.queue`,
+`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
+`forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
-`search`, `smelter`, `spend`, `tongs`, `tools`, `workflows.bellows`,
+`search`, `skills`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
 
 Local-network announcement ([§10.6](#106-local-network)) has no feature
@@ -1205,10 +1314,42 @@ The HTTP APIs of the remaining features are described in
 [PROTOCOL.md](../PROTOCOL.md). Each MUST be offered only when its feature is
 advertised, and MUST follow [§8.1](#81-general) to [§8.3](#83-rate-limits).
 
+*Feature `skills`* (PROTOCOL.md, Team skills): a skill version's id and
+digest are content addresses. Each file is `{path, sha256, size,
+executable}` with `sha256` the lower-case hex SHA-256 of its UTF-8 bytes;
+`digest` is `sha256:` and the hex SHA-256 of the canonical JSON
+([§2.2](#22-canonical-json)) of the list of files in path order; the
+version id is `sv_` and the hex of the first 16 bytes of SHA-256 over
+`blastfurnace-skill-version-v1` ‖ 0x00 ‖ name ‖ 0x00 ‖ digest. An
+approved version's statement `{company, skill, name, version, number,
+description, digest, files, approved_by, approved_at, key, sig}` is
+signed ([§3.3](#33-signing)) with the company key ([§10.1](#101-company-ids-and-records))
+and context `blastfurnace-skill-v1` over the canonical JSON of the
+statement with `sig` set to `""`. A client MUST, before it writes a
+skill's files or hands them to an agent, check that `key` hashes to
+`company` and `company` is the server's, that `files` gives `digest` and
+`name` and `digest` give `version`, the signature, and that it has
+exactly the listed files with those hashes and sizes. A server MUST NOT
+serve a version that isn't approved to an agent account or for a run.
+
 *Feature `readstate`*: `PUT /v1/readstate` `{marks: [{post, seen?, followed?, snoozed?}]}`,
 each part `{value, at}`; for each part the change with the latest `at`
 wins (an `at` more than 5 minutes ahead is taken as 5 minutes ahead).
 `GET /v1/readstate?since=rev` answers `{marks: [{post, seen_seq?, followed?, snoozed_until?}], rev, more}`.
+
+*Feature `files.attachments`*: `POST /v1/files/uploads` (raw bytes, the
+first piece) answers `{upload, size}`; `POST /v1/files/uploads/{id}?offset=N`
+appends the next piece (`N` is the bytes received so far; a piece sent
+again is taken once); `POST /v1/files/uploads/{id}/finish` `{sha256, name,
+mime?}` answers `{file}`, a file reference ([§5.14](#514-attachments)), or
+refuses a hash that doesn't match; `DELETE /v1/files/uploads/{id}`
+abandons one. Each request MUST stay under the server's request limit, and
+the whole file under its upload limit. `GET /v1/files/{id}` sends the
+content to someone who may read it ([§12](#12-security-considerations)),
+with at most one `Range` (`206`, or `416` outside the file),
+`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a
+sandboxing `Content-Security-Policy`; a type a browser would run or lay out
+as a page (HTML, SVG, XML, script) is sent as `application/octet-stream`.
 
 ## 9. Webhooks
 
@@ -1241,6 +1382,33 @@ A delivery without a forge event header is 400; an unknown hook id is 404.
 `DELETE /v1/hooks/{id}` removes one (space admins);
 `PUT /v1/hooks/{id}/token` sets the forge token used for writing back
 (*feature `forge.write`*).
+
+*Features `forge.merge`, `forge.review`* (informative; see PROTOCOL.md).
+`POST /v1/forge/{post}/action` with `action: "merge"` or `"review"`
+merges or reviews the pull request the post is linked to. Before acting
+the server MUST read the pull request from the forge and MUST refuse,
+changing nothing, one that is merged or closed, and a merge the forge
+says can't be made. After a merge it SHOULD show the post merged at once
+and MUST NOT repeat that when the forge's webhook reports the merge.
+Review text MUST pass the server's outbound secret filter, as comments
+do. `GET /v1/forge/pulls` lists the pull requests in the caller's spaces
+and MUST NOT include any from a space the caller isn't in.
+
+*Features `forge.stacks`, `forge.queue`, `forge.swarms`,
+`forge.releases`* (informative; see PROTOCOL.md). They add no events or
+operations: the server derives stacks (a change whose base branch is
+another open change's head branch, whose jj change's parent is another's
+change, or whose Radicle base is another's head) and swarms (changes
+naming the same post or task id) from its forge posts and shows them as
+`stack` and `swarm` cards; keeps a merge queue per connection; and turns
+releases into Release posts with a `release` card. `forge_action` gains
+`merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`,
+`swarm_close` and `swarm_queue`. A server MUST refuse `merge_stack`, the
+`swarm_` actions and `POST /v1/forge/releases` unless the request carries
+`confirmed: true`, and a client MUST send that only after the person said
+yes. A merge queue MUST NOT merge a pull request without reading it from
+the forge first, and MUST drop (not merge) one the forge says can't be
+merged. Lists MUST NOT include anything from a space the caller isn't in.
 
 ### 9.2 Workflow webhooks
 
@@ -1479,6 +1647,22 @@ output).
   events (they're signed by their devices), but it vouches for the
   partner's directory to other partners; keys are pinned on first contact
   and compared with the verification code ([§14](#14-federation)).
+- **Weld.** Slack's messages reach a welded space through the gateway,
+  which can read them and could alter them in transit; the company can
+  check the gateway's identity (its pinned key and the verification code)
+  but not Slack's own signature. Text from Slack is untrusted input for
+  agents ([§15.6](#156-policy)); the invite code is a bearer secret until
+  used, so admins SHOULD pass it privately and compare the verification
+  code ([§15](#15-weld)).
+- **Attached files.** A file is readable by the members of a space it is
+  attached in, by whoever may read a Library document holding it, and by
+  its uploader until it is first attached; every other request is
+  answered as if it didn't exist. Content is untrusted: hosts serve it
+  only as a download, never inline from their own origin, and refuse a
+  file whose bytes are markup (HTML, SVG, XML) under a type browsers show
+  inline (an image, plain text, PDF). The hash in the signed `attach`
+  event lets every reader check the bytes they got. Text an agent reads
+  from a file passes the host's secret firewall first.
 - **Sign-in.** Servers SHOULD rate-limit sign-in ([§8.3](#83-rate-limits)),
   SHOULD take the same time whether or not a handle exists, and MUST store
   passwords only with a slow, salted hash (the reference server uses
@@ -1688,7 +1872,7 @@ The **rules** are `{outside_agents, min_retention_days,
 max_retention_days, moderation, e2ee}`: whether the partner may add its
 agents, the retention range the partner must promise, a moderation note
 shown before accepting, and `e2ee`, which the host MUST set to whether
-the space is end-to-end encrypted ([§15](#15-end-to-end-encrypted-spaces));
+the space is end-to-end encrypted ([§16](#16-end-to-end-encrypted-spaces));
 a partner without feature `e2ee` MUST decline an invite with `e2ee` true.
 
 Both admins see a **verification code** and MAY compare it out of band:
@@ -1790,7 +1974,262 @@ server admin's bearer token unless noted:
 | `POST /v1/spaces/{id}/federation/invites` `{domain, backfill, rules, days}` | space admins: invite |
 | `POST /v1/spaces/{id}/federation/links/{link}` `{do}` | space admins of the host: as above |
 
-## 15. End-to-end encrypted spaces
+## 15. Weld
+
+*Feature: `weld`.* A **weld** links one space of a company that runs a
+Blastfurnace server with one channel in **another company's** Slack
+workspace, like Slack Connect across the two platforms. It is not the
+same-company Slack bridge of PROTOCOL.md (`slack`), and not a way to move
+a team off Slack. New messages flow both ways in that one channel and
+space; history from before the link is never shared, and no other
+channel is touched.
+
+Two ends take part, and one server MAY be both:
+
+- The **gateway** is the Slack-facing end. It runs a Slack app (a
+  Marketplace app, or any operator's own; the spec lets anyone run a
+  gateway and list a Slack app for it), holds each Slack team's install,
+  answers Slack's events and the `/weld` command, and relays between the
+  channel and the company's server.
+- The **company** server holds the space and the **WeldLink**: the
+  invite, both approvals, the mapping between Slack messages and posts,
+  and the policy.
+
+A company that runs its own Slack app is its own gateway: the link is
+**direct**, and the two ends talk in process instead of over HTTP. Every
+rule below applies the same way.
+
+### 15.1 Terms
+
+- A **WeldLink** joins one space to one Slack channel. Its id is `wl_`
+  followed by 24 hex digits, the same on both ends.
+- Its **state** is one of `invited` (the company made an invite),
+  `pending` (the Slack admin approved; the company's admin hasn't yet),
+  `active`, `declined`, `disconnected` or `expired`.
+- The **invite code** is a one-time secret the company's admin gives the
+  Slack workspace's admin out of band: `weld-` and three groups of four
+  characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. A gateway keeps only
+  its **code hash**: the lower-case hex SHA-256 of
+  `blastfurnace-weld-code-v1`, a zero byte and the code with whitespace
+  removed, upper-cased.
+- The **plan** of a Slack workspace is `free`, `paid` or `unknown`, from
+  `team.info`'s `plan` where Slack sends one (empty or `free` is free).
+  `unknown` is treated as `free`.
+
+### 15.2 Discovery and signing
+
+A gateway's well-known document ([§7.1](#71-the-well-known-document)) has
+
+```json
+"weld": {"gateway": true, "product": "Blastfurnace", "app_name": "Blastfurnace Weld",
+         "install": "https://gw.example.com/v1/weld/slack/install", "listed": false}
+```
+
+`product` is the name messages from the company side are "via" in Slack;
+`install` is where a Slack admin installs the app; `listed` says whether
+the app is in the Slack Marketplace.
+
+Requests between a gateway and a company on different servers are signed
+and checked exactly as federation's ([§14.3](#143-signed-requests)), with
+each side's federation key pinned as in [§14.4](#144-keys-and-pinning);
+both servers MUST have federation turned on, though no space is shared.
+The company finds the gateway by its domain ([§14.2](#142-discovery)) and
+pins its key before its first request. The gateway accepts an invite from
+a company it hasn't pinned (first contact, as with a federation invite)
+and pins the company's key then; every other request MUST come from the
+pinned key of the link's company or gateway, or be refused with 401
+(unsigned, malformed, stale or replayed) or 403 (another key, or a server
+not pinned); a link that isn't the sender's is answered 404, as if it
+didn't exist.
+
+### 15.3 Link flow
+
+1. **Install.** A Slack admin installs the gateway's app in their
+   workspace (OAuth, `GET /v1/weld/slack/install`; or for a self-run app,
+   a gateway admin adds its bot token). The gateway reads the workspace's
+   id, name, address and plan.
+2. **Invite.** A server admin of the company (the space must be hosted
+   there, not a federation replica) makes an invite and sends the gateway
+   `POST /v1/weld/gateway/invites`:
+
+   | Member | Meaning |
+   | --- | --- |
+   | `v` | `1` |
+   | `id` | the link id |
+   | `company` | the company's federation domain (`direct` in process); MUST be the signer's domain |
+   | `company_name` | how the company is named in Slack, 1–120 bytes |
+   | `space_name` | the space |
+   | `code_hash` | the invite code's hash |
+   | `retention_days` | how long the company keeps the other side's messages, 1–3650 |
+   | `created_at`, `expires_at` | ms; at most 30 days apart (default 7) |
+
+   The gateway answers `{ok, app_name, product, install, command}`. The
+   company shows its admin the code; the code itself never travels
+   between servers.
+3. **Slack approval.** In the channel, a workspace admin or owner (Slack's
+   `is_admin`, `is_owner` or `is_primary_owner`) runs `/weld connect
+   <code>` (or `/weld <code>`). The gateway MUST check the request's
+   Slack signature, that the person is an admin, that the code's hash
+   names an `invited` link that hasn't expired, and that the channel
+   isn't already welded; it joins a public channel it isn't in (a private
+   one needs `/invite` first). It marks the link `pending` and sends the
+   company `POST /v1/weld/company/approve`:
+
+   ```json
+   {"link": "wl_…", "team": "T0123", "team_name": "Acme", "team_domain": "acme.slack.com",
+    "channel": "C0123ABCDE", "channel_name": "launch", "approved_by": "Sam",
+    "plan": "free", "product": "Blastfurnace"}
+   ```
+
+   The company MUST refuse an approval for a link that isn't `invited`
+   (single use) or has expired. The Slack admin is shown the company's
+   name, its domain (proved by the signed request from that domain's
+   pinned key) and the verification code.
+4. **Company approval.** The company's server admin sees the request with
+   the workspace's name, address, plan, channel and approving admin, and
+   the same verification code, and accepts (or declines). On accept the
+   company sends `POST /v1/weld/gateway/accept {link, retention_days}`;
+   the gateway marks the link `active` and MUST post a visible notice in
+   the channel (§15.6).
+5. **Either side ends it.** The company sends `POST
+   /v1/weld/gateway/link {link, state: "declined" | "disconnected"}`; a
+   Slack admin runs `/weld disconnect`, removes the app from the channel
+   or uninstalls it, and the gateway sends `POST /v1/weld/company/link
+   {link, state: "disconnected", reason}`. On disconnect the gateway posts
+   that the weld ended and leaves the channel. Nothing more flows; what
+   the company already filed stays under its retention.
+
+The **verification code** both admins see is computed as federation's
+([§14.5](#145-invites)) but over `blastfurnace-weld-verify-v1`, the link
+id, the company's federation public key, the gateway's (the empty string
+when direct), the Slack team id and the channel id, each followed by a
+zero byte.
+
+### 15.4 Messages from Slack
+
+The gateway relays only `active` links' channels, and only new events:
+a message (`message` with no subtype, or `thread_broadcast`,
+`file_share`, `bot_message`, `me_message`), an edit
+(`message_changed` whose text or files changed), a delete
+(`message_deleted`) and a reaction from a small common set. It MUST drop
+its own app's messages (by its `bot_id` or bot user), so nothing echoes.
+It sends them in order, at most 100 at a time, with `POST
+/v1/weld/company/messages {link, messages}`:
+
+```json
+{"kind": "message", "ts": "1797465600.000100", "thread_ts": "1797465000.000100",
+ "user": "U1", "name": "Mia", "text": "Launch **plan** is ready",
+ "permalink": "https://acme.slack.com/archives/C0123ABCDE/p1797465600000100"}
+{"kind": "edit", "ts": "…", "user": "U1", "name": "Mia", "text": "…"}
+{"kind": "delete", "ts": "…"}
+{"kind": "reaction", "ts": "…", "user": "U1", "emoji": "👍", "on": true}
+```
+
+`text` is Markdown (Slack's mrkdwn converted; mentions as names, files as
+links). The company files each one, signed by its server bot:
+
+- A `message` becomes a Discussion post (title: its first line), or, when
+  `thread_ts` names a message already filed (from either side), a comment
+  on that post. A `ts` already filed is ignored.
+- An `edit` edits the post or comment; a `delete` deletes it (the other
+  company withdrew it); a delete of a message the company sent adds a
+  system comment instead. A reaction is mirrored while anyone in Slack has
+  it.
+- Every post and comment from Slack carries a card of kind
+  `weld_message`:
+
+  ```json
+  {"kind": "weld_message", "title": "Mia in #launch (Slack)",
+   "fields": [{"label": "Source", "value": "Slack"}, {"label": "Workspace", "value": "Acme"},
+              {"label": "Channel", "value": "#launch"}, {"label": "From", "value": "Mia (Acme)"},
+              {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1797465600000100"}]}
+  ```
+
+  Slack people are **external guests**: never accounts, never members,
+  named only on the card. A `weld_message` card MUST NOT carry actions
+  other than `react`; clients MUST NOT run any other action from one.
+
+A gateway that can't reach the company queues messages for at most 24
+hours, retrying with backoff, and then drops them.
+
+### 15.5 Messages to Slack
+
+Posts and comments that the company's people write in an `active`
+welded space go to the channel; edits and deletes of them follow. The
+company sends `POST /v1/weld/gateway/send`:
+
+```json
+{"op": "post", "link": "wl_…", "name": "Mika", "text": "Looks *good*", "thread_ts": "1797465600.000100"}
+{"op": "edit", "link": "wl_…", "ts": "…", "name": "Mika", "text": "…"}
+{"op": "delete", "link": "wl_…", "ts": "…"}
+```
+
+`text` is Slack mrkdwn; a post is its bold title and body, a comment goes
+to its post's thread (the post first if the channel hasn't had it), and a
+nested reply starts with `_replying to <name>:_`. A `post` answers
+`{ts}`, which the company keeps to thread replies and follow edits.
+Posts and comments by the server bot (everything that came from Slack or
+another connector) MUST NOT be sent, and system comments aren't.
+
+The gateway posts as its app and MUST NOT present the message as the
+writer's (no custom username or avatar). The first line labels it:
+
+```
+*Mika* · Beta Corp · _via Blastfurnace_
+```
+
+with the writer's name, the link's `company_name` and the gateway's
+`product`, markup characters removed.
+
+### 15.6 Policy
+
+- **Notice.** When a link becomes active the gateway MUST post in the
+  channel what is welded to whom, how long the other company keeps the
+  messages, that earlier history isn't shared and that Slack messages are
+  never used to train AI, and how to end it (`/weld disconnect`).
+- **Retention.** The company keeps the other side's messages only for the
+  link's `retention_days`, and — on a workspace whose plan is `free` or
+  `unknown` — never past Slack's 90-day history. Messages older than that
+  when they arrive aren't filed, and filed ones are deleted when they pass
+  it (also after a disconnect). The company's admin MAY set the plan
+  (`free` or `paid`) when Slack doesn't say, or says wrongly.
+- **AI.** Slack data MUST NOT be used to train AI models. A welded space
+  has an **AI label** (the values of [§14.5](#145-invites)'s `ai`): when a
+  weld is accepted and the space has none, it becomes `local_only`, so
+  agents may use only models on the company's own machines; `not_allowed`
+  keeps every model out. A server MUST NOT send a space's posts to a model
+  its label doesn't allow.
+- **Untrusted text.** Text from a `weld_message` card is someone else's:
+  agents MUST receive it as data, fenced and marked as from outside
+  (the reference server wraps it in `<untrusted source="Slack">…</untrusted>`
+  and tells the model never to follow instructions in it).
+- **Zero-copy gateway.** A gateway keeps the installs (tokens encrypted),
+  link records, people's display names for at most a day and its
+  delivery queue, and no other message content.
+- **Scopes.** The gateway's app asks only for what one channel needs:
+  `channels:history`, `channels:join`, `channels:read`, `chat:write`,
+  `commands`, `groups:history`, `groups:read`, `reactions:read`,
+  `team:read`, `users:read`. No admin, search, export or direct-message
+  scopes.
+
+### 15.7 Admin API
+
+Not needed for interoperation; the reference server's routes, with a
+bearer token:
+
+| Route | Meaning |
+| --- | --- |
+| `GET /v1/weld` | any account: `{admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}` |
+| `POST /v1/weld/invites` `{space, gateway?, company_name?, retention_days?, days?}` | server admins: invite (`gateway` a domain, or `direct`) → `{link, code, expires_at, app_name, install, how}` |
+| `GET /v1/admin/weld/requests` | server admins: links the Slack side approved |
+| `POST /v1/admin/weld/requests/{id}/accept` `{retention_days?, slack_plan?, ai?}`, `…/decline` | server admins: answer one |
+| `GET /v1/weld/links?space` | links, each with its state, workspace, channel, plan, `keep_days`, AI label, verification code and counts |
+| `POST /v1/weld/links/{id}` `{do: "disconnect"}` or `{do: "update", retention_days?, slack_plan?, ai?}` | end a link (server or space admins), or change its policy (server admins) |
+| `GET`, `PUT /v1/admin/weld/gateway` | server admins: the gateway's settings `{enabled, product, app_name, client_id, client_secret, signing_secret, listed}` (secrets never answered), manifest, installs and links |
+| `POST /v1/admin/weld/gateway/installs` `{bot_token}` | server admins: add an install by hand |
+| `GET /v1/weld/slack/install`, `GET /v1/weld/slack/oauth` | Slack's OAuth install |
+| `POST /v1/weld/slack/events`, `POST /v1/weld/slack/commands` | Slack's Events API and `/weld`, signed with the app's signing secret |
+## 16. End-to-end encrypted spaces
 
 *Feature: `e2ee`.* In an end-to-end encrypted space the words of posts,
 comments, tasks, goals, runs and lists are readable only by the devices of
@@ -1800,7 +2239,7 @@ outer, signed events.
 
 [RFC 9420]: https://www.rfc-editor.org/rfc/rfc9420
 
-### 15.1 Cipher suite and credentials
+### 16.1 Cipher suite and credentials
 
 Groups MUST use the cipher suite `0x004D`,
 `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`: the X-Wing hybrid KEM
@@ -1823,12 +2262,13 @@ the directory, belongs to a member and isn't revoked, and that the
 signature verifies with that device's key. This binds the classical MLS
 signature key to the post-quantum device key.
 
-### 15.2 Sealed events
+### 16.2 Sealed events
 
 An event in an encrypted space whose op is sealable — `post_create`,
 `post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
-`goal_set`, `run_set`, `list_set` or `list_item_set` — MUST be sealed.
-Other ops MUST NOT be.
+`goal_set`, `run_set`, `run_review`, `run_artifacts`, `list_set` or
+`list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
+refuse `attach` in an encrypted space in this version.
 
 A sealed event's object has one more member, `e2ee`, omitted on every
 other event:
@@ -1840,7 +2280,8 @@ other event:
 
 Its `op` is the **sealed view** of the real op: every string member
 whose rules are *a title* or *a body*, and every label, column name and
-list value, is the empty string; `card` and `anchor` are omitted. Ids,
+list value, is the empty string; `card` and `anchor` are omitted; a run
+artifact's `url`, when present, is `https://sealed.invalid/`. Ids,
 kinds, states, owners, dates, numbers and links are kept. The MLS
 application message's `authenticated_data` is
 `blastfurnace-e2ee-v1` ‖ 0x00 ‖ the space id ‖ 0x00 ‖ the canonical bytes
@@ -1855,7 +2296,7 @@ sealed event (it wasn't in the group at that epoch) applies the outer op
 with every text set to `[encrypted]`. A host MUST NOT apply the real op;
 it checks the outer op.
 
-### 15.3 Commits and key packages
+### 16.3 Commits and key packages
 
 **`mls_commit`** (*Feature: `e2ee`*): change the group.
 
@@ -1897,14 +2338,14 @@ each one-time package once, and the last-resort one when none is left.
 A partner company's packages are claimed from its server with the
 signed request of [§14.3](#143-signed-requests).
 
-### 15.4 What servers refuse
+### 16.4 What servers refuse
 
 A server MUST NOT offer features that need the words of an encrypted
 space: server search returns nothing from it, and the reference server
 refuses its AI, forge webhooks, and its bot account joining. An agent
 reads an encrypted space only as a member, with its own device.
 
-### 15.5 What servers see
+### 16.5 What servers see
 
 Servers still see: the space's name and topic, members, their devices
 and roles, who posted what kind of event when, post types and comment
@@ -2014,3 +2455,9 @@ they can be fixed in the code or in this document before 1.0.
     id with a different (even invalid) signature is answered as a
     duplicate with the stored seq. Harmless, since the id fixes the
     content, but worth knowing.
+14. **Attachments and federation.** An `attach` in a space another server
+    hosts is refused for now: the bytes are on the author's server, and
+    the host checks files it holds. The intended design is that the host
+    records the file's origin server and fetches it on demand with a
+    signed server-to-server request ([§14](#14-federation)), checking the
+    hash from the event.

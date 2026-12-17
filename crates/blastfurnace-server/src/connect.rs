@@ -491,6 +491,7 @@ fn create_connector(
     // The server keeps this library: it must never hold MLS keys, or the
     // server could read encrypted spaces through it.
     c.disable_e2ee()?;
+    c.set_server_side();
     c.adopt(&sess, &key)?;
     clients()
         .lock()
@@ -625,6 +626,7 @@ fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, 
         .map_err(|_| anyhow::anyhow!("bad library key"))?;
     let c = Client::open(&library_dir(srv, id), &lib)?;
     c.disable_e2ee()?;
+    c.set_server_side();
     // A fresh session token each time the server starts.
     let mut sess = c
         .session()?

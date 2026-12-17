@@ -15,6 +15,11 @@
 //! anything that reads a prompt and prints an answer; it can also call
 //! `blastfurnace` itself to do more. Progress is signed by this device, so only
 //! this node can report on a run while it holds it.
+//!
+//! While a command runs the worker looks at the run every two seconds: when
+//! it's paused (Forge Floor) the command's process group is suspended until
+//! the run is queued again, and when it's stopped or handed on the command
+//! is killed and nothing is reported.
 
 use anyhow::{bail, Context, Result};
 use blastfurnace_client::Client;
@@ -142,7 +147,14 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
     }
     let started = blastfurnace_proto::now_ms();
     let mut sent_prompt = String::new();
-    let mut child = Command::new("/bin/sh")
+    let mut cmd = Command::new("/bin/sh");
+    // Its own process group, so pausing or stopping reaches everything it starts.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .arg("-c")
         .arg(command)
         .current_dir(&workdir)
@@ -170,13 +182,40 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
                 p.push_str(&format!("# Memory\n{ctx}\n\n"));
             }
         }
+        // The team's approved skills granted to this Apprentice, by name;
+        // the agent fetches one with skill_get when it needs it.
+        if let Ok(list) = call(c, json!({"action": "skills_list", "run": run_id})) {
+            let rows: Vec<String> = list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|x| {
+                    format!(
+                        "- {}: {}",
+                        x["name"].as_str().unwrap_or(""),
+                        x["description"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            if !rows.is_empty() {
+                p.push_str(&format!(
+                    "# Skills\nThe team's skills you may use. Read one with `blastfurnace skill_get name=…` (or the skill_get tool).\n{}\n\n",
+                    rows.join("\n")
+                ));
+            }
+        }
         p.push_str(&prompt(&detail, r["request_comment"].as_str()));
         // The firewall: no secret from the thread reaches the agent's command.
         let p = blastfurnace_proto::firewall::redact(&p).0;
         let _ = stdin.write_all(p.as_bytes());
         sent_prompt = p;
     }
-    let out = child.wait_with_output()?;
+    let Some(out) = watch(c, r, child)? else {
+        // Stopped (or handed on) while it ran: say nothing more.
+        react(c, r, "👀", false);
+        eprintln!("blastfurnace worker: run {run_id} was stopped");
+        return Ok(());
+    };
     // The whole run, in the encrypted log (secrets redacted here too).
     let mut records = vec![
         json!({"kind": "run", "run": run_id, "post": post, "agent": r["agent"]["handle"], "command": command, "started": started, "ended": blastfurnace_proto::now_ms(), "exit": out.status.code()}),
@@ -215,6 +254,17 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
     if let Some(rc) = r["request_comment"].as_str() {
         reply["parent"] = json!(rc);
     }
+    // Paused as it finished: hold the result until it's resumed or stopped.
+    loop {
+        match control(c, &run_id) {
+            Control::Go => break,
+            Control::Hold => std::thread::sleep(Duration::from_secs(2)),
+            Control::Drop => {
+                react(c, r, "👀", false);
+                return Ok(());
+            }
+        }
+    }
     let posted = call(c, reply)?;
     let ok = out.status.success();
     react(c, r, "👀", false);
@@ -226,4 +276,115 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
         Some(if ok { "Done" } else { "The command failed" }),
         posted["comment"].as_str(),
     )
+}
+
+/// What the run's owner wants now (feature `floor`): a node sees pause and
+/// stop on its next poll of `node_runs`.
+enum Control {
+    /// Queued or running: go on (after a resume, say so again).
+    Go,
+    /// Paused: hold the work where it is.
+    Hold,
+    /// Stopped, finished or handed to another node: drop it.
+    Drop,
+}
+
+fn control(c: &Client, run: &str) -> Control {
+    let _ = call(c, json!({"action": "sync", "wait": 0}));
+    let Ok(runs) = call(c, json!({"action": "node_runs"})) else {
+        return Control::Go;
+    };
+    let state = runs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x["id"] == run)
+        .map(|x| x["state"].as_str().unwrap_or("").to_string());
+    match state.as_deref() {
+        Some("paused") => Control::Hold,
+        Some("queued") | Some("running") => Control::Go,
+        _ => Control::Drop,
+    }
+}
+
+/// Signals the command's whole process group.
+fn signal(child: &std::process::Child, sig: &str) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args([&format!("-{sig}"), "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = (child, sig);
+}
+
+/// Waits for the command, checking every two seconds whether the run was
+/// paused (the command is suspended until it's resumed) or stopped (the
+/// command is killed: `None`).
+fn watch(
+    c: &Client,
+    r: &Value,
+    mut child: std::process::Child,
+) -> Result<Option<std::process::Output>> {
+    use std::io::Read;
+    let run = r["id"].as_str().unwrap_or("").to_string();
+    let read = |p: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut b);
+            }
+            b
+        })
+    };
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let mut held = false;
+    let mut checked = std::time::Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if checked.elapsed() >= Duration::from_secs(2) {
+            checked = std::time::Instant::now();
+            match control(c, &run) {
+                Control::Hold if !held => {
+                    signal(&child, "STOP");
+                    held = true;
+                }
+                Control::Go if held => {
+                    signal(&child, "CONT");
+                    held = false;
+                    let _ = set(c, r, "running", Some("Working on it"), None);
+                }
+                Control::Drop => {
+                    signal(&child, "CONT");
+                    signal(&child, "KILL");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(None);
+                }
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    Ok(Some(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    }))
 }

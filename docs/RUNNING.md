@@ -185,6 +185,40 @@ URI `<public URL>/v1/basecamp/oauth`, then in a space (as its admin):
 `sign_in` link it answers with. The server needs `--public-url` for the
 sign-in to come back to it.
 
+### Connecting T3 Code
+
+Blastfurnace works with T3 Code through the MCP endpoint every T3 Code
+environment serves. The environment needs an https address: turn on T3
+Connect (Settings, Sharing & access, or `t3 connect`) or Tailscale HTTPS,
+then print the address with `t3 mcp url`. In a space, as its admin:
+`connect_t3 space=… url=https://…/mcp` (add `project=…` to follow one
+project, else all of them) and open the `sign_in` link it answers with.
+Approve it on T3 Code's page with your T3 Connect account or a pairing
+code from `t3 auth pairing create`. The server needs `--public-url` for
+the sign-in to come back. Grant at least "Supervised" access so replies
+and stopping a turn work; "Read only" shows threads but can't write.
+
+Milestones arrive at once by webhook only when `--public-url` is https
+(T3 Code calls public https addresses only); otherwise the server reads
+the threads every three minutes. The sign-in lasts 30 days; then
+`t3_connections` shows `needs sign-in` and `t3_sign_in` gives a new link.
+
+What was checked: the MCP path, the OAuth endpoints and PKCE rules, the
+tool names and their arguments and results (`t3_thread_list`,
+`t3_thread_read`, `t3_thread_send`, `t3_thread_interrupt`,
+`t3_pending_request`), the activity item types, the milestone event
+shapes, and that outside apps can't approve a permission request, all
+read from T3 Code's public source on 2026-12-17. The webhook format
+(Standard Webhooks headers and signature) is from the MCP events
+specification (SEP-3415) that T3 Code's server implements. Not checked
+against a live T3 Code: that `initialize` with protocol revision
+2025-06-18 and a session id is accepted next to the newer stateless
+revision, that `events/subscribe` works in such a session with the
+extension declared in `_meta`, the `file_change` text layout (`+A -D` on
+its second line), and whether a token from `t3 auth session issue` is
+accepted as `token`. There is no `t3 thread` CLI fallback: it only runs
+on the T3 Code machine itself and adds nothing the MCP endpoint lacks.
+
 ### Connecting Linear, Jira, Asana, Trello, monday.com or ClickUp
 
 A space admin makes a token in the tool, lists what it can follow with
@@ -412,6 +446,70 @@ machine as the relay, plain `ws://127.0.0.1:<port>` works (`ws://` is
 refused for any other host). `packaging/flux-node/` has a Dockerfile and a
 compose file that runs the node in the relay's network namespace.
 
+### Weld gateway
+
+Weld links a space with a channel in **another company's** Slack
+workspace (see [PROTOCOL.md](PROTOCOL.md#weld-weld)). The Slack-facing
+end is a **gateway**: any server can be one, with a Slack app its admin
+makes once. Companies then link through it; a company can also be its own
+gateway (a "direct" link).
+
+Both the gateway and each company's server turn federation on first
+(`federation_settings enabled=true domain=… url=…`): their requests to
+each other are signed with the federation key.
+
+**Make the Slack app.** At api.slack.com/apps: Create New App, From a
+manifest, and paste [weld-slack-manifest.json](weld-slack-manifest.json)
+with `weld.example.com` changed to your server's address (or paste the
+manifest `weld_gateway` shows, which has it filled in). The scopes are
+only what one channel needs: reading and posting messages, reactions,
+people's names, the workspace's name and plan, and the `/weld` command.
+For other workspaces to install it, turn on Manage Distribution.
+
+**Turn the gateway on** with the app's Client ID, Client Secret and
+Signing Secret (Basic Information):
+
+```bash
+blastfurnace weld_gateway enabled=true product=Blastfurnace app_name="Blastfurnace Weld" client_id=… client_secret=… signing_secret=…
+```
+
+`product` is the name people's messages are "via" in Slack. Slack checks
+the events URL when you save the manifest, so turn the gateway on first.
+Slack admins install the app at `https://<server>/v1/weld/slack/install`.
+For a self-run app installed in one workspace, add its bot token instead:
+`blastfurnace weld_gateway bot_token=xoxb-…`.
+
+**The Slack Marketplace.** Slack lists a new app only once it has 10
+active workspace installs, after its own review, so a gateway starts as
+an unlisted beta (`listed` stays false) installed by link. The
+Marketplace's rules forbid apps that replicate Slack or export its data,
+and impersonating users: Weld posts as the app, labels each message
+"via …", shares one channel at a time and never imports history. Have
+your counsel check Slack's API terms before you offer a gateway to other
+companies.
+
+**Weld a space** (the company's server admin):
+
+```bash
+blastfurnace weld_invite space=s_… gateway=weld.example.com company_name="Beta Corp"
+```
+
+Give the code it prints to the Slack workspace's admin, who adds the app
+to the channel and runs `/weld connect <code>` there. Then:
+
+```bash
+blastfurnace weld_requests
+blastfurnace weld_accept request=wl_…
+```
+
+Compare the verification code with the Slack admin if you want to be sure
+you're linking with the right workspace. The other company's messages
+are kept for `retention_days` (365), and never more than 90 days on a
+free Slack workspace (`slack_plan=free|paid` on `weld_accept` or
+`weld_update` overrides what Slack reported). The space's AI label
+becomes `local_only`: only a model on this server answers there.
+`weld_disconnect link=wl_…` ends it; so does `/weld disconnect` in Slack.
+
 ### Messaging channels (Tuyeres)
 
 A server admin sets up each channel with `set_channel_adapter kind=…`
@@ -544,6 +642,49 @@ with the key in `key` there (or `BLASTFURNACE_KEY`).
 
 Agents use the CLI the same way: sign in as an agent account, then
 report with `run` (steps can be plain strings or `{text, state}`).
+
+### Team skills
+
+Write the team's approved skills that you can use into Claude Code's and
+Codex's skill folders:
+
+```bash
+blastfurnace skills sync --dry-run
+```
+
+```bash
+blastfurnace skills sync --target both
+```
+
+`--target` is `claude` (`~/.claude/skills/<name>/`), `codex`
+(`~/.agents/skills/<name>/`) or `both` (the default). `--dir DIR` uses
+`DIR/.claude/skills` and `DIR/.agents/skills` instead of your home folder,
+which is how a project gets its own copy. (Older Codex releases read
+`~/.codex/skills` instead; sync doesn't write there.) Each skills
+folder gets `.blastfurnace-skills.json`, the list of what Blastfurnace
+wrote: a skill you made yourself, a file you added, or a skill you
+changed since the last sync is never overwritten or deleted, and a skill
+whose company signature or files don't check is refused. Run it again
+whenever you like (or from cron); it only changes what changed.
+
+```bash
+blastfurnace skills list
+```
+
+```bash
+blastfurnace skills publish ./sql-style --space s_…
+```
+
+```bash
+blastfurnace skills pull sql-style --target claude
+```
+
+`publish` proposes the folder for review (its name must be the `name` in
+its `SKILL.md`; hidden files are left out; symbolic links and binary files
+are refused). Reviewers approve on the post's card or with `blastfurnace
+skill_review version=sv_… decision=approve`. Workers list a run's skills
+in the prompt, and agents read one with `blastfurnace skill_get
+name=…` (the worker's `BLASTFURNACE_RUN` picks the run's Apprentice).
 
 ## Linking the client core into an app
 

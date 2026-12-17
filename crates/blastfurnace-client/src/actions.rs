@@ -36,8 +36,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("feed", "{space?, before?, limit?, unread_only?}"),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
-    ("post", "{space, title, body?, type?, no_bump?, card?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post"),
-    ("comment", "{post, parent?, body, kind?, anchor?, card?}"),
+    ("post", "{space, title, body?, type?, no_bump?, card?, files?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post"),
+    ("comment", "{post, parent?, body, kind?, anchor?, card?, files?}: files as for post"),
     ("edit_post", "{post, title?, body?, card?}: card replaces the post's card"),
     ("edit_comment", "{comment, body}"),
     ("delete", "{target}: a post or comment"),
@@ -55,8 +55,13 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment) needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
-    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?}: node is a device id or \"here\""),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, skill_review, t3_action or tool_action, always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
+    ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
+    ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
+    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}"),
+    ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
+    ("review_inbox", "Finished runs you asked for that wait for your review"),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
     ("memory_write", "{path, body, scope?}: add or replace a note (Markdown)"),
@@ -126,6 +131,20 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("slag", "{space?}: the Slag list: what was cut, and why"),
     ("slag_add", "{space or post, title, reason}"),
     ("slag_remove", "{id}"),
+    ("skills", "{run?, space?, served?}: the team's skill library: skills you can use, review or keep [{id, name, description, version, number, digest, files, executable, granted, archived, pending: [{version, number, post, space, proposed_by, flagged}], grants?}]; with served (or for agents and runs) only approved versions granted to you"),
+    ("skills_list", "{space?, run?}: the approved skills granted to you, or to the Apprentice of run (BLASTFURNACE_RUN by default): [{name, description, version, number}]"),
+    ("skill", "{skill (a name or id), version?, run?, space?}: one skill with its files {id, name, description, version, number, status, current, served, digest, files: {path: text}, entries, executable, statement, flagged, post, space}; a draft only for its reviewers"),
+    ("skill_get", "{name, space?, run?}: an approved skill granted to you (or the run's Apprentice), its company signature and files checked: {name, description, version, number, digest, files: {path: text}, executable, verified}. Counted as a use"),
+    ("skill_propose", "{dir? (a skill folder with SKILL.md) or files?: {path: text}, space?, merge_of?: [skill…], note?}: propose a new skill or a change; makes a draft version and a review post with the diff (in space, or the Skills space). Secrets are refused; prompt-injection text is flagged. -> {skill, name, version, number, status, post, space, digest, flagged, executable}"),
+    ("skill_review", "{version, decision: approve|reject, note?}: an Artisan of the review space or a Maester (a person, not the proposer) approves or sends back a draft; a flagged version needs a note"),
+    ("skill_grant", "{skill, company?: true | space? | account?}: let the whole company (Maesters), a space (its admins) or a named Apprentice (Maesters) use a skill"),
+    ("skill_revoke", "{skill, company?: true | space? | account?}: take a grant away"),
+    ("skill_versions", "{skill}: every version: [{version, number, status: proposed|approved|rejected, current, digest, base, proposed_by, reviewed_by, note, post, flagged}]"),
+    ("skill_rollback", "{skill, version (an id or number)}: serve an earlier approved version again (Maesters, Artisans of its review space)"),
+    ("skill_usage", "{days?}: for the Maester: per skill uses (all, recent, by via), accounts, unused, stale, ungranted; and possible duplicates"),
+    ("skill_curate", "{agent?, days?}: ask for the library to be tidied: a Request post with the usage report in the Skills space, and a run for agent (an Apprentice) on a node there"),
+    ("skills_sync", "{target?: claude|codex|both, dir?, dry_run?}: write the approved skills you can see into ~/.claude/skills and ~/.agents/skills (or under dir), signatures checked; never touches skills it didn't write"),
+    ("skill_pull", "{skill, target?, dir?, dry_run?}: write one approved skill the same way"),
     ("tools", "{id?}: tools asked for, built, approved and on the server's shelf (with an id: its files)"),
     ("tool_request", "{space, name, kind?: cli|skill|mcp|memory, description, agent?}: make me a tool; with agent, an Apprentice is asked to build it"),
     ("tool_submit", "{id, files?: {path: text}, dir?}: send the built files (an agent's working folder by default); secrets are refused"),
@@ -204,6 +223,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_connections", "{space?}: project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error}]; never their tokens"),
     ("tool_sync", "{connection}: read what changed in the tool now -> {events}"),
     ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay"),
+    ("connect_t3", "{space, url, project?, name?, token?}: connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts"),
+    ("t3_connections", "{space?}: T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error}]"),
+    ("t3_sign_in", "{t3}: a fresh T3 Code sign-in link (space admins)"),
+    ("t3_sync", "{t3}: read what changed in T3 Code now"),
+    ("disconnect_t3", "{t3}: stop following a T3 Code environment (space admins)"),
+    ("t3_action", "{post, do: reply|answer|deny, body?, run?}: act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code"),
     ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall"),
     ("tool_statuses", "{post}: the statuses the item behind a post can move to: [{id, name, done}]"),
     ("tool_people", "{post}: the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username)"),
@@ -250,6 +275,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("meetings_sync", "{meetings}: read new meetings now"),
     ("disconnect_meetings", "{meetings}: stop reading a meeting-notes tool (space admins)"),
     ("meeting_import", "{space, title, minutes, source?, url?, when?, attendees?, id?}: bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items}"),
+    ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day"),
+    ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}"),
+    ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}"),
+    ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}"),
+    ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
+    ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
     ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
     ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
@@ -257,11 +288,21 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("smelter_job", "{id}: one import's progress, counts and errors"),
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
-    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
-    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
+    ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit and the change it sits on; {repo, changes: [{change, commit, title, parent}]}. Reads only"),
+    ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label, body?, labels?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen); comments go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label|merge|review|merge_stack|queue_add|queue_remove|swarm_approve|swarm_close|swarm_queue, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment, confirmed?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts \"confirm:\". Comments and reviews go through the secret firewall"),
+    ("stacks", "{space?, repo?}: stacked changes in your spaces (a pull request whose base is another's head branch, a jj change on another's change, a Radicle patch on another's head): [{post (the stack's post: the bottom change's), space, space_name, hook, forge, repo, via: branch|change|patch, title, changes: [{post, number, label, title, state, checks, mergeable, review, head, base, on, queued, url}] bottom first}]"),
+    ("merge_queue", "{space?, repo?}: the merge queues of your spaces' forge connections (those with anything queued lately, or the one repo): [{hook, space, space_name, forge, repo, mode: server|github, items: [{post, number, label, title, state: queued|merging|forge, position, checks, mergeable, review, method, added_by, added_at, updated_at, reason, url}], recent: [the last 10 merged, dropped or removed, with reason]}]"),
+    ("queue_add", "{post, method?: merge|squash|rebase}: put an open pull request in its repository's merge queue: GitHub's own when the base branch has one, else the server's, which merges queued pull requests one at a time once checks pass, dropping (with a note, and a run asked of the space's fixer agent if set) any that fail or conflict; {ok, post, mode, position, queue}"),
+    ("queue_remove", "{post}: take a pull request out of the merge queue; {ok, post, queue}"),
+    ("swarms", "{space?}: agent change swarms (two or more changes naming the same post or task id) in your spaces: [{task_post, task_title, space, swarm_post, summary, counts: {total, open, merged, closed, checks: {passed, failed, pending}, approved, changes_requested, queued}, changes: [{post, forge, repo, number, label, title, state, checks, mergeable, review, queued, url}]}]"),
+    ("swarm_action", "{post, do: approve|close|queue, method?, confirmed}: approve, close or queue every open change of the swarm (post: the swarm's post or its task's); needs confirmed: true, else the error starts \"confirm:\"; carries on past failures: {ok, swarm, task_post, do, done, skipped: [{…, why}], failed: [{…, error}]}"),
+    ("release_create", "{space, repo, tag, name?, notes?, draft?, target?, confirmed}: publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts \"confirm:\"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as}"),
+    ("releases", "{space?, repo?}: releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}]"),
+    ("forge_settings", "{space, fixer?, scribe?, anchor_releases?}: the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors}"),
+    ("pull_requests", "{space?, state?: open|merged|closed, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url}]"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
     ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
@@ -282,6 +323,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("federation_block", "{domain | key, on?}: refuse a domain or a federation key (key id fk_… or public key) for every request and link; on false unblocks (server admins)"),
     ("federation_rotate_key", "Replace this server's federation key; the change is signed by the old key and announced to every pinned peer (server admins)"),
     ("federation_sync", "Push, forward and pull shared spaces now instead of waiting (server admins) -> {pushed, forwarded, pulled, errors}"),
+    ("weld_status", "Weld (a space linked with another company's Slack channel): {admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}"),
+    ("weld_gateway", "{enabled?, product?, app_name?, client_id?, client_secret?, signing_secret?, listed?, bot_token?}: run this server as a Weld gateway, the Slack-facing end (server admins). With no settings, shows them (never secrets) with the Slack app manifest, the install, events, commands and redirect addresses, installs and links; bot_token adds a Slack workspace's install by hand (a self-run app) -> {enabled, product, app_name, manifest, install_url, events_url, commands_url, installs, links, queued}"),
+    ("weld_invite", "{space, gateway?, company_name?, retention_days?, days?}: weld a space with a channel in another company's Slack (server admins): gateway is the domain of the server running the Slack app, or direct for this server's own; adds @furnace to the space. company_name is how you're named in Slack; retention_days how long their messages stay (365). -> {link, code, expires_at, app_name, install, how}: give code to the Slack workspace's admin, who runs /weld connect <code> in the channel"),
+    ("weld_requests", "Welds the Slack side approved, waiting for this server's admin: {requests: [{id, space, space_name, team_name, team_domain, channel_name, approved_by, plan, code, …}]} (server admins); compare code with the Slack admin"),
+    ("weld_accept", "{request, retention_days?, slack_plan?: free|paid|auto, ai?: allowed|local_only|not_allowed}: accept a weld (server admins): the gateway posts a notice in the channel and new messages flow both ways. The space's AI label becomes local_only unless set -> the link"),
+    ("weld_decline", "{request}: decline a weld (server admins)"),
+    ("weld_links", "{space?}: welds: [{id, space, space_name, gateway, state: invited|pending|active|declined|disconnected|expired, company_name, team, team_name, team_domain, channel, channel_name, approved_by, product, plan, slack_plan, retention_days, keep_days, ai, code (the verification code), invite_code (while invited; server admins), error, messages_in, messages_out}]"),
+    ("weld_update", "{link, retention_days?, slack_plan?: free|paid|auto, ai?}: change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once"),
+    ("weld_disconnect", "{link}: end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention"),
     ("invite", "Make a one-time invite code (server admins)"),
     ("devices", "Your devices"),
     ("revoke_device", "{device}"),
@@ -612,7 +662,7 @@ impl Client {
         })
     }
 
-    fn space_of_target(&self, target: &str) -> Result<String> {
+    pub(crate) fn space_of_target(&self, target: &str) -> Result<String> {
         self.with_store(|s| {
             s.conn()
                 .query_row(
@@ -645,8 +695,24 @@ impl Client {
         })
     }
 
+    /// Signs and sends a Forge Floor plan's ops in order; answers the plan's
+    /// own answer with the events sent.
+    fn submit_plan(&self, plan: blastfurnace_engine::FloorPlan) -> Result<Value> {
+        let mut events = Vec::new();
+        let mut pending = false;
+        for op in plan.ops {
+            let sent = self.submit_now(&plan.space, op)?;
+            pending |= sent["pending"].as_bool().unwrap_or(false);
+            events.push(sent["event"].clone());
+        }
+        let mut out = plan.out;
+        out["events"] = json!(events);
+        out["pending"] = json!(pending);
+        Ok(out)
+    }
+
     /// Queue an op and try to send it straight away; offline is fine.
-    fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
+    pub(crate) fn submit_now(&self, space: &str, op: Op) -> Result<Value> {
         let id = self.submit(space, op)?;
         let sent = match self.require_session().and_then(|sess| self.push(&sess)) {
             Ok(_) => true,
@@ -685,6 +751,56 @@ impl Client {
         })?;
         Ok(json!({ "event": id, "pending": pending }))
     }
+}
+
+/// What reads or writes this machine's files: a whole action (`None`), or
+/// an action when it's given that parameter. Allowed only in a client on
+/// the person's own machine; a client running inside a server (a
+/// connector's `/mcp`) refuses them, so no one reaches the server's disk.
+pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
+    ("jj_changes", None),
+    ("jj_publish", None),
+    ("log_escrow", None),
+    ("log_read", None),
+    ("log_retention", None),
+    ("logs", None),
+    ("logs_wipe", None),
+    ("memory_folder", None),
+    ("share", Some("file")),
+    ("skill_propose", Some("dir")),
+    ("skill_propose", Some("folder")),
+    ("skill_pull", None),
+    ("skills_sync", None),
+    ("spend_import", Some("file")),
+    ("tool_install", None),
+    ("tool_submit", Some("dir")),
+];
+
+/// Parameters that name a local file in any action (present or future),
+/// refused server-side whatever the action.
+const LOCAL_KEYS: &[&str] = &["local_file", "local_path", "download_to", "save_to"];
+
+fn refuse_local(action: &str, r: &Value) -> Result<()> {
+    let has = |k: &str| r.get(k).is_some_and(|v| !v.is_null());
+    for (a, p) in LOCAL_ONLY {
+        if *a != action {
+            continue;
+        }
+        match p {
+            None => bail!("forbidden: {action} uses files on the machine it runs on, so it works only in the app or CLI on your own computer, not through a connector"),
+            Some(k) if has(k) => bail!("forbidden: {action} can't take {k} here: it names a file on the server's machine. Send the contents instead, or run it from your own computer"),
+            _ => {}
+        }
+    }
+    // Without files, tool_submit would read the working folder from the
+    // environment, which inside a server is the server's.
+    if action == "tool_submit" && !has("files") {
+        bail!("forbidden: tool_submit needs files {{path: text}} here; a folder can only be sent from your own computer");
+    }
+    if let Some(k) = LOCAL_KEYS.iter().find(|k| has(k)) {
+        bail!("forbidden: {k} names a file on the server's machine; it works only on your own computer");
+    }
+    Ok(())
 }
 
 pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
@@ -740,6 +856,9 @@ pub fn dispatch(c: &Client, r: &Value) -> Result<Value> {
 
 fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
     let action = r["action"].as_str().context("action is required")?;
+    if c.is_server_side() {
+        refuse_local(action, r)?;
+    }
     match action {
         "find_server" => {
             let known: Vec<String> = c.session()?.map(|s| vec![s.server]).unwrap_or_default();
@@ -927,9 +1046,14 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     .collect::<Vec<_>>())
             })?;
             v["pending"] = json!(pending);
+            v["attachments"] = json!(c.with_store(|st| st.attachments(None, Some(post), None))?);
             Ok(v)
         }
+        "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" => {
+            crate::attach::action(c, action, r)
+        }
         "post" => {
+            let files = c.files_from_request(r)?;
             let post = new_id("p");
             let op = Op::PostCreate {
                 post: post.clone(),
@@ -941,11 +1065,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(s(r, "space")?, op)?;
             out["post"] = json!(post);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(s(r, "space")?, &post, &files, true)?);
+            }
             Ok(out)
         }
         "comment" => {
             let post = s(r, "post")?;
             let space = c.space_of_post(post)?;
+            let files = c.files_from_request(r)?;
             let comment = new_id("c");
             let op = Op::CommentCreate {
                 comment: comment.clone(),
@@ -958,6 +1086,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             let mut out = c.submit_now(&space, op)?;
             out["comment"] = json!(comment);
+            if !files.is_empty() {
+                out["files"] = json!(c.attach_files(&space, &comment, &files, true)?);
+            }
             Ok(out)
         }
         "edit_post" => {
@@ -1341,9 +1472,59 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 result_comment: os(r, "result_comment"),
                 node: c.node_id(os(r, "node"))?,
             };
+            // What the run made goes with the step update (feature `floor`).
+            let artifacts = match r.get("artifacts").filter(|v| !v.is_null()) {
+                Some(a) => {
+                    let list: Vec<RunArtifact> =
+                        serde_json::from_value(a.clone()).map_err(|_| anyhow!("invalid: artifacts are [{{kind, title, url|post|comment}}]"))?;
+                    let extra = Op::RunArtifacts { run: run.clone(), artifacts: list };
+                    extra.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+                    Some(extra)
+                }
+                None => None,
+            };
             let mut out = c.submit_now(&space, op)?;
+            if let Some(extra) = artifacts {
+                c.submit_now(&space, extra)?;
+            }
             out["run"] = json!(run);
             Ok(out)
+        }
+        "runs" => {
+            let sess = c.require_session()?;
+            let mut q: blastfurnace_engine::FloorQuery = serde_json::from_value(r.clone()).map_err(|e| anyhow!("invalid: {e}"))?;
+            if q.node.as_deref() == Some("here") {
+                q.node = Some(sess.device.clone());
+            }
+            c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))
+        }
+        "review_inbox" => {
+            let sess = c.require_session()?;
+            c.with_store(|st| Ok(serde_json::to_value(st.review_inbox(&sess.account)?)?))
+        }
+        "run_control" => {
+            let sess = c.require_session()?;
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| st.plan_run_control(&sess.account, s(r, "run")?, s(r, "do")?, node.as_deref()))?;
+            c.submit_plan(plan)
+        }
+        "agent_start" => {
+            let sess = c.require_session()?;
+            let agents: Vec<String> = match &r["agents"] {
+                Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+                Value::String(t) => t.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect(),
+                _ => bail!("invalid: agents is a list of ids or @handles"),
+            };
+            let node = c.node_id(os(r, "node"))?;
+            let plan = c.with_store(|st| {
+                st.plan_agent_start(&sess.account, s(r, "space")?, s(r, "ask")?, &agents, node.as_deref(), r["title"].as_str(), r["post"].as_str())
+            })?;
+            c.submit_plan(plan)
+        }
+        "run_review" => {
+            let sess = c.require_session()?;
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str()))?;
+            c.submit_plan(plan)
         }
         "share" => {
             // Either a file on disk, or text straight from an editor (name says what it is).
@@ -1646,6 +1827,10 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "slag_remove" => {
             let sess = c.require_session()?;
             c.delete(&sess, &format!("/v1/slag/{}", s(r, "id")?))
+        }
+        "skills" | "skills_list" | "skill" | "skill_get" | "skill_propose" | "skill_review" | "skill_grant" | "skill_revoke"
+        | "skill_versions" | "skill_rollback" | "skill_usage" | "skill_curate" | "skills_sync" | "skill_pull" => {
+            crate::skills::action(c, action, r)
         }
         "tools" => {
             let sess = c.require_session()?;
@@ -2314,6 +2499,43 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             c.post(&sess, "/v1/basecamp/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body")}))
         }
+        "connect_t3" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            // @furnace signs the posts T3 Code's threads become.
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "url": s(r, "url")?});
+            for k in ["project", "name", "token"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/t3", &b)
+        }
+        "t3_connections" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/t3{q}"), std::time::Duration::from_secs(20))
+        }
+        "t3_sign_in" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/t3/{}/sign_in", urlencoding(s(r, "t3")?)), &json!({}))
+        }
+        "t3_sync" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/t3/{}/sync", urlencoding(s(r, "t3")?)), &json!({}))
+        }
+        "disconnect_t3" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/t3/{}", urlencoding(s(r, "t3")?)))
+        }
+        "t3_action" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/t3/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body"), "run": os(r, "run")}))
+        }
         "tool_projects" | "connect_tool" => {
             let sess = c.require_session()?;
             let space = s(r, "space")?;
@@ -2772,7 +2994,84 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "forge_action" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
-            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels")}))
+            c.post(
+                &sess,
+                &format!("/v1/forge/{post}/action"),
+                &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
+                    "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event"),
+                    "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "stacks" | "merge_queue" | "swarms" | "releases" => {
+            let sess = c.require_session()?;
+            let path = match action {
+                "stacks" => "stacks",
+                "merge_queue" => "queue",
+                "swarms" => "swarms",
+                _ => "releases",
+            };
+            let mut q = vec![];
+            for k in ["space", "repo"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            c.get(&sess, &format!("/v1/forge/{path}?{}", q.join("&")), std::time::Duration::from_secs(20))
+        }
+        "queue_add" | "queue_remove" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            c.post(&sess, &format!("/v1/forge/{post}/action"), &json!({"action": action, "method": os(r, "method")}))
+        }
+        "swarm_action" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let what = s(r, "do")?;
+            anyhow::ensure!(matches!(what, "approve" | "close" | "queue"), "invalid: do is approve, close or queue");
+            c.post(
+                &sess,
+                &format!("/v1/forge/{post}/action"),
+                &json!({"action": format!("swarm_{what}"), "method": os(r, "method"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "release_create" => {
+            let sess = c.require_session()?;
+            c.post(
+                &sess,
+                "/v1/forge/releases",
+                &json!({"space": s(r, "space")?, "repo": s(r, "repo")?, "tag": s(r, "tag")?, "name": os(r, "name"), "notes": os(r, "notes"),
+                    "draft": r.get("draft").and_then(|v| v.as_bool()), "target": os(r, "target"), "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+            )
+        }
+        "forge_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let mut body = json!({"space": space});
+            let mut change = false;
+            for k in ["fixer", "scribe", "anchor_releases"] {
+                if let Some(v) = r.get(k) {
+                    body[k] = v.clone();
+                    change = true;
+                }
+            }
+            if change {
+                c.put(&sess, "/v1/forge/settings", &body)
+            } else {
+                c.get(&sess, &format!("/v1/forge/settings?space={}", urlencoding(space)), std::time::Duration::from_secs(20))
+            }
+        }
+        "pull_requests" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            for k in ["space", "state"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            if let Some(n) = r.get("limit").and_then(|v| v.as_u64()) {
+                q.push(format!("limit={n}"));
+            }
+            c.get(&sess, &format!("/v1/forge/pulls?{}", q.join("&")), std::time::Duration::from_secs(20))
         }
         "forge_token" => {
             let sess = c.require_session()?;
@@ -2891,6 +3190,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             Ok(out)
         }
         a if a.starts_with("federation_") => federation(c, a, r),
+        a if a.starts_with("weld_") => weld(c, a, r),
         other => {
             let _ = normalize_server;
             bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
@@ -3057,6 +3357,114 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
             )?;
             let _ = c.sync(0);
             Ok(out)
+        }
+        other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
+    }
+}
+
+/// Weld (spec §15): a space linked with another company's Slack channel.
+/// The server does the work; these call its routes.
+fn weld(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let t = Duration::from_secs(60);
+    let pick = |keys: &[&str]| {
+        let mut b = json!({});
+        for k in keys {
+            if let Some(v) = r.get(*k).filter(|v| !v.is_null()) {
+                b[*k] = v.clone();
+            }
+        }
+        b
+    };
+    match action {
+        "weld_status" => c.get(&sess, "/v1/weld", t),
+        "weld_gateway" => {
+            if let Some(tok) = os(r, "bot_token") {
+                return c.post_long(
+                    &sess,
+                    "/v1/admin/weld/gateway/installs",
+                    &json!({"bot_token": tok}),
+                    t,
+                );
+            }
+            let b = pick(&[
+                "enabled",
+                "product",
+                "app_name",
+                "client_id",
+                "client_secret",
+                "signing_secret",
+                "listed",
+                "api",
+            ]);
+            if b.as_object().is_some_and(|o| o.is_empty()) {
+                c.get(&sess, "/v1/admin/weld/gateway", t)
+            } else {
+                c.put(&sess, "/v1/admin/weld/gateway", &b)
+            }
+        }
+        "weld_invite" => {
+            let space = s(r, "space")?;
+            // @furnace signs the posts the Slack side's messages become.
+            let bot = c
+                .with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?
+                .unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(
+                    space,
+                    Op::MemberSet {
+                        account: bot,
+                        role: Role::Agent,
+                    },
+                )?;
+            }
+            let b = pick(&["space", "gateway", "company_name", "retention_days", "days"]);
+            c.post_long(&sess, "/v1/weld/invites", &b, t)
+        }
+        "weld_requests" => c.get(&sess, "/v1/admin/weld/requests", t),
+        "weld_accept" => {
+            let id = urlencoding(s(r, "request")?);
+            let b = pick(&["retention_days", "slack_plan", "ai"]);
+            c.post_long(
+                &sess,
+                &format!("/v1/admin/weld/requests/{id}/accept"),
+                &b,
+                t,
+            )
+        }
+        "weld_decline" => {
+            let id = urlencoding(s(r, "request")?);
+            c.post_long(
+                &sess,
+                &format!("/v1/admin/weld/requests/{id}/decline"),
+                &json!({}),
+                t,
+            )
+        }
+        "weld_links" => match os(r, "space") {
+            Some(sp) => c.get(
+                &sess,
+                &format!("/v1/weld/links?space={}", urlencoding(&sp)),
+                t,
+            ),
+            None => c.get(&sess, "/v1/weld/links", t),
+        },
+        "weld_update" => {
+            let id = urlencoding(s(r, "link")?);
+            let mut b = pick(&["retention_days", "slack_plan", "ai"]);
+            b["do"] = json!("update");
+            let out = c.post_long(&sess, &format!("/v1/weld/links/{id}"), &b, t)?;
+            let _ = c.sync(0);
+            Ok(out)
+        }
+        "weld_disconnect" => {
+            let id = urlencoding(s(r, "link")?);
+            c.post_long(
+                &sess,
+                &format!("/v1/weld/links/{id}"),
+                &json!({"do": "disconnect"}),
+                t,
+            )
         }
         other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
     }

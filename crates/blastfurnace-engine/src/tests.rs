@@ -1485,7 +1485,14 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP INDEX events_redacted_by;
+            "DROP INDEX runs_seq;
+             DROP INDEX runs_requested_by;
+             ALTER TABLE runs DROP COLUMN review;
+             ALTER TABLE runs DROP COLUMN review_by;
+             ALTER TABLE runs DROP COLUMN review_note;
+             ALTER TABLE runs DROP COLUMN review_at;
+             ALTER TABLE runs DROP COLUMN artifacts;
+             DROP INDEX events_redacted_by;
              ALTER TABLE events DROP COLUMN redacted_by;
              UPDATE events SET json = json_set(json, '$.event.op.card', json('{\"kind\":\"x\",\"title\":\"old card words\"}'))
                WHERE redacted = 1 AND kind IN ('post_create', 'comment_create');
@@ -1620,4 +1627,162 @@ fn encrypted_spaces_take_sealed_words_and_one_commit_per_epoch() {
         .unwrap();
     let r = s.mls_roster("s_board").unwrap();
     assert_eq!((r.epoch, r.devices.len(), r.leftovers.len()), (2, 1, 0));
+    // Files aren't encrypted yet, so they can't be attached.
+    let e = s
+        .host_apply(&aiko.ev(
+            "s_board",
+            Op::Attach {
+                target: "p_5".into(),
+                file: FileRef {
+                    id: "f_1".into(),
+                    name: "plan.pdf".into(),
+                    mime: "application/pdf".into(),
+                    size: 10,
+                    sha256: "0".repeat(64),
+                    width: None,
+                    height: None,
+                },
+                on: true,
+            },
+        ))
+        .unwrap_err();
+    assert!(e.to_string().contains("can't be attached"), "{e}");
+}
+
+#[test]
+fn floor_pause_is_kept_and_reviews_requeue() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    let ken = User::new(&s, "ken");
+    let mai = User::new(&s, "mai");
+    let bot = User::new(&s, "bot");
+    let lee = User::new(&s, "lee");
+    space(&mut s, &aiko, "s_f");
+    add(&mut s, &aiko, "s_f", &lee);
+    add(&mut s, &aiko, "s_f", &ken);
+    add(&mut s, &aiko, "s_f", &mai);
+    add(&mut s, &aiko, "s_f", &bot);
+    // Mai's second device: same account, not the node.
+    let mai2 = User {
+        id: mai.id.clone(),
+        key: DeviceKey::generate(),
+    };
+    let pk = mai2.key.public();
+    s.upsert_device(&DeviceInfo {
+        id: pk.id(),
+        account: mai.id.clone(),
+        public: pk.to_b64(),
+        name: "phone".into(),
+        revoked: false,
+    })
+    .unwrap();
+    s.host_apply(&ken.ev("s_f", post("p_f", "Flaky"))).unwrap();
+    s.host_apply(&mai.ev(
+        "s_f",
+        Op::NodeSet {
+            name: "Mac".into(),
+            runners: vec!["codex".into()],
+            accepting: true,
+        },
+    ))
+    .unwrap();
+    let node = mai.key.public().id();
+    let run = |by: &User, state: RunState, result: Option<&str>| {
+        by.ev(
+            "s_f",
+            Op::RunSet {
+                run: "r_f".into(),
+                post: "p_f".into(),
+                request_comment: None,
+                agent: bot.id.clone(),
+                state,
+                steps: vec![],
+                summary: None,
+                result_comment: result.map(Into::into),
+                node: Some(node.clone()),
+            },
+        )
+    };
+    s.host_apply(&run(&ken, RunState::Queued, None)).unwrap();
+    s.host_apply(&run(&mai, RunState::Running, None)).unwrap();
+    // Who asked pauses; the node can't carry on, the node's owner can
+    // resume from another device, and Lee (no part in it) can't.
+    s.host_apply(&run(&ken, RunState::Paused, None)).unwrap();
+    assert_eq!(s.runs_on_node(&node).unwrap()[0].state, "paused");
+    assert!(s.host_apply(&run(&mai, RunState::Running, None)).is_err());
+    s.host_apply(&run(&mai2, RunState::Queued, None)).unwrap();
+    s.host_apply(&run(&mai2, RunState::Paused, None)).unwrap();
+    let e = s
+        .host_apply(&run(&lee, RunState::Queued, None))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("forbidden"), "{e}");
+    s.host_apply(&run(&ken, RunState::Queued, None)).unwrap();
+    let floor = s.floor_runs(&ken.id, &FloorQuery::default()).unwrap();
+    assert_eq!(floor[0].runner, "codex");
+    assert_eq!(floor[0].node_name.as_deref(), Some("Mac"));
+
+    // Artifacts from the node; not from Lee.
+    let art = |by: &User| {
+        by.ev(
+            "s_f",
+            Op::RunArtifacts {
+                run: "r_f".into(),
+                artifacts: vec![RunArtifact {
+                    kind: "diff".into(),
+                    title: "Diff".into(),
+                    url: Some("https://example.com/d".into()),
+                    post: None,
+                    comment: None,
+                }],
+            },
+        )
+    };
+    s.host_apply(&art(&mai)).unwrap();
+    s.host_apply(&art(&mai)).unwrap();
+    assert!(s.host_apply(&art(&lee)).is_err());
+
+    // A review needs a finished run with a result, by who asked.
+    let review = |by: &User, verdict: ReviewVerdict, rc: Option<&str>| {
+        by.ev(
+            "s_f",
+            Op::RunReview {
+                run: "r_f".into(),
+                verdict,
+                note: None,
+                request_comment: rc.map(Into::into),
+            },
+        )
+    };
+    assert!(s
+        .host_apply(&review(&ken, ReviewVerdict::Accepted, None))
+        .is_err());
+    s.host_apply(&mai.ev("s_f", comment("c_res", "p_f", None, "Done")))
+        .unwrap();
+    s.host_apply(&run(&mai, RunState::Running, None)).unwrap();
+    s.host_apply(&run(&mai, RunState::Done, Some("c_res")))
+        .unwrap();
+    let f = s.review_inbox(&ken.id).unwrap();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].state, "review");
+    assert_eq!(f[0].artifacts.len(), 2, "one diff (once) and the result");
+    assert!(s
+        .host_apply(&review(&mai, ReviewVerdict::Accepted, None))
+        .is_err());
+    s.host_apply(&ken.ev("s_f", comment("c_again", "p_f", None, "@bot again")))
+        .unwrap();
+    s.host_apply(&review(&ken, ReviewVerdict::SentBack, Some("c_again")))
+        .unwrap();
+    let r = s.run("r_f").unwrap().unwrap();
+    assert_eq!(r.state, "queued");
+    assert_eq!(r.request_comment.as_deref(), Some("c_again"));
+    assert!(s.review_inbox(&ken.id).unwrap().is_empty());
+    s.host_apply(&run(&mai, RunState::Done, Some("c_res")))
+        .unwrap();
+    assert_eq!(s.review_inbox(&ken.id).unwrap().len(), 1);
+    s.host_apply(&review(&ken, ReviewVerdict::Accepted, None))
+        .unwrap();
+    assert!(s.review_inbox(&ken.id).unwrap().is_empty());
+    let f = s.floor_runs(&ken.id, &FloorQuery::default()).unwrap();
+    assert_eq!(f[0].state, "done");
+    assert_eq!(f[0].review.as_ref().unwrap().state, "accepted");
 }

@@ -100,6 +100,18 @@ out ends its tokens at once. The server does hold that device key: a
 connector's posts are signed by the server on the person's behalf, which
 the device's name makes plain.
 
+A connector runs inside the server, so nothing it is sent may name a path
+on the server's machine. Its client is marked as server-side, and the
+client's dispatch refuses, with a `forbidden` error, every action that
+works on local files (`skills_sync`, `skill_pull`, `tool_install`,
+`memory_folder`, `jj_changes`, `jj_publish`, the device log actions) and
+every local path parameter (`skill_propose dir`/`folder`, `tool_submit
+dir` or its working-folder default, `share file`, `spend_import file`, and
+`local_file`, `local_path`, `download_to` or `save_to` on any action).
+Whole actions of that kind aren't listed in `tools/list` either. Send
+contents instead (`files`, `text`, `csv`); paths work only in the app or
+CLI on the person's own computer.
+
 ## Forge webhooks
 
 Each hook has its own random secret. Deliveries must carry a valid
@@ -127,6 +139,34 @@ minutes) sent from the Slack account itself, or a server admin's
 confirmation; a link only changes how messages are attributed and
 mentioned, never what anyone may do.
 
+## Weld
+
+A weld links a space with another company's Slack channel through a
+gateway. Requests from Slack (events and the `/weld` command) are checked
+like the bridge's: `v0` HMAC with the gateway app's signing secret,
+within five minutes, each event once. Requests between the gateway and
+the company's server are federation's signed requests (RFC 9421, pinned
+keys, nonces), so neither end can be impersonated, and each end acts only
+on links that name the other; a direct link never leaves the server. The
+gateway's client secret, signing secret and bot tokens stay in its
+encrypted database and are never answered; it keeps no message content
+beyond a delivery queue of at most 24 hours and display names for a
+day, and the OAuth `state` is single use.
+
+The link needs both sides: the invite code is a one-time bearer secret
+(only its hash leaves the company's server), redeemed only by a Slack
+workspace admin in the channel, and the company's server admin accepts
+after seeing the workspace and the verification code. Anyone who learns
+an unused code could weld a channel of their own workspace to the space
+until the company's admin declines it, so pass codes privately and
+compare the verification code. Messages from Slack are signed by @furnace,
+pass the secret firewall, carry no card actions but `react`, are kept
+only for the link's retention (90 days at most on free Slack plans),
+and reach agents fenced as untrusted text; welded spaces default to the
+`local_only` AI label, and the server's AI refuses cloud models there.
+The gateway can read and could alter what it relays: choose a gateway
+operator you trust, or run your own (a direct link).
+
 ## Imports (the Smelter)
 
 Export files are untrusted. Uploads are kept in the server's data folder
@@ -149,6 +189,41 @@ signed by @furnace, never as the people who wrote them; the original
 author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
 server admins create spaces in an import.
+
+## Attached files
+
+Uploaded files are untrusted. Each piece of an upload is encrypted
+(AES-256-GCM, a random key per upload) as it reaches the disk under
+`<data>/attachments/uploads/`; finishing checks the SHA-256 the sender
+gave and re-encrypts the file into a blob under `<data>/attachments/blobs/`
+(both folders owner-only, files 0600): 64 KiB chunks sealed with AES-256-GCM
+under a random key per blob, each chunk's nonce carrying its index and a
+last-chunk flag so chunks can't be reordered or cut off. Blob keys and
+upload keys are wrapped with the server's file key, which is kept in the
+encrypted database (so the blobs alone, or the disk without `db.key`,
+reveal nothing). A blob is named by an HMAC of its content's hash under
+that key: the same file twice is stored once, and the name doesn't
+confirm a guess about what's in it. Incomplete uploads, and finished
+files never attached, are deleted after a day; each request stays under
+the request limit and the whole file under `upload_limit_mb`.
+
+A file is readable only by the members of a space where it is on a post
+or comment, by people who may read a Library document holding it, and by
+its uploader until it is first attached; anyone else gets "not found".
+Deleting the post or comment redacts the `attach` events, so access ends
+at once, and the server deletes the file, and its blob once no other file
+uses it, within seconds. Attaching needs the uploader (or someone who can
+already read the file), and the event's hash, size and type must be the
+upload's. Names are cut to their last path part, without control
+characters or text-direction marks, at most 255 bytes. Downloads are
+always `Content-Disposition: attachment` with `nosniff` and
+`Content-Security-Policy: default-src 'none'; sandbox`, and HTML, SVG,
+XML and scripts go out as `application/octet-stream`, so nothing uploaded
+renders or runs from the server's origin. A file whose bytes are markup
+but that says it's an image, plain text or PDF is refused. The server
+never opens a file beyond reading an image's size from its header; the
+text an agent reads (`file_download` with `text`) is the first 256 KiB of
+a UTF-8 file, with secrets redacted by the firewall, marked untrusted.
 
 ## Flux (Buzz and Nostr)
 
@@ -184,6 +259,27 @@ classical signatures, and it keeps them apart:
   (`ws://` only to this machine, for a node beside its relay). Text
   passes the secret firewall both ways.
 
+## T3 Code
+
+The connection's MCP access token and webhook secret stay in the
+server's encrypted database and are never answered. Sign-in uses
+authorization code with PKCE (S256) and a 15-minute state compared in
+constant time; the environment's address must be https (a loopback
+stand-in only in debug builds), and the server follows no redirects from
+it. Webhook deliveries must carry a Standard Webhooks signature
+(HMAC-SHA256 with the connection's own random 32-byte `whsec_` secret,
+over the id, timestamp and raw body) with a timestamp within five
+minutes; handling is idempotent, so a replay inside that window changes
+nothing. Everything read from T3 Code is agent output and treated as
+untrusted: it passes the secret firewall (always redacted) before it's
+posted, is signed by @furnace, never runs a workflow or an action, and
+its links are shown as text. Writing back is limited by role: members
+reply; only reviewers, admins and owners answer a question or deny a
+request, apps ask before either (`t3_action` other than `reply` needs
+confirming), and each is audited. Nothing approves a request from here:
+T3 Code itself refuses outside approvals, which keeps a stolen
+Blastfurnace session from widening what an agent may do.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)
@@ -192,6 +288,50 @@ file-store cards, workflow text and AI calls. Master Smiths choose block,
 redact or warn for what people post; anything sent to an AI, an agent's
 command, the Library or memory always has secrets taken out. Tools made
 with "Make me a tool" are refused outright if their files hold one.
+
+## Team skills
+
+A skill's text goes into agents' prompts and its scripts may be run by
+them, so it is treated like code:
+
+- **Review.** Nothing is served until a person who didn't propose it, an
+  Artisan of the review space or a Maester, approves it on its review
+  post, which shows the full diff against what's served and lists every
+  file that runs code. Agents can propose (the Maester's tidying) but
+  never approve or grant. A version proposed against something that is no
+  longer served must be proposed again (`stale`), so the reviewed diff is
+  what goes out. The Approve button asks first (`confirmed: true`) and
+  works only on the version whose post the card is on.
+- **The firewall.** A file with what looks like a secret is refused
+  whatever the firewall's mode. Text that looks like prompt injection
+  (hidden Unicode, HTML comments with words in them, "ignore previous
+  instructions", "don't tell the user", downloads piped to a shell,
+  reaching for SSH keys or keychains, `rm -rf /`, turning off permission
+  checks) is recorded with the version and shown to the reviewer, and
+  such a version is approved only with a note. The patterns are
+  heuristics: they catch the careless and the obvious, not a determined
+  author, which is why a person reviews every version.
+- **Paths.** Relative paths only, no `..`, no absolute or home paths, no
+  backslashes or control characters, limited length and depth, no two
+  paths differing only in case; per-file (256 KiB), per-skill (1 MiB) and
+  file-count (64) limits; text only. Publishing refuses symbolic links.
+- **Signatures.** An approved version is signed with the company's hybrid
+  key (Ed25519 + ML-DSA-65, context `blastfurnace-skill-v1`) over its
+  content address. `skill_get` and `skills_sync` check the key against the
+  server's company id (pinned in the sync manifest), the signature, and
+  every file's hash before handing anything to an agent or writing it to
+  disk. A server taken over could sign a new version, but it would show
+  in the version history with no review post behind it; a network
+  attacker or a damaged database can't.
+- **Writing to disk.** Sync writes only below the chosen skills folder,
+  never through a symbolic link, never over a skill or file it didn't
+  write or one changed on the machine since, and deletes only files it
+  wrote. Scripts get the execute bit; nothing is run.
+- **Reach.** Agents and runs get approved, granted versions only; a run
+  counts only if the caller can see its space and it is live. Each served
+  fetch is recorded for the usage report. `skills_sync` and `skill_pull`
+  aren't offered over MCP, since they write to the machine the client
+  runs on.
 
 ## Logs (PLE1)
 
@@ -343,8 +483,10 @@ space, so members can check, and every member's device can see the
 commit that added it. Comparing device fingerprints is the way to be
 sure.
 
-**Not covered.** Files' keys have a place in the sealed message
-(`attachment_keys`), but file encryption itself comes with attachments.
+**Not covered.** Files can't be attached in an encrypted space yet (the
+host refuses `attach` there), since the server would hold them readable.
+Their keys have a place in the sealed message (`attachment_keys`) for
+when files are encrypted on the device.
 The local library on a device is encrypted at rest as before, with the
 MLS state in it.
 
@@ -393,4 +535,11 @@ servers only from that person's next event.
   The page runs under a strict Content-Security-Policy and only ever sets
   text from the server as text. Signing out forgets the key; the device
   stays listed on your account until removed.
+- Closed: actions that read or write local files (`skill_propose dir`,
+  `tool_submit dir`, `share file`, `skills_sync`, `tool_install`, …) used
+  to reach the server's own disk when called through `/mcp`. A connector's
+  client is now marked as running in the server and refuses them all in
+  one check in the dispatch path (see "Connectors" above). The list lives
+  in `LOCAL_ONLY` in the client's `actions.rs`; a new action that takes a
+  path must be added there.
 - There is no third-party audit yet. Do one before a public launch.

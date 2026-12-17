@@ -121,8 +121,14 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::forms::SCHEMA)?;
     s.conn().execute_batch(crate::files::SCHEMA)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
+    s.conn().execute_batch(crate::skills::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_flow::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_queue::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_releases::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_stacks::SCHEMA)?;
     s.conn().execute_batch(crate::readstate::SCHEMA)?;
     s.conn().execute_batch(crate::changes::SCHEMA)?;
     s.conn().execute_batch(crate::mcp::SCHEMA)?;
@@ -139,6 +145,9 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::smelter::SCHEMA)?;
     s.conn().execute_batch(crate::federation::SCHEMA)?;
     s.conn().execute_batch(crate::e2ee::SCHEMA)?;
+    s.conn().execute_batch(crate::t3code::SCHEMA)?;
+    s.conn().execute_batch(crate::weld::SCHEMA)?;
+    s.conn().execute_batch(crate::attachments::SCHEMA)?;
     // Columns added after the first release of the schema.
     for (table, col, ty) in [
         ("srv_hooks", "repo", "TEXT"),

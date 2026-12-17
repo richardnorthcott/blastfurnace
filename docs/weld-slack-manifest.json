@@ -1,0 +1,42 @@
+{
+  "_metadata": {"major_version": 1, "minor_version": 1},
+  "display_information": {
+    "name": "Blastfurnace Weld",
+    "description": "Work with another company's Blastfurnace team from this channel.",
+    "long_description": "Weld links one channel with a space at a company that uses Blastfurnace. New messages and replies in the channel are shared with that company's space, and their people's messages arrive here from this app, labelled with their name, company and “via Blastfurnace”. A workspace admin chooses each channel with /weld connect and can end it with /weld disconnect. History before the link is never shared, and Slack messages are never used to train AI.",
+    "background_color": "#3b2416"
+  },
+  "features": {
+    "bot_user": {"display_name": "Blastfurnace Weld", "always_online": true},
+    "slash_commands": [
+      {
+        "command": "/weld",
+        "url": "https://weld.example.com/v1/weld/slack/commands",
+        "description": "Weld this channel with another company's space",
+        "usage_hint": "connect <code> | status | disconnect",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "redirect_urls": ["https://weld.example.com/v1/weld/slack/oauth"],
+    "scopes": {
+      "bot": [
+        "channels:history", "channels:join", "channels:read", "chat:write", "commands",
+        "groups:history", "groups:read", "reactions:read", "team:read", "users:read"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://weld.example.com/v1/weld/slack/events",
+      "bot_events": [
+        "app_uninstalled", "channel_left", "group_left", "message.channels",
+        "message.groups", "reaction_added", "reaction_removed", "tokens_revoked"
+      ]
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

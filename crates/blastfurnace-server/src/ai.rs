@@ -179,6 +179,22 @@ impl AiConfig {
                 .unwrap_or_else(|| p.to_string()),
         }
     }
+    /// A model on this machine: an OpenAI-compatible endpoint on a
+    /// loopback address (Ollama, LM Studio). VibeProxy and the subscription
+    /// apps run here but send prompts to the cloud.
+    pub fn local(&self) -> bool {
+        if self.cli() || matches!(self.provider.as_str(), "vibeproxy" | "claude" | "anthropic") {
+            return false;
+        }
+        let u = self.base_url();
+        let host = u.split('/').nth(2).unwrap_or("");
+        let host = match host.rsplit_once(':') {
+            Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => h,
+            _ => host,
+        };
+        matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    }
+
     pub fn runner(&self) -> &'static str {
         match self.provider.as_str() {
             "claude" | "anthropic" => "claude",
@@ -646,14 +662,35 @@ impl crate::Server {
                 on,
             };
             let _ = self.apply_as_bot(&space, react("👀", true));
+            // The space's AI label: a welded space keeps to local models.
+            if let Err(e) = self.with_store(|s| crate::guard::ai_allowed(s, &space, cfg.local())) {
+                self.apply_as_bot(&space, set(RunState::Failed, &format!("{e:#}"), None))?;
+                let _ = self.apply_as_bot(&space, react("👀", false));
+                let _ = self.apply_as_bot(&space, react("❌", true));
+                continue;
+            }
             let detail =
                 self.with_store(|s| s.tree(&self.bot.account, &run.post, None, Some(64)))?;
+            // Text from another company (a weld, a Slack bridge) is data.
+            let fence =
+                |card: Option<&serde_json::Value>, text: &str| match crate::guard::untrusted_card(
+                    card,
+                ) {
+                    Some(src) => crate::guard::untrusted(&src, text),
+                    None => text.to_string(),
+                };
             let mut prompt = format!(
                 "# {}\n{}:\n{}\n",
-                detail.card.title, detail.card.author.name, detail.body
+                detail.card.title,
+                detail.card.author.name,
+                fence(detail.card.card.as_ref(), &detail.body)
             );
             for c in &detail.comments {
-                prompt.push_str(&format!("\n---\n{}:\n{}\n", c.author.name, c.body));
+                prompt.push_str(&format!(
+                    "\n---\n{}:\n{}\n",
+                    c.author.name,
+                    fence(c.card.as_ref(), &c.body)
+                ));
             }
             let memory = self.with_store(|s| Ok(crate::notebook(self, s).digest(8000)))?;
             if !memory.trim().is_empty() {
@@ -663,8 +700,9 @@ impl crate::Server {
                 .with_store(|s| s.meta_get("ai_key"))?
                 .unwrap_or_default();
             let system = format!(
-                "You are {}, an apprentice on a team using Blastfurnace. Reply to the thread helpfully and briefly, in Markdown.",
-                run.agent.name
+                "You are {}, an apprentice on a team using Blastfurnace. Reply to the thread helpfully and briefly, in Markdown. {}",
+                run.agent.name,
+                crate::guard::UNTRUSTED_NOTE
             );
             // Nothing secret goes to the provider, and nothing secret comes back into the thread.
             let prompt = self.with_store(|s| Ok(crate::guard::outbound(s, &prompt)))?;
@@ -705,6 +743,16 @@ impl crate::Server {
                 self.with_store(|s| Ok(crate::guard::outbound(s, &a)))
                     .unwrap_or_default()
             });
+            // Paused, stopped or handed on while it was thinking (`floor`):
+            // drop the answer. A resumed run comes back queued, and is
+            // answered afresh.
+            let now = self.with_store(|s| s.run(&run.id))?;
+            if now.as_ref().map(|r| (r.state.as_str(), r.node.as_deref()))
+                != Some(("running", Some(device.as_str())))
+            {
+                let _ = self.apply_as_bot(&space, react("👀", false));
+                continue;
+            }
             match answer {
                 Ok(answer) => {
                     let comment = new_id("c");
@@ -822,6 +870,7 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
             Some(sp) => {
                 anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space");
                 crate::e2ee::refuse(s, sp, "the server's AI")?;
+                crate::guard::ai_allowed(s, sp, get(s)?.local())?;
             }
             None => {
                 let n: i64 = s.conn().query_row(

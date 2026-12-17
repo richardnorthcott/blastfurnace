@@ -93,17 +93,33 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
             button.label
         );
     }
+    // The server asks again for some (merging a stack, a swarm's bulk
+    // actions); the person's yes goes with the request.
+    if r["confirmed"] == true {
+        req["confirmed"] = json!(true);
+    }
     Ok(req)
 }
 
 /// Whether a press changes something outside Blastfurnace (an issue's
-/// state, labels, owner or dates, a to-do's state). Comments, reactions,
-/// resolving, making to-dos and reading responses don't need asking.
+/// state, labels, owner or dates, merging or reviewing a pull request, a
+/// to-do's state, an agent's request in T3 Code) or approves a skill.
+/// Comments and replies, reactions, resolving, making to-dos, reading
+/// responses and sending a skill back don't need asking.
 fn needs_confirming(req: &Value) -> bool {
+    // A button can ask for it itself (the server's Merge button does).
+    if req["confirm"] == true {
+        return true;
+    }
     match req["action"].as_str().unwrap_or("") {
         "forge_action" | "basecamp_action" | "tool_action" => {
             req["do"].as_str().unwrap_or("") != "comment"
         }
+        // Answering or denying an agent's request steers work outside.
+        "t3_action" => req["do"].as_str().unwrap_or("") != "reply",
+        // Approving a skill puts its text (and any scripts) in front of
+        // every agent it's granted to, and is signed with the company key.
+        "skill_review" => req["decision"].as_str().unwrap_or("") != "reject",
         _ => false,
     }
 }

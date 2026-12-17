@@ -912,7 +912,10 @@ use axum::{Json, Router};
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/files", get(get_sources).post(post_source))
-        .route("/v1/files/{id}", axum::routing::delete(del_source))
+        .route(
+            "/v1/files/{id}",
+            get(crate::attachments::download_route).delete(del_source),
+        )
         .route("/v1/files/{id}/sync", post(post_sync))
         .route("/v1/files/{id}/sign-in", get(get_sign_in))
         .route("/v1/files/oauth", get(oauth_back))

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! End-to-end encrypted spaces (feature `e2ee`, spec §15).
+//! End-to-end encrypted spaces (feature `e2ee`, spec §16).
 //!
 //! An encrypted space is one MLS group (RFC 9420) of every device of every
 //! member. The words of an event (titles, bodies, cards, steps, list
@@ -39,6 +39,8 @@ pub const MAX_COMMIT: usize = 1024 * 1024;
 pub const MAX_WELCOME: usize = 3 * 1024 * 1024;
 /// Largest key package (bytes).
 pub const MAX_KEY_PACKAGE: usize = 16 * 1024;
+/// What a sealed event shows for a link (a run artifact's url).
+pub const SEALED_URL: &str = "https://sealed.invalid/";
 /// What a replica shows for words it can't decrypt: sealed before this
 /// device joined, or for a device that was removed.
 pub const UNREADABLE: &str = "[encrypted]";
@@ -164,5 +166,25 @@ mod tests {
             target: "p_1".into()
         }
         .sealable());
+        // A run's artifacts: titles and links are sealed, and the outer op
+        // still validates.
+        let op = Op::RunArtifacts {
+            run: "r_1".into(),
+            artifacts: vec![crate::RunArtifact {
+                kind: "plan".into(),
+                title: "Migration plan".into(),
+                url: Some("https://example.com/private/plan".into()),
+                post: None,
+                comment: None,
+            }],
+        };
+        let blank = op.seal_view();
+        let Op::RunArtifacts { artifacts, .. } = &blank else {
+            unreachable!()
+        };
+        assert_eq!(artifacts[0].title, "");
+        assert_eq!(artifacts[0].url.as_deref(), Some(SEALED_URL));
+        assert!(blank.validate_sealed().is_ok());
+        assert!(blank.fill_texts(UNREADABLE).validate().is_ok());
     }
 }

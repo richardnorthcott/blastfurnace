@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod anchor;
+pub mod attachments;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
@@ -25,8 +26,14 @@ pub mod e2ee;
 pub mod errors;
 pub mod federation;
 pub mod files;
+pub mod floor;
 pub mod flux;
 pub mod forge;
+pub mod forge_flow;
+pub mod forge_prs;
+pub mod forge_queue;
+pub mod forge_releases;
+pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
@@ -39,15 +46,18 @@ pub mod radicle;
 pub mod readstate;
 pub mod search;
 pub mod signpost;
+pub mod skills;
 pub mod slack;
 pub mod smelter;
 pub mod spend;
+pub mod t3code;
 pub mod tailscale;
 pub mod tls;
 pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
 pub mod web;
+pub mod weld;
 pub mod workflow;
 
 use anyhow::{Context, Result};
@@ -312,9 +322,13 @@ pub fn router(srv: Shared) -> Router {
         .merge(workflow::routes())
         .merge(forms::routes())
         .merge(files::routes())
+        .merge(attachments::routes())
         .merge(tools::routes())
+        .merge(skills::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
+        .merge(forge_prs::routes())
+        .merge(forge_flow::routes())
         .merge(readstate::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
@@ -327,10 +341,13 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(floor::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
         .merge(federation::routes::routes())
         .merge(e2ee::routes())
+        .merge(t3code::routes())
+        .merge(weld::routes::routes())
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -368,10 +385,18 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("e2ee", 1),
     ("federation", 1),
     ("files", 1),
+    ("files.attachments", 1),
+    ("floor", 1),
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.merge", 1),
+    ("forge.queue", 1),
     ("forge.radicle", 1),
+    ("forge.releases", 1),
+    ("forge.review", 1),
+    ("forge.stacks", 1),
+    ("forge.swarms", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
@@ -390,14 +415,17 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("skills", 1),
     ("slack", 1),
     ("smelter", 1),
     ("spend", 1),
+    ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tongs", 1),
     ("tools", 1),
     ("view", 1),
+    ("weld", 1),
     ("workflows", 1),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
@@ -432,6 +460,9 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     v["signatures"] = json!("ed25519+ml-dsa-65");
     if let Ok(Some(f)) = srv.with_store(|s| Ok(federation::well_known(s))) {
         v["federation"] = f;
+    }
+    if let Ok(Some(w)) = srv.with_store(|s| Ok(weld::well_known(&srv, s))) {
+        v["weld"] = w;
     }
     Json(v)
 }
@@ -944,6 +975,7 @@ async fn webhook(
         .or(hv("x-hub-signature-256"))
         .or(hv("x-gitlab-token"));
     let s2 = srv.clone();
+    let hook_id = id.clone();
     let n = blocking(move || {
         let bot = &s2.bot;
         s2.with_store(|s| {
@@ -971,6 +1003,8 @@ async fn webhook(
     })
     .await?;
     srv.notify();
+    // A check finishing (say) can let the merge queue move.
+    forge_queue::kick(&srv, &hook_id);
     Ok(Json(json!({ "ok": true, "events": n })))
 }
 
@@ -1588,9 +1622,12 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
+    attachments::spawn(srv.clone());
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
+    forge_queue::spawn(srv.clone());
     tongs::spawn(srv.clone());
+    t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
     smelter::spawn(srv.clone());
     flux::spawn(srv.clone());
@@ -1600,6 +1637,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     ai::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
     federation::spawn(srv.clone());
+    weld::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {

@@ -13,11 +13,11 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 impl Client {
-    fn url(&self, server: &str, path: &str) -> String {
+    pub(crate) fn url(&self, server: &str, path: &str) -> String {
         format!("{server}{path}")
     }
 
-    fn send(&self, rb: reqwest::blocking::RequestBuilder) -> Result<Value> {
+    pub(crate) fn send(&self, rb: reqwest::blocking::RequestBuilder) -> Result<Value> {
         let resp = rb.send().map_err(|e| {
             if e.is_timeout() || e.is_connect() {
                 anyhow!("offline: can't reach the server")
@@ -214,7 +214,7 @@ impl Client {
 
     /// When the server says the session ended, forget the token (keep the
     /// library and device key so signing in again picks up where it was).
-    fn on_signed_out(&self, r: Result<Value>) -> Result<Value> {
+    pub(crate) fn on_signed_out(&self, r: Result<Value>) -> Result<Value> {
         if let Err(e) = &r {
             if e.to_string().starts_with("signed_out:") {
                 let _ = self.with_store(|s| s.meta_delete("session"));

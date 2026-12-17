@@ -318,6 +318,17 @@ UPDATE events SET redacted_by = (
     ORDER BY d.seq LIMIT 1)
 WHERE redacted = 1;
 "#,
+    // 7: Forge Floor (`floor`): a run's review by who asked, the artifacts
+    // it reported, and newest-activity order across spaces.
+    r#"
+ALTER TABLE runs ADD COLUMN review TEXT;
+ALTER TABLE runs ADD COLUMN review_by TEXT;
+ALTER TABLE runs ADD COLUMN review_note TEXT;
+ALTER TABLE runs ADD COLUMN review_at INTEGER;
+ALTER TABLE runs ADD COLUMN artifacts TEXT NOT NULL DEFAULT '[]';
+CREATE INDEX runs_seq ON runs(seq);
+CREATE INDEX runs_requested_by ON runs(requested_by, state);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

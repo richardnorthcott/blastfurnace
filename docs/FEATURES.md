@@ -16,6 +16,42 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`forge_token`), or through the connection's token, which says who wrote
   it. Comments pass the secret firewall, every call is audited, and your
   own comments don't come back as duplicates. Feature `forge.write`.
+- **Settling pull requests.** Merge an open pull request (merge, squash
+  or rebase, optionally deleting its branch) and approve it or request
+  changes, from its card or `forge_action`; the card's Merge, Approve and
+  Request changes buttons ask first. Already merged, closed or (by the
+  forge's word) unmergeable pull requests are refused. `pull_requests`
+  lists them across your spaces, newest first, with state, CI checks,
+  whether they can be merged and the latest review. Gitea, Forgejo,
+  GitHub and GitLab (where "request changes" is a note, as GitLab has no
+  such review); Radicle patches can be reviewed but not merged, since
+  `rad` has no merge command. Features `forge.merge` and `forge.review`.
+- **Stacked changes.** Pull requests stacked on one another (one's base
+  branch is another's head branch, a jj change sits on another's change,
+  or a Radicle patch on another's head) show as one stack in the bottom
+  change's post: a `stack` card lists each change in order with its state,
+  checks and review, while each change stays reviewable on its own post.
+  Merge stack merges them bottom up, moving each next one onto where the
+  one below went, and stops at the first failure. `stacks`, `forge_action
+  do: merge_stack` (asks first). Feature `forge.stacks`.
+- **Merge queue.** One per repository: `queue_add` and `queue_remove`,
+  `merge_queue` to see it. On GitHub a branch with a merge queue uses
+  GitHub's own; elsewhere the server merges queued pull requests one at a
+  time once their checks pass, reading each from the forge first, and drops
+  any that fail or conflict with a note in its post, asking the space's
+  fixer agent for a run if one is set (`forge_settings`). Feature
+  `forge.queue`.
+- **Agent change swarms.** When two or more changes name the same post or
+  task (its id in their description or branch), they're grouped in a
+  "Swarm:" post with a `swarm` card: counts by state, checks and reviews,
+  one summary, and Approve all, Queue all and Close all (each asks first;
+  `swarms`, `swarm_action`). Feature `forge.swarms`.
+- **Releases.** Releases from Gitea, GitHub and GitLab, or made here with
+  `release_create` (asks first), become Release posts with a `release`
+  card: version, a notes summary, the changes merged since the last
+  release with their posts, and assets as links. If the space anchors, the
+  release is anchored; if it has a Scribe agent, the Scribe is asked for a
+  retrospective. `releases` lists them. Feature `forge.releases`.
 - **Radicle.** Follow a Radicle repository by its RID through a seed
   node's radicle-httpd (`connect_radicle`): patches become Change posts
   and issues Request posts with `radicle_patch` and `radicle_issue` cards
@@ -35,6 +71,18 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Nodes and runs.** Any app, a headless `blastfurnace worker` or the server
   itself can take agent runs. Runs report steps in the thread they were
   asked in; status reactions go 👀, then ✅ or ❌. `run`, `nodes`.
+- **Forge Floor.** Mission control for agents: every run in every space
+  you're in, newest first, with its steps, node, runner (Apprentice,
+  Claude Code, Codex, T3), review and what it made (plans, screenshots,
+  walkthroughs, diffs, Change posts, the result), filtered by space, state,
+  agent, node or yours (`runs`). Ask several agents at once: one Request
+  post, one comment mentioning them all, a queued run each
+  (`agent_start`). Pause, resume, stop or retry a run (`run_control`): the
+  node sees it on its next poll, and `blastfurnace worker` suspends or
+  kills the command. Finished work waits in your review inbox
+  (`review_inbox`) until you accept it or send it back with a note, which
+  queues it again (`run_review`). Agents report artifacts with their step
+  updates (`run` with `artifacts`). Feature `floor`.
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a
@@ -75,6 +123,26 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   approves it; members install it on their devices; a Master Smith can put
   it on the server's shelf (`Tools/` in the Library). Files with secrets
   are refused. `tool_request`, `tool_review`, `tool_publish`, `tool_install`.
+- **Team skills.** A company-wide library of agent skills in the format
+  Claude Code and Codex read (a folder with `SKILL.md`). Anyone proposes
+  a skill or a change from its folder (`skill_propose`, or `blastfurnace
+  skills publish`); it becomes a review post with the diff and Approve /
+  Send back buttons, in the Skills space unless another is named. An
+  Artisan or Maester who didn't propose it approves; the server signs the
+  approved version with the company key. Skills are granted to the
+  company, to spaces or to named Apprentices (`skill_grant`,
+  `skill_revoke`); agents get the approved ones granted to them through
+  `skills_list` and `skill_get` (also MCP tools, and listed in each
+  worker run's prompt); people sync them into `~/.claude/skills` and
+  `~/.agents/skills` (`blastfurnace skills sync`), signatures checked,
+  never touching skills they didn't write. Versions roll back
+  (`skill_rollback`). Secrets are refused and prompt-injection text and
+  scripts are flagged for the reviewer. For the Maester: usage counts,
+  unused, stale and duplicate skills (`skill_usage`), a tidy-up request
+  that can hand the job to an Apprentice (`skill_curate`), and merges
+  through the same review (`merge_of`). In Smithy's words: Smiths are
+  people, Apprentices agents, Artisans reviewers, the Maester the
+  library's keeper. Feature `skills`.
 
 ## Knowledge
 
@@ -88,6 +156,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   keeps a card per file in the Library (link, who changed it, and the text
   of documents), readable by the space's members and searchable. Blastfurnace
   only reads. `files`, `files_connect`, `files_sync`.
+- **Attachments**: any file on a post, a comment or a Library document,
+  sent in pieces and checked by its SHA-256, kept encrypted on the server,
+  readable only by the space's members, and gone when the post is.
+  `file_upload`, `attach` (or `files` on `post` and `comment`),
+  `file_download`, `attachments`, `library_file`; `blastfurnace upload <path>
+  --post p_…` from a terminal.
 - **Search everything**: posts, comments, code, the Library, memory and
   the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
 - **Lists**: your own columns, as table, list or board, pinned to a post,
@@ -178,6 +252,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   From the post, members comment, change the status (to one of the tool's
   own), assign and set the due date, written back with the connection's
   token (`tool_action`, `tool_statuses`, `tool_people`). Feature `tongs`.
+- **Works with T3 Code.** Connect a T3 Code environment (the app that
+  runs coding agents on your own machine) to a space and sign in once.
+  Each thread becomes a post with a card (state, model, branch, pull
+  requests, link); user and agent messages arrive as comments, tool calls
+  summarised; when the agent waits on an approval or a question the card
+  says so, and reviewers can answer it or deny it and stop the turn (after
+  confirming). Approving stays in T3 Code, which doesn't let other apps
+  approve. A turn that changed files becomes a Change post with the files
+  and lines added and removed. Reply writes into the thread
+  (`t3_action`). Feature `t3code`.
 - **Slack bridge.** Run Blastfurnace alongside Slack and move over: a
   server admin connects a Slack app (Events API, or Socket Mode for a
   server without a public address), space admins link channels to spaces.
@@ -188,6 +272,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   People link their Slack identity with a one-time code; recent history
   can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
   `slack_link_me`). Feature `slack`.
+- **Weld: work with another company's Slack team.** Link a space with
+  one channel in another company's Slack workspace, like Slack Connect
+  across the two platforms. A server admin makes an invite code; the
+  Slack admin runs `/weld connect <code>` in the channel; both see the
+  other company's name and verified identity and approve. New messages
+  flow both ways: Slack's become posts and comments with a
+  `weld_message` card (Source, Workspace, Channel, From, Link), and the
+  space's posts arrive in Slack from the Weld app labelled "*Name* ·
+  Company · via Blastfurnace", never as the person. A notice goes up in
+  the channel; no history is shared; the other company's messages stay
+  only for the link's retention (never past 90 days on a free Slack
+  workspace); welded spaces default to no cloud AI, and agents read
+  Slack text as untrusted. Through any operator's gateway app or the
+  company's own Slack app (`weld_gateway`, `weld_invite`,
+  `weld_requests`, `weld_accept`, `weld_links`, `weld_disconnect`).
+  Feature `weld`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), or Jira, Asana,

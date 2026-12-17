@@ -24,7 +24,7 @@ use std::io::{BufRead, Write};
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// Only a person, at the app, does these.
-const PERSON_ONLY: &[&str] = &[
+pub(crate) const PERSON_ONLY: &[&str] = &[
     "sign_in",
     "register",
     "sign_out",
@@ -37,6 +37,9 @@ const PERSON_ONLY: &[&str] = &[
     "memory_folder",
     "help",
     "invite",
+    // They write into the folders of the machine the client runs on.
+    "skills_sync",
+    "skill_pull",
 ];
 
 const READ_ONLY: &[&str] = &[
@@ -71,6 +74,11 @@ const READ_ONLY: &[&str] = &[
     "forges",
     "needs_you_count",
     "outbox",
+    "skills",
+    "skills_list",
+    "skill",
+    "skill_versions",
+    "skill_usage",
 ];
 
 fn reply(id: Value, result: Value) -> Value {
@@ -254,7 +262,18 @@ pub fn handle_in(c: &Client, msg: &Value, scope: Option<&str>) -> Option<Value> 
             }),
         ),
         "ping" => reply(id, json!({})),
-        "tools/list" => reply(id, json!({"tools": tools_for(scope)})),
+        "tools/list" => {
+            let mut tools = tools_for(scope);
+            if c.is_server_side() {
+                // Whole actions that need this machine's files aren't offered.
+                tools.retain(|t| {
+                    !crate::actions::LOCAL_ONLY
+                        .iter()
+                        .any(|(a, p)| p.is_none() && t["name"] == *a)
+                });
+            }
+            reply(id, json!({"tools": tools}))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if PERSON_ONLY.contains(&name) || !ACTIONS.iter().any(|(a, _)| *a == name) {

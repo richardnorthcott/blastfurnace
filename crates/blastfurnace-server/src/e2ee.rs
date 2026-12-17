@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! End-to-end encrypted spaces on the server (feature `e2ee`, spec §15).
+//! End-to-end encrypted spaces on the server (feature `e2ee`, spec §16).
 //!
 //! The server never holds an MLS key. It keeps each device's key packages
 //! (one-time ones and a last-resort one) and hands them out to members of
@@ -119,7 +119,7 @@ struct Upload {
 }
 
 /// A device stocks its own key packages. The server can't check them; the
-/// devices that claim them do (spec §15.3).
+/// devices that claim them do (spec §16.3).
 async fn put_key_packages(
     State(srv): State<Shared>,
     h: HeaderMap,
