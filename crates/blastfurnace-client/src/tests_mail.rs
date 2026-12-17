@@ -883,3 +883,533 @@ fn project_mail_end_to_end() {
     ));
     assert_eq!(r["accepted"], false, "{r}");
 }
+
+/// Calls an action that should fail; answers its error.
+fn refused(c: &Client, req: Value) -> String {
+    let e: Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
+    assert_eq!(e["ok"], false, "{e}");
+    e["error"].as_str().unwrap_or("").to_string()
+}
+
+fn stakeholder<'a>(list: &'a Value, email: &str) -> &'a Value {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["email"] == email)
+        .unwrap_or_else(|| panic!("no {email} in {list}"))
+}
+
+/// Base64 with line breaks, as MIME writes it.
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// `mail` 2: the Mail tab, files in held mail, unsubscribing, digest
+/// times and delivery status.
+#[test]
+fn project_mail_v2_end_to_end() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    let ono = client(&dir, "ono");
+    for (c, h, n, pw) in [
+        (&aiko, "aiko", "Aiko", "correct horse battery"),
+        (&ken, "ken", "Ken", "another long password"),
+        (&ono, "ono", "Ono", "a third long password"),
+    ] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": n, "password": pw}),
+        );
+    }
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Kiln Rebuild", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+
+    let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let s2 = sent.clone();
+    let handler: Arc<Handler> = Arc::new(move |_m, _p, _h, body| {
+        s2.lock()
+            .unwrap()
+            .push(serde_json::from_slice(body).unwrap_or_default());
+        (200, vec![], "{}".into())
+    });
+    let relay = tiny_server(handler);
+    let chan = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "email", "send_url": format!("{relay}/send"), "from": "furnace@mail.example.com"}),
+    );
+    let secret = chan["show_once"]["inbound_secret"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let st = ok(
+        &aiko,
+        json!({"action": "mail_settings", "domain": "mail.example.com", "authserv_id": "mx.example.com"}),
+    );
+    assert_eq!(st["time_zone"], "UTC");
+    let sm = ok(
+        &aiko,
+        json!({"action": "space_mail_set", "space": space, "enabled": true}),
+    );
+    let addr = sm["address"].as_str().unwrap().to_string();
+    assert_eq!(sm["digest_default"], true);
+    let http = reqwest::blocking::Client::new();
+    let mail = Mail {
+        url: url.clone(),
+        secret: secret.clone(),
+        http: http.clone(),
+    };
+    // Ken links his address, so his mail is a member's.
+    let code = ok(
+        &ken,
+        json!({"action": "channel_link_code", "kind": "email"}),
+    )["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let hook = chan["webhook_url"].as_str().unwrap();
+    let hook = format!("{url}{}", &hook[hook.find("/v1/").unwrap()..]);
+    let link =
+        json!({"from": "Ken <ken@example.net>", "text": code, "message_id": "<link2@example.net>"})
+            .to_string();
+    let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    m.update(link.as_bytes());
+    let r = http
+        .post(&hook)
+        .header("content-type", "application/json")
+        .header(
+            "x-blastfurnace-signature",
+            format!("sha256={}", hex::encode(m.finalize().into_bytes())),
+        )
+        .body(link)
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // 4. Digest times: the space's hour and zone, checked; a stakeholder's own.
+    assert!(refused(
+        &aiko,
+        json!({"action": "space_mail_set", "space": space, "time_zone": "Mars/Olympus_Mons"})
+    )
+    .contains("time_zone"));
+    assert!(refused(
+        &aiko,
+        json!({"action": "space_mail_set", "space": space, "digest_hour": 24})
+    )
+    .contains("digest_hour"));
+    refused(
+        &ken,
+        json!({"action": "space_mail_set", "space": space, "digest_hour": 7}),
+    );
+    // A zone where it is now just past midnight: an hour of 23 hasn't come
+    // yet today, an hour of 0 has.
+    let utc_hour = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 3600)
+        % 24;
+    let shift = if utc_hour <= 12 {
+        -(utc_hour as i64)
+    } else {
+        24 - utc_hour as i64
+    };
+    let zone = format!("{}{:02}:00", if shift < 0 { "-" } else { "+" }, shift.abs());
+    let sm = ok(
+        &aiko,
+        json!({"action": "space_mail_set", "space": space, "digest_hour": 23, "time_zone": zone}),
+    );
+    assert_eq!(
+        (
+            sm["digest_hour"].as_i64(),
+            sm["time_zone"].as_str(),
+            sm["digest_default"].as_bool()
+        ),
+        (Some(23), Some(zone.as_str()), Some(false)),
+        "{sm}"
+    );
+    for (email, name) in [
+        ("ann@example.net", "Ann Lee"),
+        ("bo@example.net", "Bo"),
+        ("cy@example.net", "Cy"),
+        ("dee@example.net", "Dee"),
+    ] {
+        ok(
+            &aiko,
+            json!({"action": "stakeholder_add", "space": space, "email": email, "name": name}),
+        );
+    }
+    let news = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Kiln lighting date", "body": "We light it on the 4th."}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    // Cy chooses an earlier hour of her own.
+    let cy = ok(
+        &aiko,
+        json!({"action": "stakeholder_add", "space": space, "email": "cy@example.net", "digest_hour": 0, "time_zone": zone}),
+    );
+    assert_eq!(cy["digest_hour"], 0);
+    assert_eq!(cy["time_zone"], zone.as_str());
+    assert_eq!(cy["name"], "Cy");
+    // Cy's hour has come in her zone; the space's hour (23) hasn't.
+    let digest = wait_sent(&sent, "Cy's digest", |v| {
+        v["to"] == "cy@example.net" && v["subject"].as_str().unwrap_or("").contains("digest")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(
+        !sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["to"] == "ann@example.net" || v["to"] == "dee@example.net"),
+        "only Cy's digest is due"
+    );
+
+    // 3. Unsubscribe: the digest says how, in its headers and its footer.
+    let lu = digest["headers"]["List-Unsubscribe"].as_str().unwrap();
+    assert!(lu.starts_with("<mailto:") && lu.contains("+u_"), "{lu}");
+    assert!(lu.contains("/v1/mail/unsubscribe/"), "{lu}");
+    assert_eq!(
+        digest["headers"]["List-Unsubscribe-Post"],
+        "List-Unsubscribe=One-Click"
+    );
+    assert!(digest["headers"]["List-Id"]
+        .as_str()
+        .unwrap()
+        .contains("mail.example.com"));
+    let text = digest["text"].as_str().unwrap();
+    let footer = after(text, "To stop these emails from Kiln Rebuild: ");
+    assert!(lu.contains(&footer), "{footer} / {lu}");
+    let path = &footer[footer.find("/v1/").unwrap()..];
+    // Opening the link changes nothing.
+    let page = http.get(format!("{url}{path}")).send().unwrap();
+    assert_eq!(page.status(), 200);
+    assert!(page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("default-src 'none'"));
+    assert!(page.text().unwrap().contains("Unsubscribe"));
+    let list = ok(&ken, json!({"action": "stakeholders", "space": space}));
+    assert!(stakeholder(&list, "cy@example.net")["unsubscribed_at"].is_null());
+    // A forged token is refused.
+    let bad = format!("{}0000", &path[..path.len() - 4]);
+    let page = http
+        .get(format!("{url}{bad}"))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(page.contains("not valid"), "{page}");
+    // RFC 8058 one-click.
+    let r = http
+        .post(format!("{url}{path}"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("List-Unsubscribe=One-Click")
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(r.text().unwrap().contains("won't get"));
+    let list = ok(&ken, json!({"action": "stakeholders", "space": space}));
+    let c = stakeholder(&list, "cy@example.net");
+    assert!(c["unsubscribed_at"].is_i64(), "{c}");
+    assert_eq!(c["unsubscribed_via"], "one_click");
+    // Unsubscribed people get no digest; the others get one now.
+    let q = ok(
+        &aiko,
+        json!({"action": "stakeholder_digest", "space": space}),
+    );
+    assert_eq!(q["queued"], 3, "{q}");
+    let to_bo = wait_sent(&sent, "Bo's digest", |v| v["to"] == "bo@example.net");
+    let to_ann = wait_sent(&sent, "Ann's digest", |v| v["to"] == "ann@example.net");
+    let to_dee = wait_sent(&sent, "Dee's digest", |v| v["to"] == "dee@example.net");
+    // The mailto form: Bo writes to her unsubscribe address.
+    let lu = to_bo["headers"]["List-Unsubscribe"].as_str().unwrap();
+    let mailto = lu[lu.find("mailto:").unwrap() + 7..lu.find('?').unwrap()].to_string();
+    let r = mail.send(&mime(
+        "Bo <bo@example.net>",
+        &mailto,
+        "unsubscribe",
+        "bo-u@example.net",
+        "",
+        "mx.example.com; spf=pass; dkim=none; dmarc=none",
+        "",
+    ));
+    assert_eq!(r["action"], "unsubscribed", "{r}");
+    // Ann removes herself.
+    let foot = after(
+        to_ann["text"].as_str().unwrap(),
+        "To stop these emails from Kiln Rebuild: ",
+    );
+    let ann_path = &foot[foot.find("/v1/").unwrap()..];
+    let done = http
+        .post(format!("{url}{ann_path}"))
+        .form(&[("choice", "remove")])
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(done.contains("removed"), "{done}");
+    let list = ok(&ken, json!({"action": "stakeholders", "space": space}));
+    assert!(!list.to_string().contains("ann@example.net"), "{list}");
+    assert_eq!(
+        stakeholder(&list, "bo@example.net")["unsubscribed_via"],
+        "mail"
+    );
+
+    // 5. Delivery status: a DSN for Dee's digest is a hard bounce.
+    let dee_id = to_dee["message_id"].as_str().unwrap().to_string();
+    let dsn = format!(
+        "From: Mail Delivery System <MAILER-DAEMON@mx.example.com>\r\nTo: bounces@mail.example.com\r\nSubject: Undelivered Mail Returned to Sender\r\nMessage-ID: <dsn1@mx.example.com>\r\nAuto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=\"r1\"\r\n\r\n--r1\r\nContent-Type: text/plain\r\n\r\nYour message could not be delivered.\r\n--r1\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.com\r\n\r\nFinal-Recipient: rfc822; dee@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\r\n\r\n--r1\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: furnace@mail.example.com\r\nTo: dee@example.net\r\nMessage-ID: {dee_id}\r\nSubject: digest\r\n\r\n--r1--\r\n"
+    );
+    let r = mail.send(&dsn);
+    assert_eq!(
+        (r["action"].as_str(), r["updated"].as_i64()),
+        (Some("delivery_status"), Some(1)),
+        "{r}"
+    );
+    assert_eq!(r["bouncing"], json!(["dee@example.net"]));
+    let list = ok(&ken, json!({"action": "stakeholders", "space": space}));
+    let d = stakeholder(&list, "dee@example.net");
+    assert!(d["bouncing_at"].is_i64(), "{d}");
+    assert!(d["bounce_reason"].as_str().unwrap().contains("5.1.1"));
+    let outbox = ok(&aiko, json!({"action": "mail_outbox", "space": space}));
+    let item = outbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["to"] == "dee@example.net")
+        .unwrap();
+    assert_eq!(item["delivery"]["status"], "bounced", "{item}");
+    assert_eq!(item["delivery"]["code"], "5.1.1");
+    // Nobody is left for automatic mail: Cy and Bo unsubscribed, Ann left, Dee bounces.
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Mortar delivery", "body": "Tuesday."}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(
+        ok(
+            &aiko,
+            json!({"action": "stakeholder_digest", "space": space})
+        )["queued"],
+        0
+    );
+    // Direct mail still reaches someone who unsubscribed.
+    let out = ok(
+        &aiko,
+        json!({"action": "email_post", "post": news, "to": ["cy@example.net"], "note": "Cy, this one is for you."}),
+    );
+    assert_eq!(out["queued"], 1, "{out}");
+    let to_cy = wait_sent(&sent, "Aiko's mail to Cy", |v| {
+        v["to"] == "cy@example.net" && v["text"].as_str().unwrap_or("").contains("for you")
+    });
+    assert!(
+        to_cy["headers"]["List-Unsubscribe"].is_null(),
+        "direct mail isn't a list"
+    );
+    // The JSON status callback: delivered; and Dee's address works again.
+    let status = |body: &Value, key: &str| {
+        let b = body.to_string();
+        let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).unwrap();
+        m.update(b.as_bytes());
+        let r = http
+            .post(format!("{url}/v1/mail/status"))
+            .header("content-type", "application/json")
+            .header(
+                "x-blastfurnace-signature",
+                format!("sha256={}", hex::encode(m.finalize().into_bytes())),
+            )
+            .body(b)
+            .send()
+            .unwrap();
+        let code = r.status().as_u16();
+        (code, r.json::<Value>().unwrap_or(Value::Null))
+    };
+    let events = json!({"events": [
+        {"status": "delivered", "message_id": to_cy["message_id"], "recipient": "cy@example.net"},
+        {"status": "delivered", "recipient": "dee@example.net"}
+    ]});
+    assert_eq!(status(&events, "not-the-secret").0, 401);
+    let (code, r) = status(&events, &secret);
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(r["updated"], 2, "{r}");
+    let outbox = ok(&aiko, json!({"action": "mail_outbox", "space": space}));
+    let item = outbox
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["to"] == "cy@example.net" && m["purpose"] == "email_post")
+        .unwrap();
+    assert_eq!(item["delivery"]["status"], "delivered", "{item}");
+    let list = ok(&ken, json!({"action": "stakeholders", "space": space}));
+    assert!(stakeholder(&list, "dee@example.net")["bouncing_at"].is_null());
+
+    // 2. Held mail keeps its files.
+    ok(
+        &aiko,
+        json!({"action": "space_mail_set", "space": space, "guests": "moderate"}),
+    );
+    let with_file = |id: &str, subject: &str, extra: &str, file: &str, content: &str| {
+        format!(
+            "Authentication-Results: mx.example.com; dkim=pass header.d=example.org; dmarc=pass\r\nFrom: Noa <noa@example.org>\r\nTo: {addr}\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\n{extra}MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPrice list attached.\r\n--b1\r\nContent-Type: text/plain; name=\"{file}\"\r\nContent-Disposition: attachment; filename=\"{file}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--b1--\r\n",
+            b64(content.as_bytes())
+        )
+    };
+    let r = mail.send(&with_file(
+        "noa1@example.org",
+        "Brick prices",
+        "",
+        "prices.txt",
+        "Firebrick: 2.10 each\n",
+    ));
+    assert_eq!(
+        (r["action"].as_str(), r["attachments"].as_i64()),
+        (Some("held"), Some(1)),
+        "{r}"
+    );
+    let held = ok(&aiko, json!({"action": "mail_held", "space": space}));
+    assert_eq!(held[0]["files"][0]["name"], "prices.txt", "{held}");
+    assert!(held[0]["expires_at"].as_i64().unwrap() > held[0]["at"].as_i64().unwrap());
+    let r = ok(
+        &aiko,
+        json!({"action": "mail_moderate", "id": held[0]["id"], "accept": true}),
+    );
+    assert_eq!(r["attachments"], 1, "{r}");
+    let noa_post = r["post"].as_str().unwrap().to_string();
+    find_post(&aiko, &space, &noa_post);
+    let tree = ok(&aiko, json!({"action": "tree", "post": noa_post}));
+    let att = tree["attachments"].as_array().unwrap();
+    assert_eq!(att[0]["file"]["name"], "prices.txt", "{tree}");
+    let text = ok(
+        &aiko,
+        json!({"action": "file_download", "file": att[0]["file"]["id"], "text": true}),
+    );
+    assert!(text.to_string().contains("Firebrick: 2.10"), "{text}");
+
+    // Ken writes in; Noa's answer to his thread is held, then rejected:
+    // its file goes with it.
+    let r = mail.send(&mime(
+        "Ken <ken@example.net>",
+        &addr,
+        "Burner quotes",
+        "m1@example.net",
+        "",
+        PASS,
+        "Two quotes came in.",
+    ));
+    assert_eq!(r["sender"], "member", "{r}");
+    let quotes = r["post"].as_str().unwrap().to_string();
+    let r = mail.send(&with_file(
+        "noa2@example.org",
+        "Re: Burner quotes",
+        "In-Reply-To: <m1@example.net>\r\n",
+        "spam.txt",
+        "Buy now\n",
+    ));
+    assert_eq!(r["action"], "held", "{r}");
+    let held = ok(&aiko, json!({"action": "mail_held", "space": space}));
+    assert_eq!(held[0]["post"], quotes.as_str(), "{held}");
+
+    // 1. The Mail tab.
+    refused(&ono, json!({"action": "mail_threads", "space": space}));
+    let tab = ok(&ken, json!({"action": "mail_threads", "space": space}));
+    assert_eq!(tab["held"], 1, "{tab}");
+    let threads = tab["threads"].as_array().unwrap();
+    let q = threads
+        .iter()
+        .find(|t| t["post"] == quotes.as_str())
+        .unwrap_or_else(|| panic!("{tab}"));
+    assert_eq!(q["title"], "Burner quotes");
+    assert_eq!(q["messages"], 1);
+    assert_eq!(q["held"], 1);
+    assert!(q["last_message_at"].is_i64());
+    assert!(q["unread"].is_null() || q["unread"].is_boolean(), "{q}");
+    let me = &q["participants"][0];
+    assert_eq!(
+        (
+            me["kind"].as_str(),
+            me["handle"].as_str(),
+            me["email"].as_str()
+        ),
+        (Some("member"), Some("ken"), Some("ken@example.net")),
+        "{q}"
+    );
+    let n = threads
+        .iter()
+        .find(|t| t["post"] == news.as_str())
+        .unwrap_or_else(|| panic!("{tab}"));
+    let cy = n["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["email"] == "cy@example.net")
+        .unwrap_or_else(|| panic!("{n}"));
+    assert_eq!(
+        (cy["kind"].as_str(), cy["name"].as_str()),
+        (Some("stakeholder"), Some("Cy"))
+    );
+    assert!(threads
+        .iter()
+        .any(|t| t["post"] == noa_post.as_str() && t["participants"][0]["kind"] == "guest"));
+    // Newest mail first, a page at a time.
+    let page1 = ok(
+        &ken,
+        json!({"action": "mail_threads", "space": space, "limit": 1}),
+    );
+    assert_eq!(page1["threads"][0]["post"], threads[0]["post"]);
+    let page2 = ok(
+        &ken,
+        json!({"action": "mail_threads", "space": space, "limit": 1, "before": page1["next_before"]}),
+    );
+    assert_ne!(page2["threads"][0]["post"], page1["threads"][0]["post"]);
+    // Read state, once Ken's device has sent it.
+    ok(&ken, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "mark_read", "post": quotes}));
+    let read = (0..40).any(|_| {
+        ok(&ken, json!({"action": "sync"}));
+        let tab = ok(&ken, json!({"action": "mail_threads", "space": space}));
+        let t = tab["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["post"] == quotes.as_str())
+            .cloned()
+            .unwrap();
+        if t["unread"] == false {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        false
+    });
+    assert!(read, "Ken's read mark reaches the Mail tab");
+
+    let r = ok(
+        &aiko,
+        json!({"action": "mail_moderate", "id": held[0]["id"], "accept": false}),
+    );
+    assert_eq!(r["files_deleted"], 1, "{r}");
+    assert_eq!(
+        ok(&aiko, json!({"action": "mail_held", "space": space})),
+        json!([])
+    );
+}

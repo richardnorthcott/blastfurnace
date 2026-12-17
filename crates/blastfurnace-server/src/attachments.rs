@@ -887,7 +887,8 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
                 "DELETE FROM srv_att_library WHERE file = ?1 AND path NOT IN (SELECT value FROM json_each(?2))",
                 params![id, serde_json::to_string(&lib)?],
             )?;
-            if live || !lib.is_empty() {
+            // Files kept with mail held for moderation wait for its answer.
+            if live || !lib.is_empty() || crate::mail::holds_file(s, &id)? {
                 continue;
             }
             let held_before: bool = s.conn().query_row(
@@ -925,6 +926,17 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
         })?;
     }
     Ok(gone)
+}
+
+/// Forgets a finished file that was never attached (its blob goes at the
+/// next sweep). Answers whether it went.
+pub fn forget_unattached(s: &Store, id: &str) -> Result<bool> {
+    if !s.attachments(None, None, Some(id))?.is_empty() || s.file_ever_attached(id)? {
+        return Ok(false);
+    }
+    Ok(s.conn()
+        .execute("DELETE FROM srv_att_files WHERE id = ?1", [id])?
+        > 0)
 }
 
 /// Sweeps hourly, and soon after any delete, so an erased post's files

@@ -70,6 +70,12 @@ impl Email {
     /// Sends one project mail; answers its Message-ID. Errors starting
     /// `retry:` are worth trying again.
     pub async fn send_mail(&self, m: &MailOut) -> Result<String> {
+        self.send_mail_with(m, &[]).await
+    }
+
+    /// As `send_mail`, with more header fields (such as
+    /// `List-Unsubscribe`); they can't replace the ones it sets.
+    pub async fn send_mail_with(&self, m: &MailOut, extra: &[(String, String)]) -> Result<String> {
         let from = self.0.c("from");
         ensure!(from.contains('@'), "the email channel has no from address");
         let name: String = m
@@ -89,6 +95,14 @@ impl Email {
         }
         if !m.references.is_empty() {
             headers["References"] = json!(m.references.join(" "));
+        }
+        for (k, v) in extra {
+            if headers.get(k).is_none()
+                && !k.contains(['\r', '\n', ':'])
+                && !v.contains(['\r', '\n'])
+            {
+                headers[k.as_str()] = json!(v);
+            }
         }
         let body = json!({"from": from, "to": m.to, "subject": m.subject, "text": m.text,
             "message_id": m.message_id, "reply_to": m.reply_to, "headers": headers});
