@@ -194,6 +194,16 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall"),
     ("tool_statuses", "{post}: the statuses the item behind a post can move to: [{id, name, done}]"),
     ("tool_people", "{post}: the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username)"),
+    ("slack_connect", "{bot_token, signing_secret?, app_token?}: connect the server to a Slack app (server admins). bot_token is xoxb-…; signing_secret checks the Events API (point it at events_url); app_token (xapp-…) turns on Socket Mode for servers without a public address. Tokens stay in the server's encrypted database -> {id, team, team_name, bot_user, status, socket_mode, events_url}"),
+    ("slack_status", "{}: Slack connections: {connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links, error?, events_url?}]}; never tokens"),
+    ("slack_disconnect", "{connection?}: disconnect Slack and unlink its channels (server admins); posts stay"),
+    ("slack_link", "{space, channel, connection?, outbound?}: link a Slack channel (id or #name) to a space (space admins); adds @furnace as an agent. Messages become Discussion posts and thread replies comments, with a slack_message card; posts and comments written in the space go to Slack (posts to the space's first outbound channel) -> {id, space, channel, channel_name, outbound, note?}"),
+    ("slack_links", "{space?}: linked Slack channels: [{id, connection, space, channel, channel_name, outbound, team_name, created_at}]"),
+    ("slack_unlink", "{link}: stop bridging a channel (space admins); posts stay"),
+    ("slack_backfill", "{link, limit?, replies?}: import a linked channel's recent history, oldest first (space admins): limit top-level messages (default 100, at most 1000) and, unless replies is false, up to 50 threads -> {posts, comments, read, threads}"),
+    ("slack_link_me", "{unlink?}: a one-time code (15 minutes) to send the Slack app in a direct message, so your Slack messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Slack identity"),
+    ("slack_people", "{connection?}: Slack people seen, for matching to accounts (server admins): [{connection, user, name, avatar, email, account, handle}]"),
+    ("slack_confirm", "{user, account?, connection?}: link a Slack person (U…) to an account (id or @handle), say after checking their email matches; without account, unlink (server admins)"),
     ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)"),
     ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}"),
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
@@ -2217,6 +2227,75 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             let what = if r["action"] == "tool_statuses" { "statuses" } else { "people" };
             c.get(&sess, &format!("/v1/tongs/{what}?post={}", urlencoding(s(r, "post")?)), std::time::Duration::from_secs(30))
+        }
+        "slack_connect" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"bot_token": s(r, "bot_token")?});
+            for k in ["signing_secret", "app_token", "api"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            c.post(&sess, "/v1/slack", &b)
+        }
+        "slack_status" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/slack", std::time::Duration::from_secs(20))
+        }
+        "slack_disconnect" => {
+            let sess = c.require_session()?;
+            let q = os(r, "connection").map(|x| format!("?connection={}", urlencoding(&x))).unwrap_or_default();
+            c.delete(&sess, &format!("/v1/slack{q}"))
+        }
+        "slack_link" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            // @furnace signs the posts Slack's messages become.
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "channel": s(r, "channel")?});
+            if let Some(v) = os(r, "connection") {
+                b["connection"] = json!(v);
+            }
+            if let Some(v) = r["outbound"].as_bool() {
+                b["outbound"] = json!(v);
+            }
+            c.post(&sess, "/v1/slack/links", &b)
+        }
+        "slack_links" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/slack/links{q}"), std::time::Duration::from_secs(20))
+        }
+        "slack_unlink" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/slack/links/{}", urlencoding(s(r, "link")?)))
+        }
+        "slack_backfill" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            if let Some(n) = r["limit"].as_u64() {
+                b["limit"] = json!(n);
+            }
+            if let Some(v) = r["replies"].as_bool() {
+                b["replies"] = json!(v);
+            }
+            c.post_long(&sess, &format!("/v1/slack/links/{}/backfill", urlencoding(s(r, "link")?)), &b, std::time::Duration::from_secs(600))
+        }
+        "slack_link_me" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/slack/link_me", &json!({"unlink": r["unlink"].as_bool().unwrap_or(false)}))
+        }
+        "slack_people" => {
+            let sess = c.require_session()?;
+            let q = os(r, "connection").map(|x| format!("?connection={}", urlencoding(&x))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/slack/people{q}"), std::time::Duration::from_secs(20))
+        }
+        "slack_confirm" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/slack/people", &json!({"user": s(r, "user")?, "account": os(r, "account"), "connection": os(r, "connection")}))
         }
         "connectors" => {
             let sess = c.require_session()?;

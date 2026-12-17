@@ -91,6 +91,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("runs", 1),
     ("search", 1),
+    ("slack", 1),
     ("spend", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),

@@ -94,6 +94,24 @@ secret itself (`X-Gitlab-Token`) rather than a signature, so a GitLab hook
 must be reached over HTTPS; the token is compared in constant time. Events created from
 webhooks are signed by the server's own agent account (`@furnace`).
 
+## Slack
+
+Every request to the Slack events endpoint is checked against the
+connection's signing secret (`v0` HMAC-SHA256 over the timestamp and raw
+body, compared in constant time) and refused when the timestamp is more
+than five minutes away, so old deliveries can't be replayed; each event
+is handled once. Socket Mode needs no signature: the server opens the
+socket itself with the app-level token over TLS with the platform's
+certificate checks. The bot, app-level and signing secrets stay in the
+server's encrypted database and are never answered; only server admins
+connect, disconnect or see people's emails. Messages from Slack are signed
+by @furnace (Slack people have no device keys), pass the firewall on the
+way in and out, and can't trigger workflows. Linking a Slack person to an
+account needs a one-time code from that account (hashed, single use, 15
+minutes) sent from the Slack account itself, or a server admin's
+confirmation; a link only changes how messages are attributed and
+mentioned, never what anyone may do.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)

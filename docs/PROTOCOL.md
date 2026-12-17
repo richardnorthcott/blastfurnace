@@ -349,6 +349,95 @@ The first sync reads up to 200 recently updated items and leaves out
 those already finished; later syncs read what changed since the last one
 (with three minutes' overlap). Webhooks are not used yet. A connection's
 config records `auth: token`; OAuth can be added beside it.
+
+## Slack (`slack`)
+
+A live bridge between Slack channels and spaces, so a team can run
+Blastfurnace alongside Slack and move over. A server admin connects a
+Slack app once; space admins link channels to their spaces (several
+channels may feed one space, a channel feeds one space). Tokens are kept
+in the server's encrypted database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/slack {bot_token, signing_secret?, app_token?}` | server admins; checks the token with `auth.test`. One connection per workspace (connecting again replaces its tokens). `{id, team, team_name, bot_user, status, socket_mode, events_url}` |
+| `GET /v1/slack` | `{connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links}]}`; server admins also see `error` and `events_url` |
+| `DELETE /v1/slack?connection` | server admins; unlinks its channels too (posts stay) |
+| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
+| `GET /v1/slack/links?space` | `[{id, connection, space, channel, channel_name, outbound, team_name, created_at}]` |
+| `DELETE /v1/slack/links/{id}` | space admins |
+| `POST /v1/slack/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent messages and, unless `replies` is false, the replies of up to 50 threads, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |
+| `POST /v1/slack/link_me {unlink?}` | `{code, expires_at, how}`: a one-time code (15 minutes) to send the app in a direct message; `unlink` forgets your Slack identity |
+| `GET /v1/slack/people?connection` | server admins; `[{connection, user, name, avatar, email, account, handle}]` |
+| `POST /v1/slack/people {user, account?, connection?}` | server admins; links a Slack user to an account (id or `@handle`), or unlinks without `account` |
+| `POST /v1/slack/events` | Slack's Events API (see below); no bearer token |
+
+`connection` may be left out while only one workspace is connected.
+
+**Inbound.** A top-level message in a linked channel becomes a Discussion
+post signed by @furnace: its title the first line, its body the text as
+Markdown (Slack's `*bold*`, `~strike~`, `<url|label>`, `<#C…|name>` and
+`<!here>` converted; `<@U…>` becomes `@handle` for a linked person, so the
+mention reaches them, otherwise their name in bold). A thread reply (and a
+broadcast reply) becomes a comment on its thread's post; if the thread's
+first message hasn't been seen, it is fetched and filed first. Files
+arrive as links (`📎 [name](permalink)`). Every post and comment from
+Slack carries a card:
+
+```json
+{"kind": "slack_message", "title": "Mia in #general",
+ "fields": [{"label": "Source", "value": "Slack"},
+            {"label": "Channel", "value": "#general"},
+            {"label": "From", "value": "Mia (@mia)"},
+            {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1700000000000100"}]}
+```
+
+`From` has the `(@handle)` only when the person is linked. An edit in Slack
+edits the post (title and body) or comment; a delete makes the body
+`_Deleted in Slack._` and puts a `State: Deleted in Slack` field first on
+a post's card. Common reactions (👍 👎 ❤️ 🎉 ✅ 👀 🔥 🚀 and a few more)
+are mirrored as @furnace's reaction while anyone in Slack has them. The
+text passes the secret firewall: secrets are redacted unless the firewall
+is off or only warns. Messages from other apps are filed under the app's
+name; channel joins, topic changes and the like are not. Each event is
+handled once (Slack's retries are dropped by `event_id`).
+
+**Outbound.** A post written in a linked space goes to the space's first
+linked channel with `outbound` (bold title, then the body), and a comment
+to its post's thread; a post Slack hasn't seen is sent first when someone
+comments on it. They are sent with `chat.postMessage` as the app with
+`username` set to the writer's name (with `chat:write.customize`; without
+it, the name goes in front of the text). Edits follow with `chat.update`,
+deletes with `chat.delete`. The text passes the outbound firewall
+(secrets always redacted), Markdown becomes mrkdwn, `@handle` of a linked
+person becomes `<@U…>`, and it is cut at 3,900 characters. @furnace's own
+events (everything that came from Slack, or from other connectors) are
+not sent, and Slack's copy of our own messages (by our `bot_id` or bot
+user) is not filed again. System comments are not sent.
+
+**Identities.** A Slack person is an external identity: a name
+(`display_name`, else `real_name`), an avatar URL and an email, read with
+`users.info` and kept a day. It is linked to an account when the person
+sends the app the code from `slack_link_me` in a direct message (the app
+answers), or a server admin confirms a match (`slack_confirm`), say after
+checking the email in `slack_people`.
+
+**Events endpoint.** Every request to `/v1/slack/events` must carry
+`X-Slack-Request-Timestamp` within five minutes of the server's clock and
+`X-Slack-Signature` equal to `v0=` and the hex HMAC-SHA256 of
+`v0:{timestamp}:{raw body}` keyed with a connection's signing secret,
+compared in constant time; otherwise 403. `url_verification` is answered
+with `{"challenge": …}`. Events are handled before the answer (they're
+quick); a failure is logged rather than answered, so Slack doesn't retry
+it. With an app-level token the server also keeps a Socket Mode
+connection (`apps.connections.open`, then a WebSocket): every envelope is
+acknowledged with its `envelope_id`, `events_api` payloads are handled the
+same way, and `disconnect` or a dropped socket reconnects.
+
+**Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
+its `Retry-After` and tries again, up to three times (a wait over 60
+seconds fails the call and is recorded on the connection).
+
 ## Intake forms (`forms`)
 
 | Route | |
