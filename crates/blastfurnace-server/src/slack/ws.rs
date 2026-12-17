@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Just enough of a WebSocket client (RFC 6455) for Slack's Socket Mode:
-//! text frames in, masked text frames out, pings answered, close honoured.
-//! `wss://` only, except `ws://127.0.0.1` in debug builds for tests.
+//! Just enough of a WebSocket client (RFC 6455) for Slack's Socket Mode
+//! and Nostr relays (Flux): text frames in, masked text frames out, pings
+//! answered, close honoured. `wss://` only, except `ws://127.0.0.1` in
+//! debug builds for tests (and, for Flux, `ws://` to this machine).
+//! [`Ws::recv`] is cancel-safe, so it can sit in a `select!`.
 
 use anyhow::{bail, ensure, Context, Result};
 use base64::Engine;
@@ -20,6 +22,9 @@ const MAX: usize = 16 * 1024 * 1024;
 pub struct Ws {
     io: Box<dyn Io>,
     buf: Vec<u8>,
+    /// A fragmented message so far, kept here so `recv` is cancel-safe.
+    msg: Vec<u8>,
+    text: bool,
 }
 
 fn tls() -> Result<Arc<rustls::ClientConfig>> {
@@ -34,16 +39,39 @@ fn tls() -> Result<Arc<rustls::ClientConfig>> {
 }
 
 pub async fn connect(url: &str) -> Result<Ws> {
+    open(url, false).await
+}
+
+/// `ws://localhost`, `ws://127.0.0.1` or `ws://[::1]`: a relay beside us.
+pub fn loopback(url: &str) -> bool {
+    let rest = url.strip_prefix("ws://").unwrap_or("");
+    [
+        "localhost:",
+        "localhost/",
+        "127.0.0.1:",
+        "127.0.0.1/",
+        "[::1]:",
+        "[::1]/",
+    ]
+    .iter()
+    .any(|p| rest.starts_with(p))
+        || matches!(rest, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+/// Connects; `plain_loopback` also allows `ws://` to this machine (a relay
+/// running beside the server, as a Flux node does).
+pub async fn open(url: &str, plain_loopback: bool) -> Result<Ws> {
     let (secure, rest) = if let Some(r) = url.strip_prefix("wss://") {
         (true, r)
     } else if let Some(r) = url.strip_prefix("ws://") {
         ensure!(
-            cfg!(debug_assertions) && r.starts_with("127.0.0.1:"),
-            "Socket Mode needs a wss:// address"
+            (cfg!(debug_assertions) && r.starts_with("127.0.0.1:"))
+                || (plain_loopback && loopback(url)),
+            "needs a wss:// address"
         );
         (false, r)
     } else {
-        bail!("Socket Mode needs a wss:// address");
+        bail!("needs a wss:// address");
     };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -62,7 +90,7 @@ pub async fn connect(url: &str) -> Result<Ws> {
         tokio::net::TcpStream::connect((host, port)),
     )
     .await
-    .context("Slack's socket didn't answer")??;
+    .context("the socket didn't answer")??;
     let io: Box<dyn Io> = if secure {
         let name = rustls::pki_types::ServerName::try_from(host.to_string())?;
         let s = tokio_rustls::TlsConnector::from(tls()?)
@@ -72,7 +100,12 @@ pub async fn connect(url: &str) -> Result<Ws> {
     } else {
         Box::new(tcp)
     };
-    let mut ws = Ws { io, buf: vec![] };
+    let mut ws = Ws {
+        io,
+        buf: vec![],
+        msg: vec![],
+        text: false,
+    };
     let mut key = [0u8; 16];
     rand::rngs::OsRng.fill_bytes(&mut key);
     let key = base64::engine::general_purpose::STANDARD.encode(key);
@@ -88,11 +121,11 @@ pub async fn connect(url: &str) -> Result<Ws> {
             let status = head.lines().next().unwrap_or("");
             ensure!(
                 status.split_whitespace().nth(1) == Some("101"),
-                "Slack's socket refused: {status}"
+                "the socket refused: {status}"
             );
             return Ok(ws);
         }
-        ensure!(ws.buf.len() < 16 * 1024, "Slack's socket answered oddly");
+        ensure!(ws.buf.len() < 16 * 1024, "the socket answered oddly");
         ws.fill().await?;
     }
 }
@@ -155,25 +188,23 @@ impl Ws {
 
     /// The next text message; `None` when the other side closed.
     pub async fn recv(&mut self) -> Result<Option<String>> {
-        let mut msg: Vec<u8> = vec![];
-        let mut text = false;
         loop {
             let (fin, op, payload) = self.frame().await?;
             match op {
                 0x0..=0x2 => {
                     if op == 0x1 {
-                        text = true;
+                        self.text = true;
                     }
                     ensure!(
-                        msg.len() + payload.len() <= MAX,
+                        self.msg.len() + payload.len() <= MAX,
                         "a socket message was too large"
                     );
-                    msg.extend_from_slice(&payload);
+                    self.msg.extend_from_slice(&payload);
                     if fin {
-                        if text {
+                        let msg = std::mem::take(&mut self.msg);
+                        if std::mem::take(&mut self.text) {
                             return Ok(Some(String::from_utf8(msg)?));
                         }
-                        msg = vec![];
                     }
                 }
                 0x8 => {

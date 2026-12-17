@@ -150,6 +150,40 @@ author is a card field. API tokens given for an import are used for that
 job and not stored. Only space admins import into a space, and only
 server admins create spaces in an import.
 
+## Flux (Buzz and Nostr)
+
+Nostr signatures are BIP-340 Schnorr over secp256k1: classical, with no
+post-quantum assurance. This is the one place Blastfurnace takes
+classical signatures, and it keeps them apart:
+
+- Everything from Buzz is signed into a space by @furnace, as for other
+  bridges. Each event's id and Schnorr signature are checked before
+  anything is done with it (a forged one is dropped and counted), and
+  the original event and signature are kept on the item's card and in
+  the server's link table, as evidence of who wrote it.
+- Approvals from Buzz are recorded with `assurance: "classical-signed"`.
+  They count only from a person whose Nostr key is linked to an account
+  that is a member of the space, and **never** for actions a space's
+  ApprovalPolicy keeps for native approvals: release, merge to main,
+  money and deletes by default. Those need an approval signed in
+  Blastfurnace with a hybrid Ed25519 + ML-DSA-65 device key. Nothing acts
+  on a Buzz approval by itself.
+- The furnace's Nostr key lives in the encrypted database and can be
+  rotated (`flux_rotate`, server admins). Its announcement carries the
+  company key's hybrid (ML-DSA) attestation of the npub, so Buzz can tell
+  the key is the company's; an identity link pairs the person's signed
+  claim (with a one-time challenge, 30 minutes) with the company key's
+  attestation. A link only changes attribution, mentions and whether an
+  approval can count; it grants no access.
+- Deletions are honoured from the event's author, or (NIP-29 9005) from
+  the relay's own key or a channel admin named in the relay-signed 39001;
+  group metadata is taken only from the relay's key. A relay can withhold
+  or reorder events, and one that is taken over could serve events its
+  members never sent only if it also had their keys.
+- Relays are reached over `wss://` with the platform's certificate checks
+  (`ws://` only to this machine, for a node beside its relay). Text
+  passes the secret firewall both ways.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)

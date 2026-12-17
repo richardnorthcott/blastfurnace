@@ -216,6 +216,17 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("slack_link_me", "{unlink?}: a one-time code (15 minutes) to send the Slack app in a direct message, so your Slack messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Slack identity"),
     ("slack_people", "{connection?}: Slack people seen, for matching to accounts (server admins): [{connection, user, name, avatar, email, account, handle}]"),
     ("slack_confirm", "{user, account?, connection?}: link a Slack person (U…) to an account (id or @handle), say after checking their email matches; without account, unlink (server admins)"),
+    ("flux_status", "{}: Flux, the Buzz/Nostr link: {enabled, pubkey, npub, company, endpoint, node, relays: [{url, state, authed, queued, failed, refused, last_event, relay_pubkey, error?}], links, announcement}"),
+    ("flux_link", "{space, relays, group, mode?, name?, outbound?, backfill_hours?}: link a space to a Buzz channel (Master Smiths): relays are wss:// addresses (a list or comma-separated), group the channel's NIP-29 id (h tag), mode forum (roots become posts, replies comments) or stream (a chat: each day's messages on one post). Adds @furnace as an agent. The link is pending until the channel's admin adds the furnace's npub -> {id, space, relays, group, mode, state, furnace: {pubkey, npub}, next}"),
+    ("flux_links", "{space?}: Buzz links: [{id, space, relays, group, group_id, mode, state, outbound, node, error, last_event, refused, queued, bridged, created_by, created_at}]"),
+    ("flux_unlink", "{link}: stop bridging a Buzz channel (Master Smiths and space admins); posts stay"),
+    ("flux_rotate", "{}: give the furnace a new Nostr key (server admins); links go back to pending until each channel's admin adds the new npub -> {pubkey, npub, previous}"),
+    ("flux_node", "{relay?}: run as a Flux node beside this Buzz relay (server admins): every channel whose admins add the furnace becomes a space of its own; without relay, stop -> {node}"),
+    ("flux_identity_start", "{unlink?}: link your Nostr key: a one-time challenge (30 minutes) and the kind 31641 claim to sign with your key, in Buzz say -> {challenge, expires_at, company, account, furnace, template, how}; with unlink, forget your Nostr key"),
+    ("flux_identity_finish", "{event}: finish linking with your signed claim (a Nostr event, as JSON or a string); the furnace answers with an ML-DSA attestation of your key (kind 31642) -> {pubkey, npub, account, attestation, event}"),
+    ("flux_policy", "{space, buzz?, native_only?}: a space's approval policy for Buzz; with buzz or native_only, set it (space admins). Buzz approvals are classical-signed; actions in native_only (default release, merge_main, money, delete) need an approval in Blastfurnace -> {space, policy: {buzz, native_only}}"),
+    ("flux_approval_request", "{post, approval, summary?}: ask the post's linked Buzz channel to approve an action (reviewers and up); approval names the action (release, merge_main, money, delete, deploy, …) -> {request, event, action, native, link}"),
+    ("flux_approvals", "{request?, post?}: answers from Buzz: [{request, post, action, native, request_event, event, pubkey, account, approve, assurance, satisfies, reason, sig, at}]; satisfies is false for unlinked people and for actions that need a native approval"),
     ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)"),
     ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}"),
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
@@ -2398,6 +2409,92 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "slack_confirm" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/slack/people", &json!({"user": s(r, "user")?, "account": os(r, "account"), "connection": os(r, "connection")}))
+        }
+        "flux_status" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/flux", std::time::Duration::from_secs(20))
+        }
+        "flux_link" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            // @furnace signs the posts Buzz's messages become.
+            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
+            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
+            }
+            let mut b = json!({"space": space, "relays": r["relays"].clone(), "group": s(r, "group")?});
+            for k in ["mode", "name"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            if let Some(v) = r["outbound"].as_bool() {
+                b["outbound"] = json!(v);
+            }
+            if let Some(v) = r["backfill_hours"].as_i64() {
+                b["backfill_hours"] = json!(v);
+            }
+            c.post(&sess, "/v1/flux/links", &b)
+        }
+        "flux_links" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/flux/links{q}"), std::time::Duration::from_secs(20))
+        }
+        "flux_unlink" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/flux/links/{}", urlencoding(s(r, "link")?)))
+        }
+        "flux_rotate" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/flux/rotate", &json!({}))
+        }
+        "flux_node" => {
+            let sess = c.require_session()?;
+            c.put(&sess, "/v1/flux/node", &json!({"relay": os(r, "relay")}))
+        }
+        "flux_identity_start" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/flux/identity/start", &json!({"unlink": r["unlink"].as_bool().unwrap_or(false)}))
+        }
+        "flux_identity_finish" => {
+            let sess = c.require_session()?;
+            anyhow::ensure!(!r["event"].is_null(), "invalid: event is the signed claim");
+            c.post(&sess, "/v1/flux/identity/finish", &json!({"event": r["event"].clone()}))
+        }
+        "flux_policy" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            if r.get("buzz").is_some() || r.get("native_only").is_some() {
+                let mut b = json!({"space": space});
+                if let Some(v) = r["buzz"].as_bool() {
+                    b["buzz"] = json!(v);
+                }
+                if let Some(v) = r.get("native_only") {
+                    b["native_only"] = match v {
+                        Value::String(x) => json!(x.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>()),
+                        v => v.clone(),
+                    };
+                }
+                c.put(&sess, "/v1/flux/policy", &b)
+            } else {
+                c.get(&sess, &format!("/v1/flux/policy?space={}", urlencoding(space)), std::time::Duration::from_secs(20))
+            }
+        }
+        "flux_approval_request" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/flux/approvals", &json!({"post": s(r, "post")?, "action": s(r, "approval")?, "summary": os(r, "summary")}))
+        }
+        "flux_approvals" => {
+            let sess = c.require_session()?;
+            let mut q = vec![];
+            for k in ["request", "post"] {
+                if let Some(v) = os(r, k) {
+                    q.push(format!("{k}={}", urlencoding(&v)));
+                }
+            }
+            let q = if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) };
+            c.get(&sess, &format!("/v1/flux/approvals{q}"), std::time::Duration::from_secs(20))
         }
         "connectors" => {
             let sess = c.require_session()?;

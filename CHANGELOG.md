@@ -46,6 +46,24 @@ All notable changes are recorded here. The format follows
   `federation_links`, `federation_mute`, `federation_disconnect`,
   `federation_block`, `federation_rotate_key`, `federation_sync`;
   spec §14; conformance checks with `--peer <url>`.
+- **Flux: Buzz and Nostr** (feature `flux`). Link spaces with Buzz
+  channels (NIP-29 groups) over Nostr. The server has its own secp256k1
+  key and publishes a profile, a relay list and a kind 31640
+  announcement with an ML-DSA attestation of its npub (also in
+  `/v1/company`). Forum roots become posts and replies nested comments
+  (NIP-10/NIP-22 threads); a stream channel becomes a post per day;
+  edits, deletes, reactions, mentions and file links sync both ways, and
+  every bridged item keeps its event id and Schnorr signature
+  (`flux_message` card). A relay client with NIP-42 sign-in and an
+  outbox that waits out offline relays. People link their Nostr keys
+  with a two-way proof (kinds 31641/31642). Approvals from Buzz are
+  recorded as classical-signed and never satisfy actions a space's
+  ApprovalPolicy keeps for native ML-DSA approvals. `--flux-node` runs a
+  server as a sidecar beside a Buzz relay (packaging/flux-node). Actions
+  `flux_status`, `flux_link`, `flux_links`, `flux_unlink`, `flux_rotate`,
+  `flux_node`, `flux_identity_start`, `flux_identity_finish`,
+  `flux_policy`, `flux_approval_request`, `flux_approvals`. New crate
+  `blastfurnace-flux`; new dependency `k256` (Apache-2.0 OR MIT).
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every

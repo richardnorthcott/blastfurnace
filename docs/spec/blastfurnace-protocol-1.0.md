@@ -970,6 +970,7 @@ the core ops whether or not it does.
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
 | `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
+| `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
@@ -1356,6 +1357,32 @@ Servers MAY announce themselves with multicast DNS service discovery (RFC
 anything, so a client MUST treat announcements as suggestions and check
 the server's company record before trusting it.
 
+### 10.7 Flux
+
+*Feature `flux`.* A server MAY link spaces with Nostr groups (NIP-29), as
+Buzz channels are. Such a server has a secp256k1 key of its own (BIP-340
+Schnorr), separate from its company key, and publishes on each relay it
+uses a kind 31640 announcement (addressable, `d` = the company id) whose
+content is `{name, company, endpoint, attestation}`. The attestation is
+`{v: 1, purpose: "furnace", company, pubkey, ts, key, sig}`: `key` is the
+company's public key (base64), `pubkey` the Nostr key (hex), and `sig` the
+company key's signature (§3.3, context
+`blastfurnace-flux-attestation-v1`) over the canonical JSON of `{v,
+purpose, company, pubkey, ts}`. A reader MUST check that `company` is the
+company id of `key` (§10.1) and that the signature verifies before
+treating the Nostr key as the company's. `GET /v1/company` MAY add `flux:
+{pubkey, npub, relays, announcement}`; it is not part of the signed
+record. An identity attestation is the same object with `purpose:
+"identity"` and `account`, saying that the company has checked that a
+Nostr key signed a claim (kind 31641) naming that account.
+
+Events from Nostr carry only a Schnorr signature: a server MUST keep it
+with whatever it makes from them, MUST NOT present them as signed by a
+device (§3), and MUST NOT let an approval made on Nostr stand in for one
+that its policy keeps for device-signed (ML-DSA) approvals. The event
+kinds, routes and mapping are in PROTOCOL.md; this draft treats them as
+informative.
+
 ## 11. Anchoring
 
 *Feature: `anchoring`.* A host can anchor important threads on a
@@ -1434,6 +1461,10 @@ output).
 - **Timestamps are claims.** `ts` comes from the author's device.
 - **Secrets.** Clients SHOULD check text for keys and passwords before
   signing it; a host MAY refuse such events ([§8.5](#85-sync)).
+- **Classical signatures from Nostr.** Items bridged from Nostr
+  ([§10.7](#107-flux)) are signed by the server's device, not their
+  author's; the author's Schnorr signature is evidence only, and it gives
+  no post-quantum assurance.
 - **Discovery is untrusted.** Every record, name match, DNS answer,
   signpost and announcement is a hint until the company record verifies
   ([§10](#10-discovery)).

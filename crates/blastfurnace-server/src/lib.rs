@@ -24,6 +24,7 @@ pub mod dht;
 pub mod errors;
 pub mod federation;
 pub mod files;
+pub mod flux;
 pub mod forge;
 pub mod forge_write;
 pub mod forms;
@@ -320,6 +321,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(tongs::routes())
         .merge(slack::routes())
         .merge(smelter::routes())
+        .merge(flux::routes())
         .merge(connect::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
@@ -363,6 +365,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("federation", 1),
     ("files", 1),
+    ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
     ("forge.radicle", 1),
@@ -1084,7 +1087,7 @@ async fn get_company(State(srv): State<Shared>) -> ApiResult {
         srv.with_store(|s| {
         let id = dht::company_id(s)?;
         let signpost = srv.config.signpost.then(|| signpost::key_for(s).ok()).flatten();
-        Ok(json!({ "id": id, "record": dht::own_record(&srv, s).ok(), "signpost_key": signpost }))
+        Ok(json!({ "id": id, "record": dht::own_record(&srv, s).ok(), "signpost_key": signpost, "flux": flux::public_record(s) }))
     })
     })
     .await?;
@@ -1584,6 +1587,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     tongs::spawn(srv.clone());
     slack::spawn(srv.clone());
     smelter::spawn(srv.clone());
+    flux::spawn(srv.clone());
     meetings::spawn(srv.clone());
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A Flux node beside a Buzz relay. The node shares the relay's network
+# namespace, so it reaches the relay at ws://127.0.0.1 without TLS (plain
+# ws:// is allowed only to this machine). Replace the relay's image, port
+# and settings with your Buzz deployment's; the node needs nothing from
+# Buzz but the relay's WebSocket (NIP-01, NIP-42, NIP-29) and its NIP-11
+# document.
+#
+#   docker compose -f packaging/flux-node/compose.yaml up -d
+#   docker compose -f packaging/flux-node/compose.yaml exec furnace \
+#     blastfurnace-server user add --handle admin --name "Admin" --admin
+#
+# Then ask a Buzz channel admin to add the furnace's npub (shown by
+# `blastfurnace flux_status`) to the channels to share.
+
+services:
+  relay:
+    image: buzz-relay:latest # your Buzz relay
+    ports:
+      - "3000:3000" # the relay, for Buzz clients
+      - "8640:8640" # the Flux node, for Blastfurnace apps (put TLS in front)
+    restart: unless-stopped
+
+  furnace:
+    build:
+      context: ../..
+      dockerfile: packaging/flux-node/Dockerfile
+    network_mode: service:relay
+    environment:
+      BLASTFURNACE_FLUX_NODE: ws://127.0.0.1:3000
+    command:
+      - serve
+      - --listen
+      - 0.0.0.0:8640
+      - --public-url
+      - https://furnace.example.com
+      - --name
+      - Example
+    volumes:
+      - furnace-data:/data
+    depends_on:
+      - relay
+    restart: unless-stopped
+
+volumes:
+  furnace-data:
