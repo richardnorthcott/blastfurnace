@@ -397,7 +397,22 @@ pub fn card_for(repo: &Repo, it: &Item) -> Card {
         match (it.kind, it.status.as_str()) {
             (Kind::Patch, "merged") => {}
             (Kind::Patch, "archived") => actions.push(act("reopen", "Unarchive")),
-            (Kind::Patch, _) => actions.push(act("close", "Archive")),
+            (Kind::Patch, _) => {
+                // Reviews (`rad patch review`); Radicle has no merge
+                // command, so there's no Merge button.
+                for (id, label, event) in [
+                    ("approve", "Approve", "approve"),
+                    ("request_changes", "Request changes", "request_changes"),
+                ] {
+                    actions.push(CardAction {
+                        id: id.into(),
+                        label: label.into(),
+                        action: "forge_action".into(),
+                        params: json!({ "do": "review", "event": event, "confirm": true }),
+                    });
+                }
+                actions.push(act("close", "Archive"))
+            }
             (Kind::Issue, "closed") => actions.push(act("reopen", "Reopen")),
             (Kind::Issue, _) => actions.push(act("close", "Close")),
         }
@@ -934,6 +949,17 @@ pub fn rad_args(
                 format!("--message={body}"),
             ]
         }
+        (Kind::Patch, "accept" | "reject") => {
+            ensure!(hex(rev), "invalid: not a Radicle revision id");
+            vec![
+                "patch".into(),
+                "review".into(),
+                id.into(),
+                format!("--revision={rev}"),
+                format!("--{action}"),
+                format!("--message={body}"),
+            ]
+        }
         (Kind::Patch, "close") => vec!["patch".into(), "archive".into(), id.into()],
         (Kind::Patch, "reopen") => {
             vec!["patch".into(), "archive".into(), id.into(), "--undo".into()]
@@ -952,7 +978,9 @@ pub fn rad_args(
         (Kind::Issue, "reopen") => {
             vec!["issue".into(), "state".into(), id.into(), "--open".into()]
         }
-        (_, other) => bail!("invalid: on Radicle, do is comment, close or reopen, not {other}"),
+        (_, other) => bail!(
+            "invalid: on Radicle, do is comment, close, reopen or (on a patch) review, not {other}"
+        ),
     };
     a.push("--repo".into());
     a.push(rid.into());
@@ -1031,7 +1059,22 @@ pub async fn act(
     } else {
         Kind::Issue
     };
+    let review = matches!(action, "accept" | "reject");
+    ensure!(
+        !review || kind == Kind::Patch,
+        "invalid: only patches can be reviewed"
+    );
     let mut text = String::new();
+    if review {
+        let b = body.map(str::trim).unwrap_or("");
+        ensure!(b.len() <= 60_000, "invalid: that review is too long");
+        let b = srv.with_store(|s| Ok(crate::guard::outbound(s, b)))?;
+        text = if b.is_empty() {
+            format!("**{name}** (from Blastfurnace)")
+        } else {
+            format!("**{name}** (from Blastfurnace):\n\n{b}")
+        };
+    }
     if action == "comment" {
         let b = body.map(str::trim).unwrap_or("");
         ensure!(!b.is_empty(), "invalid: a comment needs a body");
@@ -1041,7 +1084,7 @@ pub async fn act(
     }
     // Comments go on the latest revision, as read from the seed now.
     let mut rev = String::new();
-    if kind == Kind::Patch && action == "comment" {
+    if kind == Kind::Patch && (action == "comment" || review) {
         let v = get_json(
             &http()?,
             &format!("{}/api/v1/repos/{}/patches/{id}", c.httpd, c.rid),
@@ -1085,7 +1128,31 @@ pub async fn act(
         let bot = &srv2.bot;
         srv2.with_store(|s| {
             let c = load(s, &hook2)?;
-            if act2 != "comment" {
+            if act2 == "accept" || act2 == "reject" {
+                let mut cx = Ctx {
+                    store: s,
+                    bot,
+                    hook: &hook2,
+                    space: &c.space,
+                    applied: vec![],
+                    woke: 0,
+                };
+                let verb = if act2 == "accept" {
+                    "accepted"
+                } else {
+                    "rejected"
+                };
+                cx.note(&p2, format!("{name} {verb} the latest revision on Radicle"))?;
+                crate::forge_prs::set_review(
+                    s,
+                    &p2,
+                    Some(if act2 == "accept" {
+                        "approved"
+                    } else {
+                        "changes_requested"
+                    }),
+                )?;
+            } else if act2 != "comment" {
                 // Show the new state now; the next sync then finds nothing to add.
                 let label = match (kind, act2.as_str()) {
                     (Kind::Patch, "close") => "Archived",
@@ -1335,7 +1402,10 @@ mod tests {
                 .map(|a| a.id)
                 .collect()
         };
-        assert_eq!(ids(json!({"status": "open"})), ["comment", "close"]);
+        assert_eq!(
+            ids(json!({"status": "open"})),
+            ["comment", "approve", "request_changes", "close"]
+        );
         assert_eq!(ids(json!({"status": "archived"})), ["comment", "reopen"]);
         assert_eq!(ids(json!({"status": "merged"})), ["comment"]);
         let m = patch_item(&patch(
@@ -1400,6 +1470,24 @@ mod tests {
             rad_args(Kind::Patch, id, id, rid, "comment", "x").unwrap()[..3],
             ["patch", "comment", id]
         );
+        assert_eq!(
+            rad_args(Kind::Patch, id, id, rid, "accept", "ok").unwrap(),
+            [
+                "patch".to_string(),
+                "review".into(),
+                id.into(),
+                format!("--revision={id}"),
+                "--accept".into(),
+                "--message=ok".into(),
+                "--repo".into(),
+                rid.into()
+            ]
+        );
+        assert_eq!(
+            rad_args(Kind::Patch, id, id, rid, "reject", "no").unwrap()[4],
+            "--reject"
+        );
+        assert!(rad_args(Kind::Issue, id, id, rid, "accept", "").is_err());
         assert!(rad_args(Kind::Patch, id, id, rid, "label", "").is_err());
         assert!(rad_args(Kind::Patch, "--help", id, rid, "close", "").is_err());
         assert!(rad_args(Kind::Patch, id, id, "--exec", "close", "").is_err());

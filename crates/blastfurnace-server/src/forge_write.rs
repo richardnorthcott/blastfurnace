@@ -15,6 +15,7 @@
 //!
 //! Gitea, Forgejo and GitHub (including GitHub Enterprise) are supported.
 //! Posts from Radicle are handed to `radicle::act`, which runs `rad`.
+//! Merging and reviewing pull requests are in `forge_prs`.
 
 use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{bail, ensure, Context, Result};
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS srv_forge_sent(
 );
 "#;
 
-pub const ACTIONS: [&str; 4] = ["comment", "close", "reopen", "label"];
+pub const ACTIONS: [&str; 6] = ["comment", "close", "reopen", "label", "merge", "review"];
 
 /// `https://git.example/sub` from `https://git.example/sub/owner/repo`.
 fn web_base(repo_url: &str, repo: &str) -> String {
@@ -119,13 +120,7 @@ pub fn plan_gitlab(
     action: &str,
     b: &Value,
 ) -> Result<Call> {
-    let project: String = repo
-        .bytes()
-        .map(|c| match c {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (c as char).to_string(),
-            _ => format!("%{c:02X}"),
-        })
-        .collect();
+    let project = gitlab_project(repo);
     let item = format!(
         "{api}/projects/{project}/{}/{iid}",
         if mr { "merge_requests" } else { "issues" }
@@ -152,29 +147,64 @@ pub fn plan_gitlab(
     })
 }
 
-struct Target {
-    hook: String,
+/// A GitLab project's path as its API names it (URL-encoded).
+pub(crate) fn gitlab_project(repo: &str) -> String {
+    repo.bytes()
+        .map(|c| match c {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (c as char).to_string(),
+            _ => format!("%{c:02X}"),
+        })
+        .collect()
+}
+
+pub(crate) struct Target {
+    pub(crate) hook: String,
+    pub(crate) space: String,
+    /// A pull or merge request, not an issue.
+    pub(crate) pr: bool,
     /// A GitLab merge request (`!`), not an issue.
-    mr: bool,
-    forge: String,
-    repo: String,
-    number: i64,
-    api: String,
-    token: String,
-    personal: bool,
-    who: String,
+    pub(crate) mr: bool,
+    pub(crate) forge: String,
+    pub(crate) repo: String,
+    pub(crate) number: i64,
+    pub(crate) api: String,
+    pub(crate) token: String,
+    pub(crate) personal: bool,
+    pub(crate) who: String,
+}
+
+impl Target {
+    /// `owner/repo#7` or `group/project!7`.
+    pub(crate) fn name(&self) -> String {
+        format!(
+            "{}{}{}",
+            self.repo,
+            if self.mr { "!" } else { "#" },
+            self.number
+        )
+    }
+
+    /// Signs text written through the connection's token with who wrote
+    /// it; with the person's own token the forge already shows them.
+    pub(crate) fn sign(&self, body: &str) -> String {
+        match (self.personal, body.is_empty()) {
+            (true, _) => body.to_string(),
+            (false, true) => format!("**{}** (from Blastfurnace)", self.who),
+            (false, false) => format!("**{}** (from Blastfurnace):\n\n{body}", self.who),
+        }
+    }
 }
 
 /// Works out where an action on `post` goes and with which token, after
 /// checking the actor may act on it.
-fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
-    let (hook, key): (String, String) = s
+pub(crate) fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
+    let (hook, key, kind): (String, String, String) = s
         .conn()
         .query_row(
-            "SELECT l.hook, l.key FROM srv_forge_links l JOIN posts p ON p.id = l.post AND p.deleted = 0
+            "SELECT l.hook, l.key, l.kind FROM srv_forge_links l JOIN posts p ON p.id = l.post AND p.deleted = 0
              WHERE l.post = ?1 AND l.kind IN ('pr', 'issue')",
             [post],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .context("invalid: that post isn't linked to a pull request or issue")?;
@@ -220,6 +250,8 @@ fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
     let who = s.person(actor).map(|p| p.name).unwrap_or_default();
     Ok(Target {
         hook,
+        space,
+        pr: kind == "pr",
         mr,
         api: api_base(&forge, &web),
         forge,
@@ -232,12 +264,71 @@ fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
 }
 
 #[derive(Deserialize)]
-struct ActionB {
-    action: String,
+pub(crate) struct ActionB {
+    pub(crate) action: String,
     #[serde(default)]
-    body: Option<String>,
+    pub(crate) body: Option<String>,
     #[serde(default)]
-    labels: Option<Vec<String>>,
+    pub(crate) labels: Option<Vec<String>>,
+    /// merge: merge, squash or rebase.
+    #[serde(default)]
+    pub(crate) method: Option<String>,
+    /// merge: delete the pull request's branch afterwards.
+    #[serde(default)]
+    pub(crate) delete_branch: Option<bool>,
+    /// review: approve, request_changes or comment.
+    #[serde(default)]
+    pub(crate) event: Option<String>,
+}
+
+/// Makes one call on the forge with the target's token, and returns what
+/// it answered (`null` for an empty answer). A refusal becomes an error
+/// that says what the forge said.
+pub(crate) async fn send(t: &Target, call: &Call) -> Result<Value, ApiError> {
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let method = reqwest::Method::from_bytes(call.method.as_bytes()).expect("known method");
+    let auth_header = if t.forge == "github" || t.forge == "gitlab" {
+        format!("Bearer {}", t.token)
+    } else {
+        format!("token {}", t.token)
+    };
+    let mut req = http
+        .request(method, &call.url)
+        .header("authorization", auth_header)
+        .header("accept", "application/json");
+    if !call.body.is_null() {
+        req = req.json(&call.body);
+    }
+    let resp = req.send().await.map_err(|e| {
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            format!("the forge didn't answer: {e}"),
+        )
+    })?;
+    let status = resp.status();
+    let out: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = out["message"]
+            .as_str()
+            .or(out["error"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let code = match status.as_u16() {
+            401 | 403 => StatusCode::FORBIDDEN,
+            404 => StatusCode::NOT_FOUND,
+            405 | 406 | 409 | 422 => StatusCode::BAD_REQUEST,
+            _ => StatusCode::BAD_GATEWAY,
+        };
+        return Err(ApiError(
+            code,
+            format!("the forge refused that ({status}): {msg}"),
+        ));
+    }
+    Ok(out)
 }
 
 async fn post_action(
@@ -247,6 +338,12 @@ async fn post_action(
     Json(b): Json<ActionB>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    // Merging and reviewing pull requests (all forges, Radicle too).
+    if matches!(b.action.as_str(), "merge" | "review") {
+        return Ok(Json(
+            crate::forge_prs::act(&srv, &a.account, &post, b).await?,
+        ));
+    }
     // Radicle has no REST writes; its own module runs `rad`.
     let p = post.clone();
     if srv.with_store(|s| crate::radicle::is_radicle_post(s, &p))? {
@@ -268,12 +365,7 @@ async fn post_action(
                     ensure!(!body.is_empty(), "invalid: a comment needs a body");
                     ensure!(body.len() <= 60_000, "invalid: that comment is too long");
                     let body = crate::guard::outbound(s, body);
-                    let body = if t.personal {
-                        body
-                    } else {
-                        format!("**{}** (from Blastfurnace):\n\n{body}", t.who)
-                    };
-                    req["body"] = json!(body);
+                    req["body"] = json!(t.sign(&body));
                 }
                 "label" => {
                     let labels: Vec<String> = b
@@ -301,45 +393,7 @@ async fn post_action(
     })
     .await?;
 
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let method = reqwest::Method::from_bytes(call.method.as_bytes()).expect("known method");
-    let auth_header = if t.forge == "github" || t.forge == "gitlab" {
-        format!("Bearer {}", t.token)
-    } else {
-        format!("token {}", t.token)
-    };
-    let resp = http
-        .request(method, &call.url)
-        .header("authorization", auth_header)
-        .header("accept", "application/json")
-        .json(&call.body)
-        .send()
-        .await
-        .map_err(|e| {
-            ApiError(
-                StatusCode::BAD_GATEWAY,
-                format!("the forge didn't answer: {e}"),
-            )
-        })?;
-    let status = resp.status();
-    let out: Value = resp.json().await.unwrap_or(Value::Null);
-    if !status.is_success() {
-        let msg = out["message"].as_str().unwrap_or("").to_string();
-        let code = match status.as_u16() {
-            401 | 403 => StatusCode::FORBIDDEN,
-            404 => StatusCode::NOT_FOUND,
-            422 => StatusCode::BAD_REQUEST,
-            _ => StatusCode::BAD_GATEWAY,
-        };
-        return Err(ApiError(
-            code,
-            format!("the forge refused that ({status}): {msg}"),
-        ));
-    }
+    let out = send(&t, &call).await?;
     let remote = out["id"].as_i64().map(|i| i.to_string());
     let (hook, actor, action, post2) = (
         t.hook.clone(),
@@ -347,7 +401,7 @@ async fn post_action(
         b.action.clone(),
         post.clone(),
     );
-    let target_name = format!("{}{}{}", t.repo, if t.mr { "!" } else { "#" }, t.number);
+    let target_name = t.name();
     let personal = t.personal;
     let tn = target_name.clone();
     blocking(move || {

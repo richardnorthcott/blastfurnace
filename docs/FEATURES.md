@@ -16,6 +16,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`forge_token`), or through the connection's token, which says who wrote
   it. Comments pass the secret firewall, every call is audited, and your
   own comments don't come back as duplicates. Feature `forge.write`.
+- **Settling pull requests.** Merge an open pull request (merge, squash
+  or rebase, optionally deleting its branch) and approve it or request
+  changes, from its card or `forge_action`; the card's Merge, Approve and
+  Request changes buttons ask first. Already merged, closed or (by the
+  forge's word) unmergeable pull requests are refused. `pull_requests`
+  lists them across your spaces, newest first, with state, CI checks,
+  whether they can be merged and the latest review. Gitea, Forgejo,
+  GitHub and GitLab (where "request changes" is a note, as GitLab has no
+  such review); Radicle patches can be reviewed but not merged, since
+  `rad` has no merge command. Features `forge.merge` and `forge.review`.
 - **Radicle.** Follow a Radicle repository by its RID through a seed
   node's radicle-httpd (`connect_radicle`): patches become Change posts
   and issues Request posts with `radicle_patch` and `radicle_issue` cards

@@ -26,6 +26,7 @@ pub mod federation;
 pub mod files;
 pub mod flux;
 pub mod forge;
+pub mod forge_prs;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
@@ -315,6 +316,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(tools::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
+        .merge(forge_prs::routes())
         .merge(readstate::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
@@ -370,7 +372,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("flux", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.merge", 1),
     ("forge.radicle", 1),
+    ("forge.review", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),

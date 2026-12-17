@@ -125,7 +125,35 @@ fn set_open(c: &mut Card, state: &str, open: bool) {
         action: "forge_action".into(),
         params: serde_json::json!({ "do": id }),
     };
-    c.actions = if open {
+    // Settling a pull request: each asks the person first (card_action).
+    let settle = |id: &str, label: &str, params: serde_json::Value| CardAction {
+        id: id.into(),
+        label: label.into(),
+        action: "forge_action".into(),
+        params,
+    };
+    c.actions = if open && c.kind == "pull_request" {
+        vec![
+            act("comment", "Comment"),
+            settle(
+                "approve",
+                "Approve",
+                serde_json::json!({ "do": "review", "event": "approve", "confirm": true }),
+            ),
+            settle(
+                "request_changes",
+                "Request changes",
+                serde_json::json!({ "do": "review", "event": "request_changes", "confirm": true }),
+            ),
+            settle(
+                "merge",
+                "Merge",
+                serde_json::json!({ "do": "merge", "confirm": true }),
+            ),
+            act("label", "Label"),
+            act("close", "Close"),
+        ]
+    } else if open {
         vec![
             act("comment", "Comment"),
             act("label", "Label"),
@@ -296,8 +324,26 @@ impl Ctx<'_> {
         Ok(post)
     }
 
+    /// The State on a post's card, if it has one.
+    pub(crate) fn card_label(&self, post: &str) -> Result<Option<String>> {
+        let raw: Option<String> = self
+            .store
+            .conn()
+            .query_row("SELECT card FROM posts WHERE id = ?1", [post], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(raw
+            .and_then(|r| serde_json::from_str::<Card>(&r).ok())
+            .and_then(|c| {
+                c.fields
+                    .into_iter()
+                    .find(|f| f.label == "State")
+                    .map(|f| f.value)
+            }))
+    }
+
     /// Updates the State on a post's card (if it has one) and its buttons.
-    fn card_state(&mut self, post: &str, label: &str, open: bool) -> Result<()> {
+    pub(crate) fn card_state(&mut self, post: &str, label: &str, open: bool) -> Result<()> {
         let raw: Option<String> = self
             .store
             .conn()
@@ -426,6 +472,9 @@ pub fn handle(
                         Some(card),
                     )?;
                     cx.follow_change(&repo, &post, &sha)?;
+                    if let Some(m) = pr["mergeable"].as_bool() {
+                        crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
+                    }
                     if action == "opened" {
                         return Ok(Handled {
                             applied: cx.applied,
@@ -435,8 +484,18 @@ pub fn handle(
                     post
                 }
             };
+            if let Some(m) = pr["mergeable"].as_bool() {
+                crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
+            }
             match action.as_str() {
                 "closed" if pr["merged"].as_bool().unwrap_or(false) => {
+                    // Merged from Blastfurnace: the post already says so.
+                    if cx.card_label(&post)?.as_deref() == Some("Merged") {
+                        return Ok(Handled {
+                            applied: cx.applied,
+                            woke: cx.woke,
+                        });
+                    }
                     let by = s(pr, &["merged_by", "login"]);
                     cx.note(
                         &post,
@@ -461,6 +520,7 @@ pub fn handle(
                 }
                 "synchronize" | "synchronized" => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    crate::forge_prs::set_checks(cx.store, &post, None)?;
                     let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
                         &post,
@@ -505,6 +565,16 @@ pub fn handle(
                     "pull_request_review_rejected" => "requested changes".to_string(),
                     _ => s(&p, &["review", "state"]).to_lowercase().replace('_', " "),
                 };
+                let verdict = match state.as_str() {
+                    "approved" => Some("approved"),
+                    "requested changes" | "changes requested" | "request changes" => {
+                        Some("changes_requested")
+                    }
+                    _ => None,
+                };
+                if verdict.is_some() && d.event != "pull_request_review_comment" {
+                    crate::forge_prs::set_review(cx.store, &post, verdict)?;
+                }
                 let body = s(&p, &["review", "body"]);
                 let text = if body.is_empty() {
                     format!("{sender} {state}")
@@ -597,6 +667,14 @@ pub fn handle(
         "status" => {
             let sha = s(&p, &["sha"]).to_string();
             let state = s(&p, &["state"]);
+            if let Some(post) = cx.post_by_sha(&sha)? {
+                let checks = match state {
+                    "success" => "passed",
+                    "pending" => "pending",
+                    _ => "failed",
+                };
+                crate::forge_prs::set_checks(cx.store, &post, Some(checks))?;
+            }
             if state != "pending" {
                 if let Some(post) = cx.post_by_sha(&sha)? {
                     let url = s(&p, &["target_url"]);
@@ -627,6 +705,7 @@ pub fn handle(
                         s(cr, &["conclusion"]),
                         "failure" | "cancelled" | "timed_out" | "action_required"
                     ) {
+                        crate::forge_prs::set_checks(cx.store, &post, Some("failed"))?;
                         let branch = s(cr, &["check_suite", "head_branch"]).to_string();
                         let name = s(cr, &["name"]).to_string();
                         cx.built(&post, &sha, &branch, false, &name)?;
@@ -650,8 +729,12 @@ pub fn handle(
                 if let Some(post) = cx.post_by_sha(&sha)? {
                     let branch = s(cs, &["head_branch"]).to_string();
                     match s(cs, &["conclusion"]) {
-                        "success" => cx.built(&post, &sha, &branch, true, "all checks")?,
+                        "success" => {
+                            crate::forge_prs::set_checks(cx.store, &post, Some("passed"))?;
+                            cx.built(&post, &sha, &branch, true, "all checks")?
+                        }
                         "failure" | "cancelled" | "timed_out" | "action_required" => {
+                            crate::forge_prs::set_checks(cx.store, &post, Some("failed"))?;
                             cx.built(&post, &sha, &branch, false, "checks")?
                         }
                         _ => {}
@@ -766,7 +849,15 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                     post
                 }
             };
+            let status = o["detailed_merge_status"]
+                .as_str()
+                .or(o["merge_status"].as_str())
+                .unwrap_or("");
+            if let Some(m) = crate::forge_prs::gitlab_mergeable(status) {
+                crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
+            }
             match action {
+                "merge" if cx.card_label(&post)?.as_deref() == Some("Merged") => {}
                 "merge" => {
                     cx.note(
                         &post,
@@ -787,6 +878,7 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 }
                 "update" if !sha.is_empty() && p["object_attributes"]["oldrev"].is_string() => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    crate::forge_prs::set_checks(cx.store, &post, None)?;
                     let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
                         &post,
@@ -802,8 +894,14 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                     body: None,
                     card: None,
                 })?,
-                "approved" => cx.note(&post, format!("{sender} approved"))?,
-                "unapproved" => cx.note(&post, format!("{sender} withdrew approval"))?,
+                "approved" => {
+                    crate::forge_prs::set_review(cx.store, &post, Some("approved"))?;
+                    cx.note(&post, format!("{sender} approved"))?
+                }
+                "unapproved" => {
+                    crate::forge_prs::set_review(cx.store, &post, None)?;
+                    cx.note(&post, format!("{sender} withdrew approval"))?
+                }
                 _ => {}
             }
         }
@@ -884,8 +982,26 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                     None => None,
                 },
             };
+            if let (Some(post), true) = (
+                &post,
+                matches!(
+                    status,
+                    "pending" | "running" | "created" | "waiting_for_resource"
+                ),
+            ) {
+                crate::forge_prs::set_checks(cx.store, post, Some("pending"))?;
+            }
             if let (Some(post), true) = (post, matches!(status, "success" | "failed" | "canceled"))
             {
+                crate::forge_prs::set_checks(
+                    cx.store,
+                    &post,
+                    Some(if status == "success" {
+                        "passed"
+                    } else {
+                        "failed"
+                    }),
+                )?;
                 let id = n(o, &["id"]);
                 let url = format!("{}/-/pipelines/{id}", s(p, &["project", "web_url"]));
                 let mark = if status == "success" {

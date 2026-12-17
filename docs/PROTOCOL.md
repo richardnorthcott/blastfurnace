@@ -224,7 +224,8 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/admin/audit` | The audit log (server admins) |
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
-| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`) |
+| `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests |
+| `GET /v1/forge/pulls?space=&state=&limit=` | Pull requests in your spaces (`forge.merge`): see Settling pull requests |
 | `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
@@ -1100,6 +1101,72 @@ outcome, duration; not the arguments) and listed by `GET
 /v1/mcp/calls?run=` or `?mcp=`. `GET /v1/mcp` lists servers without
 secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE` removes
 one.
+
+## Settling pull requests (`forge.merge`, `forge.review`)
+
+`POST /v1/forge/{post}/action` also merges and reviews the pull request
+(GitLab merge request, Radicle patch) a post is linked to, with the same
+tokens, roles (members, reviewers, admins), audit log and secret
+firewall as the other actions:
+
+- `{action: "merge", method?: "merge" | "squash" | "rebase" (default merge),
+  delete_branch?: bool}` →
+  `{ok, target, action, method, merged: true, sha, branch_deleted, branch_error, as, url}`.
+- `{action: "review", event: "approve" | "request_changes" | "comment",
+  body?}` → `{ok, target, action, event, as, url}`. A body is required
+  except to approve. Through the connection's token it is signed like a
+  comment (`**Name** (from Blastfurnace):` and the text; just the name
+  when approving without one).
+
+The server first reads the pull request from the forge, and refuses
+(`invalid: …`) one that is already merged or closed, and a merge the forge
+says can't happen (conflicts, a draft, GitLab's `detailed_merge_status`
+other than `mergeable`). Then:
+
+| Forge | Merge | Review |
+| --- | --- | --- |
+| Gitea, Forgejo | `POST /repos/{o}/{r}/pulls/{n}/merge` `{Do: method, delete_branch_after_merge, head_commit_id}` | `POST /repos/{o}/{r}/pulls/{n}/reviews` `{event: APPROVED \| REQUEST_CHANGES \| COMMENT, body}` |
+| GitHub | `PUT /repos/{o}/{r}/pulls/{n}/merge` `{merge_method, sha}`; with `delete_branch`, `DELETE /repos/{o}/{r}/git/refs/heads/{branch}` (not for a fork's branch: `branch_deleted: false` and why) | `POST /repos/{o}/{r}/pulls/{n}/reviews` `{event: APPROVE \| REQUEST_CHANGES \| COMMENT, body}` |
+| GitLab | `PUT /projects/{id}/merge_requests/{iid}/merge` `{squash, should_remove_source_branch, sha}`; `rebase` first runs `PUT …/rebase` and waits (up to 20 s) for it | approve: `POST …/approve` (and a note with the body); request changes: `POST …/unapprove` (ignored if there was no approval) and a note starting `**Changes requested.**`, since GitLab's REST API has no such review; comment: a note |
+| Radicle | refused: `rad` has no merge command; a delegate merges by pushing to the default branch, and the next sync marks the patch merged | `rad patch review <id> --revision=<latest> --accept \| --reject --message=… --repo <rid>`; comment is `rad patch comment` |
+
+After a merge the post is resolved, its card's State becomes Merged (with
+the closed buttons) and a note says who merged it and how, at once; the
+forge's webhook then finds the card already Merged and adds nothing.
+
+**Buttons.** An open `pull_request` card's actions are Comment, Approve
+(`{do: "review", event: "approve", confirm: true}`), Request changes
+(`{do: "review", event: "request_changes", confirm: true}`), Merge
+(`{do: "merge", confirm: true}`), Label and Close; an open Radicle patch
+card with write-back has Comment, Approve, Request changes and Archive.
+`confirm: true` in a button's params means an app must ask before
+running it; `card_action` refuses any `forge_action` other than a comment
+without `confirmed: true`. Input (method, delete_branch, body) comes from
+the press; the button's params win.
+
+**The list.** `GET /v1/forge/pulls?space=&state=open|merged|closed&limit=`
+(limit 1 to 200, default 50; client action `pull_requests`) answers the
+pull requests and Radicle patches in the caller's spaces, most recently
+active first:
+
+```json
+[{
+  "post": "p_…", "space": "s_…", "space_name": "Butter", "forge": "gitea",
+  "repo": "enfour/butter", "number": 12, "title": "Faster search",
+  "author": "ken", "state": "open", "checks": "passed", "mergeable": true,
+  "review": "changes_requested", "updated_at": 1797000000000,
+  "url": "https://git.example/enfour/butter/pulls/12"
+}]
+```
+
+`state` is from the card (a draft is open, an archived patch closed).
+`number` is the 7-character patch id on Radicle. `checks` (`pending`,
+`passed`, `failed`), `mergeable` and `review` (`approved`,
+`changes_requested`) are kept from webhooks as they arrive (commit
+statuses, check runs and suites, GitLab pipelines; `mergeable` and GitLab's
+`detailed_merge_status`; reviews and GitLab approvals) and from reviews
+made here; each is `null` until known, and checks go back to `null` when
+new commits arrive.
 
 ## Radicle (`forge.radicle`)
 

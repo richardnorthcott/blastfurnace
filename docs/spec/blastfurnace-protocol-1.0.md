@@ -680,7 +680,7 @@ or only reads:
 | Action | What a press does |
 | --- | --- |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request |
 | `form_submissions` | list a form's responses (space admins) |
 | `meeting_tasks` | make the meeting's action items to-dos on the post |
 | `react` | react to the post or comment |
@@ -695,7 +695,13 @@ the buttons whose `action` it knows, and MAY ask for input the action
 needs before running it. It runs a button only when the person presses
 it, on the post the card is on (whatever the params say), and asks before
 one that changes something outside Blastfurnace or can't simply be undone
-(see [§12](#12-security-considerations)).
+(see [§12](#12-security-considerations)). For `forge_action` that is every
+press whose `do` isn't `comment` (close, reopen, label, merge, review),
+and any button whose params carry `"confirm": true`: the client MUST get
+the person's yes for that press first (in the reference client,
+`card_action` refuses with a `confirm` error until it is pressed again
+with `confirmed: true`). A button's params win over input the person
+gives with the press, so a card can't be pressed into a different action.
 
 ## 6. Applying events
 
@@ -978,7 +984,8 @@ These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `ai.complete`, `ai.providers`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `changes`,
-`counter`, `files`, `forecourt`, `forge.write`, `forms`, `library`, `logs`,
+`counter`, `files`, `forecourt`, `forge.merge`, `forge.review`,
+`forge.write`, `forms`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `portfolios`, `reminders`,
 `search`, `smelter`, `spend`, `t3code`, `tongs`, `tools`, `workflows.bellows`,
 `workflows.forms`, `workflows.simulate`.
@@ -1237,6 +1244,17 @@ A delivery without a forge event header is 400; an unknown hook id is 404.
 `DELETE /v1/hooks/{id}` removes one (space admins);
 `PUT /v1/hooks/{id}/token` sets the forge token used for writing back
 (*feature `forge.write`*).
+
+*Features `forge.merge`, `forge.review`* (informative; see PROTOCOL.md).
+`POST /v1/forge/{post}/action` with `action: "merge"` or `"review"`
+merges or reviews the pull request the post is linked to. Before acting
+the server MUST read the pull request from the forge and MUST refuse,
+changing nothing, one that is merged or closed, and a merge the forge
+says can't be made. After a merge it SHOULD show the post merged at once
+and MUST NOT repeat that when the forge's webhook reports the merge.
+Review text MUST pass the server's outbound secret filter, as comments
+do. `GET /v1/forge/pulls` lists the pull requests in the caller's spaces
+and MUST NOT include any from a space the caller isn't in.
 
 ### 9.2 Workflow webhooks
 
