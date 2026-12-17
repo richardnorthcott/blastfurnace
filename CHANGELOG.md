@@ -42,6 +42,14 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Claude and ChatGPT connectors (`mcp.remote`): the server is a remote
+  MCP server at `/mcp` (Streamable HTTP) with OAuth 2.1 sign-in
+  (discovery, dynamic registration, PKCE). `/mcp?space=<id>` keeps the
+  connector to one workspace. Each connector is a revocable device of the
+  person's account. Client actions `connector_url`, `connectors`,
+  `disconnect_connector`. `blastfurnace mcp space=<id>` scopes a stdio
+  session the same way; the MCP server code moved into the client crate
+  (`blastfurnace_client::mcp`).
 - Basecamp (`basecamp`): `connect_basecamp` signs in with OAuth
   (Launchpad); every 5 minutes to-dos, messages and comments arrive as
   posts and comments signed by @furnace, completions resolve and reopen

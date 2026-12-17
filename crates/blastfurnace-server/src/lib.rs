@@ -16,6 +16,7 @@ pub mod bellows;
 pub mod bonjour;
 pub mod calendar;
 pub mod changes;
+pub mod connect;
 pub mod db;
 pub mod desk;
 pub mod dht;
@@ -85,6 +86,9 @@ pub struct Server {
     pub(crate) dht: Mutex<Option<dht::State>>,
     /// What this server speaks, sent at `/.well-known/blastfurnace`.
     pub capabilities: Capabilities,
+    /// A plain-HTTP address of this server on this machine, for clients the
+    /// server runs itself (connectors).
+    pub(crate) self_url: Mutex<Option<String>>,
 }
 
 pub type Shared = Arc<Server>;
@@ -105,6 +109,7 @@ impl Server {
             limiter: Mutex::new(HashMap::new()),
             dht: Mutex::new(None),
             capabilities,
+            self_url: Mutex::new(None),
         }))
     }
 
@@ -267,6 +272,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(changes::routes())
         .merge(mcp::routes())
         .merge(basecamp::routes())
+        .merge(connect::routes())
         .merge(web::routes())
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         .with_state(srv)
@@ -301,6 +307,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("lists", 1),
     ("logs", 1),
     ("mcp", 1),
+    ("mcp.remote", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),
@@ -1455,6 +1462,22 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
+    for (l, tls) in &listeners {
+        if let (None, Ok(a)) = (tls, l.local_addr()) {
+            let ip = if a.ip().is_unspecified() {
+                "127.0.0.1".to_string()
+            } else if a.is_ipv6() {
+                format!("[{}]", a.ip())
+            } else {
+                a.ip().to_string()
+            };
+            if let Ok(mut u) = srv.self_url.lock() {
+                if u.as_deref().is_none_or(|x| !x.contains("127.0.0.1")) {
+                    *u = Some(format!("http://{ip}:{}", a.port()));
+                }
+            }
+        }
+    }
     let app = router(srv);
     let mut set = tokio::task::JoinSet::new();
     for (listener, tls) in listeners {

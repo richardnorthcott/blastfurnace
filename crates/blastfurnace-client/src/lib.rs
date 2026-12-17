@@ -18,6 +18,7 @@ pub mod discover;
 pub mod jj;
 pub mod locks;
 pub mod logs;
+pub mod mcp;
 mod net;
 mod readsync;
 pub mod search;
@@ -74,6 +75,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("lists", 1),
     ("logs", 1),
     ("mcp", 1),
+    ("mcp.remote", 1),
     ("memory", 1),
     ("nodes", 1),
     ("posts", 1),
@@ -174,6 +176,21 @@ impl Client {
     pub(crate) fn require_session(&self) -> Result<Session> {
         self.session()?
             .ok_or_else(|| anyhow!("signed_out: sign in first"))
+    }
+
+    /// Takes on a session and device key made elsewhere: the server does
+    /// this for a connector (Claude or ChatGPT) it signs in as a person.
+    pub fn adopt(&self, sess: &Session, device_key: &DeviceKey) -> Result<()> {
+        self.with_store(|s| {
+            s.meta_set("device_key", &b64(&device_key.to_secret_bytes()))?;
+            s.meta_set("session", &serde_json::to_string(sess)?)?;
+            Ok(())
+        })
+    }
+
+    /// Replaces the session (a fresh token, say), keeping the device key.
+    pub fn adopt_session(&self, sess: &Session) -> Result<()> {
+        self.with_store(|s| s.meta_set("session", &serde_json::to_string(sess)?))
     }
 
     /// This device's key, made on first use and kept in the encrypted library.

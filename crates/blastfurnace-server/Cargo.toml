@@ -28,8 +28,9 @@ argon2.workspace = true
 rusqlite.workspace = true
 blastfurnace-proto.workspace = true
 blastfurnace-engine.workspace = true
+blastfurnace-client.workspace = true
 blastfurnace-search.workspace = true
-axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1", "http2", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["json", "query", "form", "tokio", "http1", "http2", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "process", "io-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }

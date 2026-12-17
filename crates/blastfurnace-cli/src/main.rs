@@ -22,7 +22,6 @@ use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-mod mcp;
 mod tui;
 mod worker;
 
@@ -185,7 +184,27 @@ fn main() {
             let k = key(&home)?;
             let client = blastfurnace_client::Client::open(&home, &k)?;
             let stdin = std::io::stdin();
-            mcp::serve(&client, stdin.lock(), std::io::stdout())
+            // space=… keeps the session to one workspace.
+            let scope = cli.args[1..]
+                .iter()
+                .find_map(|a| a.strip_prefix("space="))
+                .map(str::to_string);
+            if let Some(sp) = &scope {
+                let _ = client.call(&serde_json::json!({"action": "sync"}));
+                let known = client.call(&serde_json::json!({"action": "spaces"}))?;
+                anyhow::ensure!(
+                    known
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x["id"] == sp.as_str())),
+                    "you're not in a space {sp}"
+                );
+            }
+            blastfurnace_client::mcp::serve_in(
+                &client,
+                stdin.lock(),
+                std::io::stdout(),
+                scope.as_deref(),
+            )
         };
         if let Err(e) = run() {
             eprintln!("blastfurnace mcp: {e:#}");

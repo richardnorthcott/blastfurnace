@@ -1,0 +1,803 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The server as a remote MCP server, for Claude and ChatGPT connectors
+//! (and any MCP client that speaks Streamable HTTP and OAuth 2.1).
+//!
+//! Add `<public URL>/mcp` as a connector, or `<public URL>/mcp?space=<id>`
+//! for one workspace. The connector registers itself (RFC 7591), sends the
+//! person here to sign in and allow it (PKCE, S256), and gets an access
+//! token. The server then makes the connector a device of that person's
+//! account, named after it ("Claude", say), with its own key, kept in the
+//! encrypted database. Everything the connector does is signed by that
+//! device and goes through the same tools as `blastfurnace mcp`: same
+//! permissions, same prompt firewall. Signing the device out (from Devices,
+//! or `disconnect_connector`) ends it at once.
+
+use crate::{auth, blocking, db, ApiResult, Shared};
+use anyhow::{ensure, Context, Result};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{delete, get, post};
+use axum::{Form, Json, Router};
+use blastfurnace_client::{Client, Session};
+use blastfurnace_engine::Store;
+use blastfurnace_proto::{new_id, now_ms, DeviceKey};
+use rusqlite::{params, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS srv_oauth_clients(
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_oauth_codes(
+    hash TEXT PRIMARY KEY,
+    client TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    account TEXT NOT NULL,
+    space TEXT,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_connectors(
+    id TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    space TEXT,
+    client TEXT NOT NULL,
+    name TEXT NOT NULL,
+    device TEXT NOT NULL,
+    library_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used INTEGER
+);
+CREATE TABLE IF NOT EXISTS srv_connector_tokens(
+    hash TEXT PRIMARY KEY,
+    connector TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+"#;
+
+const ACCESS_TTL_MS: i64 = 3_600_000;
+const REFRESH_TTL_MS: i64 = 60 * 86_400_000;
+
+fn sha(t: &str) -> String {
+    hex::encode(Sha256::digest(t.as_bytes()))
+}
+
+fn base(srv: &crate::Server) -> String {
+    srv.config.public_url.trim_end_matches('/').to_string()
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The workspace a resource URL names (`…/mcp?space=s_…`).
+fn space_of_resource(resource: &str) -> Option<String> {
+    let q = resource.split_once('?')?.1;
+    q.split('&')
+        .find_map(|kv| kv.strip_prefix("space="))
+        .map(|v| v.to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Clients started by this server, kept for the life of the process.
+fn clients() -> &'static Mutex<HashMap<String, Arc<Client>>> {
+    static C: OnceLock<Mutex<HashMap<String, Arc<Client>>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn library_dir(srv: &crate::Server, id: &str) -> std::path::PathBuf {
+    match &srv.config.data_dir {
+        Some(d) => d.join("connectors").join(id),
+        None => std::env::temp_dir()
+            .join(format!(
+                "blastfurnace-connectors-{}",
+                srv.bot.key.public().id()
+            ))
+            .join(id),
+    }
+}
+
+fn self_url(srv: &crate::Server) -> String {
+    srv.self_url
+        .lock()
+        .ok()
+        .and_then(|u| u.clone())
+        .unwrap_or_else(|| base(srv))
+}
+
+// MARK: discovery
+
+async fn resource_meta(State(srv): State<Shared>) -> Json<Value> {
+    let b = base(&srv);
+    Json(json!({
+        "resource": format!("{b}/mcp"),
+        "authorization_servers": [b],
+        "bearer_methods_supported": ["header"],
+        "resource_name": format!("Blastfurnace ({})", srv.config.name),
+    }))
+}
+
+async fn auth_meta(State(srv): State<Shared>) -> Json<Value> {
+    let b = base(&srv);
+    Json(json!({
+        "issuer": b,
+        "authorization_endpoint": format!("{b}/oauth/authorize"),
+        "token_endpoint": format!("{b}/oauth/token"),
+        "registration_endpoint": format!("{b}/oauth/register"),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "scopes_supported": ["blastfurnace"],
+    }))
+}
+
+// MARK: registration
+
+fn redirect_ok(u: &str) -> bool {
+    u.starts_with("https://")
+        || u.starts_with("http://localhost:")
+        || u.starts_with("http://localhost/")
+        || u.starts_with("http://127.0.0.1:")
+}
+
+async fn register(
+    State(srv): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(b): Json<Value>,
+) -> Response {
+    if !srv.rate_ok(addr.ip()) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error": "slow_down"})),
+        )
+            .into_response();
+    }
+    let uris: Vec<String> = b["redirect_uris"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| u.as_str().map(str::to_string))
+        .collect();
+    if uris.is_empty() || uris.len() > 10 || !uris.iter().all(|u| redirect_ok(u) && u.len() < 1000)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_redirect_uri", "error_description": "https redirect URIs only (or localhost)"})),
+        )
+            .into_response();
+    }
+    let name: String = b["client_name"]
+        .as_str()
+        .unwrap_or("An MCP client")
+        .chars()
+        .take(60)
+        .collect();
+    let id = new_id("oc");
+    let (id2, name2, uris2) = (id.clone(), name.clone(), uris.clone());
+    let r = blocking(move || {
+        srv.with_store(|s| {
+            s.conn().execute(
+                "INSERT INTO srv_oauth_clients(id, name, redirect_uris, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![id2, name2, serde_json::to_string(&uris2)?, now_ms()],
+            )?;
+            Ok(())
+        })
+    })
+    .await;
+    if r.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "client_id": id, "client_name": name, "redirect_uris": uris,
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        })),
+    )
+        .into_response()
+}
+
+// MARK: authorize
+
+#[derive(Deserialize, Clone, Default)]
+struct AuthQ {
+    #[serde(default)]
+    response_type: String,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    redirect_uri: String,
+    #[serde(default)]
+    code_challenge: String,
+    #[serde(default)]
+    code_challenge_method: String,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    resource: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    // The form's own fields.
+    #[serde(default)]
+    handle: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    space: Option<String>,
+}
+
+/// The client's name, once the request is known to be well formed.
+fn check_request(s: &Store, q: &AuthQ) -> Result<String> {
+    ensure!(q.response_type == "code", "response_type must be code");
+    ensure!(
+        q.code_challenge_method == "S256" && q.code_challenge.len() >= 43,
+        "a PKCE code_challenge (S256) is required"
+    );
+    let (name, uris): (String, String) = s
+        .conn()
+        .query_row(
+            "SELECT name, redirect_uris FROM srv_oauth_clients WHERE id = ?1",
+            [&q.client_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("unknown client; add the connector again")?;
+    let uris: Vec<String> = serde_json::from_str(&uris)?;
+    ensure!(
+        uris.contains(&q.redirect_uri),
+        "that redirect_uri isn't registered"
+    );
+    Ok(name)
+}
+
+fn page(body: &str) -> Response {
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Blastfurnace</title>\
+         <body style=\"font: 16px/1.5 system-ui; max-width: 26em; margin: 3em auto; padding: 0 1em\">{body}</body>"
+    );
+    (
+        [
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
+fn form(q: &AuthQ, client: &str, space: Option<(String, String)>, error: Option<&str>) -> Response {
+    let hidden: String = [
+        ("response_type", q.response_type.as_str()),
+        ("client_id", &q.client_id),
+        ("redirect_uri", &q.redirect_uri),
+        ("code_challenge", &q.code_challenge),
+        ("code_challenge_method", &q.code_challenge_method),
+        ("state", q.state.as_deref().unwrap_or("")),
+        ("resource", q.resource.as_deref().unwrap_or("")),
+        ("scope", q.scope.as_deref().unwrap_or("")),
+        ("space", space.as_ref().map(|s| s.0.as_str()).unwrap_or("")),
+    ]
+    .iter()
+    .map(|(k, v)| format!("<input type=hidden name={k} value=\"{}\">", esc(v)))
+    .collect();
+    let where_ = match &space {
+        Some((_, name)) => format!("the <b>{}</b> workspace", esc(name)),
+        None => "all your workspaces".into(),
+    };
+    let err = error
+        .map(|e| format!("<p style=\"color:#b00\">{}</p>", esc(e)))
+        .unwrap_or_default();
+    page(&format!(
+        "<h2>Connect {client}</h2>\
+         <p><b>{client}</b> wants to work in {where_} as you: read and search, post and reply, and take Apprentice runs. \
+         It gets its own device on your account, which you can sign out at any time.</p>{err}\
+         <form method=post action=\"/oauth/authorize\">{hidden}\
+         <p><label>Handle<br><input name=handle autocomplete=username required style=\"width:100%\"></label></p>\
+         <p><label>Password<br><input name=password type=password autocomplete=current-password required style=\"width:100%\"></label></p>\
+         <p><button>Allow</button></p></form>",
+        client = esc(client)
+    ))
+}
+
+fn space_named(s: &Store, id: &str) -> Result<Option<(String, String)>> {
+    Ok(s.conn()
+        .query_row("SELECT name FROM spaces WHERE id = ?1", [id], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .map(|n| (id.to_string(), n)))
+}
+
+async fn authorize_page(State(srv): State<Shared>, Query(q): Query<AuthQ>) -> Response {
+    let r = blocking(move || {
+        srv.with_store(|s| {
+            let client = check_request(s, &q)?;
+            let space = match q.resource.as_deref().and_then(space_of_resource) {
+                Some(sp) => Some(space_named(s, &sp)?.context("no such workspace on this server")?),
+                None => None,
+            };
+            Ok(form(&q, &client, space, None))
+        })
+    })
+    .await;
+    match r {
+        Ok(p) => p,
+        Err(e) => page(&format!(
+            "<p>This sign-in link doesn't work: {}</p>",
+            esc(&e.1)
+        )),
+    }
+}
+
+async fn authorize_post(
+    State(srv): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Form(q): Form<AuthQ>,
+) -> Response {
+    if !srv.rate_ok(addr.ip()) {
+        return page("<p>Too many attempts; try again in a few minutes.</p>");
+    }
+    let ip = addr.ip();
+    let r = blocking(move || {
+        srv.with_store(|s| {
+            let client = check_request(s, &q)?;
+            let space = match q.space.as_deref().filter(|v| !v.is_empty()) {
+                Some(sp) => Some(space_named(s, sp)?.context("no such workspace")?),
+                None => None,
+            };
+            let handle = q.handle.clone().unwrap_or_default();
+            let Some(account) = db::check_password(s, handle.trim_start_matches('@'), q.password.as_deref().unwrap_or(""))? else {
+                db::audit(s, "-", "connector_login_failed", &format!("{} from {ip}", handle.chars().take(40).collect::<String>()))?;
+                return Ok(Err(form(&q, &client, space, Some("Wrong handle or password."))));
+            };
+            if let Some((sp, _)) = &space {
+                if s.role(sp, &account)?.is_none() {
+                    return Ok(Err(form(&q, &client, space.clone(), Some("You're not in that workspace."))));
+                }
+            }
+            let code = db::random_token();
+            s.conn().execute(
+                "INSERT INTO srv_oauth_codes(hash, client, redirect_uri, challenge, account, space, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![sha(&code), q.client_id, q.redirect_uri, q.code_challenge, account, space.as_ref().map(|x| x.0.clone()), now_ms() + 5 * 60_000],
+            )?;
+            let sep = if q.redirect_uri.contains('?') { '&' } else { '?' };
+            let mut to = format!("{}{sep}code={}", q.redirect_uri, enc(&code));
+            if let Some(st) = q.state.as_deref().filter(|v| !v.is_empty()) {
+                to.push_str(&format!("&state={}", enc(st)));
+            }
+            Ok(Ok(to))
+        })
+    })
+    .await;
+    match r {
+        Ok(Ok(to)) => Redirect::to(&to).into_response(),
+        Ok(Err(p)) => p,
+        Err(e) => page(&format!("<p>That didn't work: {}</p>", esc(&e.1))),
+    }
+}
+
+// MARK: tokens
+
+#[derive(Deserialize)]
+struct TokenReq {
+    grant_type: String,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    redirect_uri: Option<String>,
+    #[serde(default)]
+    client_id: Option<String>,
+    #[serde(default)]
+    code_verifier: Option<String>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+}
+
+fn oauth_error(code: &str, desc: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"error": code, "error_description": desc})),
+    )
+        .into_response()
+}
+
+fn issue(s: &Store, connector: &str) -> Result<Value> {
+    let access = db::random_token();
+    let refresh = db::random_token();
+    let now = now_ms();
+    s.conn().execute(
+        "INSERT INTO srv_connector_tokens(hash, connector, kind, expires_at) VALUES (?1, ?2, 'access', ?3), (?4, ?2, 'refresh', ?5)",
+        params![sha(&access), connector, now + ACCESS_TTL_MS, sha(&refresh), now + REFRESH_TTL_MS],
+    )?;
+    s.conn().execute(
+        "DELETE FROM srv_connector_tokens WHERE expires_at < ?1",
+        [now],
+    )?;
+    Ok(json!({
+        "access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL_MS / 1000,
+        "refresh_token": refresh, "scope": "blastfurnace",
+    }))
+}
+
+/// Makes the connector a device of the account, with its own library.
+fn create_connector(
+    srv: &crate::Server,
+    s: &Store,
+    account: &str,
+    space: Option<&str>,
+    client: &str,
+) -> Result<String> {
+    let client_name: String = s.conn().query_row(
+        "SELECT name FROM srv_oauth_clients WHERE id = ?1",
+        [client],
+        |r| r.get(0),
+    )?;
+    let space_name = match space {
+        Some(sp) => space_named(s, sp)?.map(|x| x.1),
+        None => None,
+    };
+    let name = match &space_name {
+        Some(n) => format!("{client_name} ({n})"),
+        None => client_name.clone(),
+    };
+    let key = DeviceKey::generate();
+    let device = db::register_device(s, account, &key.public().to_b64(), &name)?;
+    let id = new_id("cn");
+    let mut lib = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut lib);
+    let a = s.account(account)?.context("no such account")?;
+    let sess = Session {
+        server: self_url(srv),
+        token: db::issue_token(s, account, &device)?,
+        account: account.into(),
+        handle: a.handle,
+        name: a.name,
+        device: device.clone(),
+        admin: false,
+    };
+    let c = Client::open(&library_dir(srv, &id), &lib)?;
+    c.adopt(&sess, &key)?;
+    clients()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("lock"))?
+        .insert(id.clone(), Arc::new(c));
+    s.conn().execute(
+        "INSERT INTO srv_connectors(id, account, space, client, name, device, library_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![id, account, space, client, name, device, hex::encode(lib), now_ms()],
+    )?;
+    db::audit(
+        s,
+        account,
+        "connector_added",
+        &format!("{id} {name} device {device}"),
+    )?;
+    Ok(id)
+}
+
+async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
+    let r = blocking(move || {
+        srv.with_store(|s| {
+            match t.grant_type.as_str() {
+                "authorization_code" => {
+                    let code = t.code.clone().unwrap_or_default();
+                    let row: Option<(String, String, String, String, Option<String>, i64)> = s
+                        .conn()
+                        .query_row(
+                            "SELECT client, redirect_uri, challenge, account, space, expires_at FROM srv_oauth_codes WHERE hash = ?1",
+                            [sha(&code)],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                        )
+                        .optional()?;
+                    // A code works once.
+                    s.conn().execute("DELETE FROM srv_oauth_codes WHERE hash = ?1 OR expires_at < ?2", params![sha(&code), now_ms()])?;
+                    let Some((client, redirect, challenge, account, space, exp)) = row else {
+                        return Ok(Err(("invalid_grant", "unknown or used code")));
+                    };
+                    if exp < now_ms()
+                        || t.client_id.as_deref() != Some(client.as_str())
+                        || t.redirect_uri.as_deref() != Some(redirect.as_str())
+                    {
+                        return Ok(Err(("invalid_grant", "that code is for another client or has expired")));
+                    }
+                    let verifier = t.code_verifier.clone().unwrap_or_default();
+                    let got = base64::Engine::encode(
+                        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                        Sha256::digest(verifier.as_bytes()),
+                    );
+                    if !bool::from(subtle::ConstantTimeEq::ct_eq(got.as_bytes(), challenge.as_bytes())) {
+                        return Ok(Err(("invalid_grant", "PKCE check failed")));
+                    }
+                    let id = create_connector(&srv, s, &account, space.as_deref(), &client)?;
+                    Ok(Ok(issue(s, &id)?))
+                }
+                "refresh_token" => {
+                    let rt = t.refresh_token.clone().unwrap_or_default();
+                    let id: Option<String> = s
+                        .conn()
+                        .query_row(
+                            "SELECT connector FROM srv_connector_tokens WHERE hash = ?1 AND kind = 'refresh' AND expires_at > ?2",
+                            params![sha(&rt), now_ms()],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
+                        return Ok(Err(("invalid_grant", "sign in again")));
+                    };
+                    // Refresh tokens turn over each time.
+                    s.conn().execute("DELETE FROM srv_connector_tokens WHERE hash = ?1", [sha(&rt)])?;
+                    Ok(Ok(issue(s, &id)?))
+                }
+                _ => Ok(Err(("unsupported_grant_type", "authorization_code or refresh_token"))),
+            }
+        })
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response(),
+        Ok(Err((c, d))) => oauth_error(c, d),
+        Err(e) => oauth_error("server_error", &e.1),
+    }
+}
+
+/// The connector exists and its device isn't signed out.
+fn live(s: &Store, id: &str) -> Result<bool> {
+    let dev: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT device FROM srv_connectors WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match dev {
+        Some(d) => s.device(&d)?.is_some_and(|d| !d.revoked),
+        None => false,
+    })
+}
+
+// MARK: /mcp
+
+fn unauthorized(srv: &crate::Server) -> Response {
+    let meta = format!("{}/.well-known/oauth-protected-resource", base(srv));
+    (
+        StatusCode::UNAUTHORIZED,
+        [(
+            header::WWW_AUTHENTICATE,
+            format!("Bearer resource_metadata=\"{meta}\""),
+        )],
+        Json(json!({"error": "invalid_token"})),
+    )
+        .into_response()
+}
+
+/// The connector's client, opened (and its session renewed) when needed.
+fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, Option<String>)> {
+    let (account, space, device, key): (String, Option<String>, String, String) =
+        s.conn().query_row(
+            "SELECT account, space, device, library_key FROM srv_connectors WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+    if let Some(c) = clients()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("lock"))?
+        .get(id)
+    {
+        return Ok((c.clone(), space));
+    }
+    let lib: [u8; 32] = hex::decode(&key)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("bad library key"))?;
+    let c = Client::open(&library_dir(srv, id), &lib)?;
+    // A fresh session token each time the server starts.
+    let mut sess = c
+        .session()?
+        .context("the connector lost its session; add it again")?;
+    sess.token = db::issue_token(s, &account, &device)?;
+    sess.server = self_url(srv);
+    c.adopt_session(&sess)?;
+    let c = Arc::new(c);
+    clients()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("lock"))?
+        .insert(id.to_string(), c.clone());
+    Ok((c, space))
+}
+
+async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Response {
+    let Some(tok) = h
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_string)
+    else {
+        return unauthorized(&srv);
+    };
+    let s2 = srv.clone();
+    let found = blocking(move || {
+        s2.with_store(|s| {
+            let id: Option<String> = s
+                .conn()
+                .query_row(
+                    "SELECT connector FROM srv_connector_tokens WHERE hash = ?1 AND kind = 'access' AND expires_at > ?2",
+                    params![sha(&tok), now_ms()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
+                return Ok(None);
+            };
+            s.conn().execute("UPDATE srv_connectors SET last_used = ?2 WHERE id = ?1", params![id, now_ms()])?;
+            Ok(Some(client_for(&s2, s, &id)?))
+        })
+    })
+    .await;
+    let (client, scope) = match found {
+        Ok(Some(x)) => x,
+        Ok(None) => return unauthorized(&srv),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": e.1})),
+            )
+                .into_response()
+        }
+    };
+    let msg: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return Json(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}}))
+                .into_response()
+        }
+    };
+    let out = tokio::task::spawn_blocking(move || {
+        let calls = |m: &Value| m["method"] == "tools/call";
+        let any_call = match &msg {
+            Value::Array(a) => a.iter().any(calls),
+            m => calls(m),
+        };
+        if any_call {
+            let _ = client.call(&json!({"action": "sync"}));
+        }
+        let handle = |m: &Value| blastfurnace_client::mcp::handle_in(&client, m, scope.as_deref());
+        let out = match &msg {
+            Value::Array(a) => {
+                let r: Vec<Value> = a.iter().filter_map(handle).collect();
+                (!r.is_empty()).then_some(Value::Array(r))
+            }
+            m => handle(m),
+        };
+        if any_call {
+            // Send what the tools queued.
+            let _ = client.call(&json!({"action": "sync"}));
+        }
+        out
+    })
+    .await
+    .unwrap_or(None);
+    match out {
+        Some(v) => Json(v).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+
+async fn mcp_get() -> Response {
+    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response()
+}
+
+// MARK: managing connectors
+
+pub fn list(s: &Store, account: &str) -> Result<Value> {
+    let mut q = s.conn().prepare(
+        "SELECT id, space, name, device, created_at, last_used FROM srv_connectors WHERE account = ?1 ORDER BY created_at",
+    )?;
+    let rows: Vec<Value> = q
+        .query_map([account], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "space": r.get::<_, Option<String>>(1)?, "name": r.get::<_, String>(2)?,
+                      "device": r.get::<_, String>(3)?, "created_at": r.get::<_, i64>(4)?, "last_used": r.get::<_, Option<i64>>(5)?}))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for mut v in rows {
+        let dev = v["device"].as_str().unwrap_or("").to_string();
+        v["live"] = json!(s.device(&dev)?.is_some_and(|d| !d.revoked));
+        out.push(v);
+    }
+    Ok(json!(out))
+}
+
+pub fn remove(srv: &crate::Server, s: &Store, account: &str, id: &str) -> Result<()> {
+    let dev: String = s
+        .conn()
+        .query_row(
+            "SELECT device FROM srv_connectors WHERE id = ?1 AND account = ?2",
+            params![id, account],
+            |r| r.get(0),
+        )
+        .optional()?
+        .context("no such connector")?;
+    if s.device(&dev)?.is_some_and(|d| !d.revoked) {
+        db::revoke_device(s, account, &dev)?;
+    }
+    s.conn().execute(
+        "DELETE FROM srv_connector_tokens WHERE connector = ?1",
+        [id],
+    )?;
+    s.conn()
+        .execute("DELETE FROM srv_connectors WHERE id = ?1", [id])?;
+    if let Ok(mut c) = clients().lock() {
+        if let Some(c) = c.remove(id) {
+            // Its blocking HTTP client can't be dropped on the async runtime.
+            std::thread::spawn(move || drop(c));
+        }
+    }
+    let _ = std::fs::remove_dir_all(library_dir(srv, id));
+    db::audit(s, account, "connector_removed", id)?;
+    Ok(())
+}
+
+async fn list_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| list(s, &a.account))).await?,
+    ))
+}
+
+async fn remove_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    blocking(move || s2.with_store(|s| remove(&s2, s, &a.account, &id))).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/.well-known/oauth-protected-resource", get(resource_meta))
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(resource_meta),
+        )
+        .route("/.well-known/oauth-authorization-server", get(auth_meta))
+        .route("/oauth/register", post(register))
+        .route("/oauth/authorize", get(authorize_page).post(authorize_post))
+        .route("/oauth/token", post(token))
+        .route("/mcp", post(mcp_post).get(mcp_get))
+        .route("/v1/connectors", get(list_route))
+        .route("/v1/connectors/{id}", delete(remove_route))
+}

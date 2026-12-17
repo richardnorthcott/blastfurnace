@@ -2237,3 +2237,237 @@ fn members_ask_the_servers_ai_through_a_plan_or_any_key() {
     assert_eq!(s["provider"], "groq");
     assert!(!s.to_string().contains("gsk_test"));
 }
+
+#[test]
+fn claude_connects_to_one_workspace_with_oauth() {
+    use base64::Engine;
+    use sha2::Digest;
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let studio = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = ok(&aiko, json!({"action": "create_space", "name": "Private"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let first = ok(
+        &aiko,
+        json!({"action": "post", "space": studio, "title": "Paper stock", "body": "Matte?"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let secret_post = ok(
+        &aiko,
+        json!({"action": "post", "space": other, "title": "Salaries", "body": "…"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    let mcp_url = ok(&aiko, json!({"action": "connector_url", "space": studio}))["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(mcp_url, format!("{url}/mcp?space={studio}"));
+
+    let http = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    // Without a token: where to sign in.
+    let r = http.post(format!("{url}/mcp")).body("{}").send().unwrap();
+    assert_eq!(r.status(), 401);
+    assert!(r.headers()["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .contains("/.well-known/oauth-protected-resource"));
+    let meta: serde_json::Value = http
+        .get(format!("{url}/.well-known/oauth-authorization-server"))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert!(meta["registration_endpoint"]
+        .as_str()
+        .unwrap()
+        .ends_with("/oauth/register"));
+    assert_eq!(meta["code_challenge_methods_supported"], json!(["S256"]));
+
+    // Claude registers, sends Aiko to sign in, and swaps the code.
+    let reg: serde_json::Value = http
+        .post(format!("{url}/oauth/register"))
+        .json(&json!({"client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]}))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let cid = reg["client_id"].as_str().unwrap().to_string();
+    let verifier = "v".repeat(50);
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(verifier.as_bytes()));
+    let q = [
+        ("response_type", "code"),
+        ("client_id", cid.as_str()),
+        ("redirect_uri", "https://claude.ai/api/mcp/auth_callback"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+        ("state", "st8"),
+        ("resource", mcp_url.as_str()),
+    ];
+    let page = http
+        .get(format!("{url}/oauth/authorize"))
+        .query(&q)
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(
+        page.contains("<b>Claude</b> wants to work in the <b>Studio</b> workspace"),
+        "{page}"
+    );
+    let mut form: Vec<(&str, &str)> = q.to_vec();
+    form.push(("space", studio.as_str()));
+    form.push(("handle", "aiko"));
+    form.push(("password", "wrong"));
+    let bad = http
+        .post(format!("{url}/oauth/authorize"))
+        .form(&form)
+        .send()
+        .unwrap();
+    assert_eq!(bad.status(), 200);
+    assert!(bad.text().unwrap().contains("Wrong handle or password"));
+    form.pop();
+    form.push(("password", "correct horse battery"));
+    let r = http
+        .post(format!("{url}/oauth/authorize"))
+        .form(&form)
+        .send()
+        .unwrap();
+    assert!(r.status().is_redirection(), "{}", r.status());
+    let to = r.headers()["location"].to_str().unwrap().to_string();
+    assert!(
+        to.starts_with("https://claude.ai/api/mcp/auth_callback?code=")
+            && to.ends_with("&state=st8"),
+        "{to}"
+    );
+    let code = to
+        .split("code=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+    let swap = |verifier: &str| {
+        http.post(format!("{url}/oauth/token"))
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", "https://claude.ai/api/mcp/auth_callback"),
+                ("client_id", cid.as_str()),
+                ("code_verifier", verifier),
+            ])
+            .send()
+            .unwrap()
+    };
+    let tok: serde_json::Value = swap(&verifier).json().unwrap();
+    let access = tok["access_token"].as_str().expect("token").to_string();
+    // A code works once.
+    assert_eq!(swap(&verifier).status(), 400);
+
+    let rpc = |body: serde_json::Value| -> serde_json::Value {
+        http.post(format!("{url}/mcp"))
+            .bearer_auth(&access)
+            .json(&body)
+            .send()
+            .unwrap()
+            .json()
+            .unwrap()
+    };
+    let init = rpc(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "blastfurnace");
+    let tools = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"comment") && names.contains(&"feed"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"lanes")
+            && !names.contains(&"memory_write")
+            && !names.contains(&"sign_out")
+    );
+    let call = |id: i64, name: &str, args: serde_json::Value| {
+        rpc(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": args}}))["result"].clone()
+    };
+    // The space is filled in, and only this workspace shows.
+    let feed = call(3, "feed", json!({}));
+    assert_eq!(feed["isError"], false, "{feed}");
+    assert!(feed["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Paper stock"));
+    assert!(!feed["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Salaries"));
+    let spaces = call(4, "spaces", json!({}));
+    assert!(!spaces.to_string().contains("Private"), "{spaces}");
+    assert_eq!(call(5, "feed", json!({"space": other}))["isError"], true);
+    assert_eq!(
+        call(6, "tree", json!({"post": secret_post}))["isError"],
+        true
+    );
+    // It replies as Aiko, from its own device.
+    let c = call(
+        7,
+        "comment",
+        json!({"post": first, "body": "Matte, recycled."}),
+    );
+    assert_eq!(c["isError"], false, "{c}");
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": first}));
+    assert_eq!(tree["comments"][0]["body"], "Matte, recycled.");
+    assert_eq!(tree["comments"][0]["author"]["handle"], "aiko");
+
+    // It shows as a connector; signing it out ends it at once.
+    let list = ok(&aiko, json!({"action": "connectors"}));
+    assert_eq!(list[0]["name"], "Claude (Studio)");
+    assert_eq!(list[0]["live"], true);
+    ok(
+        &aiko,
+        json!({"action": "disconnect_connector", "connector": list[0]["id"]}),
+    );
+    let r = http
+        .post(format!("{url}/mcp"))
+        .bearer_auth(&access)
+        .json(&json!({"jsonrpc": "2.0", "id": 9, "method": "ping"}))
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    // And refreshing doesn't bring it back.
+    let r = http
+        .post(format!("{url}/oauth/token"))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", tok["refresh_token"].as_str().unwrap()),
+        ])
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 400);
+}

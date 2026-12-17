@@ -171,6 +171,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall"),
     ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)"),
     ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}"),
+    ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used}]"),
+    ("disconnect_connector", "{connector}: sign a connector out for good (its device too)"),
+    ("connector_url", "{space?}: the address to add as a connector in Claude or ChatGPT (one workspace with space)"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1864,6 +1867,22 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "basecamp_action" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/basecamp/action", &json!({"post": s(r, "post")?, "do": s(r, "do")?, "body": os(r, "body")}))
+        }
+        "connectors" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/connectors", std::time::Duration::from_secs(20))
+        }
+        "disconnect_connector" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/connectors/{}", urlencoding(s(r, "connector")?)))
+        }
+        "connector_url" => {
+            let sess = c.require_session()?;
+            let base = sess.server.trim_end_matches('/').to_string();
+            Ok(match os(r, "space") {
+                Some(sp) => json!({"url": format!("{base}/mcp?space={}", urlencoding(&sp))}),
+                None => json!({"url": format!("{base}/mcp")}),
+            })
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

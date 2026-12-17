@@ -370,6 +370,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "argon2",
+ "base64 0.22.1",
  "bip39",
  "blastfurnace-engine",
  "blastfurnace-proto",
@@ -458,6 +459,7 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.22.1",
+ "blastfurnace-client",
  "blastfurnace-engine",
  "blastfurnace-proto",
  "blastfurnace-search",
@@ -2700,6 +2702,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

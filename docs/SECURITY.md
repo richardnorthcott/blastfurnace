@@ -57,6 +57,25 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - Every account and security change goes into an **audit log** whose
   entries are hash-chained; `blastfurnace-server audit-verify` checks the chain.
 
+## Connectors (`/mcp`)
+
+Claude, ChatGPT and other MCP clients sign in with OAuth 2.1: dynamic
+registration (https redirect URIs, or localhost), the person's handle and
+password on the server's own page (no framing, no-store, rate limited,
+failures audited), and PKCE S256. Codes work once and last 5 minutes;
+access tokens last an hour, refresh tokens 60 days and turn over on every
+use; all are stored hashed.
+
+Each connector becomes a device of the account with its own Ed25519 key,
+kept in a per-connector library encrypted with a random key that lives in
+the server's encrypted database. It acts only through the MCP tools, so
+the person's permissions and the prompt firewall apply. Signed in for one
+workspace, it is offered only tools that name a space, post, run or
+comment, and anything in another workspace is refused. Signing the device
+out ends its tokens at once. The server does hold that device key: a
+connector's posts are signed by the server on the person's behalf, which
+the device's name makes plain.
+
 ## Forge webhooks
 
 Each hook has its own random secret. Deliveries must carry a valid

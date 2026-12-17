@@ -27,6 +27,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "blo
 mdns-sd = "0.23"
 
 [dev-dependencies]
+base64.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "form", "query"] }
 tempfile.workspace = true
 blastfurnace-server = { path = "../blastfurnace-server", version = "0.5.0" }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

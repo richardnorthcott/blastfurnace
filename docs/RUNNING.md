@@ -149,6 +149,15 @@ with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
 
+### Claude and ChatGPT projects
+
+In Claude (Settings, Connectors, Add custom connector) or ChatGPT (a
+project's connectors), add `<public URL>/mcp?space=<id>` (or `/mcp` for
+all your workspaces) and sign in on the page that opens. The server needs
+`--public-url` set to an address those services can reach over HTTPS,
+such as a Tailscale Funnel or a public host name. For Claude Code or
+Codex on your own machine, use `blastfurnace mcp space=<id>` instead.
+
 ### Connecting Basecamp
 
 Register an app at launchpad.37signals.com/integrations with the redirect

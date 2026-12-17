@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! `blastfurnace mcp`: a Model Context Protocol server over stdio, so any agent
+//! The Model Context Protocol server: `blastfurnace mcp` over stdio, and the
+//! server's `/mcp` for Claude and ChatGPT connectors. Any agent
 //! (Claude Code, Codex, Cursor, a local model) can work in Blastfurnace as the
 //! account this device is signed in as: read and post, search everything,
 //! keep memory, use the Library and the calendar, and take runs.
@@ -10,8 +11,13 @@
 //! prompt firewall apply as for a person. Actions that change the account
 //! itself (signing in or out, passwords, devices) are never offered.
 
-use anyhow::Result;
-use blastfurnace_client::{Client, ACTIONS};
+//!
+//! Scoped to one space (`blastfurnace mcp space=…`, or a connector signed in
+//! for one workspace), only tools that name a space, post, run or comment are
+//! offered, the space is filled in, and anything in another space is refused.
+
+use crate::{Client, ACTIONS};
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
@@ -109,10 +115,59 @@ fn schema(about: &str) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": true})
 }
 
+/// Tools that take none of space, post, run or comment but are safe in one
+/// space (their answers are filtered or about the caller).
+const SCOPED_EXTRA: &[&str] = &["status", "spaces", "server_info", "sync"];
+
+/// Never offered in one space: they reach across spaces or change devices.
+const SCOPED_NEVER: &[&str] = &[
+    "lanes",
+    "needs_you_count",
+    "activity",
+    "heat_map",
+    "memory",
+    "memory_read",
+    "memory_write",
+    "memory_delete",
+    "memory_context",
+    "library",
+    "library_read",
+    "people",
+    "offer_node",
+    "create_space",
+    "join",
+    "joinable",
+    "outbox",
+    "mcp_config",
+    "ai_complete",
+];
+
+fn keys(about: &str) -> Vec<String> {
+    schema(about)["properties"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn in_scope(action: &str, about: &str) -> bool {
+    if SCOPED_NEVER.contains(&action) {
+        return false;
+    }
+    SCOPED_EXTRA.contains(&action)
+        || keys(about)
+            .iter()
+            .any(|k| matches!(k.as_str(), "space" | "post" | "run" | "comment"))
+}
+
 pub fn tools() -> Vec<Value> {
+    tools_for(None)
+}
+
+pub fn tools_for(scope: Option<&str>) -> Vec<Value> {
     ACTIONS
         .iter()
         .filter(|(a, _)| !PERSON_ONLY.contains(a))
+        .filter(|(a, about)| scope.is_none() || in_scope(a, about))
         .map(|(a, about)| {
             json!({
                 "name": a,
@@ -128,7 +183,59 @@ pub fn tools() -> Vec<Value> {
         .collect()
 }
 
+/// The space a post, run or comment is in, from this device's library.
+fn space_of(c: &Client, table: &str, id: &str) -> Result<String> {
+    let q = match table {
+        "post" => "SELECT space FROM posts WHERE id = ?1",
+        "comment" => "SELECT p.space FROM comments c JOIN posts p ON p.id = c.post WHERE c.id = ?1",
+        _ => "SELECT p.space FROM runs r JOIN posts p ON p.id = r.post WHERE r.id = ?1",
+    };
+    c.with_store(|s| {
+        s.conn()
+            .query_row(q, [id], |r| r.get(0))
+            .map_err(|_| anyhow!("not found: no such {table} here"))
+    })
+}
+
+/// Fills in and checks the space of a call made in one space.
+fn confine(c: &Client, scope: &str, name: &str, req: &mut Value) -> Result<()> {
+    let about = ACTIONS
+        .iter()
+        .find(|(a, _)| *a == name)
+        .map(|(_, d)| *d)
+        .unwrap_or("");
+    if !in_scope(name, about) {
+        return Err(anyhow!(
+            "forbidden: {name} isn't offered in a single workspace"
+        ));
+    }
+    let names = keys(about);
+    match req.get("space").and_then(Value::as_str) {
+        Some(sp) if sp != scope => {
+            return Err(anyhow!(
+                "forbidden: this connection is for one workspace only"
+            ))
+        }
+        Some(_) => {}
+        None if names.iter().any(|k| k == "space") => req["space"] = json!(scope),
+        None => {}
+    }
+    for k in ["post", "run", "comment"] {
+        if let Some(id) = req.get(k).and_then(Value::as_str) {
+            if space_of(c, k, id)? != scope {
+                return Err(anyhow!("forbidden: that {k} is in another workspace"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn handle(c: &Client, msg: &Value) -> Option<Value> {
+    handle_in(c, msg, None)
+}
+
+/// Answers one JSON-RPC message, in one space when `scope` is given.
+pub fn handle_in(c: &Client, msg: &Value, scope: Option<&str>) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -146,7 +253,7 @@ pub fn handle(c: &Client, msg: &Value) -> Option<Value> {
             }),
         ),
         "ping" => reply(id, json!({})),
-        "tools/list" => reply(id, json!({"tools": tools()})),
+        "tools/list" => reply(id, json!({"tools": tools_for(scope)})),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if PERSON_ONLY.contains(&name) || !ACTIONS.iter().any(|(a, _)| *a == name) {
@@ -164,10 +271,23 @@ pub fn handle(c: &Client, msg: &Value) -> Option<Value> {
             if let Some(o) = req.as_object_mut() {
                 o.remove("allow_secrets");
             }
+            if let Some(sp) = scope {
+                if let Err(e) = confine(c, sp, name, &mut req) {
+                    return Some(reply(
+                        id,
+                        json!({"content": [{"type": "text", "text": format!("{e}")}], "isError": true}),
+                    ));
+                }
+            }
             let out: Value =
                 serde_json::from_str(&c.call_json(&req.to_string())).unwrap_or(Value::Null);
             if out["ok"] == true {
-                let v = out["result"].clone();
+                let mut v = out["result"].clone();
+                if let (Some(sp), "spaces") = (scope, name) {
+                    if let Some(a) = v.as_array_mut() {
+                        a.retain(|x| x["id"] == sp || x["space"] == sp);
+                    }
+                }
                 let structured = if v.is_object() {
                     v.clone()
                 } else {
@@ -191,7 +311,16 @@ pub fn handle(c: &Client, msg: &Value) -> Option<Value> {
     })
 }
 
-pub fn serve(c: &Client, input: impl BufRead, mut output: impl Write) -> Result<()> {
+pub fn serve(c: &Client, input: impl BufRead, output: impl Write) -> Result<()> {
+    serve_in(c, input, output, None)
+}
+
+pub fn serve_in(
+    c: &Client,
+    input: impl BufRead,
+    mut output: impl Write,
+    scope: Option<&str>,
+) -> Result<()> {
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -199,10 +328,13 @@ pub fn serve(c: &Client, input: impl BufRead, mut output: impl Write) -> Result<
         }
         let out = match serde_json::from_str::<Value>(&line) {
             Ok(Value::Array(batch)) => {
-                let r: Vec<Value> = batch.iter().filter_map(|m| handle(c, m)).collect();
+                let r: Vec<Value> = batch
+                    .iter()
+                    .filter_map(|m| handle_in(c, m, scope))
+                    .collect();
                 (!r.is_empty()).then_some(Value::Array(r))
             }
-            Ok(m) => handle(c, &m),
+            Ok(m) => handle_in(c, &m, scope),
             Err(e) => Some(error(Value::Null, -32700, format!("parse error: {e}"))),
         };
         if let Some(r) = out {

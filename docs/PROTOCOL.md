@@ -224,6 +224,29 @@ each: `{text, provider, vendor, model}`. The prompt and the answer pass
 the secret firewall; the call goes on Spend (the space's, when given) and
 in the encrypted log.
 
+## Connectors: the server as an MCP server (`mcp.remote`)
+
+`<server>/mcp` is a Model Context Protocol server over Streamable HTTP
+(JSON answers) for Claude, ChatGPT and other connectors, with the same
+tools as `blastfurnace mcp`. `<server>/mcp?space=<id>` signs in for one
+workspace. Without a token it answers 401 with
+`WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource"`.
+
+| Route | |
+|---|---|
+| `GET /.well-known/oauth-protected-resource` | `{resource, authorization_servers}` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata |
+| `POST /oauth/register` | RFC 7591; public clients (`none`) |
+| `GET`/`POST /oauth/authorize` | sign-in page; PKCE S256 required |
+| `POST /oauth/token` | `authorization_code`, `refresh_token` |
+| `POST /mcp` | JSON-RPC, bearer access token |
+| `GET /v1/connectors`, `DELETE /v1/connectors/{id}` | yours; removing signs its device out |
+
+A connector is a device of the person's account named after the client
+("Claude (Studio)"). Client actions: `connector_url {space?}`,
+`connectors`, `disconnect_connector {connector}`. `blastfurnace mcp
+space=<id>` keeps a stdio session to one workspace the same way.
+
 ## Remote MCP servers (`mcp`)
 
 A space admin adds a remote MCP server (Streamable HTTP) with `POST
