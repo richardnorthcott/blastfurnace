@@ -32,6 +32,15 @@ pub const COVERED: [&str; 4] = ["@method", "@target-uri", "content-digest", FROM
 pub const MAX_LIFETIME_S: i64 = 300;
 /// How far a `created` may be ahead of the receiver's clock.
 pub const MAX_SKEW_S: i64 = 300;
+/// The tag of a request that travels through a hub's relay (spec §16.5):
+/// it may wait there for days, so it may live up to
+/// [`MAX_RELAY_LIFETIME_S`]. A receiver accepts it only when it took it
+/// from the relay, never when it arrives directly.
+pub const RELAY_TAG: &str = "blastfurnace-federation-relay-v1";
+/// A relayed request lives at most 7 days, the relay's retention.
+pub const MAX_RELAY_LIFETIME_S: i64 = 7 * 24 * 3600;
+/// The tag of a request a server sends a hub (spec §16.2).
+pub const HUB_TAG: &str = "blastfurnace-hub-v1";
 
 fn std_b64(b: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
@@ -118,13 +127,42 @@ pub fn sign(
     now: i64,
     nonce: &str,
 ) -> Headers {
+    sign_tagged(
+        key,
+        keyid,
+        method,
+        target_uri,
+        from,
+        body,
+        now,
+        nonce,
+        TAG,
+        MAX_LIFETIME_S,
+    )
+}
+
+/// Sign a request with another tag and lifetime ([`RELAY_TAG`],
+/// [`HUB_TAG`]). `now` and `lifetime` are in seconds.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_tagged(
+    key: &DeviceKey,
+    keyid: &str,
+    method: &str,
+    target_uri: &str,
+    from: &str,
+    body: &[u8],
+    now: i64,
+    nonce: &str,
+    tag: &str,
+    lifetime: i64,
+) -> Headers {
     let p = Params {
         covered: COVERED.iter().map(|s| s.to_string()).collect(),
         created: now,
-        expires: now + MAX_LIFETIME_S,
+        expires: now + lifetime,
         nonce: nonce.to_string(),
         keyid: keyid.to_string(),
-        tag: TAG.to_string(),
+        tag: tag.to_string(),
     };
     let digest = content_digest(body);
     let b = base(&p, method, target_uri, &digest, from).expect("our own components");
@@ -271,6 +309,33 @@ pub fn check(
     body: &[u8],
     now: i64,
 ) -> Result<Checked> {
+    check_tagged(
+        method,
+        target_uri,
+        signature_input,
+        signature,
+        digest,
+        from,
+        body,
+        now,
+        &[(TAG, MAX_LIFETIME_S)],
+    )
+}
+
+/// [`check`], accepting the tags in `tags`, each with the longest
+/// lifetime allowed for it (seconds).
+#[allow(clippy::too_many_arguments)]
+pub fn check_tagged(
+    method: &str,
+    target_uri: &str,
+    signature_input: Option<&str>,
+    signature: Option<&str>,
+    digest: Option<&str>,
+    from: Option<&str>,
+    body: &[u8],
+    now: i64,
+    tags: &[(&str, i64)],
+) -> Result<Checked> {
     let (Some(si), Some(sg)) = (signature_input, signature) else {
         bail!("unsigned: this request needs an HTTP message signature");
     };
@@ -281,7 +346,11 @@ pub fn check(
             "unsigned: the signature must cover {c}"
         );
     }
-    ensure!(params.tag == TAG, "unsigned: wrong signature tag");
+    let max_life = tags
+        .iter()
+        .find(|(t, _)| *t == params.tag)
+        .map(|(_, l)| *l)
+        .context("unsigned: wrong signature tag")?;
     ensure!(
         !params.nonce.is_empty() && params.nonce.len() <= 64,
         "unsigned: the signature needs a nonce"
@@ -296,7 +365,7 @@ pub fn check(
     );
     ensure!(params.expires > now, "unsigned: the signature has expired");
     ensure!(
-        params.expires > params.created && params.expires - params.created <= MAX_LIFETIME_S,
+        params.expires > params.created && params.expires - params.created <= max_life,
         "unsigned: the signature lives too long"
     );
     let digest = digest.context("unsigned: the request needs a Content-Digest")?;

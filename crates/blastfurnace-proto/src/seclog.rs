@@ -114,7 +114,12 @@ pub fn xwing_public(seed: &[u8]) -> Result<Vec<u8>> {
     Ok(XWing::sk_to_pk(&sk).to_bytes().to_vec())
 }
 
-fn xwing_seal(public: &[u8], info: &[u8], aad: &[u8], plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn xwing_seal(
+    public: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    plain: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let pk = <XWing as hpke::Kem>::PublicKey::from_bytes(public)
         .map_err(|_| anyhow::anyhow!("bad X-Wing public key"))?;
     let (enc, ct) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, XWing>(
@@ -128,7 +133,13 @@ fn xwing_seal(public: &[u8], info: &[u8], aad: &[u8], plain: &[u8]) -> Result<(V
     Ok((enc.to_bytes().to_vec(), ct))
 }
 
-fn xwing_open(seed: &[u8], info: &[u8], aad: &[u8], enc: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn xwing_open(
+    seed: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    enc: &[u8],
+    ct: &[u8],
+) -> Result<Vec<u8>> {
     let sk = <XWing as hpke::Kem>::PrivateKey::from_bytes(seed)
         .map_err(|_| anyhow::anyhow!("bad X-Wing private key"))?;
     let enc = <XWing as hpke::Kem>::EncappedKey::from_bytes(enc)
