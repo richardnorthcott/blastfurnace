@@ -102,6 +102,7 @@ pub fn generate() -> Value {
         device: device.into(),
         ts,
         op,
+        e2ee: None,
     };
     let create = ev(
         "a_alice0000000000000000001",
@@ -112,6 +113,7 @@ pub fn generate() -> Value {
             topic: "".into(),
             space_kind: SpaceKind::Closed,
             project: false,
+            e2ee: false,
         },
     )
     .sign(&alice);

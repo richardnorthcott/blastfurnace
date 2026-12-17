@@ -538,6 +538,7 @@ fn node_link(s: &mut Store, bot: &Bot, url: &str, grp: &str, applied: &mut bool)
         topic: "Shared from Buzz by this Flux node.".into(),
         space_kind: SpaceKind::Closed,
         project: false,
+        e2ee: false,
     }))?;
     let admins: Vec<String> = {
         let mut q = s

@@ -338,5 +338,33 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         )?;
         tx.commit()?;
     }
+    e2ee(conn)
+}
+
+/// End-to-end encrypted spaces (feature `e2ee`): the MLS epoch the host is
+/// at, and the devices whose leaves are in the group. Kept out of the
+/// numbered migrations (whose numbers other features use) and applied when
+/// missing, so it can land in any order with them.
+fn e2ee(conn: &Connection) -> Result<()> {
+    let has: bool = conn.query_row(
+        "SELECT count(*) FROM pragma_table_info('spaces') WHERE name = 'e2ee'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? > 0;
+    if !has {
+        conn.execute_batch(
+            "ALTER TABLE spaces ADD COLUMN e2ee INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE spaces ADD COLUMN mls_epoch INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS mls_roster(
+            space TEXT NOT NULL,
+            device TEXT NOT NULL,
+            account TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            PRIMARY KEY(space, device)
+        );",
+    )?;
     Ok(())
 }

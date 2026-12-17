@@ -18,6 +18,7 @@ pub mod anchor;
 pub mod canonical;
 pub mod capabilities;
 pub mod dht;
+pub mod e2ee;
 pub mod federation;
 pub mod firewall;
 pub mod httpsig;
@@ -323,6 +324,12 @@ pub enum Op {
         /// A project space: goals, tasks board, milestones.
         #[serde(default)]
         project: bool,
+        /// End-to-end encrypted (feature `e2ee`): the space is an MLS group
+        /// of its members' devices and its words travel sealed. Fixed when
+        /// the space is made. Left out when false, so older events keep
+        /// their bytes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        e2ee: bool,
     },
     SpaceUpdate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +527,23 @@ pub enum Op {
     /// Tombstone a post or comment: its content is erased on every replica.
     Delete {
         target: String,
+    },
+    /// An MLS commit for an end-to-end encrypted space (feature `e2ee`),
+    /// made in group epoch `epoch`; the host takes one commit per epoch, in
+    /// its order. `add` and `remove` name the devices whose leaves it adds
+    /// and removes, so the host can keep the roster without reading MLS;
+    /// every device checks them against the commit itself.
+    MlsCommit {
+        epoch: u64,
+        /// The MLS commit (a `PublicMessage`, TLS serialised, base64url).
+        commit: String,
+        /// The MLS welcome for the devices it adds (base64url).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        welcome: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<String>,
     },
 }
 
@@ -743,7 +767,65 @@ impl Op {
             Op::ListSet { .. } => "list_set",
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
+            Op::MlsCommit { .. } => "mls_commit",
         }
+    }
+
+    /// Ops that carry words, which travel sealed in an encrypted space.
+    pub fn sealable(&self) -> bool {
+        matches!(
+            self,
+            Op::PostCreate { .. }
+                | Op::PostEdit { .. }
+                | Op::CommentCreate { .. }
+                | Op::CommentEdit { .. }
+                | Op::Branch { .. }
+                | Op::TaskSet { .. }
+                | Op::GoalSet { .. }
+                | Op::RunSet { .. }
+                | Op::ListSet { .. }
+                | Op::ListItemSet { .. }
+        )
+    }
+
+    /// The op as a sealed event shows it: every word empty, no card and no
+    /// line anchor. Ids, kinds, times, states and structure stay.
+    pub fn seal_view(&self) -> Op {
+        let mut o = self.clone();
+        for t in o.texts_mut() {
+            t.clear();
+        }
+        match &mut o {
+            Op::PostCreate { card, .. } | Op::PostEdit { card, .. } => *card = None,
+            Op::CommentCreate { card, anchor, .. } => {
+                *card = None;
+                *anchor = None;
+            }
+            _ => {}
+        }
+        o
+    }
+
+    /// The op with every word set to `text` (what a replica applies for a
+    /// sealed event it can't decrypt).
+    pub fn fill_texts(&self, text: &str) -> Op {
+        let mut o = self.clone();
+        for t in o.texts_mut() {
+            *t = text.to_string();
+        }
+        o
+    }
+
+    /// [`Op::validate`] for the outer op of a sealed event: it must be one
+    /// that carries words, with its words taken out, and valid once they're
+    /// filled in.
+    pub fn validate_sealed(&self) -> Result<()> {
+        ensure!(self.sealable(), "a {} can't be sealed", self.name());
+        ensure!(
+            *self == self.seal_view(),
+            "a sealed event's op must not carry words"
+        );
+        self.fill_texts("x").validate()
     }
 
     /// Size and shape checks that don't need any state.
@@ -993,6 +1075,36 @@ impl Op {
                 body(summary.as_deref().unwrap_or(""))
             }
             Op::Delete { target } => check_id(target),
+            Op::MlsCommit {
+                commit,
+                welcome,
+                add,
+                remove,
+                ..
+            } => {
+                ensure!(
+                    !commit.is_empty() && commit.len() <= e2ee::MAX_COMMIT,
+                    "bad MLS commit"
+                );
+                ensure!(
+                    welcome
+                        .as_ref()
+                        .is_none_or(|w| !w.is_empty() && w.len() <= e2ee::MAX_WELCOME),
+                    "bad MLS welcome"
+                );
+                ensure!(
+                    welcome.is_some() == !add.is_empty(),
+                    "a commit that adds devices carries their welcome"
+                );
+                ensure!(add.len() + remove.len() <= 1000, "too many devices");
+                let mut seen = std::collections::HashSet::new();
+                for d in add.iter().chain(remove) {
+                    check_id(d)?;
+                    ensure!(d.starts_with("d_"), "add and remove name devices");
+                    ensure!(seen.insert(d.as_str()), "a device is named twice");
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -1008,6 +1120,11 @@ pub struct Event {
     /// sequence number, not this.
     pub ts: i64,
     pub op: Op,
+    /// In an end-to-end encrypted space: the op's words, sealed with MLS
+    /// (feature `e2ee`). Left out otherwise, so other events keep their
+    /// bytes, ids and signatures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e2ee: Option<e2ee::Sealed>,
 }
 
 impl Event {
@@ -1019,6 +1136,7 @@ impl Event {
             device: device.to_string(),
             ts: now_ms(),
             op,
+            e2ee: None,
         }
     }
 
@@ -1066,7 +1184,16 @@ impl Signed {
         let bytes = self.event.canonical_bytes();
         let id = format!("e_{}", b64(&Sha256::digest(&bytes)));
         ensure!(id == self.id, "event id does not match its content");
-        self.event.op.validate()?;
+        match &self.event.e2ee {
+            None => self.event.op.validate()?,
+            Some(sealed) => {
+                ensure!(
+                    !sealed.ct.is_empty() && sealed.ct.len() <= e2ee::MAX_SEALED,
+                    "bad sealed content"
+                );
+                self.event.op.validate_sealed()?
+            }
+        }
         key.verify(EVENT_CTX, &bytes, &unb64(&self.sig)?)
     }
 }

@@ -872,6 +872,7 @@ impl Server {
                 topic: "Digests and notes from the server".into(),
                 space_kind: blastfurnace_proto::SpaceKind::Dm,
                 project: false,
+                e2ee: false,
             },
         )?;
         self.wf_apply(

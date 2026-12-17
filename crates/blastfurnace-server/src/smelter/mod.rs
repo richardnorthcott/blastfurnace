@@ -1446,6 +1446,7 @@ fn make_spaces(
                         topic: clip(&crate::guard::inbound(s, &c.topic), 4_000),
                         space_kind: SpaceKind::Closed,
                         project: b.source != Source::Slack,
+                        e2ee: false,
                     },
                 )?;
                 apply(
