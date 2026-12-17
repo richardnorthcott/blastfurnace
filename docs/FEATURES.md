@@ -240,6 +240,18 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   company's own Slack app (`weld_gateway`, `weld_invite`,
   `weld_requests`, `weld_accept`, `weld_links`, `weld_disconnect`).
   Feature `weld`.
+- **An optional hub.** Point the server at any hub that speaks the open
+  hub protocol and turn on only what you want (everything is off by
+  default): be found by name or domain, with a verified badge after a
+  DNS check (`hub_publish`, `hub_lookup`, `hub_verify_domain`); invite
+  links that find the other company's server, or say it has none
+  (`hub_invite_link`, `hub_invite_resolve`); a relay so a server behind
+  NAT, on a laptop or offline for days still shares spaces, with every
+  request signed and sealed so the hub can't read or forge it; push
+  wake-ups without your own APNs or FCM keys (`hub_push_register`); and
+  the hub's shared blocklist and abuse reports (`hub_report`). Each shared
+  space shows whether its traffic goes through the hub. Servers still
+  find each other and federate directly without one. Feature `hub`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), or Jira, Asana,
