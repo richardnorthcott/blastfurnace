@@ -329,11 +329,25 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 c.get(&sess, "/v1/admin/directory", T)
             }
         }
-        "app_list" => c.put(
+        "app_list" => {
+            let mut b = json!({"listed": r["listed"].as_bool().unwrap_or(true)});
+            if let Some(h) = r["hub"].as_bool() {
+                b["hub"] = json!(h);
+            }
+            c.put(&sess, &format!("/v1/apps/{}/listed", sp("app")?), &b)
+        }
+        // Fork links (spec §14.11).
+        "community_forks" => c.get(&sess, &format!("/v1/community/{}/forks", sp("space")?), T),
+        "community_fork_link" => c.post(
             &sess,
-            &format!("/v1/apps/{}/listed", sp("app")?),
-            &json!({"listed": r["listed"].as_bool().unwrap_or(true)}),
+            &format!("/v1/community/{}/forks", sp("space")?),
+            &body(r, &["space"]),
         ),
+        "community_fork_accept" | "community_fork_decline" | "community_fork_stop" => {
+            let mut b = body(r, &["link"]);
+            b["do"] = json!(action.trim_start_matches("community_fork_"));
+            c.post(&sess, &format!("/v1/community/forks/{}", sp("link")?), &b)
+        }
         "credits" => c.get(&sess, &format!("/v1/credits?app={}", sp("app")?), T),
         "credits_grant" => c.post(&sess, "/v1/credits/grant", &body(r, &[])),
         other => bail!("unknown action {other:?}"),
@@ -370,12 +384,13 @@ fn join(c: &Client, r: &Value) -> Result<Value> {
 
 /// Directory filters as a query string.
 fn filters(r: &Value) -> String {
-    ["q", "category", "tag", "language", "sort", "limit"]
+    ["q", "category", "tag", "language", "sort", "limit", "hub"]
         .iter()
         .filter_map(|k| {
             let v = match &r[*k] {
                 Value::String(v) => v.clone(),
                 Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
                 _ => return None,
             };
             Some(format!("{k}={}", enc(&v)))

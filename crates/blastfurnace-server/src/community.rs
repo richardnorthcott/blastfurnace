@@ -177,6 +177,10 @@ pub struct Settings {
     /// The community's main language (BCP 47, such as `en` or `ja`).
     #[serde(default)]
     pub language: String,
+    /// Also published to the hub's directory, when this server uses one
+    /// (spec §16.9). Only a `listed` community is.
+    #[serde(default)]
+    pub hub_listed: bool,
 }
 
 /// Directory categories.
@@ -351,6 +355,15 @@ fn load(s: &Store, space: &str) -> Result<Option<Community>> {
         .optional()?)
 }
 
+/// A community's state, `forked_from` and `moved_to`.
+pub(crate) type ForkRecord = (String, Option<Value>, Option<Value>);
+
+/// A community's state, `forked_from` and `moved_to`, for fork links
+/// (`federation::forks`).
+pub(crate) fn fork_record(s: &Store, space: &str) -> Result<Option<ForkRecord>> {
+    Ok(load(s, space)?.map(|c| (c.state, c.forked_from, c.moved_to)))
+}
+
 /// Whether `space` is a community (active or waiting for approval).
 pub fn is_community(s: &Store, space: &str) -> Result<bool> {
     Ok(load(s, space)?.is_some())
@@ -464,6 +477,10 @@ fn info(srv: &crate::Server, s: &Store, c: &Community, viewer: Option<&str>) -> 
     }
     if let Some(m) = &c.moved_to {
         v["moved_to"] = m.clone();
+    }
+    let forks = crate::federation::forks::public_links(s, &c.space)?;
+    if !forks.is_empty() {
+        v["fork_links"] = json!(forks);
     }
     if let Some(a) = viewer {
         let r = s.role(&c.space, a)?;
@@ -694,6 +711,32 @@ pub fn public_list(srv: &crate::Server, s: &Store, f: &HashMap<String, String>) 
         .min(500);
     out.truncate(limit);
     Ok(json!({"communities": out, "categories": CATEGORIES}))
+}
+
+/// The communities to publish to the hub (listed, live, `hub_listed`),
+/// each with a link to join here: the open join link, or the community's
+/// public page.
+pub fn hub_wanted(srv: &crate::Server, s: &Store) -> Result<Vec<Value>> {
+    let all = public_list(
+        srv,
+        s,
+        &HashMap::from([("limit".to_string(), "500".to_string())]),
+    )?;
+    let mut out = vec![];
+    for mut v in all["communities"].as_array().cloned().unwrap_or_default() {
+        let sp = v["space"].as_str().unwrap_or("").to_string();
+        if !load(s, &sp)?.is_some_and(|c| c.settings.hub_listed) {
+            continue;
+        }
+        if v["join_url"].as_str().is_none() {
+            v["join_url"] = json!(format!(
+                "{}/v1/public/communities/{sp}",
+                srv.config.public_url.trim_end_matches('/')
+            ));
+        }
+        out.push(v);
+    }
+    Ok(out)
 }
 
 pub fn public_one(srv: &crate::Server, s: &Store, space: &str) -> Result<Value> {
@@ -1897,7 +1940,7 @@ pub fn import(srv: &crate::Server, s: &mut Store, actor: &str, b: &Value) -> Res
     )
 }
 
-fn chrono_like(ts: i64) -> String {
+pub(crate) fn chrono_like(ts: i64) -> String {
     // YYYY-MM-DD from ms since 1970 (UTC), without a date crate.
     let days = ts.div_euclid(86_400_000);
     let z = days + 719_468;
@@ -2001,9 +2044,9 @@ async fn r_update(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
-    Ok(Json(
-        blocking(move || s2.with_store(|s| update(&s2, s, &a.account, &space, &b))).await?,
-    ))
+    let out = blocking(move || s2.with_store(|s| update(&s2, s, &a.account, &space, &b))).await?;
+    crate::hub::listings::sync_soon(&srv);
+    Ok(Json(out))
 }
 
 async fn r_enable(

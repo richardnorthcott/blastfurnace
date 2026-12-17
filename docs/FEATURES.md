@@ -224,8 +224,13 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `community_join`, `community_moderate`, `community_report`.
   - **Directory** (`community.directory`): listed communities and apps,
     searchable by words, category, tag and language, from this server
-    and the servers it federates with or its admin adds; no sign-in.
+    and the servers it federates with or its admin adds, and from a
+    hub's directory where communities and apps opt in with signed
+    listings (`hub_listed`, `app_list {hub: true}`); no sign-in.
     `community_directory`, `app_directory`, `app_list`.
+  - **Fork links**: a fork made with `community_import` links with its
+    original once both owners agree, mirroring new posts one way or both
+    (`community_fork_link`, `community_fork_accept`, `community_fork_stop`).
   - **Templates** (`community.templates`): start a community from a
     template (product launch, support, open source, creator, gaming) or
     from another community's. `community_from_template`.
@@ -447,8 +452,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   request signed and sealed so the hub can't read or forge it; push
   wake-ups without your own APNs or FCM keys (`hub_push_register`); and
   the hub's shared blocklist and abuse reports (`hub_report`). Each shared
-  space shows whether its traffic goes through the hub. Servers still
-  find each other and federate directly without one. Feature `hub`.
+  space shows whether its traffic goes through the hub. Communities and
+  apps can be listed in the hub's directory so any server finds them.
+  Servers still find each other and federate directly without one.
+  Feature `hub`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), a Discord

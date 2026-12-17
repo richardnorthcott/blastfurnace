@@ -28,6 +28,7 @@
 //! nonce ([`blastfurnace_proto::hub::open_answer`]), so a tampered answer is
 //! refused.
 
+pub mod listings;
 pub mod routes;
 
 use crate::federation::{self as fed, Peer};
@@ -82,6 +83,15 @@ CREATE TABLE IF NOT EXISTS hub_push(
 CREATE TABLE IF NOT EXISTS hub_relay_seen(
     id TEXT PRIMARY KEY,
     at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hub_listings(
+    kind TEXT NOT NULL,
+    local TEXT NOT NULL,
+    id TEXT NOT NULL DEFAULT '',
+    want INTEGER NOT NULL DEFAULT 0,
+    published_at INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    PRIMARY KEY(kind, local)
 );
 "#;
 
@@ -420,6 +430,9 @@ pub async fn update_settings(srv: &Shared, b: &Value, by: &str) -> Result<()> {
     })?;
     if st.services.need_registration() {
         publish(srv).await?;
+    }
+    if st.services.directory {
+        let _ = listings::sync(srv).await;
     }
     if st.services.blocklist {
         let _ = refresh_blocklist(srv).await;
@@ -910,7 +923,7 @@ async fn take(srv: &Shared, m: Sealed) -> Result<()> {
                 .await
                 .map_err(|e| anyhow!("relay dispatch: {e}"))?;
             let status = resp.status().as_u16();
-            let out = axum::body::to_bytes(resp.into_body(), fed::MAX_BODY * 2)
+            let out = axum::body::to_bytes(resp.into_body(), fed::files::MAX_BODY)
                 .await
                 .unwrap_or_default();
             srv.with_store(|s| {
@@ -1349,6 +1362,7 @@ pub fn status(s: &Store) -> Result<Value> {
         "blocklist": blocklist,
         "reports": reports,
         "push_devices": push_devices,
+        "listings": listings::status(s)?,
         "last_error": state["last_error"].clone(),
     }))
 }
@@ -1364,6 +1378,12 @@ pub async fn sync(srv: &Shared) -> Value {
     if st.services.need_registration() {
         out["published"] = match publish(srv).await {
             Ok(_) => json!(true),
+            Err(e) => json!(e.to_string()),
+        };
+    }
+    if st.services.directory {
+        out["listings"] = match listings::sync(srv).await {
+            Ok(v) => v,
             Err(e) => json!(e.to_string()),
         };
     }
@@ -1450,7 +1470,9 @@ pub fn spawn(srv: Shared) {
                 })
                 .unwrap_or((false, false, false));
             if p && st.services.need_registration() {
-                let _ = publish(&s2).await;
+                if publish(&s2).await.is_ok() && st.services.directory {
+                    let _ = listings::sync(&s2).await;
+                }
                 let _ = s2.with_store(|s| s.meta_set("hub_last_publish", &now_ms().to_string()));
             }
             if b && st.services.blocklist {

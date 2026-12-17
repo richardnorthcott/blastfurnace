@@ -827,6 +827,35 @@ Retention and AI promises are recorded on the link, not enforced on the
 other side. A revoked device of a remote person is known to other
 servers only from that person's next event.
 
+**Files in shared spaces.** The host holds every file attached in a
+space it hosts, partners' people's included, and a partner holds the
+files its people have opened. Neither side can swap a file unnoticed:
+the host checks the bytes a partner sends against the reference in the
+author's signed `attach` event (size, SHA-256, type, image size), and a
+partner checks what it fetches the same way before keeping it. The host
+answers a fetch only for a file attached (and not taken off) in the
+space of that partner's link, for one of that partner's members. A file
+taken off later stays on the servers that already copied it, as a post's
+words do. Files are capped at 20 MiB in shared spaces.
+
+**Voice in shared spaces.** A room's home is the space's host. It sees
+what a voice server always sees (above) for everyone in its rooms,
+partners' people included; a partner's server sees its own people's
+requests and what the home answers them, which includes the room's
+participants and the signalling messages addressed to them. Permissions,
+bans and recording consent are the home's, checked as for its own
+people; a muted company can only look, listen and leave. Media never
+passes through either server.
+
+**Fork links.** Linking a fork with its original needs both owners: the
+fork's server asks, and nothing is mirrored until an owner of the
+original accepts; either owner stops it. Only new top-level posts are
+mirrored, written by the receiving server's bot with an attribution line
+naming the author and server: the receiver can't verify the author's
+signature (the post is re-signed by its bot), so the attribution is the
+sending server's word, like an import's. Each side sees the other's
+mirrored posts and the names and handles of their authors.
+
 ## Voice and video calls
 
 The server does signalling and room control, never media, so it can't
@@ -910,6 +939,18 @@ for lookups, who looked up whom. Privacy-sensitive companies can skip the
 hub and federate directly, which always works. A hub keeps relayed mail
 until it is acknowledged and at most 7 days. The blocklist applies only
 when the admin subscribed, and a report is an accusation, not a finding.
+
+**Listings.** With the directory on, a server publishes to the hub only
+the communities and apps their owners asked to list there: name,
+description, category, tags, language, a join link (or the app's
+manifest and the server's address) and a **rounded** member or install
+count (under 10 shows as 0). Each listing is signed by the server's
+federation key, so a hub can withhold or reorder listings but not forge
+or change one: readers check it against the server's signed profile and
+a key they pinned. The hub sees who searches for what (the server's
+domain and the query, not the person), and a listing is public by
+design: anyone can read it. Joining or installing goes to the listed
+server, never through the hub.
 
 
 - **The server can read content** of ordinary spaces. It must, to enforce

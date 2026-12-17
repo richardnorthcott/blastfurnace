@@ -1757,6 +1757,108 @@ fn webhook(srv: &Server, s: &mut Store, auth: &str, body: &[u8]) -> Result<Value
     Ok(json!({"ok": true, "recordings": n}))
 }
 
+// MARK: people of other servers
+
+/// The space a room is in, for checking a partner's request against its
+/// link (federation, spec §14.10).
+pub(crate) fn room_space(s: &Store, id: &str) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT space FROM srv_voice_rooms WHERE id = ?1 AND deleted = 0",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// One request a partner server relays for one of its people, run here
+/// as the room's home exactly as that person's own request would be:
+/// [`crate::perms::can`] and the room's settings decide, and SFU tokens
+/// and TURN credentials are this server's. `op` is the route's name:
+/// `list`, `create`, `room`, `update`, `close`, `huddle`, `join`,
+/// `leave`, `state`, `signal`, `token`, `moderate`, `stage` or `poll`.
+pub(crate) async fn relayed(
+    srv: &Shared,
+    account: &str,
+    op: &str,
+    room: Option<&str>,
+    b: Value,
+) -> Result<Value, ApiError> {
+    let id = room.unwrap_or("").to_string();
+    let acct = account.to_string();
+    if op == "poll" {
+        let (id2, a2) = (id.clone(), acct.clone());
+        let d = run(srv, move |_, s| load(s, &id2, &a2)).await?;
+        let session = b["session"].as_str().unwrap_or("").to_string();
+        let after = b["after"].as_u64().unwrap_or(0);
+        let wait = b["wait"].as_u64().unwrap_or(WAIT_MAX).min(WAIT_MAX);
+        return wait_poll(srv, d, &id, &acct, &session, after, wait).await;
+    }
+    let op = op.to_string();
+    let (out, calls) = run(srv, move |srv, s| {
+        let b2 = b.clone();
+        let session = b["session"].as_str().unwrap_or("").to_string();
+        let plain = |v: Result<Value>| v.map(|v| (v, vec![]));
+        match op.as_str() {
+            "list" => plain(list(srv, s, &acct, b["space"].as_str())),
+            "create" => plain(create(srv, s, &acct, &b)),
+            "room" => {
+                let d = load(s, &id, &acct)?;
+                Ok((snapshot(s, srv, &d, &acct), vec![]))
+            }
+            "update" => plain(update(srv, s, &id, &acct, &b)),
+            "close" => plain(close(srv, s, &id, &acct)),
+            "huddle" => plain(huddle_start(srv, s, &acct, &b)),
+            "join" => {
+                let jb: JoinB = serde_json::from_value(b2).unwrap_or_default();
+                join(srv, s, &id, &acct, &jb)
+            }
+            "leave" => plain(leave(srv, s, &id, &acct, &session)),
+            "state" => {
+                let sb: StateB = serde_json::from_value(b2).map_err(|e| anyhow!("invalid: {e}"))?;
+                plain(set_state(srv, s, &id, &acct, &sb))
+            }
+            "signal" => {
+                let sb: SignalB =
+                    serde_json::from_value(b2).map_err(|e| anyhow!("invalid: {e}"))?;
+                plain(signal(srv, s, &id, &acct, &sb))
+            }
+            "token" => plain(token(srv, s, &id, &acct, &session)),
+            "moderate" => plain(moderate(srv, s, &id, &acct, &b)),
+            "stage" => plain(stage(srv, s, &id, &acct, &b)),
+            other => bail!("invalid: unknown voice request {other:?}"),
+        }
+    })
+    .await?;
+    fire(calls);
+    Ok(out)
+}
+
+/// A long poll of one room: waits up to `wait` seconds for messages.
+#[allow(clippy::too_many_arguments)]
+async fn wait_poll(
+    srv: &Shared,
+    d: Def,
+    id: &str,
+    account: &str,
+    session: &str,
+    after: u64,
+    wait: u64,
+) -> Result<Value, ApiError> {
+    let deadline = Instant::now() + Duration::from_secs(wait.min(WAIT_MAX));
+    loop {
+        let (msgs, reset, seq, live, mut rx) =
+            look(srv, id, account, session, after).map_err(|e| api(e.into()))?;
+        if !msgs.is_empty() || reset || Instant::now() >= deadline {
+            let mut room = def_json(&d);
+            room["live"] = live;
+            return Ok(json!({"messages": msgs, "next": seq, "reset": reset, "room": room}));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let _ = tokio::time::timeout(left, rx.changed()).await;
+    }
+}
+
 // MARK: HTTP
 
 fn api(e: ApiError) -> ApiError {
@@ -1985,20 +2087,10 @@ async fn poll_route(
     let a = auth(&srv, &h).await?;
     let (id2, acct) = (id.clone(), a.account.clone());
     let d = run(&srv, move |_, s| load(s, &id2, &acct)).await?;
-    let deadline = Instant::now() + Duration::from_secs(q.wait.unwrap_or(WAIT_MAX).min(WAIT_MAX));
-    loop {
-        let (msgs, reset, seq, live, mut rx) =
-            look(&srv, &id, &a.account, &q.session, q.after).map_err(|e| api(e.into()))?;
-        if !msgs.is_empty() || reset || Instant::now() >= deadline {
-            let mut room = def_json(&d);
-            room["live"] = live;
-            return Ok(Json(
-                json!({"messages": msgs, "next": seq, "reset": reset, "room": room}),
-            ));
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        let _ = tokio::time::timeout(left, rx.changed()).await;
-    }
+    let wait = q.wait.unwrap_or(WAIT_MAX);
+    Ok(Json(
+        wait_poll(&srv, d, &id, &a.account, &q.session, q.after, wait).await?,
+    ))
 }
 
 struct ChanBody(tokio::sync::mpsc::Receiver<Bytes>);
@@ -2137,7 +2229,7 @@ async fn webhook_route(State(srv): State<Shared>, h: HeaderMap, body: Bytes) -> 
     ))
 }
 
-pub fn routes() -> Router<Shared> {
+pub fn routes(srv: Shared) -> Router<Shared> {
     Router::new()
         .route("/v1/voice/rooms", get(list_route).post(create_route))
         .route(
@@ -2164,6 +2256,12 @@ pub fn routes() -> Router<Shared> {
             get(settings_route).put(set_settings_route),
         )
         .layer(DefaultBodyLimit::max(BODY_MAX))
+        // Rooms of a space another server hosts are that server's: their
+        // requests are relayed there (federation, spec §14.10).
+        .layer(axum::middleware::from_fn_with_state(
+            srv,
+            crate::federation::voice::to_home,
+        ))
 }
 
 #[cfg(test)]

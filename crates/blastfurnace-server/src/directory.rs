@@ -311,7 +311,7 @@ fn query_string(f: &HashMap<String, String>) -> String {
         .join("&")
 }
 
-fn enc(v: &str) -> String {
+pub(crate) fn enc(v: &str) -> String {
     v.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -357,13 +357,49 @@ async fn r_directory(
         .map(|p| tokio::spawn(fetch(p, kind, q.clone())))
         .collect();
     let mut all: Vec<Value> = mine[kind].as_array().cloned().unwrap_or_default();
+    for e in &mut all {
+        e["how"] = json!("here");
+    }
     let mut servers = vec![json!({"server": me, "count": all.len()})];
     for t in tasks {
         if let Ok(v) = t.await {
             if let Some(first) = v.first() {
                 servers.push(json!({"server": first["server"], "count": v.len()}));
             }
-            all.extend(v.into_iter().filter(|e| matches(e, &f)));
+            all.extend(v.into_iter().filter(|e| matches(e, &f)).map(|mut e| {
+                e["how"] = json!("peer");
+                e
+            }));
+        }
+    }
+    // The hub's directory (spec §16.9): what servers anywhere publish there,
+    // each checked against its server's signed profile.
+    if f.get("hub").map(String::as_str) != Some("false") {
+        let hk = if kind == "apps" { "app" } else { "community" };
+        match crate::hub::listings::search(&srv, hk, &f).await {
+            Ok(found) => {
+                let n = found.len();
+                for e in found {
+                    let dup = all.iter().any(|x| {
+                        if kind == "apps" {
+                            x["digest"] == e["digest"]
+                                && x["server"].as_str().map(|u| u.trim_end_matches('/'))
+                                    == e["server"].as_str().map(|u| u.trim_end_matches('/'))
+                        } else {
+                            x["space"] == e["space"]
+                                && x["server"].as_str().map(|u| u.trim_end_matches('/'))
+                                    == e["server"].as_str().map(|u| u.trim_end_matches('/'))
+                        }
+                    });
+                    if !dup && matches(&e, &f) {
+                        all.push(e);
+                    }
+                }
+                if n > 0 {
+                    servers.push(json!({"server": "hub", "count": n}));
+                }
+            }
+            Err(e) => crate::admin::log("warning", format!("directory: hub: {e}")),
         }
     }
     sort(&mut all, f.get("sort").map(String::as_str));

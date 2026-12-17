@@ -376,7 +376,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(mail::routes())
-        .merge(voice::routes())
+        .merge(voice::routes(srv.clone()))
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
@@ -419,7 +419,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("comments", 1),
     ("community", 1),
-    ("community.directory", 1),
+    ("community.directory", 2),
     ("community.templates", 1),
     ("counter", 1),
     ("counter.mail", 1),
@@ -432,7 +432,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("e2ee", 1),
     ("emoji", 1),
     ("events.rsvp", 1),
-    ("federation", 1),
+    ("federation", 2),
     ("files", 1),
     ("files.attachments", 2),
     ("floor", 1),
@@ -449,7 +449,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
-    ("hub", 1),
+    ("hub", 2),
     ("integrations", 1),
     ("invites", 1),
     ("keywords", 1),
@@ -489,7 +489,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("unfurl", 1),
     ("usergroups", 1),
     ("view", 1),
-    ("voice", 1),
+    ("voice", 2),
     ("voice.sfu", 1),
     ("voice.stage", 1),
     ("weld", 1),

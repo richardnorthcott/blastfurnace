@@ -739,6 +739,108 @@ pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Res
     Ok(json!({ "file": file }))
 }
 
+// MARK: files from other servers
+
+/// Keeps a file that came from another server over federation
+/// (`federation::files`): checks the bytes against the reference (size,
+/// SHA-256, and that the type is what this server would choose), then
+/// stores them encrypted like an upload, under the same id. A file kept
+/// already with the same hash is left as it is.
+pub(crate) fn store_remote(
+    srv: &crate::Server,
+    file: &FileRef,
+    bytes: &[u8],
+    uploader: &str,
+) -> Result<()> {
+    ensure!(safe(&file.id, "f_"), "invalid: bad file id");
+    file.validate()?;
+    ensure!(
+        bytes.len() as u64 == file.size,
+        "invalid: the file's size isn't the one its reference gives"
+    );
+    let got = hex::encode(Sha256::digest(bytes));
+    ensure!(
+        got == file.sha256,
+        "invalid: the file's SHA-256 isn't the one its reference gives"
+    );
+    let head = &bytes[..bytes.len().min(CHUNK)];
+    let mime = choose_mime(Some(&file.mime), &file.name, head)?;
+    ensure!(
+        mime == file.mime && dimensions(&mime, head) == file.width.zip(file.height),
+        "invalid: the file's type isn't the one its reference gives"
+    );
+    if let Some(have) = srv.with_store(|s| file_row(s, &file.id))? {
+        ensure!(
+            have.file.sha256 == file.sha256,
+            "forbidden: another file has that id here"
+        );
+        return Ok(());
+    }
+    let blobs = dir(srv).join("blobs");
+    make_dir(&blobs)?;
+    let blob = srv.with_store(|s| blob_name(s, &got))?;
+    let dest = blob_path(srv, &blob)?;
+    let blob_key = blastfurnace_proto::random_key();
+    let tmp = blobs.join(format!(".tmp-{}", new_id("t")));
+    let written = (|| -> Result<()> {
+        let mut w = BlobWriter::new(new_file(&tmp)?, &blob_key[..], "blob")?;
+        w.write(bytes)?;
+        w.finish()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    srv.with_store(|s| {
+        let have: bool = s.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM srv_att_blobs WHERE name = ?1)",
+            [&blob],
+            |r| r.get(0),
+        )?;
+        if have && dest.exists() {
+            let _ = std::fs::remove_file(&tmp);
+        } else {
+            std::fs::rename(&tmp, &dest)?;
+            s.conn().execute(
+                "INSERT OR REPLACE INTO srv_att_blobs(name, size, key, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![blob, file.size as i64, wrap(s, &blob, &blob_key)?, now_ms()],
+            )?;
+        }
+        s.conn().execute(
+            "INSERT OR IGNORE INTO srv_att_files(id, blob, sha256, size, mime, name, width, height, uploader, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                file.id, blob, file.sha256, file.size as i64, file.mime, file.name,
+                file.width, file.height, uploader, now_ms()
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Whether this server keeps the file's bytes.
+pub(crate) fn have(s: &Store, id: &str) -> Result<bool> {
+    Ok(file_row(s, id)?.is_some())
+}
+
+/// A file's reference and every byte of it, for sending to another
+/// server.
+pub(crate) fn read_all(srv: &crate::Server, id: &str) -> Result<(FileRef, Vec<u8>)> {
+    let (f, mut r) = srv.with_store(|s| {
+        let f = file_row(s, id)?.context("not found: no such file")?;
+        let r = BlobReader::open(srv, s, &f.blob)?;
+        Ok((f, r))
+    })?;
+    let mut out = Vec::with_capacity(f.file.size as usize);
+    if f.file.size > 0 {
+        for i in 0..r.chunks() {
+            out.extend(r.chunk(i)?);
+        }
+    }
+    ensure!(out.len() as u64 == f.file.size, "a stored file is damaged");
+    Ok((f.file, out))
+}
+
 // MARK: files and access
 
 struct FileRow {
@@ -822,11 +924,19 @@ pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
     let Op::Attach { file, on, .. } = &ev.event.op else {
         return Ok(());
     };
-    if crate::federation::replica_link(srv_store, &ev.event.space)?.is_some() {
-        bail!("invalid: files can't be attached in a space another server hosts yet");
-    }
     if !*on {
         return Ok(());
+    }
+    // In a space shared with other companies the file goes to the host
+    // before the event, and from there to the partners (§14.9).
+    let shared = crate::federation::replica_link(srv_store, &ev.event.space)?.is_some()
+        || crate::federation::is_shared_host(srv_store, &ev.event.space)?;
+    if shared {
+        ensure!(
+            file.size <= crate::federation::files::MAX_FILE,
+            "too large: files shared with other companies are at most {} MiB",
+            crate::federation::files::MAX_FILE >> 20
+        );
     }
     check_uploaded(srv_store, &ev.event.author, file)
 }
@@ -1116,6 +1226,18 @@ fn disposition(name: &str) -> String {
     format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{enc}")
 }
 
+/// A file attached in a space another server hosts is fetched from that
+/// host the first time one of our people reads it (§14.9).
+async fn fetch_remote(srv: &Shared, account: &str, id: &str) -> Result<(), ApiError> {
+    match crate::federation::files::ensure_local(srv, account, id).await {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().starts_with("offline") => {
+            Err(ApiError(StatusCode::BAD_GATEWAY, e.to_string()))
+        }
+        Err(e) => Err(ApiError::from(e)),
+    }
+}
+
 async fn download(
     State(srv): State<Shared>,
     h: HeaderMap,
@@ -1125,6 +1247,7 @@ async fn download(
     if !id.starts_with("f_") {
         return Err(ApiError(StatusCode::NOT_FOUND, "not found".into()));
     }
+    fetch_remote(&srv, &a.account, &id).await?;
     let s2 = srv.clone();
     let id2 = id.clone();
     let (f, mut reader) = blocking(move || {
@@ -1244,6 +1367,7 @@ fn info_json(srv: &crate::Server, s: &Store, account: &str, f: &FileRow) -> Resu
 
 async fn info(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    fetch_remote(&srv, &a.account, &id).await?;
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || {
@@ -1260,6 +1384,7 @@ async fn info(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -
 /// may read of an attachment. Never run, never rendered.
 async fn text(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    fetch_remote(&srv, &a.account, &id).await?;
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || {

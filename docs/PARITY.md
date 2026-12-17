@@ -87,7 +87,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
-| Shared channels (Slack Connect) | yes | Federation (`federation_invite`): a space shared with another company's Blastfurnace; Weld (`weld_*`): a space shared with another company's Slack |
+| Shared channels (Slack Connect) | yes | Federation (`federation_invite`): a space shared with another company's Blastfurnace, files and voice rooms included; Weld (`weld_*`): a space shared with another company's Slack |
 | Workflows | yes | `workflows`, `workflow_save`, with triggers from forms, the Bellows and schedules; `workflow_simulate` |
 | Canvases, docs | yes | The Library (`library_write`), with attachments |
 | Lists | yes | `list_create`, `list_item` (table, list or board) |

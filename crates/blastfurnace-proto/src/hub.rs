@@ -257,6 +257,152 @@ pub fn open_answer(hub: &PublicDeviceKey, nonce: &str, answer: &Value, now: i64)
     Ok(answer["body"].clone())
 }
 
+// MARK: listings
+
+/// A directory listing, signed by the listing server's federation key.
+pub const LISTING_CTX: &[u8] = b"blastfurnace-hub-listing-v1";
+/// The kinds of listing a hub's directory keeps.
+pub const LISTING_KINDS: [&str; 2] = ["app", "community"];
+/// A reader ignores listings older than this (servers republish every 30
+/// minutes while listed).
+pub const LISTING_MAX_AGE_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// A member (or install) count as listings give it: under 10 is 0, under
+/// 100 rounded down to the ten, above that rounded down to two
+/// significant figures, so a listing doesn't tell who just joined.
+pub fn round_count(n: u64) -> u64 {
+    if n < 10 {
+        return 0;
+    }
+    if n < 100 {
+        return n / 10 * 10;
+    }
+    let mut unit = 1u64;
+    while n / unit >= 100 {
+        unit *= 10;
+    }
+    n / unit * unit
+}
+
+/// A community or a portable app a server lists in a hub's directory
+/// (spec §16.9). Signed by the server's federation key, so a hub can hold
+/// and hand it on but can't change it; the reader checks it against the
+/// server's profile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listing {
+    pub v: u32,
+    /// `community` or `app`.
+    pub kind: String,
+    /// The listing server's federation domain and key id.
+    pub domain: String,
+    pub key_id: String,
+    /// A community's space id; an app's manifest digest.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub language: String,
+    /// A community: the join link on its own server. An app: its home
+    /// server's address.
+    pub url: String,
+    /// Members (communities) or installs (apps), as [`round_count`] gives.
+    #[serde(default)]
+    pub members: u64,
+    /// An app's manifest, whose digest is `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<Value>,
+    pub at: i64,
+    #[serde(default)]
+    pub sig: String,
+}
+
+impl Listing {
+    fn bytes(&self) -> Vec<u8> {
+        signed_bytes(
+            &serde_json::to_value(self).expect("listing serialises"),
+            &["sig"],
+        )
+    }
+
+    pub fn sign(mut self, fed: &DeviceKey) -> Self {
+        self.key_id = key_id(&fed.public());
+        self.sig = String::new();
+        self.sig = b64(&fed.sign(LISTING_CTX, &self.bytes()));
+        self
+    }
+
+    /// The shape, and the signature with `fed`, the listing server's
+    /// federation key (from its checked profile). `now` in ms.
+    pub fn verify(&self, fed: &PublicDeviceKey, now: i64) -> Result<()> {
+        ensure!(self.v == 1, "invalid: unknown listing version");
+        ensure!(
+            LISTING_KINDS.contains(&self.kind.as_str()),
+            "invalid: unknown listing kind"
+        );
+        ensure!(valid_domain(&self.domain), "invalid: bad listing domain");
+        ensure!(
+            !self.id.is_empty()
+                && self.id.len() <= 80
+                && self
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "invalid: bad listing id"
+        );
+        ensure!(
+            !self.name.trim().is_empty()
+                && self.name.len() <= 200
+                && self.description.len() <= 2000
+                && self.category.len() <= 24
+                && self.language.len() <= 16
+                && self.tags.len() <= 5
+                && self.tags.iter().all(|t| t.len() <= 24),
+            "invalid: a listing field is too long"
+        );
+        ensure!(
+            (self.url.starts_with("https://") || self.url.starts_with("http://"))
+                && self.url.len() <= 500,
+            "invalid: bad listing url"
+        );
+        ensure!(
+            self.members == round_count(self.members),
+            "invalid: a listing's count is rounded"
+        );
+        ensure!(
+            self.at <= now + 300_000 && self.at >= now - LISTING_MAX_AGE_MS,
+            "invalid: the listing is out of date"
+        );
+        match self.kind.as_str() {
+            "app" => {
+                let m = self
+                    .manifest
+                    .as_ref()
+                    .context("invalid: an app listing carries its manifest")?;
+                let m = crate::apps::Manifest::from_json(m)?;
+                ensure!(
+                    m.digest() == self.id,
+                    "invalid: the app listing's id isn't its manifest's digest"
+                );
+            }
+            _ => ensure!(
+                self.manifest.is_none(),
+                "invalid: only app listings carry a manifest"
+            ),
+        }
+        ensure!(
+            key_id(fed) == self.key_id,
+            "forbidden: the listing isn't signed with its server's key"
+        );
+        fed.verify(LISTING_CTX, &self.bytes(), &unb64(&self.sig)?)
+            .context("forbidden: the listing isn't signed with its server's key")
+    }
+}
+
 // MARK: blocklist
 
 /// One entry of a hub's blocklist.
@@ -476,6 +622,52 @@ mod tests {
             sig: String::new(),
         }
         .sign(fed, Some(company))
+    }
+
+    #[test]
+    fn listings_are_signed_and_rounded() {
+        assert_eq!(round_count(7), 0);
+        assert_eq!(round_count(57), 50);
+        assert_eq!(round_count(1234), 1200);
+        assert_eq!(round_count(98_765), 98_000);
+        let fed = DeviceKey::generate();
+        let now = 1_797_465_600_000;
+        let l = Listing {
+            v: 1,
+            kind: "community".into(),
+            domain: "beta.example".into(),
+            key_id: String::new(),
+            id: "s_0123456789abcdef01234567".into(),
+            name: "Pottery".into(),
+            description: "Clay and kilns".into(),
+            category: "art".into(),
+            tags: vec!["clay".into()],
+            language: "en".into(),
+            url: "https://beta.example/join/jexample".into(),
+            members: 120,
+            manifest: None,
+            at: now,
+            sig: String::new(),
+        }
+        .sign(&fed);
+        l.verify(&fed.public(), now).unwrap();
+        // Another key, a changed field or an exact count are refused.
+        assert!(l.verify(&DeviceKey::generate().public(), now).is_err());
+        let mut t = l.clone();
+        t.name = "Ceramics".into();
+        assert!(t.verify(&fed.public(), now).is_err());
+        let mut t = l.clone();
+        t.members = 123;
+        let t = t.sign(&fed);
+        assert!(t.verify(&fed.public(), now).is_err());
+        // Old listings are stale; app listings need their manifest.
+        assert!(l
+            .verify(&fed.public(), now + LISTING_MAX_AGE_MS + 1)
+            .is_err());
+        let mut a = l.clone();
+        a.kind = "app".into();
+        let a = a.sign(&fed);
+        assert!(a.verify(&fed.public(), now).is_err());
     }
 
     #[test]

@@ -1347,8 +1347,9 @@ Clients MUST only compare digests, never recompute them.
 Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
 PROTOCOL.md, for features this version doesn't specify) describes works.
-All features are at version 1 in this document, except `files.attachments`
-and `mail` (version 2).
+All features are at version 1 in this document, except `files.attachments`,
+`mail`, `federation`, `hub`, `voice` and `community.directory`
+(version 2).
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1380,14 +1381,14 @@ the core ops whether or not it does.
 | `mail` | Project mail addresses and the email-reply mapping; version 2 adds unsubscribing and delivery status | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
-| `federation` | Spaces shared between companies' servers | [§14](#14-federation) |
+| `federation` | Spaces shared between companies' servers; version 2 adds files in shared spaces, voice relayed to a room's home, and fork links | [§14](#14-federation) |
 | `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
-| `hub` | The client side of the optional hub protocol | [§16](#16-hub) |
+| `hub` | The client side of the optional hub protocol; version 2 adds listings of communities and apps | [§16](#16-hub) |
 | `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§17](#17-end-to-end-encrypted-spaces) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
-| `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials | [§8.8](#88-other-feature-apis) |
+| `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials; version 2 relays rooms of shared spaces to their home | [§8.8](#88-other-feature-apis), [§14.10](#1410-voice) |
 | `voice.sfu` | SFU room access tokens and SFU webhooks | [§8.8](#88-other-feature-apis) |
 | `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
 | `apps` | Bot apps, `app_action` buttons, app webhooks and interaction tokens | [§5.13](#513-cards), [§9.5](#95-app-webhooks-and-interaction-tokens) |
@@ -2563,6 +2564,134 @@ server admin's bearer token unless noted:
 | `GET /v1/spaces/{id}/federation` | members of the space: its host, links and companies |
 | `POST /v1/spaces/{id}/federation/invites` `{domain, backfill, rules, days}` | space admins: invite |
 | `POST /v1/spaces/{id}/federation/links/{link}` `{do}` | space admins of the host: as above |
+| `GET /v1/community/{space}/forks`, `POST …` `{mirror?, domain?}` | members: a community's fork links; owners of a fork: ask for one (§14.11) |
+| `POST /v1/community/forks/{link}` `{do, mirror?, moved?}` | owners: `accept`, `decline`, `stop` (§14.11) |
+
+The reference server's admin answer `GET /v1/admin/federation/links` also
+carries `forks`, every fork link (§14.11).
+
+### 14.9 Files
+
+*Feature: `federation` version 2.* Files attached in a shared space
+([§5.14](#514-attachments)) travel with it. The **host keeps every file**
+attached in the space; partners fetch the files they are asked for.
+
+- **Partner to host.** Before a partner forwards an `attach` event
+  (`on: true`) of one of its people, it MUST send the file's bytes:
+  `POST /v1/federation/files {link, account, file, data}`, signed as in
+  §14.3, where `file` is the event's file reference, `account` the
+  uploader (the event's author, homed at the partner) and `data` the
+  bytes in base64url without padding. The host checks that the link is
+  active and the partner's, that `account` is homed at the partner and a
+  member of the space, that the company isn't muted, and that the bytes'
+  size, SHA-256, media type and image dimensions are the reference's
+  (sniffed as in [§5.14](#514-attachments)); it stores the file as uploaded by
+  `account` and answers `{file, stored: true}`. Sending a file the host
+  already holds with the same hash succeeds. Only then does the partner
+  forward the event, which the host checks as its own people's
+  ([§5.14](#514-attachments): the uploader is the author). A partner that
+  can't reach the host queues the event as in §14.6 and sends the file
+  first when it can.
+- **Partner from host.** When one of a partner's people reads a file it
+  doesn't hold (download, info or text), the partner finds a live
+  `attach` of it in a shared space the person is in and fetches it:
+  `GET /v1/federation/files/{id}?link=&account=`, signed. The host
+  answers only when the link is active and the partner's, `account` is
+  homed there and a member of the space, and the file is attached (and
+  not taken off) in that space: `{file, data}`. The partner MUST check
+  the bytes against the **signed event's** file reference (size, SHA-256,
+  type, dimensions) and refuse them otherwise, then keep them as a copy
+  of that file; later reads are local.
+- **Size.** A file in a shared space is at most 20 MiB (21 MiB of JSON
+  carrying it, base64 included). Servers MUST refuse a larger `attach` in
+  a shared space and answer 413 to a larger file request. A server MAY
+  keep a lower upload limit for its own people.
+- Files travel as JSON so that hub relays ([§16.5](#165-relay)) carry
+  them like any other request.
+
+A host and every partner its people read a file through hold the file;
+none of them can change it unnoticed, since every copy is checked against
+the author's signed `attach` event.
+
+### 14.10 Voice
+
+*Feature: `voice` version 2 with `federation` version 2.* A shared
+space's voice rooms and huddles (feature `voice`,
+[§8.8](#88-other-feature-apis)) live on its host, the room's **home**:
+their settings, live state, signalling log, SFU tokens
+and TURN credentials are all the host's. People of a partner use their
+own server's voice routes; for a room or space their server keeps a copy
+of, it relays each request to the home:
+
+```json
+POST /v1/federation/voice
+{"link": "fl_…", "account": "a_…", "op": "join", "room": "vr_…", "body": {"consent": true}}
+```
+
+`op` names the voice route: `list` (`body.space`), `create`, `room`,
+`update`, `close`, `huddle` (`body.space` or `body.post`), `join`,
+`leave`, `state`, `signal`, `token`, `moderate`, `stage` or `poll`
+(`body.session`, `after`, `wait`); `body` is that route's body (or, for
+reads, its query parameters). The host MUST check the link (active, the
+sender's), that `account` is homed at the sender and a member of the
+link's space, and that the room (or the space or post named) is in that
+space; while the company is muted it answers only `list`, `room`, `poll`,
+`join`, `token` and `leave`. It then runs the request exactly as its own
+person's — permissions ([§6.12](#612-permissions-from-roles), `voice.*`),
+the room's settings and moderation decide — and answers what the route
+answers; the partner answers its client with that. A relayed `poll`
+waits at most 10 seconds. The event stream of a room isn't relayed: the
+partner answers 400 and clients use the long poll.
+
+The partner remembers which link each room it has seen belongs to (every
+object with an `id` and the link's space in an answer). For a room it
+hasn't seen, it asks `room` of the homes of the shared spaces the person
+is in. A list of every room (`GET /v1/voice/rooms` with no space) adds
+each home's rooms in the person's shared spaces.
+
+Audio and video never pass through either server: peers connect directly
+(the home's ICE and TURN), or through the home's SFU with a token it
+mints.
+
+### 14.11 Fork links
+
+*Feature: `federation` version 2 with `community.directory` version 2.*
+A community imported from another server's bundle is a **fork**: its own
+space, ordered by its own server, marked `forked_from {server, space,
+digest}`. A **fork link** lets the fork and its original keep in touch
+while each stays independent. It is a link of kind `fork`, separate from
+the shared-space links of §14.5–§14.7 (a community has its server's bot
+as a member, so it can't be a shared space).
+
+1. **Request.** An owner of the fork asks its server, which finds the
+   original's server (from `forked_from.server`'s well-known document, or
+   a domain the owner gives, §14.2), pins its key and sends
+   `POST /v1/federation/forks {link, original_space, fork_space,
+   fork_name, fork_url, mirror, digest}` (signed, first contact allowed).
+   `link` is the new link's id (`fl_…`), chosen by the fork's server.
+   The original's server answers `{link, state: "pending",
+   original_name}` if `original_space` is one of its live communities.
+2. **Consent.** Nothing flows until an owner of the original accepts. The
+   original's server sends `POST /v1/federation/forks/answer {link,
+   accept, mirror?}`; the original's owner may change `mirror`. Accepting
+   MAY also mark the original `moved_to {server, space, note: "forked",
+   link}`.
+3. **Mirroring.** While a link is active, new top-level posts written by
+   people (not by a server's bot, and not themselves mirrored) after the
+   link became active are sent as `mirror` says — `both`, `to_fork` (the
+   original's posts reach the fork) or `to_original` — in batches:
+   `POST /v1/federation/forks/posts {link, posts: [{id, title, body,
+   author: {handle, name}, ts}]}` (at most 50). The receiver refuses posts
+   that don't flow its way, writes each new one as its server's bot with
+   an attribution line (as an import does), remembers the sender's id so
+   it never writes it twice, and never sends a mirrored post back.
+   Comments, edits, reactions and deletions stay where they happened.
+4. **Stop.** Either owner stops a link; its server sends
+   `POST /v1/federation/forks/stop {link}`. Nothing more is mirrored.
+
+Both servers show active fork links on the community's public page as
+`fork_links: [{link, kind: "fork", role, server, domain, space, name,
+mirror, since}]`, with `forked_from` and `moved_to`.
 
 ## 15. Weld
 
@@ -2836,7 +2965,7 @@ its admin turns it on (every one is off by default):
 
 | Service | What it adds | What the hub sees |
 | --- | --- | --- |
-| `directory` | Find a company by name or domain; a verified badge after a DNS proof (§16.3, §16.4) | The profile: domain, name, keys, endpoint (all public anyway) |
+| `directory` | Find a company by name or domain; a verified badge after a DNS proof; communities and apps their servers list (§16.3, §16.4, §16.9) | The profile: domain, name, keys, endpoint (all public anyway); the listings, which are public |
 | `invites` | One link that resolves to the invited company's server, or says it has none (§16.6) | Who invited which domain, and when |
 | `relay` | Store and forward for servers behind NAT or offline (§16.5) | Who sends to whom, when and how much; never the content |
 | `push` | Content-free wake-ups for devices of servers without their own APNs or FCM keys (§16.8) | Device push tokens, and when a server wakes them |
@@ -2845,7 +2974,7 @@ its admin turns it on (every one is off by default):
 
 An **uptime and backup host** (taking over hosting a space, read-only or
 as host, while the host server is down for long) is planned and not part
-of this version; see §16.9.
+of this version; see §16.10.
 
 ### 16.1 Terms
 
@@ -2905,6 +3034,9 @@ a server treats them as a failure only.
 | `GET /hub/v1/blocklist` | public | `{list}` (§16.7) |
 | `POST /hub/v1/reports` | `reports` | `{about, reason, details}` → `{id, delivered}` |
 | `GET /hub/v1/reports?since=` | `reports` | `{reports: [{id, from, about, reason, details, at}]}` |
+| `PUT /hub/v1/listings/{kind}/{id}` | `directory` | a listing (§16.9) → `{listed}` |
+| `DELETE /hub/v1/listings/{kind}/{id}` | `directory` | → `{removed}` |
+| `GET /hub/v1/listings?kind=&q=&category=&tag=&language=` | public | `{results: [{listing, profile, verified}]}` |
 
 A hub MAY serve a page for people at `<hub>/i/{code}` (§16.6); its form is
 the hub's own.
@@ -3094,7 +3226,51 @@ have no other member, and the hub MUST send a push that carries no content
 (the app then syncs with its own server). The hub learns the tokens and
 when each server wakes them, not why.
 
-### 16.9 Not in this version
+### 16.9 Listings
+
+*Features: `hub` version 2, `community.directory` version 2.* With the
+`directory` service, servers MAY publish the communities and apps they
+list, so people can find them from any server:
+
+```json
+{"v": 1, "kind": "community", "domain": "alpha.example", "key_id": "fk_…",
+ "id": "s_…", "name": "Kiln Club", "description": "Glazes and kilns",
+ "category": "art", "tags": ["pottery"], "language": "en",
+ "url": "https://chat.alpha.example/join/…", "members": 120,
+ "at": 1797465600000, "sig": "<base64url>"}
+```
+
+- `kind` is `community` or `app`. For a community `id` is its space and
+  `url` the link to join it on its own server (an open join link, or its
+  public page). For an app `id` is its manifest's digest (SHA-256 hex of
+  the manifest's canonical JSON), `manifest` the manifest itself, and
+  `url` the base address of the app's home server; `members` counts
+  installs.
+- `members` is **rounded** so a listing doesn't publish exact sizes:
+  under 10 is 0, under 100 is rounded down to a multiple of 10, larger
+  numbers are rounded down to two significant figures.
+- `sig` is the server's federation key's signature, context
+  `blastfurnace-hub-listing-v1`, over the canonical JSON of the listing
+  with `sig` set to `""`; `key_id` is that key's id. `at` is when it was
+  signed; a listing older than 7 days, or more than 5 minutes ahead of
+  the reader's clock, MUST be refused. Names are at most 200 characters,
+  descriptions 2000, at most 5 tags.
+- A server publishes a listing only when its owners asked for it (a
+  community listed and also `hub_listed`, an app listed with `hub`),
+  republishes them when it publishes its profile, and deletes a listing as
+  soon as it shouldn't be listed.
+- A hub MUST accept a listing only from its own domain's registered key,
+  with `kind` and `id` as in the path, and SHOULD drop a server's listings
+  when it unregisters. Its search (`q` over name, description and tags;
+  exact `category`, `tag`, `language`) is the hub's own.
+- A reader MUST check each result's `profile` as in §16.3 (and against a
+  key it pinned for that domain), then the listing's signature with that
+  profile's key, its `domain` and its URL's scheme, and drop any that
+  fail: a hub can withhold listings but not forge or alter them. Results
+  from a hub are shown with `how: "hub"`; joining or installing happens
+  on the listing's own server, never through the hub.
+
+### 16.10 Not in this version
 
 An **uptime and backup host**: a hub (or any peer) that takes over a
 space while its host server is down for long — read-only, from the
@@ -3291,12 +3467,11 @@ enumerations, the anchor payload's length) are recorded in
    id with a different (even invalid) signature is answered as a
    duplicate with the stored seq. Harmless, since the id fixes the
    content, but worth knowing.
-5. **Attachments and federation.** An `attach` in a space another server
-   hosts is refused for now: the bytes are on the author's server, and
-   the host checks files it holds. The intended design is that the host
-   records the file's origin server and fetches it on demand with a
-   signed server-to-server request ([§14](#14-federation)), checking the
-   hash from the event.
+5. **Attachments and federation** ([§14.9](#149-files)): a partner
+   fetches a file only when one of its people reads it, so a file whose
+   host went away before anyone at the partner read it is lost to the
+   partner; files larger than 20 MiB can't be attached in shared spaces
+   (no chunked transfer between servers yet).
 6. **Attachments in encrypted spaces.** A host refuses `attach` in an
    encrypted space ([§17.2](#172-sealed-events)); encrypting files on the
    device, with their keys in `attachment_keys`, is not specified yet.
@@ -3307,7 +3482,11 @@ enumerations, the anchor payload's length) are recorded in
    hosting to another company, no abuse reports that reach both admins,
    no DNSSEC checks of the SRV and TXT answers, no invites by email to
    domains without a server, and doesn't tell partners about a revoked
-   device before that person's next event.
+   device before that person's next event. Fork links
+   ([§14.11](#1411-fork-links)) mirror new posts only (no comments, edits
+   or deletions) and don't relay through a hub on first contact. Voice in
+   shared spaces ([§14.10](#1410-voice)) doesn't relay a room's event
+   stream, only the long poll.
 9. **Weld** ([§15](#15-weld)) doesn't copy files (it links them), send
    reactions to Slack, show run and Change cards with an Open button in
    Slack, link "replying to" lines to the exact comment, support Socket
@@ -3316,10 +3495,13 @@ enumerations, the anchor payload's length) are recorded in
    can't be reached, or find a company by its id in the discovery table;
    the conformance suite checks only its status and admin routes.
 10. **Hub** ([§16](#16-hub)): the uptime and backup host is not specified
-    ([§16.9](#169-not-in-this-version)); Weld's gateway traffic isn't
+    ([§16.9](#1610-not-in-this-version)); Weld's gateway traffic isn't
     relayed; a hub's blocklist isn't mirrored to other servers; there is
     no hub page for invite links, no wake-ups limited to a space's
     mentions, and no per-space choice of whether to use the relay.
+    Listings ([§16.9](#169-listings)) are searched only by what the hub
+    offers (no app search by command), and nothing stops a hub from
+    withholding them.
 11. **Project mail** ([§9.4](#94-project-mail-and-email-replies))
     trusts SPF, DKIM and DMARC only as the relay reports them: unless the
     server is told which `Authentication-Results` authserv-id to trust,
