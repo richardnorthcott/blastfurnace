@@ -238,6 +238,28 @@ pub fn mark_via(s: &Store, devices: &mut Value) -> Result<()> {
     let Some(list) = devices.as_array_mut() else {
         return Ok(());
     };
+    let via = via_devices(s)?;
+    for d in list.iter_mut() {
+        if let Some(v) = d["id"].as_str().and_then(|id| via.get(id)) {
+            d["via"] = v.clone();
+        }
+    }
+    Ok(())
+}
+
+/// Keeps the store's `via` marks (what the engine's reads use to mark
+/// posts and comments) in step with the server's own records; writes only
+/// when they changed.
+pub fn sync_via(s: &Store) -> Result<()> {
+    let list: Vec<Value> = via_devices(s)?
+        .into_iter()
+        .map(|(id, via)| json!({"id": id, "via": via}))
+        .collect();
+    s.set_device_via(&list)
+}
+
+/// Device id to `{kind, name}` for every device the server signs for.
+fn via_devices(s: &Store) -> Result<HashMap<String, Value>> {
     let mut via: HashMap<String, Value> = HashMap::new();
     let mut q = s
         .conn()
@@ -264,12 +286,7 @@ pub fn mark_via(s: &Store, devices: &mut Value) -> Result<()> {
         let (d, n) = r?;
         via.insert(d, json!({"kind": "connector", "name": n}));
     }
-    for d in list.iter_mut() {
-        if let Some(v) = d["id"].as_str().and_then(|id| via.get(id)) {
-            d["via"] = v.clone();
-        }
-    }
-    Ok(())
+    Ok(via)
 }
 
 // MARK: records

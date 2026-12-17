@@ -134,8 +134,13 @@ async fn feed(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<FeedQ>) -
         unread_only: false,
     };
     Ok(Json(
-        blocking(move || srv.with_store(|s| Ok(json!({ "posts": s.feed(&a.account, &fq)? }))))
-            .await?,
+        blocking(move || {
+            srv.with_store(|s| {
+                crate::integrations::sync_via(s)?;
+                Ok(json!({ "posts": s.feed(&a.account, &fq)? }))
+            })
+        })
+        .await?,
     ))
 }
 
@@ -143,6 +148,8 @@ async fn tree(State(srv): State<Shared>, h: HeaderMap, Path(post): Path<String>)
     let a = auth(&srv, &h).await?;
     let out = blocking(move || {
         srv.with_store(|s| {
+            // Posts and comments a connector, integration or hook wrote carry `via`.
+            crate::integrations::sync_via(s)?;
             let mut v = serde_json::to_value(s.tree(&a.account, &post, None, None)?)?;
             // Files on the post and its comments (`files.attachments`).
             v["attachments"] = serde_json::to_value(s.attachments(None, Some(&post), None)?)?;

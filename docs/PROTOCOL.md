@@ -571,7 +571,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/forge/queue?space=&repo=` | The merge queues (`forge.queue`); `forge_action` `queue_add`/`queue_remove` change them |
 | `GET/POST /v1/forge/releases` | Releases in your spaces; POST `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` makes one on the forge (`forge.releases`) |
 | `GET/PUT /v1/forge/settings?space=` | `{space, fixer?, scribe?, anchor_releases?}`: the space's fixer and Scribe agents and whether releases are anchored |
-| `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log |
+| `GET /v1/view/spaces`, `/v1/view/feed?space=&before=&limit=`, `/v1/view/post/{post}` | What an app builds from its replica, for clients that keep none, such as the web client (`view`). Same access rules as the event log. Posts and comments a connector, integration or space hook wrote carry `via: {kind, name}` (see Integrations) |
 | `GET/PUT /v1/changes`, `POST /v1/changes/link` | Jujutsu changes (`changes`): PUT `{repo, changes: [{change, commit, title}]}` records which Git commits belong to which jj change and links pull request posts whose head is one of them; GET `?post=` / `?repo=&change=` / `?repo=&commit=` returns `{change, commit, title, history, posts}`; link `{post, repo, change}` |
 | `GET/PUT /v1/portfolios`, `GET/DELETE /v1/portfolios/{id}` | Portfolios (`portfolios`): list yours and shared ones; PUT `{id?, name, spaces, shared?}` makes or changes yours; GET one gives its roll-up (see Plans) |
 | `GET/PUT /v1/readstate` | Your read, follow and snooze marks across devices (`readstate`): PUT `{marks: [{post, seen?, followed?, snoozed?}]}`, each part `{value, at}`, latest change per part wins; GET `?since=rev` returns the parts that changed |
@@ -1819,6 +1819,25 @@ like the task, then the task on it, in one call. No new op, no migration.
 for with `via: {kind: connector | integration | space_hook, name}`; their
 names end in `(integration)` or `(space hook)` too. Apps show "via Butter"
 next to the author on what such a device signed.
+
+Apps needn't read the directory for that: the reads carry the mark on
+each post and comment, taken from the directory entry of the device that
+signed it. Post cards (`feed`, `lanes`, the `card` of `tree`, `/v1/view/feed`
+and `/v1/view/post/{post}`), each comment in `tree` and `/v1/view/post`,
+the comment previews in a card's `latest` and a thread's `breadcrumb`, and
+post and comment hits of `search` and `find` have
+
+```json
+"via": {"kind": "connector" | "integration" | "space_hook", "name": "Butter"}
+```
+
+next to `author`. It is left out, not `null`, when a person's own device
+signed (even on the account that made the token). A comment a branch
+copied keeps its original's mark. Replicas keep the marks from the last
+directory read (meta key `device_via`; no migration), and read the
+directory once more after an upgrade. Device ids are never reused, so a
+mark stays once seen: what a token or hook wrote keeps it after the token
+is revoked or the hook deleted.
 
 **Space hooks** (`space_hooks`). An incoming webhook per space, made by a
 space admin without a workflow:

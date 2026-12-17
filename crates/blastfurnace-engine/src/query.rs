@@ -12,7 +12,7 @@ use blastfurnace_proto::text::{self, CodeBlock, DiffLine};
 use blastfurnace_proto::{AccountInfo, PostType};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Person {
@@ -72,6 +72,9 @@ pub struct CommentPreview {
     pub preview: String,
     pub depth: i64,
     pub created_at: i64,
+    /// `{kind, name}` when a connector, integration or space hook wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +83,10 @@ pub struct PostCard {
     pub space: String,
     pub space_name: String,
     pub author: Person,
+    /// `{kind: connector | integration | space_hook, name}` when the device
+    /// that signed the post is one the server signs for; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<serde_json::Value>,
     pub title: String,
     pub preview: String,
     pub post_type: String,
@@ -120,6 +127,9 @@ pub struct CommentNode {
     /// Depth relative to the post (or to the focused comment).
     pub depth: i64,
     pub author: Person,
+    /// As [`PostCard::via`], for the comment's signing device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<serde_json::Value>,
     pub body: String,
     pub kind: String,
     pub anchor: Option<serde_json::Value>,
@@ -256,6 +266,9 @@ pub struct SearchHit {
     pub kind: String,
     pub snippet: String,
     pub author: Person,
+    /// As [`PostCard::via`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<serde_json::Value>,
     pub at: i64,
 }
 
@@ -276,6 +289,34 @@ pub struct TaskQuery {
     pub status: Option<String>,
     #[serde(default)]
     pub include_closed: bool,
+}
+
+/// The meta key holding the directory's `via` marks: a JSON object from
+/// device id to `{kind, name}`.
+pub const DEVICE_VIA_KEY: &str = "device_via";
+
+/// The devices the server signs for (connectors, integrations, space
+/// hooks), loaded once per read and used to mark what they wrote.
+pub struct Via {
+    devices: HashMap<String, serde_json::Value>,
+    /// Accounts owning one of those devices: only their rows are looked up.
+    accounts: HashSet<String>,
+}
+
+impl Via {
+    pub fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    /// The mark for a device, if it's one the server signs for.
+    pub fn of_device(&self, device: &str) -> Option<serde_json::Value> {
+        self.devices.get(device).cloned()
+    }
+
+    /// Whether anything `account` wrote could carry a mark.
+    pub fn may_mark(&self, account: &str) -> bool {
+        self.accounts.contains(account)
+    }
 }
 
 fn blocks_of(body: &str) -> Vec<Block> {
@@ -340,6 +381,96 @@ fn raw_card(r: &Row<'_>) -> rusqlite::Result<RawCard> {
 }
 
 impl Store {
+    /// Records the `via` marks from a directory's devices (each with an
+    /// optional `via: {kind, name}`); writes only when they changed. A
+    /// device id is never reused, so a mark stays once seen: what a token
+    /// or hook wrote keeps it after the token or hook is deleted.
+    pub fn set_device_via(&self, devices: &[serde_json::Value]) -> Result<()> {
+        let old = self.meta_get(DEVICE_VIA_KEY)?;
+        let mut m: serde_json::Map<String, serde_json::Value> = old
+            .as_deref()
+            .and_then(|v| serde_json::from_str(v).ok())
+            .unwrap_or_default();
+        for d in devices {
+            if let (Some(id), Some(v)) = (d["id"].as_str(), d.get("via")) {
+                if v.is_object() {
+                    m.insert(id.to_string(), v.clone());
+                }
+            }
+        }
+        let v = serde_json::Value::Object(m).to_string();
+        if old.as_deref() != Some(v.as_str()) {
+            self.meta_set(DEVICE_VIA_KEY, &v)?;
+        }
+        Ok(())
+    }
+
+    /// The `via` marks, for one read.
+    pub fn via(&self) -> Result<Via> {
+        let devices: HashMap<String, serde_json::Value> = self
+            .meta_get(DEVICE_VIA_KEY)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let mut accounts = HashSet::new();
+        for d in devices.keys() {
+            if let Some(dev) = self.device(d)? {
+                accounts.insert(dev.account);
+            }
+        }
+        Ok(Via { devices, accounts })
+    }
+
+    /// The device that signed the event at `seq`.
+    fn device_at(&self, seq: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT json_extract(json, '$.event.device') FROM events WHERE seq = ?1",
+            )?
+            .query_row([seq], |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// The mark for what `author` wrote in the event at `seq`.
+    pub fn via_at(&self, via: &Via, author: &str, seq: i64) -> Result<Option<serde_json::Value>> {
+        if via.is_empty() || !via.may_mark(author) {
+            return Ok(None);
+        }
+        Ok(self.device_at(seq)?.and_then(|d| via.of_device(&d)))
+    }
+
+    /// Marks for a post's comments, by comment id, in one query. A comment
+    /// copied by a branch keeps its original's mark.
+    fn comment_vias(&self, via: &Via, post: &str) -> Result<HashMap<String, serde_json::Value>> {
+        let mut out = HashMap::new();
+        if via.is_empty() {
+            return Ok(out);
+        }
+        let mut st = self.conn.prepare_cached(
+            "SELECT c.id, c.author, json_extract(e.json, '$.event.device') FROM comments c
+             JOIN events e ON e.seq = coalesce((SELECT o.seq FROM comments o WHERE o.id = c.copied_from), c.seq)
+             WHERE c.post = ?1",
+        )?;
+        let rows = st.query_map([post], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, author, device) = row?;
+            if !via.may_mark(&author) {
+                continue;
+            }
+            if let Some(v) = device.and_then(|d| via.of_device(&d)) {
+                out.insert(id, v);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn person(&self, id: &str) -> Result<Person> {
         Ok(match self.account(id)? {
             Some(AccountInfo {
@@ -408,7 +539,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    fn card(&self, viewer: &str, raw: RawCard) -> Result<PostCard> {
+    fn card(&self, viewer: &str, raw: RawCard, via: &Via) -> Result<PostCard> {
         let seen = self.seen_seq(viewer, &raw.id)?;
         let followed: Option<bool> = self
             .conn
@@ -432,16 +563,25 @@ impl Store {
         let mut latest = Vec::new();
         {
             let mut st = self.conn.prepare_cached(
-                "SELECT id, author, body, depth, created_at FROM comments WHERE post = ?1 AND deleted = 0
+                "SELECT id, author, body, depth, created_at, seq FROM comments WHERE post = ?1 AND deleted = 0
                  ORDER BY seq DESC LIMIT 2",
             )?;
-            let rows: Vec<(String, String, String, i64, i64)> = st
+            type Latest = (String, String, String, i64, i64, i64);
+            let rows: Vec<Latest> = st
                 .query_map([&raw.id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
                 })?
                 .collect::<Result<_, _>>()?;
-            for (id, author, body, depth, created_at) in rows.into_iter().rev() {
+            for (id, author, body, depth, created_at, cseq) in rows.into_iter().rev() {
                 latest.push(CommentPreview {
+                    via: self.via_at(via, &author, cseq)?,
                     id,
                     author: self.person(&author)?,
                     preview: text::preview(&body, 200),
@@ -520,6 +660,7 @@ impl Store {
             .flatten();
         Ok(PostCard {
             card: card.and_then(|c| serde_json::from_str(&c).ok()),
+            via: self.via_at(via, &raw.author, raw.seq)?,
             author: self.person(&raw.author)?,
             preview: text::preview(&raw.body, 280),
             unread: raw.activity_seq > seen
@@ -648,7 +789,10 @@ impl Store {
                 raw_card,
             )?
             .collect::<Result<_, _>>()?;
-        raws.into_iter().map(|r| self.card(viewer, r)).collect()
+        let via = self.via()?;
+        raws.into_iter()
+            .map(|r| self.card(viewer, r, &via))
+            .collect()
     }
 
     fn raw_post(&self, id: &str) -> Result<RawCard> {
@@ -664,7 +808,7 @@ impl Store {
     pub fn post_card(&self, viewer: &str, id: &str) -> Result<PostCard> {
         let raw = self.raw_post(id)?;
         self.require_member(&raw.space, viewer)?;
-        self.card(viewer, raw)
+        self.card(viewer, raw, &self.via()?)
     }
 
     /// A post with its comment tree. `focus` shows one branch; `max_depth`
@@ -680,6 +824,8 @@ impl Store {
         self.require_member(&raw.space, viewer)?;
         let max_depth = max_depth.unwrap_or(4).clamp(1, 64);
         let seen = self.seen_seq(viewer, post)?;
+        let via = self.via()?;
+        let comment_vias = self.comment_vias(&via, post)?;
         let (body, answer, edited_at, no_bump): (String, Option<String>, Option<i64>, bool) =
             self.conn.query_row(
                 "SELECT body, answer, edited_at, no_bump FROM posts WHERE id = ?1",
@@ -718,7 +864,7 @@ impl Store {
                         )
                         .optional()?
                     {
-                        crumbs.push(CommentPreview { id, author: self.person(&author)?, preview: text::preview(&body, 120), depth: d, created_at: at });
+                        crumbs.push(CommentPreview { via: comment_vias.get(&id).cloned(), id, author: self.person(&author)?, preview: text::preview(&body, 120), depth: d, created_at: at });
                     }
                 }
                 (Some(path), depth, crumbs)
@@ -815,6 +961,7 @@ impl Store {
             };
             index.insert(id.clone(), comments.len());
             comments.push(CommentNode {
+                via: comment_vias.get(&id).cloned(),
                 reactions: self.reactions(viewer, &id)?,
                 blocks: if deleted == 0 {
                     blocks_of(&body)
@@ -893,7 +1040,7 @@ impl Store {
             Some(post),
         )?;
         let runs = self.runs(post)?;
-        let card = self.card(viewer, raw)?;
+        let card = self.card(viewer, raw, &via)?;
         Ok(PostDetail {
             blocks: blocks_of(&body),
             card,
@@ -1139,6 +1286,7 @@ impl Store {
     /// The home screen: what needs you, agent reports, what you follow, and the rest by space.
     pub fn lanes(&self, viewer: &str) -> Result<Lanes> {
         let handle = self.handle_of(viewer)?;
+        let via = self.via()?;
         let now = blastfurnace_proto::now_ms();
         let mut reasons: HashMap<String, (Vec<String>, i64)> = HashMap::new();
         let mut add = |post: String, why: String, weight: i64| {
@@ -1257,7 +1405,7 @@ impl Store {
 
         let mut needs_you = Vec::new();
         for (post, (why, w)) in reasons {
-            let card = self.card(viewer, self.raw_post(&post)?)?;
+            let card = self.card(viewer, self.raw_post(&post)?, &via)?;
             let score = w + PostType::weight(
                 serde_json::from_value(serde_json::Value::String(card.post_type.clone()))
                     .unwrap_or_default(),
@@ -1295,7 +1443,7 @@ impl Store {
                 {
                     continue;
                 }
-                let card = self.card(viewer, self.raw_post(&post)?)?;
+                let card = self.card(viewer, self.raw_post(&post)?, &via)?;
                 let verb = if state == "failed" {
                     "couldn't finish"
                 } else {
@@ -1338,7 +1486,7 @@ impl Store {
                 if done.contains(&raw.id) {
                     continue;
                 }
-                let card = self.card(viewer, raw)?;
+                let card = self.card(viewer, raw, &via)?;
                 if card.followed {
                     following.push(LaneItem {
                         score: card.activity_seq,
@@ -1434,19 +1582,27 @@ impl Store {
             r
         };
         let mut out = Vec::new();
+        let via = self.via()?;
         for (target, post, space) in rows {
             let raw = self.raw_post(&post)?;
-            let (kind, body, author, at) = if target == post {
-                ("post", raw.body.clone(), raw.author.clone(), raw.created_at)
+            let (kind, body, author, at, seq) = if target == post {
+                (
+                    "post",
+                    raw.body.clone(),
+                    raw.author.clone(),
+                    raw.created_at,
+                    raw.seq,
+                )
             } else {
-                let (b, a, t): (String, String, i64) = self.conn.query_row(
-                    "SELECT body, author, created_at FROM comments WHERE id = ?1",
+                let (b, a, t, q): (String, String, i64, i64) = self.conn.query_row(
+                    "SELECT body, author, created_at, seq FROM comments WHERE id = ?1",
                     [&target],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )?;
-                ("comment", b, a, t)
+                ("comment", b, a, t, q)
             };
             out.push(SearchHit {
+                via: self.via_at(&via, &author, seq)?,
                 snippet: snippet(&body, q, 160),
                 post_title: raw.title,
                 space_name: raw.space_name,

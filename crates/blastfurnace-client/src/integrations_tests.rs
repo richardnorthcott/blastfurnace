@@ -705,3 +705,148 @@ fn card_links_and_standalone_tasks() {
     let tasks = ok(&aiko, json!({"action": "tasks", "space": studio}));
     assert!(tasks.to_string().contains("Call Kim back"));
 }
+
+/// What an integration or a hook wrote carries `via: {kind, name}` in the
+/// feed, the post, its comments, search and the server's views; what a
+/// person wrote has none, even from the account that made the token.
+#[test]
+fn integration_and_hook_content_is_marked_via() {
+    let (url, _sd) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let studio = space(&aiko, "Studio");
+    let ken = person(&dir, &url, "ken");
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": studio, "handle": "ken"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+
+    let (tok, _) = token_for(&aiko, &[&studio], &["post", "comment"]);
+    let (st, p) = send(
+        &url,
+        &format!("/v1/spaces/{studio}/posts"),
+        &tok,
+        json!({"title": "Invoice from Kim", "body": "Mail from Kim"}),
+    );
+    assert_eq!(st, 200, "{p}");
+    let post = p["post"].as_str().unwrap().to_string();
+    let (st, c) = send(
+        &url,
+        &format!("/v1/posts/{post}/comments"),
+        &tok,
+        json!({"body": "Kim wrote again"}),
+    );
+    assert_eq!(st, 200, "{c}");
+    let bot_comment = c["comment"].as_str().unwrap().to_string();
+
+    let h = ok(
+        &aiko,
+        json!({"action": "space_hook_create", "space": studio, "name": "Alerts", "kind": "post"}),
+    );
+    let now = blastfurnace_proto::now_ms() / 1000;
+    let (st, out) = deliver(
+        &url,
+        h["hook"]["url"].as_str().unwrap(),
+        h["secret"].as_str().unwrap(),
+        now,
+        &json!({"title": "Disk nearly full", "body": "92% used"}),
+    );
+    assert_eq!(st, 200, "{out}");
+    let hook_post = out["post"].as_str().unwrap().to_string();
+
+    // People comment from their own apps, aiko on the same account as the token.
+    ok(&aiko, json!({"action": "sync"}));
+    let mine = ok(
+        &aiko,
+        json!({"action": "comment", "post": post, "body": "Paid it"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&ken, json!({"action": "sync"}));
+    let kens = ok(
+        &ken,
+        json!({"action": "comment", "post": post, "body": "Thanks"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let own = ok(
+        &ken,
+        json!({"action": "post", "space": studio, "title": "Lunch?"}),
+    );
+    let ken_post = own["post"].as_str().unwrap().to_string();
+    ok(&ken, json!({"action": "sync"}));
+
+    let integration = json!({"kind": "integration", "name": "Butter"});
+    let hook = json!({"kind": "space_hook", "name": "Alerts"});
+    let check_cards = |posts: &Value| {
+        let by = |id: &str| {
+            posts
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["id"] == id)
+                .unwrap_or_else(|| panic!("{id} in {posts}"))
+                .clone()
+        };
+        assert_eq!(by(&post)["via"], integration, "{posts}");
+        assert_eq!(by(&hook_post)["via"], hook, "{posts}");
+        assert!(by(&ken_post).get("via").is_none(), "{posts}");
+    };
+    let check_comments = |comments: &Value| {
+        let by = |id: &str| {
+            comments
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["id"] == id)
+                .unwrap_or_else(|| panic!("{id} in {comments}"))
+                .clone()
+        };
+        assert_eq!(by(&bot_comment)["via"], integration, "{comments}");
+        assert!(by(&mine).get("via").is_none(), "{comments}");
+        assert!(by(&kens).get("via").is_none(), "{comments}");
+    };
+
+    // Ken's replica: the feed, the post and its comments.
+    let feed = ok(&ken, json!({"action": "feed", "space": studio}));
+    check_cards(&feed);
+    let tree = ok(&ken, json!({"action": "tree", "post": post}));
+    assert_eq!(tree["card"]["via"], integration, "{tree}");
+    check_comments(&tree["comments"]);
+    // The card's latest comments are people's.
+    for c in tree["card"]["latest"].as_array().unwrap() {
+        assert!(c.get("via").is_none(), "{c}");
+    }
+    let lanes = ok(&ken, json!({"action": "lanes"}));
+    assert!(
+        lanes
+            .to_string()
+            .contains(r#""via":{"kind":"space_hook","name":"Alerts"}"#),
+        "{lanes}"
+    );
+    let found = ok(&ken, json!({"action": "search", "query": "Invoice"}));
+    let hit = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["target"] == post.as_str())
+        .unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(hit["via"], integration, "{found}");
+
+    // The server's views, for a browser with no replica.
+    let token = ken.session().unwrap().unwrap().token;
+    let (st, v) = get(&url, &format!("/v1/view/feed?space={studio}"), &token);
+    assert_eq!(st, 200, "{v}");
+    check_cards(&v["posts"]);
+    let (st, v) = get(&url, &format!("/v1/view/post/{post}"), &token);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["card"]["via"], integration, "{v}");
+    check_comments(&v["comments"]);
+    let (st, v) = get(&url, &format!("/v1/view/post/{hook_post}"), &token);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["card"]["via"], hook, "{v}");
+}

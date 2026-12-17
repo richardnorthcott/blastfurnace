@@ -344,6 +344,8 @@ impl Client {
                     s.meta_set("last_security_warning", &format!("device {}: {e}", dv.id))?;
                 }
             }
+            // Which devices the server signs for (`via`), to mark what they wrote.
+            s.set_device_via(d["devices"].as_array().map_or(&[][..], |v| v.as_slice()))?;
             s.meta_set(
                 "directory_version",
                 &d["version"].as_i64().unwrap_or(0).to_string(),
@@ -679,7 +681,9 @@ impl Client {
                         s.meta_get("cursor")?
                             .and_then(|v| v.parse::<i64>().ok())
                             .unwrap_or(0),
-                        s.meta_get("directory_version")?
+                        // A replica from before `via` was kept reads the directory again.
+                        s.meta_get(blastfurnace_engine::DEVICE_VIA_KEY)?
+                            .and(s.meta_get("directory_version")?)
                             .and_then(|v| v.parse::<i64>().ok())
                             .unwrap_or(-1),
                     ))

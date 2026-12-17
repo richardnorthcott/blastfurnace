@@ -9,6 +9,16 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **"via" on content.** Posts and comments signed by a device the server
+  signs for (a connector, an integration token or a space hook) carry
+  `via: {kind: connector | integration | space_hook, name}` next to
+  `author`: post cards in `feed`, `lanes` and `tree`, each comment of
+  `tree`, comment previews, `search`/`find` hits, and the server's
+  `/v1/view/feed` and `/v1/view/post/{post}`. Left out for a person's own
+  devices. Taken from the directory's marks, kept on the replica in the
+  meta table (no migration); replicas read the directory once more after
+  upgrading.
+
 - **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
   `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
   are then sealed with MLS (RFC 9420) between its members' devices and the

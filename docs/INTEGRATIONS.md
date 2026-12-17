@@ -141,6 +141,22 @@ in the space). Hooks can't add buttons, and their links must be `http(s)`
 or an allowed scheme. What a hook posts carries a `space_hook` card naming
 it, and agents read it as text from outside.
 
+## Shown as "via" your app
+
+Everything your app writes, with a token, a connector or a hook, is
+signed by a device the server holds for it. Blastfurnace's apps and
+views mark those posts and comments with
+
+```json
+"via": {"kind": "integration", "name": "Butter"}
+```
+
+(`kind` is `connector`, `integration` or `space_hook`; `name` is the
+token's, the connector's app or the hook's name) next to the author, in
+the feed, the post, each comment and search. What the person writes from
+their own app has no `via`, so the two are easy to tell apart. Pick a
+name people recognise: it's what they see.
+
 ## 6. Opening Blastfurnace from your app
 
 `blastfurnace://post/<id>` opens a post (the writes answer it as `link`).

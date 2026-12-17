@@ -321,8 +321,9 @@ impl Client {
             .collect::<Vec<_>>()
             .join(" ");
         let mut out: Vec<Value> = Vec::new();
+        let via = self.with_store(|s| s.via())?;
         for h in hits {
-            if let Some(v) = self.describe_hit(&sess.account, &h, &plain_q)? {
+            if let Some(v) = self.describe_hit(&sess.account, &h, &plain_q, &via)? {
                 out.push(v);
             }
         }
@@ -355,6 +356,7 @@ impl Client {
         viewer: &str,
         h: &blastfurnace_search::Hit,
         q: &str,
+        via: &blastfurnace_engine::Via,
     ) -> Result<Option<Value>> {
         let (kind, id) = h.key.split_once(':').unwrap_or(("", ""));
         self.with_store(|s| {
@@ -376,15 +378,23 @@ impl Client {
                     "has_code": !split_code(body).1.trim().is_empty(),
                 }))
             };
+            // Posts and comments a connector, integration or hook wrote are marked `via`.
+            let marked = |hit: Option<Value>, a: &str, seq: i64| -> Option<Value> {
+                let mut hit = hit?;
+                if let Some(v) = s.via_at(via, a, seq).ok().flatten() {
+                    hit["via"] = v;
+                }
+                Some(hit)
+            };
             let v = match kind {
                 "post" => c
-                    .query_row("SELECT body, author, created_at FROM posts WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+                    .query_row("SELECT body, author, created_at, seq FROM posts WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))
                     .ok()
-                    .and_then(|(b, a, t)| base(id, &b, person(&a), t, None)),
+                    .and_then(|(b, a, t, q)| marked(base(id, &b, person(&a), t, None), &a, q)),
                 "comment" => c
-                    .query_row("SELECT body, author, created_at FROM comments WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+                    .query_row("SELECT body, author, created_at, seq FROM comments WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))
                     .ok()
-                    .and_then(|(b, a, t)| base(id, &b, person(&a), t, None)),
+                    .and_then(|(b, a, t, q)| marked(base(id, &b, person(&a), t, None), &a, q)),
                 "task" => c
                     .query_row("SELECT title, created_by, created_at FROM tasks WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
                     .ok()
