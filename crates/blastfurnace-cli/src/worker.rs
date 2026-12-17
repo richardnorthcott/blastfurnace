@@ -4,6 +4,7 @@
 //! `blastfurnace worker`: make this machine a node that runs Apprentices.
 //!
 //!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
+//!     blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 //!     blastfurnace worker name="GPU box" runner=ollama command='ollama run llama3' space=s_123
 //!
 //! The worker offers itself as a node, then waits for runs placed on it (by

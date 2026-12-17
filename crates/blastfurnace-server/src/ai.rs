@@ -19,27 +19,44 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AiConfig {
-    /// "off", "claude", or "openai" (any OpenAI-compatible server, local or not).
+    /// "off", "claude", "openai" (any OpenAI-compatible server, local or
+    /// not) or "vibeproxy" (your Claude, ChatGPT or Gemini subscription
+    /// through VibeProxy on this machine, no API key).
     pub provider: String,
     #[serde(default)]
     pub model: String,
-    /// For openai: the base URL, e.g. http://localhost:11434/v1.
+    /// For openai: the base URL, e.g. http://localhost:11434/v1. For
+    /// vibeproxy: empty for the default, http://127.0.0.1:8317/v1.
     #[serde(default)]
     pub endpoint: String,
 }
 
 impl AiConfig {
     pub fn enabled(&self) -> bool {
-        matches!(self.provider.as_str(), "claude" | "openai")
+        matches!(self.provider.as_str(), "claude" | "openai" | "vibeproxy")
+    }
+    /// The OpenAI-compatible base URL, for openai and vibeproxy.
+    pub fn base_url(&self) -> String {
+        if self.provider == "vibeproxy" && self.endpoint.is_empty() {
+            VIBEPROXY_URL.to_string()
+        } else {
+            self.endpoint.trim_end_matches('/').to_string()
+        }
     }
     pub fn runner(&self) -> &'static str {
         match self.provider.as_str() {
             "claude" => "claude",
             "openai" => "openai-compatible",
+            "vibeproxy" => "vibeproxy",
             _ => "none",
         }
     }
 }
+
+/// Where VibeProxy listens on the machine it runs on.
+pub const VIBEPROXY_URL: &str = "http://127.0.0.1:8317/v1";
+/// The key VibeProxy expects when none is set (it checks none of its own).
+const VIBEPROXY_KEY: &str = "vibeproxy-local";
 
 pub fn get(s: &Store) -> Result<AiConfig> {
     Ok(s.meta_get("ai")?
@@ -56,8 +73,18 @@ pub fn has_key(s: &Store) -> Result<bool> {
 
 /// Change the setting. `key`: None keeps it, Some("") forgets it.
 pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<()> {
-    if !matches!(cfg.provider.as_str(), "off" | "claude" | "openai") {
-        bail!("invalid: provider is off, claude or openai");
+    if !matches!(
+        cfg.provider.as_str(),
+        "off" | "claude" | "openai" | "vibeproxy"
+    ) {
+        bail!("invalid: provider is off, claude, openai or vibeproxy");
+    }
+    if cfg.provider == "vibeproxy"
+        && !(cfg.endpoint.is_empty()
+            || cfg.endpoint.starts_with("http://")
+            || cfg.endpoint.starts_with("https://"))
+    {
+        bail!("invalid: endpoint=http(s)://…, or leave it out for VibeProxy on this machine");
     }
     if cfg.provider == "openai"
         && !(cfg.endpoint.starts_with("http://") || cfg.endpoint.starts_with("https://"))
@@ -84,7 +111,7 @@ pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<
 pub fn public(s: &Store) -> Result<Value> {
     let c = get(s)?;
     Ok(
-        json!({ "provider": c.provider, "model": c.model, "endpoint": c.endpoint, "has_key": has_key(s)? }),
+        json!({ "provider": c.provider, "model": c.model, "endpoint": if c.provider == "vibeproxy" { c.base_url() } else { c.endpoint.clone() }, "has_key": has_key(s)? }),
     )
 }
 
@@ -94,6 +121,48 @@ pub struct Usage {
     pub model: String,
     pub input: i64,
     pub output: i64,
+}
+
+/// The model ids an OpenAI-compatible server offers (GET /models).
+pub async fn models(base: &str, key: &str) -> Result<Vec<String>> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let mut req = http.get(format!("{}/models", base.trim_end_matches('/')));
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    let r = req
+        .send()
+        .await
+        .with_context(|| format!("can't reach the AI server at {base}"))?;
+    anyhow::ensure!(
+        r.status().is_success(),
+        "the AI server answered {}",
+        r.status()
+    );
+    let v: Value = r.json().await?;
+    Ok(v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str().map(str::to_string))
+        .collect())
+}
+
+/// The models the configured provider offers (openai and vibeproxy).
+pub async fn configured_models(cfg: &AiConfig, key: &str) -> Result<Vec<String>> {
+    match cfg.provider.as_str() {
+        "openai" | "vibeproxy" => {
+            let key = if key.is_empty() && cfg.provider == "vibeproxy" {
+                VIBEPROXY_KEY
+            } else {
+                key
+            };
+            models(&cfg.base_url(), key).await
+        }
+        _ => bail!("invalid: only openai and vibeproxy list their models"),
+    }
 }
 
 async fn complete(
@@ -143,10 +212,26 @@ async fn complete(
                 },
             ))
         }
-        "openai" => {
-            let url = format!("{}/chat/completions", cfg.endpoint.trim_end_matches('/'));
+        "openai" | "vibeproxy" => {
+            let base = cfg.base_url();
+            let key = if key.is_empty() && cfg.provider == "vibeproxy" {
+                VIBEPROXY_KEY
+            } else {
+                key
+            };
+            let model = if cfg.model.is_empty() {
+                // VibeProxy (and most local servers) list what they offer.
+                models(&cfg.base_url(), key)
+                    .await?
+                    .into_iter()
+                    .next()
+                    .context("the AI server offers no models; set one")?
+            } else {
+                cfg.model.clone()
+            };
+            let url = format!("{base}/chat/completions");
             let mut req = http.post(url).json(&json!({
-                "model": cfg.model,
+                "model": model,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
             }));
             if !key.is_empty() {
@@ -161,12 +246,11 @@ async fn complete(
                     v["error"]["message"].as_str().unwrap_or("error")
                 );
             }
-            let host = cfg
-                .endpoint
-                .split('/')
-                .nth(2)
-                .unwrap_or("local")
-                .to_string();
+            let host = if cfg.provider == "vibeproxy" {
+                "VibeProxy".to_string()
+            } else {
+                base.split('/').nth(2).unwrap_or("local").to_string()
+            };
             Ok((
                 v["choices"][0]["message"]["content"]
                     .as_str()
@@ -174,7 +258,7 @@ async fn complete(
                     .to_string(),
                 Usage {
                     vendor: host,
-                    model: cfg.model.clone(),
+                    model: v["model"].as_str().unwrap_or(&model).to_string(),
                     input: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
                     output: v["usage"]["completion_tokens"].as_i64().unwrap_or(0),
                 },

@@ -9,6 +9,7 @@
 //!     echo '{"action":"lanes"}' | blastfurnace -
 //!
 //!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
+//!     blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 //!
 //! Every action of the client core is available; output is the JSON
 //! envelope, so agents can call it as a tool. The library is encrypted with

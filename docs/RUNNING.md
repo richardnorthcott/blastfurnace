@@ -94,6 +94,27 @@ blastfurnace-server --data /var/lib/blastfurnace logs --retention 90 --escrow fr
 blastfurnace-server --data /var/lib/blastfurnace ai --provider claude
 ```
 
+To use the Claude, ChatGPT or Gemini subscriptions you already pay for
+instead of an API key, run [VibeProxy](https://github.com/automazeio/vibeproxy)
+on the server's Mac and pick `vibeproxy` (it listens on
+`http://127.0.0.1:8317/v1`; pass `--endpoint` if it's elsewhere). Without
+`--model` the first model VibeProxy offers is used; apps list them with
+`server_ai_models`.
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace ai --provider vibeproxy --model claude-sonnet-5-5
+```
+
+Workers run agents on people's own machines with their own subscriptions:
+
+```bash
+blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
+```
+
+```bash
+blastfurnace worker name="Build Mac" runner=codex command='codex exec'
+```
+
 ### File stores
 
 To connect Google Drive, OneDrive and SharePoint, Dropbox, Box or Notion

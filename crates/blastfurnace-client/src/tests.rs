@@ -1572,3 +1572,82 @@ fn aiko_session_put(c: &Client, _url: &str, body: &serde_json::Value) -> serde_j
     let sess = c.require_session().unwrap();
     c.put(&sess, "/v1/changes", body).unwrap()
 }
+
+/// A stand-in for VibeProxy: lists two models and records the key it got.
+fn mock_vibeproxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                let h = h.trim_end().to_string();
+                if h.is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("authorization:") {
+                    log.lock()
+                        .unwrap()
+                        .push(format!("{} {}", line.trim(), v.trim()));
+                }
+            }
+            let out = r#"{"object":"list","data":[{"id":"claude-sonnet-5-5","object":"model"},{"id":"gpt-5","object":"model"}]}"#;
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}", out.len());
+        }
+    });
+    (base, seen)
+}
+
+#[test]
+fn the_server_ai_can_use_your_subscriptions_through_vibeproxy() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    // No endpoint: VibeProxy's usual address on the server's machine.
+    let r = ok(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "vibeproxy"}),
+    );
+    assert_eq!(r["endpoint"], "http://127.0.0.1:8317/v1", "{r}");
+    assert_eq!(r["has_key"], false);
+    err(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "vibeproxy", "endpoint": "ftp://x"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "magic"}),
+    );
+
+    let (base, seen) = mock_vibeproxy();
+    ok(
+        &aiko,
+        json!({"action": "set_server_ai", "provider": "vibeproxy", "endpoint": base}),
+    );
+    let m = ok(&aiko, json!({"action": "server_ai_models"}));
+    assert_eq!(m["provider"], "vibeproxy");
+    assert_eq!(m["models"], json!(["claude-sonnet-5-5", "gpt-5"]));
+    // VibeProxy needs no key of yours; it gets its local placeholder.
+    let got = seen.lock().unwrap().clone();
+    assert!(
+        got.iter()
+            .any(|l| l.starts_with("GET /v1/models") && l.ends_with("bearer vibeproxy-local")),
+        "{got:?}"
+    );
+    assert_eq!(
+        ok(&aiko, json!({"action": "server_ai"}))["provider"],
+        "vibeproxy"
+    );
+}

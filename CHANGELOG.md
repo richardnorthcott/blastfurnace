@@ -42,6 +42,12 @@ All notable changes are recorded here. The format follows
   (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
   on). `--https-listen` serves a certificate on a second address (such as
   `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- The server's AI can use your subscriptions through VibeProxy
+  (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
+  and lists the models an OpenAI-compatible provider offers
+  (`GET /v1/admin/ai/models`, `server_ai_models`). Client actions
+  `server_ai` and `set_server_ai`. Worker docs show Codex
+  (`runner=codex command='codex exec'`) next to Claude Code.
 - Jujutsu: posts link to jj changes, keyed by change id so the link
   survives rewrites. `jj_changes` reads a local jj repository,
   `jj_publish` tells the server which commits belong to which change,

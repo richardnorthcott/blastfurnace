@@ -151,6 +151,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("find_server", "{query?, via?: [server urls]}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
+    ("server_ai", "The server's own AI (admins): {provider: off|claude|openai|vibeproxy, model, endpoint, has_key}"),
+    ("set_server_ai", "{provider: off|claude|openai|vibeproxy, model?, endpoint?, key?}: set the server's AI (admins). vibeproxy uses your Claude, ChatGPT or Gemini subscriptions through VibeProxy on the server's machine (default http://127.0.0.1:8317/v1), no API key; key \"\" forgets a stored key"),
+    ("server_ai_models", "The models the server's AI provider offers (openai and vibeproxy): {provider, models}"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit; {repo, changes: [{change, commit, title}]}. Reads only"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes, so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
@@ -1675,6 +1678,21 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 out["new_hook_page"] = json!(forge_pages(forge, "", Some(repo.trim_end_matches('/')))["new_hook"]);
             }
             Ok(out)
+        }
+        "server_ai" | "set_server_ai" | "server_ai_models" => {
+            let sess = c.require_session()?;
+            let t = std::time::Duration::from_secs(30);
+            match action {
+                "server_ai" => c.get(&sess, "/v1/admin/ai", t),
+                "server_ai_models" => c.get(&sess, "/v1/admin/ai/models", t),
+                _ => {
+                    let mut b = json!({"provider": s(r, "provider")?, "model": os(r, "model").unwrap_or_default(), "endpoint": os(r, "endpoint").unwrap_or_default()});
+                    if let Some(k) = r.get("key").and_then(Value::as_str) {
+                        b["key"] = json!(k);
+                    }
+                    c.put(&sess, "/v1/admin/ai", &b)
+                }
+            }
         }
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);

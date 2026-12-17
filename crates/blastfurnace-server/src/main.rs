@@ -129,7 +129,8 @@ enum Cmd {
     /// The server's own AI (separate from each app's). When set, the server
     /// answers Apprentice runs placed on it, in spaces @furnace belongs to.
     Ai {
-        /// off, claude, or openai (any OpenAI-compatible server).
+        /// off, claude, openai (any OpenAI-compatible server) or vibeproxy
+        /// (your subscriptions through VibeProxy, http://127.0.0.1:8317/v1, no key).
         #[arg(long)]
         provider: Option<String>,
         #[arg(long)]

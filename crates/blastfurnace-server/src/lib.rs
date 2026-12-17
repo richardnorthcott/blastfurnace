@@ -220,6 +220,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/v1/admin/invites", post(create_invite))
         .route("/v1/admin/audit", get(audit))
         .route("/v1/admin/ai", get(get_ai).put(put_ai))
+        .route("/v1/admin/ai/models", get(get_ai_models))
         .route("/v1/memory", get(memory_list))
         .route("/v1/library", get(library_list))
         .route("/v1/firewall", get(get_firewall))
@@ -1346,6 +1347,25 @@ async fn get_ai(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     })
     .await?;
     Ok(Json(out))
+}
+
+/// The models the configured provider offers (OpenAI-compatible and
+/// VibeProxy), so an app can offer a list instead of a text field.
+async fn get_ai_models(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    let (cfg, key) = blocking(move || {
+        s2.with_store(|s| {
+            anyhow::ensure!(
+                db::is_admin(s, &a.account)?,
+                "forbidden: only server admins can see the server's AI"
+            );
+            Ok((ai::get(s)?, s.meta_get("ai_key")?.unwrap_or_default()))
+        })
+    })
+    .await?;
+    let models = ai::configured_models(&cfg, &key).await?;
+    Ok(Json(json!({ "provider": cfg.provider, "models": models })))
 }
 
 #[derive(Deserialize)]
