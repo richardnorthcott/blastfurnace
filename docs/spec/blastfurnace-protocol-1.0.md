@@ -251,13 +251,21 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-profile-company-v1` | the same bytes, by its company key | [§16.3](#163-profiles-and-the-directory) |
 | `blastfurnace-hub-relay-reply-v1` | the canonical bytes of a relayed reply with `sig` empty | [§16.5](#165-relay) |
 | `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
+| `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
+| `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | PROTOCOL.md (Communities and bot apps) |
+| `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | PROTOCOL.md (More everyday chat) |
+| `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | PROTOCOL.md (More everyday chat) |
 
 A key MUST NOT sign data for one context with another context's string.
 The reference implementation's encrypted logs sign with two contexts of
 their own (`pancake-log-close-v1`, `pancake-escrow-cert-v1`), outside this
-specification.
+specification. It also derives keys and names for its own storage with
+labels nobody else checks (`blastfurnace-file-key-v1`,
+`blastfurnace-file-blob-v1`, `blastfurnace-index-file-v1`,
+`blastfurnace-search-index-v1`, `blastfurnace-counter-customer-v1`); they
+are not part of the protocol either.
 
 These strings separate domains but are not signature contexts. The
 webhook HMACs of [§9](#9-webhooks) (forges, workflows, space hooks, mail)
@@ -745,8 +753,8 @@ first (below):
 | `app_action` | send the press back to the app that wrote the card, as a new interaction carrying the button's `custom_id` (*feature `apps`*, [§9.5](#95-app-webhooks-and-interaction-tokens)) | every press whose params carry `"confirm": true` |
 | `automod_review` | approve or reject a post or comment auto-mod holds (moderators; *feature `automod`*) | no |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
-| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
 | `event_rsvp` | answer the community event the post announces: going, interested or none (*feature `events.rsvp`*) | no |
+| `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
 | `form_submissions` | list a form's responses (space admins) | no |
 | `meeting_tasks` | make the meeting's action items to-dos on the post | no |
 | `poll_vote` | vote in the poll on the post (*feature `polls`*) | no |
@@ -1347,9 +1355,9 @@ Clients MUST only compare digests, never recompute them.
 Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
 PROTOCOL.md, for features this version doesn't specify) describes works.
-All features are at version 1 in this document, except `files.attachments`,
-`mail`, `federation`, `hub`, `voice` and `community.directory`
-(version 2).
+All features are at version 1, except `community.directory`,
+`federation`, `files.attachments`, `hub`, `mail`, `saved`, `scheduled`,
+`search`, `smelter` and `voice` (version 2).
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1393,12 +1401,10 @@ the core ops whether or not it does.
 | `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
 | `apps` | Bot apps, `app_action` buttons, app webhooks and interaction tokens | [§5.13](#513-cards), [§9.5](#95-app-webhooks-and-interaction-tokens) |
 | `apps.commands` | Apps' slash commands: `GET /v1/spaces/{space}/commands` and invoking | [§9.5](#95-app-webhooks-and-interaction-tokens) |
-
 | `roles` | Custom roles, overrides of built-in roles, and permissions: `role_set`, `role_assign` | [§5.15](#515-roles-and-permissions), [§6.12](#612-permissions-from-roles) |
 | `moderation` | `moderate`: timeouts, kicks, bans, warnings, slow mode, the moderation log | [§5.16](#516-moderation), [§6.12](#612-permissions-from-roles) |
 | `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
 | `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
-
 
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
@@ -3505,7 +3511,7 @@ enumerations, the anchor payload's length) are recorded in
    can't be reached, or find a company by its id in the discovery table;
    the conformance suite checks only its status and admin routes.
 10. **Hub** ([§16](#16-hub)): the uptime and backup host is not specified
-    ([§16.9](#1610-not-in-this-version)); Weld's gateway traffic isn't
+    ([§16.10](#1610-not-in-this-version)); Weld's gateway traffic isn't
     relayed; a hub's blocklist isn't mirrored to other servers; there is
     no hub page for invite links, no wake-ups limited to a space's
     mentions, and no per-space choice of whether to use the relay.
@@ -3526,3 +3532,8 @@ enumerations, the anchor payload's length) are recorded in
 13. **Informative features.** The features [§7.4](#74-features) lists as
     specified only in PROTOCOL.md need normative text (or to be marked
     implementation-specific) before this document is final.
+14. **Communities and apps** (`community`, `apps`,
+    [§9.5](#95-app-webhooks-and-interaction-tokens)): community bundles
+    carry no files, apps have no event-stream delivery (only webhooks
+    and long polls), and the join page has no form of its own (it opens
+    the app).

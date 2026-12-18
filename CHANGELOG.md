@@ -66,8 +66,8 @@ All notable changes are recorded here. The format follows
 - **Custom roles, moderation, auto-mod, custom emoji, polls and
   community events** (features `roles`, `moderation`, `automod`, `emoji`,
   `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
-  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema 12;
-  9 to 11 are placeholders). Permissions are dotted names (`post.create`,
+  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema
+  9). Permissions are dotted names (`post.create`,
   `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
   built-in role (its defaults keep the old rules, voice's and
   communities' included), the space's override of it and custom roles by
@@ -711,7 +711,20 @@ All notable changes are recorded here. The format follows
   `javascript:` card links refused, integration tokens kept to their
   spaces and scopes and dead once revoked, space hook signatures
   (bad, stale and replayed deliveries refused) and the mail webhook's
-  refusals.
+  refusals. It also checks a voice room's signalling between two members
+  and its ICE answer, guests kept out of rooms, interaction tokens kept
+  to their own interaction, joining a community by link, a custom role
+  that denies posting, an auto-mod keyword block, one vote per person in
+  signed and anonymous polls, pins, status, cancelling a scheduled
+  message, link previews refused for private addresses, read receipts
+  off by default and space export jobs; with `--peer`, files in a
+  shared space both ways and a fork link with its original. Its checks
+  of apps and communities cite §9.5 and §8.8 (they cited sections that
+  don't exist).
+- The engine's migration for custom roles, moderation, emoji and polls
+  is schema 9, with no empty placeholders before it. A store a build of
+  `main` from 2026-12-18 left at schema 12 (the same tables) carries on
+  from 9.
 
 ### Security
 
@@ -742,9 +755,10 @@ All notable changes are recorded here. The format follows
   only its title and body. Existing redacted entries lose their cards when
   the server upgrades (schema 6).
 - **Card buttons can only run safe actions.** New cards may name only
-  `basecamp_action`, `forge_action`, `form_submissions`, `meeting_tasks`,
-  `react`, `resolve`, `run_permission`, `skill_review`, `t3_action` and
-  `tool_action`; the app refuses others before signing and the server
+  `app_action`, `automod_review`, `basecamp_action`, `event_rsvp`,
+  `forge_action`, `form_submissions`, `meeting_tasks`, `poll_vote`,
+  `react`, `resolve`, `run_permission`, `skill_review`, `t3_action`,
+  `tool_action` and `voice_join`; the app refuses others before signing and the server
   refuses them in new events. Events signed before still verify. The new
   `card_action {target, id}` presses a button: it runs only those
   actions, only on the card's own post, and needs `confirmed: true` for
