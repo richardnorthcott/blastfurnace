@@ -43,8 +43,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
     ("task_status", "{task, status}"),
+    ("task_update", "{task, sprint?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog)"),
+    ("sprints", "{space, archived?}: the space's sprints, earliest first: [{id, name, start, end, goal, state: planned|active|closed, closed_at, velocity: {planned, done, planned_minutes, done_minutes, carried}}]"),
+    ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins"),
+    ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again"),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on and goals"),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused"),
     ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals"),
@@ -612,7 +616,7 @@ fn urlencoding(v: &str) -> String {
 
 /// A task as the replica has it, as a `task_set` that changes nothing:
 /// its plan (start, milestone, dependencies) is left out, so it keeps.
-fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
+pub(crate) fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
     let row = c.with_store(|st| {
         st.conn()
             .query_row(
@@ -649,6 +653,7 @@ fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
         milestone: None,
         depends_on: None,
         clear: vec![],
+        work: Default::default(),
     };
     Ok((space, op))
 }
@@ -1363,11 +1368,12 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 Some(o) => Some(c.account_id(&o)?),
                 None => None,
             };
-            let (start, clear) = match r.get("start") {
+            let (start, mut clear) = match r.get("start") {
                 None => (None, vec![]),
                 Some(Value::Null) => (None, vec!["start".to_string()]),
                 Some(v) => (Some(ms_of(v).context("bad start: give ms since 1970")?), vec![]),
             };
+            let work = crate::projects::work_of(r, &mut clear)?;
             let op = Op::TaskSet {
                 task: task.clone(),
                 post: post.into(),
@@ -1382,6 +1388,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 milestone: r["milestone"].as_bool(),
                 depends_on: deps_of(&r["depends_on"])?,
                 clear,
+                work,
             };
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
@@ -3640,6 +3647,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             crate::voice::action(c, action, r)
         }
         "communities" | "community" | "community_enable" | "community_update" | "community_approve" | "community_link_create" | "community_links" | "community_link_revoke" | "community_join" | "community_verify" | "community_waiting" | "community_admit" | "community_moderate" | "community_moderation" | "community_report" | "community_reports" | "community_report_resolve" | "community_post_open" | "community_export" | "community_import" | "community_moved" | "community_forks" | "community_fork_link" | "community_fork_accept" | "community_fork_decline" | "community_fork_stop" | "self_serve_policy" | "apps" | "app" | "app_create" | "app_update" | "app_rotate" | "app_approve" | "app_delete" | "app_manifest_check" | "app_install" | "app_uninstall" | "space_apps" | "commands" | "command_run" | "command_cancel" | "command_invocations" | "app_action" | "credits" | "credits_grant" | "community_directory" | "app_directory" | "app_list" | "community_templates" | "community_template" | "community_from_template" | "directory_settings" => crate::communities::action(c, action, r),
+        a @ ("sprint_save" | "sprints" | "sprint_close" | "task_update") => crate::projects::action(c, a, r),
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),

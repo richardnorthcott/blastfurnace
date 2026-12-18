@@ -358,6 +358,7 @@ fn tasks_runs_and_permissions() {
             milestone: None,
             depends_on: None,
             clear: vec![],
+            work: Default::default(),
         },
     ))
     .unwrap();
@@ -898,6 +899,7 @@ fn task_on(post: &str, id: &str, title: &str, due: Option<i64>, deps: Option<Vec
                 .collect()
         }),
         clear: vec![],
+        work: Default::default(),
     }
 }
 

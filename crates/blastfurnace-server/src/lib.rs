@@ -498,6 +498,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("sprints", 1),
     ("status", 1),
     ("t3code", 1),
     ("tasks", 1),

@@ -512,6 +512,7 @@ fn task_op(task: &str, post: &str, start: Option<i64>, due: Option<i64>, deps: &
                 .collect()
         }),
         clear: vec![],
+        work: Default::default(),
     }
 }
 

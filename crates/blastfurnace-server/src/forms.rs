@@ -901,6 +901,7 @@ pub fn submit(
                     milestone: None,
                     depends_on: None,
                     clear: vec![],
+                    work: Default::default(),
                 },
             )?;
             post = Some(p);

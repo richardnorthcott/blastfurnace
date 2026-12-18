@@ -195,6 +195,10 @@ pub struct TaskRow {
     pub depends_on: Vec<crate::plan::DepRow>,
     /// Goals it counts toward, directly or through its post (`goals`).
     pub goals: Vec<String>,
+    /// Sprint, fields, epic and repeat (`sprints`, `fields`, `epics`,
+    /// `recurring`).
+    #[serde(flatten)]
+    pub work: crate::projects::TaskWorkRow,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1306,7 +1310,9 @@ impl Store {
                     updated_at,
                 )| {
                     let plan = self.task_plan(&id)?;
+                    let work = self.task_work(&id)?;
                     Ok(TaskRow {
+                        work,
                         start: plan.start,
                         milestone: plan.milestone,
                         depends_on: plan.depends_on,

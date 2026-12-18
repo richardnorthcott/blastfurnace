@@ -1856,6 +1856,7 @@ fn land(
                         milestone: None,
                         depends_on: None,
                         clear: vec![],
+                        work: Default::default(),
                     },
                 )?;
                 Some(t)

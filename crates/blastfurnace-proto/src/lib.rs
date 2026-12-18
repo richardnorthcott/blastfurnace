@@ -28,6 +28,7 @@ pub mod hub;
 pub mod keys;
 pub mod links;
 pub mod perms;
+pub mod projects;
 pub mod seclog;
 pub mod skill;
 pub mod text;
@@ -501,9 +502,33 @@ pub enum Op {
         /// keeps them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depends_on: Option<Vec<TaskDep>>,
-        /// Fields to clear that have no empty value: "start".
+        /// Fields to clear that have no empty value: "start", and those of
+        /// [`projects::TaskWork::CLEARABLE`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear: Vec<String>,
+        /// Sprint, custom fields, epic, repeat (see [`projects`]): members of
+        /// the `task_set` itself on the wire, each left out when absent.
+        #[serde(flatten)]
+        work: projects::TaskWork,
+    },
+    /// Create, change or close a sprint (a cycle): a time box tasks are
+    /// planned in (feature `sprints`).
+    SprintSet {
+        sprint: String,
+        name: String,
+        /// When it starts and ends (ms).
+        start: i64,
+        end: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        goal: String,
+        /// Closing it hands its open tasks to `move_open_to`, or to the
+        /// backlog.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        move_open_to: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
     },
     /// Create or change a goal: an outcome the space works toward, with
     /// tasks and posts linked to it (feature `goals`).
@@ -910,6 +935,7 @@ impl Op {
             }
             Op::CommentEdit { body, .. } => vec![body],
             Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
+            Op::SprintSet { name, goal, .. } => vec![name, goal],
             Op::GoalSet {
                 title, description, ..
             } => vec![title, description],
@@ -973,6 +999,7 @@ impl Op {
             Op::CommentEdit { .. } => "comment_edit",
             Op::Branch { .. } => "branch",
             Op::TaskSet { .. } => "task_set",
+            Op::SprintSet { .. } => "sprint_set",
             Op::GoalSet { .. } => "goal_set",
             Op::GoalLink { .. } => "goal_link",
             Op::React { .. } => "react",
@@ -1172,6 +1199,7 @@ impl Op {
                 labels,
                 depends_on,
                 clear,
+                work,
                 ..
             } => {
                 check_id(task)?;
@@ -1202,11 +1230,32 @@ impl Op {
                     }
                 }
                 ensure!(
-                    clear.iter().all(|c| c == "start"),
-                    "only start can be cleared"
+                    clear.iter().all(
+                        |c| c == "start" || projects::TaskWork::CLEARABLE.contains(&c.as_str())
+                    ),
+                    "only start, {} can be cleared",
+                    projects::TaskWork::CLEARABLE.join(", ")
                 );
-                Ok(())
+                work.validate()
             }
+            Op::SprintSet {
+                sprint,
+                name,
+                start,
+                end,
+                goal,
+                closed,
+                move_open_to,
+                ..
+            } => projects::check_sprint(
+                sprint,
+                name,
+                *start,
+                *end,
+                goal,
+                move_open_to.as_deref(),
+                *closed,
+            ),
             Op::GoalSet {
                 goal,
                 title: t,

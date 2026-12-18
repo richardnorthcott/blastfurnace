@@ -428,6 +428,31 @@ CREATE TABLE poll_votes(
     PRIMARY KEY(poll, account)
 );
 "#,
+    // 10: sprints (`sprints`): time boxes tasks are planned in. `carried`
+    // counts the open tasks (and their estimate) a close handed on, so a
+    // closed sprint's velocity still knows what was planned.
+    r#"
+CREATE TABLE sprints(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    start INTEGER NOT NULL,
+    end_at INTEGER NOT NULL,
+    goal TEXT NOT NULL DEFAULT '',
+    closed INTEGER NOT NULL DEFAULT 0,
+    closed_at INTEGER,
+    carried INTEGER NOT NULL DEFAULT 0,
+    carried_minutes INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX sprints_space ON sprints(space, start);
+ALTER TABLE tasks ADD COLUMN sprint TEXT;
+CREATE INDEX tasks_sprint ON tasks(sprint);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

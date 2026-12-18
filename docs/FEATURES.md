@@ -149,6 +149,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   one and everyone sees the projects they're in. `task`, `task_depend`,
   `gantt`, `goal`, `goals`, `goal_link`, `portfolios`, `portfolio`,
   `set_portfolio`. Features `tasks.dependencies`, `goals`, `portfolios`.
+- **Sprints.** Time boxes a space plans its tasks in, with a goal;
+  closing one hands its open tasks to the next sprint or the backlog, and
+  each sprint's velocity counts what was planned, done and carried, with
+  their estimates. Space admins manage them; members plan their tasks.
+  `sprints`, `sprint_save`, `sprint_close`, `task_update` (`sprints`).
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

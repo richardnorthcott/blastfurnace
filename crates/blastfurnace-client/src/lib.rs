@@ -29,6 +29,7 @@ pub mod logs;
 pub mod mcp;
 mod moderation;
 mod net;
+mod projects;
 mod readsync;
 pub mod search;
 pub mod skills;
@@ -158,6 +159,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("sprints", 1),
     ("status", 1),
     ("t3code", 1),
     ("tasks", 1),
@@ -636,6 +638,8 @@ mod tests_parity;
 mod tests_parity2;
 #[cfg(test)]
 mod tests_prheat;
+#[cfg(test)]
+mod tests_projects;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]

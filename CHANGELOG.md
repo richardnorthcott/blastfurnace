@@ -9,6 +9,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
+  start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
+  admins (and agents, for integrations); `task_set` gains `sprint`
+  (absent keeps, `clear: ["sprint"]` empties). Closing a sprint hands its
+  open tasks to `move_open_to` or the backlog and remembers how many it
+  carried. Actions `sprints {space}` (with velocity: planned and done
+  tasks and estimate minutes), `sprint_save`, `sprint_close`, and
+  `task_update {task, sprint}`; task rows carry `sprint`. Engine migration
+  10. See [docs/protocol/projects.md](docs/protocol/projects.md).
 - **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
   of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
   label}`, shaped as a post's, on the idea scale (Spark, Flame,

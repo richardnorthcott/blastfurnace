@@ -16,6 +16,7 @@ mod floor;
 pub mod ical;
 pub mod memory;
 mod plan;
+mod projects;
 mod query;
 mod roles;
 mod schema;
@@ -30,6 +31,7 @@ pub use apply::{Applied, Mode};
 pub use attach::Attached;
 pub use floor::*;
 pub use plan::*;
+pub use projects::*;
 pub use query::*;
 pub use roles::{EmojiInfo, ModEntry, PollInfo, RoleInfo};
 

@@ -1173,6 +1173,7 @@ fn apply(
             milestone,
             depends_on,
             clear,
+            work,
         } => {
             need(can_write, "you can't make tasks in this space")?;
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
@@ -1218,6 +1219,7 @@ fn apply(
                 depends_on.as_deref(),
                 clear,
             )?;
+            crate::projects::apply_task_work(c, task, space, work, clear)?;
             if let Some(cid) = comment {
                 c.execute(
                     "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -1226,6 +1228,42 @@ fn apply(
             }
             out.post = Some(post.clone());
             out.reply_to = owner.clone().filter(|o| o != me);
+        }
+        Op::SprintSet {
+            sprint,
+            name,
+            start,
+            end,
+            goal,
+            closed,
+            move_open_to,
+            archived,
+        } => {
+            // Space admins, and agents (integrations bringing a tool's
+            // sprints), like system comments.
+            chk(
+                may("manage.space") || my_role == Some(Role::Agent),
+                "only space admins manage sprints",
+            )?;
+            ensure!(
+                !e2ee,
+                "e2ee: sprints aren't available in end-to-end encrypted spaces yet"
+            );
+            crate::projects::apply_sprint(
+                c,
+                seq,
+                me,
+                space,
+                ts,
+                sprint,
+                name,
+                *start,
+                *end,
+                goal,
+                *closed,
+                move_open_to.as_deref(),
+                *archived,
+            )?;
         }
         Op::GoalSet {
             goal,
