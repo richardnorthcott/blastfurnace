@@ -112,7 +112,7 @@ pub(crate) fn press(c: &Client, r: &Value) -> Result<Value> {
 /// approves a skill.
 /// Comments and replies, reactions, resolving, making to-dos, reading
 /// responses and sending a skill back don't need asking.
-fn needs_confirming(req: &Value) -> bool {
+pub(crate) fn needs_confirming(req: &Value) -> bool {
     // A button can ask for it itself (the server's Merge button does).
     if req["confirm"] == true {
         return true;

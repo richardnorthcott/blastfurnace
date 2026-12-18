@@ -82,7 +82,7 @@ All notable changes are recorded here. The format follows
 - **Search filters** (`search` 2): `has:file|link|image|poll|task|pin`,
   `is:unread|saved|pinned|thread|mine`, `mentions:`, `in:#name`,
   `in:@handle`, `on:`, `during:`, and `-word` / `-"phrase"` to leave out;
-  on the device, so encrypted spaces too. The grammar is in PROTOCOL.md.
+  on the device, so encrypted spaces too. The grammar is in docs/protocol/chat.md.
 - **Saved-item reminders** (`saved` 2): `save {remind_at}` sets a Bellows
   reminder. **Scheduled messages in encrypted spaces** (`scheduled` 2):
   held on the device and sealed when they go out.
@@ -297,7 +297,7 @@ All notable changes are recorded here. The format follows
   as future work. A minimal reference hub is a test fixture only.
 - **Stacks, merge queue, swarms and releases** for forge posts (features
   `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
-  docs/PROTOCOL.md). Stacked pull requests (by base branch, jj change
+  docs/protocol/forge.md). Stacked pull requests (by base branch, jj change
   parent, or Radicle base) show in the bottom change's post as a `stack`
   card and merge bottom up with `forge_action do: merge_stack` (retargeting
   each next one, stopping at the first failure). A merge queue per
@@ -524,7 +524,7 @@ All notable changes are recorded here. The format follows
   `merge_of`). `blastfurnace skills sync|list|publish|pull` writes
   approved skills into `~/.claude/skills` and `~/.agents/skills` with a
   manifest, checking signatures and never touching skills it didn't
-  write. Routes under `/v1/skills`. See docs/PROTOCOL.md.
+  write. Routes under `/v1/skills`. See docs/protocol/agents.md.
 - **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
   (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
   follows a repository through a seed node's radicle-httpd, read every
@@ -734,6 +734,12 @@ All notable changes are recorded here. The format follows
   1970 to 2069. Times past the year 9999 are no longer formatted.
 - `ed25519-dalek` 3 (on `curve25519-dalek` 5) for Ed25519; signatures are
   byte-for-byte the same.
+- The protocol reference moved from `docs/PROTOCOL.md` (now an index of
+  where each section went) to one file per area in `docs/protocol/`. The
+  spec's card actions table and feature lists, and the protocol index, are
+  generated from the code and checked by `cargo test`; `scripts/check.sh`
+  runs every check locally. `AGENTS.md` and a README in
+  each crate and big source folder map the repository.
 - `post_create`, `post_edit` and `comment_create` take an optional `card`.
   Apps from 0.5.0 can't verify events that carry one.
 - A `post_edit` that only changes the card no longer marks the post edited.
@@ -861,7 +867,7 @@ All notable changes are recorded here. The format follows
 - Versions and capabilities: servers list the protocol versions they speak
   and their features, each with a version; apps and other servers agree on
   what both support, notice upgrades during sync, and say which side to
-  update when they can't talk. See docs/PROTOCOL.md.
+  update when they can't talk. See docs/protocol/basics.md.
 - First open-source tree: the protocol (`blastfurnace-proto`), engine
   (`blastfurnace-engine`), search (`blastfurnace-search`), client core
   (`blastfurnace-client`), C interface (`blastfurnace-ffi`), command line client

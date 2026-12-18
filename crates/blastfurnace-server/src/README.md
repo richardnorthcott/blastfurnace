@@ -1,0 +1,41 @@
+# Server source (`src/`)
+
+**One job:** the reference server's HTTP API, host-side event log and
+every optional feature. Start with `lib.rs` (the router, `FEATURES`,
+capabilities) and `main.rs` (the `blastfurnace-server` command). Each
+file's `//!` comment says what it does; grep for the route or feature name
+rather than reading big files whole.
+
+Flat files, by area (folders have their own README):
+
+- **Core:** `lib.rs`, `main.rs`, `db.rs` (accounts, tokens, invites,
+  audit chain), `errors.rs`, `perms.rs`, `roles.rs`, `guard.rs` (prompt
+  firewall), `readstate.rs`, `search.rs`, `web.rs`, `tls.rs`,
+  `tailscale.rs`, `bonjour.rs`, `outbound.rs` (requests to addresses
+  people gave), `logs.rs`, `admin.rs`.
+- **Discovery and trust:** `dht.rs`, `signpost.rs`, `anchor.rs`,
+  `e2ee.rs`; folders `federation/`, `hub/`, `weld/`, `flux/`.
+- **Forge and pull requests:** `forge.rs` (webhooks), `forge_write.rs`,
+  `forge_prs.rs`, `forge_flow.rs`, `forge_stacks.rs`, `forge_queue.rs`,
+  `forge_releases.rs`, `radicle.rs`, `changes.rs` (jj).
+- **Agents and AI:** `floor.rs`, `ai.rs`, `ai_lend.rs`, `t3code.rs`,
+  `skills.rs`, `tools.rs`, `mcp.rs` (remote MCP servers), `connect.rs`
+  (the server as an MCP server).
+- **Chat and community:** `chat.rs`, `scheduled.rs`, `unfurl.rs`,
+  `community.rs`, `directory.rs`, `apps.rs`, `automod.rs`,
+  `meetings.rs`, `calendar.rs`; folders `everyday/`, `voice/`.
+- **Work and workflows:** `workflow.rs`, `bellows.rs`, `forms.rs`,
+  `portfolios.rs`, `spend.rs`, `library.rs`, `files.rs`,
+  `attachments.rs`, `desk.rs` (The Counter); folder `desk/`.
+- **Other tools:** `integrations.rs`, `basecamp.rs`, `mail.rs`; folders
+  `mail/`, `slack/`, `smelter/`, `tongs/`, `tuyeres/`.
+
+**Read first:** `docs/ARCHITECTURE.md`, then the spec section or
+[docs/protocol](../../../docs/protocol/README.md) section for the feature you touch.
+
+**Don't load:** `desk.html`, `form.html`, `forms.html` (served pages).
+
+**Tests:** unit tests in most files; end to end (real server, real
+clients) in `crates/blastfurnace-client/src/tests*.rs` and
+`crates/blastfurnace-client/tests/`; the conformance suite in
+`crates/blastfurnace-conformance/tests/conformance.rs`.

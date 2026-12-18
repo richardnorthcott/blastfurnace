@@ -24,7 +24,7 @@
 //! [`split_filters`] for the caller, who knows the rest of the replica:
 //! `has:file|link|image|poll|task|pin`, `is:unread|saved|pinned|thread|mine`,
 //! `mentions:@handle` and `in:#space-name` / `in:@handle` (a direct
-//! message). See docs/PROTOCOL.md, "Search", for the whole grammar.
+//! message). See docs/protocol/chat.md, "Search", for the whole grammar.
 
 pub mod crypt_dir;
 pub mod tokenizer;

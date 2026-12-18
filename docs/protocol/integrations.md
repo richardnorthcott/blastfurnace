@@ -1,0 +1,407 @@
+# Integrations
+
+Integration tokens, REST writes, space hooks, Slack, project tools and messaging channels.
+Part of the [protocol reference](README.md).
+
+## Project tools (`tongs`)
+
+Tongs connect a space to Linear, Jira Cloud, Asana, Trello, monday.com or
+ClickUp with a personal API token, so a team can link to the tool, work
+beside it and later move off it. Tokens are kept in the server's encrypted
+database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/tongs/projects {space, tool, token, email?, site?, key?}` | space admins; what the token can follow: `[{id, name, extra?}]` (a team, project, board or list; `extra` is a key or path). Nothing is kept |
+| `POST /v1/tongs {space, tool, token, project, email?, site?, key?, name?}` | space admins; `project` is an id, key or name. `{id, tool, project: {id, name}, status}`; the first sync starts at once, then every 5 minutes |
+| `GET /v1/tongs?space` | `[{id, space, tool, name, project: {id, name}, status, last_sync, error}]` |
+| `POST /v1/tongs/{id}/sync`, `DELETE /v1/tongs/{id}` | members sync; space admins disconnect (posts stay) |
+| `POST /v1/tongs/action {post, do, body?, status?, assignee?, due?}` | members; `do` is `comment`, `status`, `close`, `reopen`, `assign` or `due` |
+| `GET /v1/tongs/statuses?post` | `[{id, name, done}]` the item can move to |
+| `GET /v1/tongs/people?post` | `[{id, name, extra?}]` it can be assigned to (`extra` is an email or username) |
+
+`tool` is `linear`, `jira` (also `email` and `site`, such as
+`acme.atlassian.net`), `asana`, `trello` (also `key`, the API key the
+token belongs to), `monday` or `clickup`.
+
+Each item becomes a Request post signed by @furnace, its body the item's
+description, with a card of kind `linear_issue`, `jira_issue`,
+`asana_task`, `trello_card`, `monday_item` or `clickup_task`. Its fields,
+each present only when set, are Key, Status, Assignee, Priority, Due
+(`YYYY-MM-DD`), Labels and Link. Its buttons all run `tool_action` with
+params `{do, post}`: `comment`, `status` (whose params also carry
+`statuses: [{id, name, done}]` when they fit), `assign`, `due`, and
+`close` or, on a finished item, `reopen`. An item in a finished status
+(Linear's completed and canceled types, Jira's done category, a completed
+Asana task, ClickUp's closed and done types, a monday label the column
+marks done, a Trello card archived, marked complete or in a list called
+Done) resolves its post; back again reopens it. A change of status made
+in the tool adds a note ("Moved to In Review in Linear (was Todo)").
+Comments arrive as system comments (`**Mia** on Linear:` and the text).
+
+Write-back uses the connection's token. A comment passes the secret
+firewall and is signed "— Name, from Blastfurnace"; its id is remembered so
+the next sync doesn't bring it back. `status` takes an id or name from
+`tool_statuses` (in Jira, through the workflow transition that reaches
+it); `close` and `reopen` pick a finished or unfinished status (Done, or
+To Do / Todo / Open first); `assignee` is an id, email or name from
+`tool_people`, empty to unassign; `due` is `YYYY-MM-DD`, empty to clear.
+After a change the server reads the item again and updates the card
+without a note of its own beyond "Aiko moved it to Done in Linear".
+
+The first sync reads up to 200 recently updated items and leaves out
+those already finished; later syncs read what changed since the last one
+(with three minutes' overlap). Webhooks are not used yet. A connection's
+config records `auth: token`; OAuth can be added beside it.
+
+## Slack (`slack`)
+
+A live bridge between Slack channels and spaces, so a team can run
+Blastfurnace alongside Slack and move over. A server admin connects a
+Slack app once; space admins link channels to their spaces (several
+channels may feed one space, a channel feeds one space). Tokens are kept
+in the server's encrypted database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/slack {bot_token, signing_secret?, app_token?}` | server admins; checks the token with `auth.test`. One connection per workspace (connecting again replaces its tokens). `{id, team, team_name, bot_user, status, socket_mode, events_url}` |
+| `GET /v1/slack` | `{connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links}]}`; server admins also see `error` and `events_url` |
+| `DELETE /v1/slack?connection` | server admins; unlinks its channels too (posts stay) |
+| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
+| `GET /v1/slack/links?space` | `[{id, connection, space, channel, channel_name, outbound, team_name, created_at}]` |
+| `DELETE /v1/slack/links/{id}` | space admins |
+| `POST /v1/slack/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent messages and, unless `replies` is false, the replies of up to 50 threads, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |
+| `POST /v1/slack/link_me {unlink?}` | `{code, expires_at, how}`: a one-time code (15 minutes) to send the app in a direct message; `unlink` forgets your Slack identity |
+| `GET /v1/slack/people?connection` | server admins; `[{connection, user, name, avatar, email, account, handle}]` |
+| `POST /v1/slack/people {user, account?, connection?}` | server admins; links a Slack user to an account (id or `@handle`), or unlinks without `account` |
+| `POST /v1/slack/events` | Slack's Events API (see below); no bearer token |
+
+`connection` may be left out while only one workspace is connected.
+
+**Inbound.** A top-level message in a linked channel becomes a Discussion
+post signed by @furnace: its title the first line, its body the text as
+Markdown (Slack's `*bold*`, `~strike~`, `<url|label>`, `<#C…|name>` and
+`<!here>` converted; `<@U…>` becomes `@handle` for a linked person, so the
+mention reaches them, otherwise their name in bold). A thread reply (and a
+broadcast reply) becomes a comment on its thread's post; if the thread's
+first message hasn't been seen, it is fetched and filed first. Files
+arrive as links (`📎 [name](permalink)`). Every post and comment from
+Slack carries a card:
+
+```json
+{"kind": "slack_message", "title": "Mia in #general",
+ "fields": [{"label": "Source", "value": "Slack"},
+            {"label": "Channel", "value": "#general"},
+            {"label": "From", "value": "Mia (@mia)"},
+            {"label": "Link", "value": "https://acme.slack.com/archives/C0123ABCDE/p1700000000000100"}]}
+```
+
+`From` has the `(@handle)` only when the person is linked. An edit in Slack
+edits the post (title and body) or comment; a delete makes the body
+`_Deleted in Slack._` and puts a `State: Deleted in Slack` field first on
+a post's card. Common reactions (👍 👎 ❤️ 🎉 ✅ 👀 🔥 🚀 and a few more)
+are mirrored as @furnace's reaction while anyone in Slack has them. The
+text passes the secret firewall: secrets are redacted unless the firewall
+is off or only warns. Messages from other apps are filed under the app's
+name; channel joins, topic changes and the like are not. Each event is
+handled once (Slack's retries are dropped by `event_id`).
+
+**Outbound.** A post written in a linked space goes to the space's first
+linked channel with `outbound` (bold title, then the body), and a comment
+to its post's thread; a post Slack hasn't seen is sent first when someone
+comments on it. They are sent with `chat.postMessage` as the app with
+`username` set to the writer's name (with `chat:write.customize`; without
+it, the name goes in front of the text). Edits follow with `chat.update`,
+deletes with `chat.delete`. The text passes the outbound firewall
+(secrets always redacted), Markdown becomes mrkdwn, `@handle` of a linked
+person becomes `<@U…>`, and it is cut at 3,900 characters. @furnace's own
+events (everything that came from Slack, or from other connectors) are
+not sent, and Slack's copy of our own messages (by our `bot_id` or bot
+user) is not filed again. System comments are not sent.
+
+**Identities.** A Slack person is an external identity: a name
+(`display_name`, else `real_name`), an avatar URL and an email, read with
+`users.info` and kept a day. It is linked to an account when the person
+sends the app the code from `slack_link_me` in a direct message (the app
+answers), or a server admin confirms a match (`slack_confirm`), say after
+checking the email in `slack_people`.
+
+**Events endpoint.** Every request to `/v1/slack/events` must carry
+`X-Slack-Request-Timestamp` within five minutes of the server's clock and
+`X-Slack-Signature` equal to `v0=` and the hex HMAC-SHA256 of
+`v0:{timestamp}:{raw body}` keyed with a connection's signing secret,
+compared in constant time; otherwise 403. `url_verification` is answered
+with `{"challenge": …}`. Events are handled before the answer (they're
+quick); a failure is logged rather than answered, so Slack doesn't retry
+it. With an app-level token the server also keeps a Socket Mode
+connection (`apps.connections.open`, then a WebSocket): every envelope is
+acknowledged with its `envelope_id`, `events_api` payloads are handled the
+same way, and `disconnect` or a dropped socket reconnects.
+
+**Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
+its `Retry-After` and tries again, up to three times (a wait over 60
+seconds fails the call and is recorded on the connection).
+## Messaging channels (`channels`, `channels.inbound`)
+
+Tuyeres send Bellows nudges, reminders, digests and @mentions to the
+messaging apps people already use, and take their answers back:
+Telegram, Discord, Matrix, WhatsApp (Business Cloud API), LINE, SMS
+(Twilio) and email (through a relay's HTTP endpoint). In-app delivery is
+unchanged; channels come on top.
+
+| Route | |
+|---|---|
+| `GET /v1/admin/channels` | server admins; every channel: `[{kind, name, configured, enabled?, inbound?, config?, secrets_set?, webhook_url?, error?, linked, capabilities}]`. Secrets are never answered, only named in `secrets_set` |
+| `PUT /v1/admin/channels/{kind} {enabled?, inbound?, …config}` | server admins; saves settings (fields flat or under `config`; an empty string removes one), checks the credentials with the platform and registers the webhook or commands where it can (`skip_check: true` to skip). Secrets the server generates are answered once, in `show_once` |
+| `POST /v1/channels/link {kind}` | `{kind, code, expires_at, how}`: a one-time code (15 minutes, the last one asked for) to send to the channel's bot |
+| `GET /v1/channels/identities` | `{identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]}` |
+| `DELETE /v1/channels/identities/{id or kind}` | unlink |
+| `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
+| `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
+| `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
+
+`kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms` or
+`email`. Their settings (secrets marked *):
+
+| kind | settings | learnt on save |
+|---|---|---|
+| `telegram` | `token`*, `webhook_secret`* (generated) | `bot_username` |
+| `discord` | `application_id`, `public_key`, `bot_token`* | `bot_username` |
+| `matrix` | `homeserver` (https), `access_token`* | `user_id` |
+| `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
+| `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid` | |
+| `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
+
+Every channel also takes `enabled` (the kill switch: off, its webhook
+answers 404 and messages fail over to the next channel), `inbound` (off:
+nothing that comes in is read, receipts still count) and
+`inbound_per_minute` (default 300). `capabilities` is `{inbound: webhook |
+interactions | poll, verified_by, threaded_replies, buttons, receipts:
+[delivered, read…], max_len, window_hours}`.
+
+**Delivery.** When the Bellows nudges someone in a thread or fires a
+reminder (outside their quiet hours), and when it sends the daily digest,
+it also queues a message for the person's channels. So does an @mention
+by anyone but @furnace. The person's `channels` list sets the order
+(otherwise the order they linked); with `fallback` (the default) a
+message that fails, after three tries for passing errors, goes to the
+next linked channel (`fallback_from` names the failed one). Anything
+queued in quiet hours waits until they end. A receipt's `purpose` is
+`nudge`, `reminder`, `digest`, `mention` or `answer` (the bot answering
+the person); `status` is `queued`, `sending`, `sent`, `delivered` and
+`read` (where the channel reports it) or `failed` with a `reason`.
+Outgoing text passes the secret firewall (redacted). On WhatsApp, a
+message to someone who hasn't written in 24 hours goes as the configured
+approved template with the text as its one body parameter, or fails over
+if none is set.
+
+**Inbound.** A message to a bot is, in order: dropped if seen before (by
+the platform's message id), dropped over the per-person limit (12 a
+minute), a link code (`BF` and eight letters or digits, anywhere in the
+text) which links the sender, ignored from anyone not linked, or, from a
+linked person:
+
+- `stop` (or `unlink`): unlinks;
+- `done`, `not me`, `snooze` (a day), `snooze 2h` / `90m` / `3d` / `1w`,
+  or a Done / Snooze button: answers the person's own nudge or reminder
+  the message replies to (other approvals are refused: "approve" gets
+  "open Blastfurnace to approve");
+- anything else: a comment on the post of the message it replies to (the
+  quoted message, or the last one sent to them in three days), under the
+  nudge comment when there is one. It passes the secret firewall (refused
+  in block mode) and is signed by @furnace, who must be in the space;
+  the person must still be a member. Its card:
+
+```json
+{"kind": "channel_message", "title": "Aiko via Telegram",
+ "fields": [{"label": "Source", "value": "Telegram"}, {"label": "From", "value": "@aiko"}]}
+```
+
+The bot answers on the same channel ("Posted to “Glaze test plan”.",
+"Snoozed for 2 hours.", "Marked done.").
+
+**Webhooks** are refused unless the path's key matches and, where the
+platform signs, the signature does (401 otherwise): Telegram's
+`X-Telegram-Bot-Api-Secret-Token`; Discord's `X-Signature-Ed25519` over
+`X-Signature-Timestamp` + body with the application's public key (and a
+timestamp within 10 minutes); LINE's `x-line-signature`
+(Base64 HMAC-SHA256, channel secret); WhatsApp's `X-Hub-Signature-256`
+(`sha256=` hex HMAC-SHA256, app secret) and, for Meta's GET check,
+`hub.verify_token`; Twilio's `X-Twilio-Signature` (Base64 HMAC-SHA1 of the
+public URL and sorted form fields, auth token); email's
+`X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256, inbound secret>`.
+Each channel is rate-limited (`inbound_per_minute`, then 429). Matrix
+isn't called: the server polls `/sync` every 20 seconds.
+
+An email relay posts `{from, text, subject?, to?, in_reply_to?,
+message_id?}`; the server posts `{from, to, subject, text, message_id,
+reply_to?, headers}` to `send_url`, with `Authorization: Bearer
+send_token` when set. Message ids are `<ob_…@blastfurnace>`.
+
+Delivery goes through one engine (`DeliveryEngine` in the server); when
+Syrup is present it can take that over.
+
+## Integrations (`integrations`, `rest.writes`, `space_hooks`)
+
+For apps that write into Blastfurnace without a device key of their own:
+a mail client sending mail to a space, a monitor raising an alarm, a
+script. The signed-event API stays canonical; everything here becomes
+ordinary signed events, checked like any other. A guide for app makers is
+in [INTEGRATIONS.md](../INTEGRATIONS.md).
+
+**Integration tokens** (`integrations`). A person makes one for an app,
+for some of their spaces and some scopes; it is shown once and stored as
+a SHA-256 hash. The server makes the token a device of that person,
+named `<name> (integration)`, and signs what it writes, like a
+connector's.
+
+| Scope | Allows |
+|---|---|
+| `post` | `POST /v1/spaces/{id}/posts` |
+| `comment` | `POST /v1/posts/{id}/comments` |
+| `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks` |
+| `upload` | the upload routes, `/v1/files/uploads…` |
+| `read` | `GET /v1/posts/{id}` (the post and its comments) |
+
+```json
+POST /v1/integrations
+{"name": "Butter", "spaces": ["s_…"], "scopes": ["post", "comment", "task", "upload"], "expires": 1830000000000}
+→ {"token": "bfit_…",
+   "integration": {"id": "it_…", "kind": "token", "name": "Butter", "account": "a_…", "handle": "aiko",
+                   "device": "d_…", "spaces": ["s_…"], "scopes": ["comment", "post", "task", "upload"],
+                   "created_at": 1797…, "expires_at": 1830000000000, "expired": false,
+                   "last_used": null, "revoked": false, "revoked_at": null}}
+```
+
+- Every space named must be one the person is in (not as a guest). A
+  space admin may keep tokens to admins: `PUT /v1/spaces/{id}/integrations
+  {who: "admins"}` (default `members`); `GET` lists the tokens and hooks
+  naming the space with the setting. The setting applies when a token is
+  made; a space admin may revoke any token naming their space.
+- `GET /v1/integrations`: yours, and those naming spaces you're an admin
+  of (`mine` marks yours). `DELETE /v1/integrations/{id}` revokes (the
+  record stays, `revoked: true`) and signs its device out at once.
+  `GET /v1/admin/integrations` and `DELETE /v1/admin/integrations/{id}`
+  do the same for every token and hook (server admins and admin keys).
+- Tokens and hooks are made only by a person's own session: never with an
+  admin key, a connector's or integration's device, or over `/mcp`.
+- An integration token reaches `/v1/integration`, `/v1/files/uploads…`,
+  the REST writes and `GET /v1/posts/{id}` only; anything else, `/mcp`
+  included, is `403`. Each token, connector or hook may write 60 times a
+  minute (`429` with `Retry-After`).
+- Creating, revoking and policy changes are in the audit log
+  (`integration_token_created`, `integration_token_revoked`,
+  `space_hook_created`, `space_hook_deleted`, `integration_policy`).
+
+**REST writes** (`rest.writes`). For an integration token or a
+connector's access token (a person's own session is refused with `401`:
+apps sign events). Each is the client action of the same name run by the
+token's device, so membership, roles, the prompt firewall, card rules and
+attachment checks all apply. Errors are `{"error": "forbidden: …"}` with
+the usual statuses (`400` invalid, `401` no or dead token, `403` wrong
+space or scope, `404` no such post, `429` slow down).
+
+```json
+POST /v1/spaces/s_…/posts   Authorization: Bearer bfit_…
+{"title": "Invoice from Kim", "body": "…\n\n[Open in Butter](butter://message/12?mid=%3Cabc%40x%3E)",
+ "type": "request", "files": ["f_…"],
+ "card": {"kind": "mail", "title": "Invoice 41", "fields": [{"label": "From", "value": "Kim"}, {"label": "Open", "value": "butter://message/12"}]}}
+→ {"post": "p_…", "event": "e_…", "pending": false, "link": "blastfurnace://post/p_…", "via": "Butter",
+   "files": [{"file": {"id": "f_…", "name": "invoice.pdf", "…": "…"}, "event": "e_…"}]}
+
+POST /v1/posts/p_…/comments  {"body": "Kim wrote again", "parent": "c_…", "files": ["f_…"]}
+→ {"comment": "c_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+POST /v1/posts/p_…/tasks     {"title": "Pay Kim", "owner": "aiko", "due": 1797800000000, "priority": 2}
+→ {"task": "t_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+POST /v1/spaces/s_…/tasks    {"title": "Renew the domain", "body": "From Butter", "due": 1797800000000}
+→ {"task": "t_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+GET /v1/integration
+→ {"id": "it_…", "kind": "integration", "integration": "Butter", "account": "a_…", "handle": "aiko", "name": "Aiko",
+   "spaces": [{"id": "s_…", "name": "Studio", "role": "owner", "member": true}],
+   "scopes": ["comment", "post", "task", "upload"], "expires_at": null}
+```
+
+Task fields are those of the `task` action (`title`, `owner` as a handle
+or id, `due`/`start` in ms, `status`, `priority` 0 to 3, `labels`,
+`milestone`, `depends_on`, `comment`). `files` are `f_` ids of files the
+token's account uploaded and hasn't attached anywhere yet; anything else
+is refused, so a token can't move a file between spaces. With a
+connector's token, the connector's own workspace limit applies.
+
+**Tasks without a post.** A task always hangs off a post: the post is
+where its discussion, files and history live, and every replica, Gantt
+chart and goal link expects one. `POST /v1/spaces/{id}/tasks` (and the
+`task` action with `space` and no `post`) makes a `request` post titled
+like the task, then the task on it, in one call. No new op, no migration.
+
+**Who wrote it.** `GET /v1/directory` marks the devices the server signs
+for with `via: {kind: connector | integration | space_hook, name}`; their
+names end in `(integration)` or `(space hook)` too. Apps show "via Butter"
+next to the author on what such a device signed.
+
+Apps needn't read the directory for that: the reads carry the mark on
+each post and comment, taken from the directory entry of the device that
+signed it. Post cards (`feed`, `lanes`, the `card` of `tree`, `/v1/view/feed`
+and `/v1/view/post/{post}`), each comment in `tree` and `/v1/view/post`,
+the comment previews in a card's `latest` and a thread's `breadcrumb`, and
+post and comment hits of `search` and `find` have
+
+```json
+"via": {"kind": "connector" | "integration" | "space_hook", "name": "Butter"}
+```
+
+next to `author`. It is left out, not `null`, when a person's own device
+signed (even on the account that made the token). A comment a branch
+copied keeps its original's mark. Replicas keep the marks from the last
+directory read (meta key `device_via`; no migration), and read the
+directory once more after an upgrade. Device ids are never reused, so a
+mark stays once seen: what a token or hook wrote keeps it after the token
+is revoked or the hook deleted.
+
+**Space hooks** (`space_hooks`). An incoming webhook per space, made by a
+space admin without a workflow:
+
+```json
+POST /v1/space-hooks  {"space": "s_…", "name": "Butter rules", "kind": "post"}
+→ {"hook": {"id": "sh_…", "kind": "space_hook", "hook_kind": "post", "space": "s_…", "name": "Butter rules",
+            "url": "https://bf.example.com/v1/space-hooks/sh_…", "handle": "aiko", "…": "…"},
+   "secret": "…"}
+```
+
+`kind` is `post`, `comment` (into `thread`) or `card` (a post that is
+mostly its card). The sender signs each delivery:
+
+```
+POST /v1/space-hooks/sh_…
+X-Blastfurnace-Timestamp: 1797529909
+X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256(secret, "1797529909" + "." + body)>
+
+{"title": "Contract from Kim", "body": "Please sign by Friday.",
+ "fields": [{"label": "From", "value": "Kim <kim@example.com>"}],
+ "links": [{"label": "Open in Butter", "url": "butter://message/7?mid=abc"}],
+ "due": 1797800000000, "owner": "aiko"}
+→ {"post": "p_…", "task": "t_…", "event": "e_…", "link": "blastfurnace://post/p_…"}
+```
+
+A timestamp more than 5 minutes off is refused (`401`), as is a bad
+signature; the same signature twice within the window is `409`. Unknown
+members, `card` and `actions` are refused: hooks never carry buttons.
+Links must be `http(s)` or a scheme in `link_schemes`. The post carries a
+`space_hook` card whose first field is `Source: <hook name>`; agents get
+its text fenced as untrusted, like Slack's. The hook posts as the space
+admin who made it, through a device named `<name> (space hook)`, and stops
+when they stop being an admin of the space. It doesn't post as @furnace:
+the bot signs only what the server itself makes (forge events, workflows),
+and a hook is a person's decision to let a system speak in their space.
+
+Client actions: `integration_tokens {all?}`, `integration_token_create
+{name, spaces, scopes, expires?}`, `integration_token_revoke {id}`,
+`integration_policy {space, who?}`, `space_hooks {space}`,
+`space_hook_create {space, name, kind}`, `space_hook_delete {id}`.
+`integration_token_create` and `space_hook_create` are person-only: never
+offered over MCP.
+

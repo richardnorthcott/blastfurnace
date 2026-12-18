@@ -388,7 +388,7 @@ blastfurnace smelter_jobs
 
 Give `space=…` to put everything in one space, or `mapping` to choose a
 space per channel or project, match people by hand, or map statuses
-(see docs/PROTOCOL.md). Running an import again skips what it brought in.
+(see [protocol/smelter.md](protocol/smelter.md)). Running an import again skips what it brought in.
 Where to get each export, and how sure we are of its format:
 
 - **Slack**: Workspace settings, Import/Export data, Export (workspace
@@ -577,7 +577,7 @@ compose file that runs the node in the relay's network namespace.
 ### Weld gateway
 
 Weld links a space with a channel in **another company's** Slack
-workspace (see [PROTOCOL.md](PROTOCOL.md#weld-weld)). The Slack-facing
+workspace (see [protocol/federation.md](protocol/federation.md#weld-weld)). The Slack-facing
 end is a **gateway**: any server can be one, with a Slack app its admin
 makes once. Companies then link through it; a company can also be its own
 gateway (a "direct" link).
@@ -641,7 +641,7 @@ becomes `local_only`: only a model on this server answers there.
 ### Using a hub
 
 A hub is an optional helper between companies' servers (see
-[PROTOCOL.md](PROTOCOL.md#hub-hub)); you never need one, and you can use
+[protocol/federation.md](protocol/federation.md#hub-hub)); you never need one, and you can use
 any hub that speaks the open protocol. Federation must be on first
 (`federation_settings`). Point the server at the hub, compare the
 fingerprint it shows with the one the hub's operator publishes, and turn
