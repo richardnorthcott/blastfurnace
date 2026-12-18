@@ -1173,6 +1173,7 @@ fn apply(
             milestone,
             depends_on,
             clear,
+            estimate_minutes,
         } => {
             need(can_write, "you can't make tasks in this space")?;
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
@@ -1218,6 +1219,18 @@ fn apply(
                 depends_on.as_deref(),
                 clear,
             )?;
+            // The estimate (feature `workload`): left out keeps it.
+            if clear.iter().any(|f| f == "estimate_minutes") {
+                c.execute(
+                    "UPDATE tasks SET estimate_minutes = NULL WHERE id = ?1",
+                    [task],
+                )?;
+            } else if let Some(m) = estimate_minutes {
+                c.execute(
+                    "UPDATE tasks SET estimate_minutes = ?2 WHERE id = ?1",
+                    params![task, m],
+                )?;
+            }
             if let Some(cid) = comment {
                 c.execute(
                     "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -2160,6 +2173,102 @@ fn apply(
                 )?;
             }
             out.post = Some(post);
+        }
+        Op::TimeSet {
+            entry,
+            task,
+            post,
+            started_at,
+            minutes,
+            note,
+        } => {
+            all(member, "only members of the space can track time in it")?;
+            // The time is the author's: it can't start in the future, nor
+            // more than a year before the event.
+            all(
+                *started_at <= ts + MAX_FUTURE_MS && *started_at >= ts - 366 * 86_400_000,
+                "started_at must be within the last year and not in the future",
+            )?;
+            let post = match task {
+                Some(t) => {
+                    let (tspace, tpost): (String, String) = c
+                        .query_row("SELECT space, post FROM tasks WHERE id = ?1", [t], |r| {
+                            Ok((r.get(0)?, r.get(1)?))
+                        })
+                        .optional()?
+                        .ok_or_else(|| anyhow!("no such task"))?;
+                    ensure!(tspace == space, "no such task");
+                    ensure!(
+                        post.as_ref().is_none_or(|p| *p == tpost),
+                        "the task is on another post"
+                    );
+                    tpost
+                }
+                None => {
+                    let p = post.clone().unwrap_or_default();
+                    let pr = post_row(c, &p)?.ok_or_else(|| anyhow!("no such post"))?;
+                    ensure!(pr.space == space && !pr.deleted, "no such post");
+                    p
+                }
+            };
+            let old: Option<(String, String, Option<i64>, bool)> = c
+                .query_row(
+                    "SELECT space, person, minutes, deleted FROM time_entries WHERE id = ?1",
+                    [entry],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            if let Some((es, person, was, deleted)) = &old {
+                ensure!(es == space, "the time entry belongs to another space");
+                ensure!(!deleted, "no such time entry: it was deleted");
+                all(person == me, "only its author can change a time entry")?;
+                ensure!(
+                    minutes.is_some() || was.is_none(),
+                    "a stopped timer can't be started again"
+                );
+            }
+            if minutes.is_none() {
+                // One running timer per person. Only the host sees every
+                // space the author is in; replicas trust its order.
+                let running: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM time_entries t
+                       JOIN members m ON m.space = t.space AND m.account = t.person
+                       WHERE t.person = ?1 AND t.minutes IS NULL AND t.deleted = 0 AND t.id != ?2)",
+                    params![me, entry],
+                    |r| r.get(0),
+                )?;
+                if host && running {
+                    bail!("you already have a timer running: stop it first");
+                }
+            }
+            c.execute(
+                "INSERT INTO time_entries(id, space, person, task, post, started_at, minutes, note, updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET task = excluded.task, post = excluded.post,
+                   started_at = excluded.started_at, minutes = excluded.minutes, note = excluded.note,
+                   updated_at = excluded.updated_at, seq = excluded.seq",
+                params![entry, space, me, task, post, started_at, minutes, note, ts, seq],
+            )?;
+            out.post = Some(post);
+        }
+        Op::TimeDelete { entry } => {
+            let (es, person): (String, String) = c
+                .query_row(
+                    "SELECT space, person FROM time_entries WHERE id = ?1 AND deleted = 0",
+                    [entry],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow!("no such time entry"))?;
+            ensure!(es == space, "no such time entry");
+            all(
+                person == me || may("manage.posts"),
+                "only its author or someone with manage.posts can delete a time entry",
+            )?;
+            c.execute(
+                "UPDATE time_entries SET deleted = 1, note = '', seq = ?2 WHERE id = ?1",
+                params![entry, seq],
+            )?;
         }
     }
     let _ = (PostType::Discussion, SpaceKind::Open);

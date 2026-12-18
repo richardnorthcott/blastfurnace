@@ -787,6 +787,7 @@ impl Server {
                                 milestone: None,
                                 depends_on: None,
                                 clear: vec![],
+                                estimate_minutes: None,
                             },
                         )
                     })?;
