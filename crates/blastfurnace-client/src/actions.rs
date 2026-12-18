@@ -933,6 +933,7 @@ impl Client {
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("acp_agents", Some("local")),
     ("desk_report_csv", Some("to_file")),
+    ("file_download", Some("to")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
