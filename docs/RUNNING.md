@@ -1,5 +1,11 @@
 # Running Blastfurnace
 
+New here? Start with a quick start for [macOS](quickstart/macos.md),
+[Linux](quickstart/linux.md) or [Docker](quickstart/docker.md). The
+references, generated from the code, list the server's
+[HTTP routes](reference/http-api.md), the [client actions](reference/actions.md)
+(the CLI's commands) and the [MCP tools](reference/mcp.md).
+
 ## Server
 
 ### With Homebrew (macOS and Linux)
@@ -303,7 +309,8 @@ project's connectors), add `<public URL>/mcp?space=<id>` (or `/mcp` for
 all your workspaces) and sign in on the page that opens. The server needs
 `--public-url` set to an address those services can reach over HTTPS,
 such as a Tailscale Funnel or a public host name. For Claude Code or
-Codex on your own machine, use `blastfurnace mcp space=<id>` instead.
+Codex on your own machine, use `blastfurnace mcp space=<id>` instead. The
+[MCP reference](reference/mcp.md) lists the tools both offer.
 
 ### Connecting Basecamp
 
@@ -869,7 +876,8 @@ blastfurnace post space=s_… title="Nightly build failed" type=incident body="S
 
 Arguments are `key=value` pairs (numbers, `true`/`false` and JSON lists
 or objects are parsed), a JSON object, or `-` to read JSON from standard
-input. `blastfurnace help` lists every action. The library is kept in
+input. `blastfurnace help` lists every action; so does the
+[actions reference](reference/actions.md). The library is kept in
 `~/Library/Application Support/Blastfurnace CLI` (or `BLASTFURNACE_HOME`), encrypted
 with the key in `key` there (or `BLASTFURNACE_KEY`).
 

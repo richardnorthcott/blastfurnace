@@ -17,7 +17,6 @@ compatible. Before it:
 - Channel adapters (email, Matrix, Telegram, Discord, SMS and others) and
   connectors for project management tools.
 - Importers from other team tools.
-- Quick starts for macOS, Linux and Docker; API and MCP references.
 - An outside security review of the cryptography, federation and the
   gateways.
 
