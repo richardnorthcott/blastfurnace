@@ -1,0 +1,561 @@
+# MCP reference
+
+Blastfurnace is a [Model Context Protocol](https://modelcontextprotocol.io)
+server in two places, with the same tools:
+
+- **`blastfurnace mcp`**, over standard input and output, for Claude Code,
+  Codex, Cursor or a local model on your own machine. It acts as the
+  account the CLI is signed in as (`blastfurnace sign_in …` first).
+  `blastfurnace mcp space=s_…` keeps the session to one workspace.
+- **`<public URL>/mcp`**, over MCP's Streamable HTTP transport, for Claude
+  and ChatGPT connectors (feature `mcp.remote`). The connector signs in on
+  the page that opens; `/mcp?space=s_…` keeps it to one workspace. See
+  [The server's AI and MCP](../protocol/ai-mcp.md) and "Claude and
+  ChatGPT projects" in [RUNNING.md](../RUNNING.md).
+
+For example, in Claude Code:
+
+```bash
+claude mcp add blastfurnace -- blastfurnace mcp
+```
+
+Every tool is a [client action](actions.md), so the same permissions,
+signatures and prompt firewall apply as for a person. The server's
+`/mcp` runs the client inside the server, so tools that read or write
+local files (`LOCAL_ONLY`) aren't offered there, or refuse the parameters
+that name a file. In one workspace, only tools that name a space, post,
+run or comment are offered (and `status`, `spaces`, `server_info` and
+`sync`); the space is filled in, and anything in another workspace is
+refused. An agent can't pass `allow_secrets` to get past the firewall.
+
+`tools/list` gives each tool's `inputSchema`, made from its parameters,
+and the hints `readOnlyHint` and `destructiveHint`.
+
+## Tools
+
+Generated from `mcp::tools` (`crates/blastfurnace-client/src/mcp.rs`) by
+`BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs`;
+don't edit by hand.
+
+<!-- generated:mcp-tools begin -->
+| Tool | Parameters | What it does | Hints | One workspace | On `/mcp` |
+| --- | --- | --- | --- | --- | --- |
+| `status` |  | Who is signed in, sync state, device fingerprint | read-only | yes | yes |
+| `server_info` | `{server}` | what a server is: its protocol versions, software version and features | read-only | yes | yes |
+| `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | no | yes |
+| `sync` | `{wait?}` | send queued changes and fetch new ones |  | yes | yes |
+| `outbox` |  | Changes waiting to be sent, and ones the server refused | read-only | no | yes |
+| `retry` |  | Try refused changes again |  | no | yes |
+| `spaces` |  | Your spaces with unread counts; muted: true for spaces you muted, folder and folder_name for your own folders | read-only | yes | yes |
+| `joinable` |  | Open spaces you could join | read-only | no | yes |
+| `join` | `{space}` |  |  | no | yes |
+| `leave` | `{space}` |  | destructive | yes | yes |
+| `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life |  | no | yes |
+| `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit |  | yes | yes |
+| `update_space` | `{space, name?, topic?, archived?}` |  |  | yes | yes |
+| `members` | `{space}` |  | read-only | yes | yes |
+| `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  |  | yes | yes |
+| `remove_member` | `{space, handle}` |  | destructive | yes | yes |
+| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture | read-only | no | yes |
+| `avatar` | `{account?}` | someone's picture (yours without account): {account, handle, name, avatar: {url, hash} \| null} |  | no | yes |
+| `avatar_set` | `{file \| data, account?}` | set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent |  | no | yes |
+| `avatar_clear` | `{account?}` | take your picture down, or an agent's you manage (server admins: anyone's) |  | no | yes |
+| `avatar_fetch` | `{account? \| hash?, size?, save_to?}` | download a picture and check it against its hash: {hash, mime, size, verified, data (base64) \| path} |  | no | yes |
+| `feed` | `{space?, before?, limit?, unread_only?}` |  | read-only | yes | yes |
+| `lanes` |  | Home: needs you, agent reports, following, everything else, my tasks | read-only | no | yes |
+| `tree` | `{post, focus?, max_depth?}` | a post with its comment tree | read-only | yes | yes |
+| `post` | `{space, title, body?, type?, no_bump?, card?, files?}` | card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post |  | yes | yes |
+| `comment` | `{post, parent?, body, kind?, anchor?, card?, files?}` | files as for post |  | yes | yes |
+| `edit_post` | `{post, title?, body?, card?}` | card replaces the post's card |  | yes | yes |
+| `edit_comment` | `{comment, body}` |  |  | yes | yes |
+| `delete` | `{target}` | a post or comment | destructive | no | yes |
+| `resolve` | `{post, answer?, reopen?}` |  |  | yes | yes |
+| `branch` | `{post, comment, title, space?, move?}` |  |  | yes | yes |
+| `task` | `{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?}` | with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears |  | yes | yes |
+| `task_status` | `{task, status}` |  |  | no | yes |
+| `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees | read-only | yes | yes |
+| `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused |  | no | yes |
+| `gantt` | `{space}` | what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals |  | yes | yes |
+| `time_start` | `{task or post, note?}` | start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped) |  | no | yes |
+| `time_stop` |  | Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440) |  | no | yes |
+| `time_log` | `{task or post, minutes, at?, note?}` | log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago |  | no | yes |
+| `time_entries` | `{space?, person?, since?, until?}` | time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]; since and until (ms) bound started_at; a running timer counts the minutes so far |  | yes | yes |
+| `time_delete` | `{id}` | delete a time entry: your own, or anyone's with manage.posts in its space |  | no | yes |
+| `time_report` | `{space?, by: person\|task\|space\|day, since, until, utc_offset?}` | minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC |  | yes | yes |
+| `workload` | `{space?, since, until}` | per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline |  | yes | yes |
+| `workload_capacity_set` | `{person?, minutes_per_week}` | how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin |  | no | yes |
+| `goal` | `{space or goal, title?, description?, target?, owner?, status?: on_track\|at_risk\|off_track\|done, progress?, archived?}` | make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks |  | no | yes |
+| `goals` | `{space?, goal?, archived?}` | goals with progress, tasks done of total, owner and linked tasks and posts |  | yes | yes |
+| `goal_link` | `{goal, target, on?}` | link a task or post in the goal's space to it (a post brings its tasks); on false unlinks |  | no | yes |
+| `portfolios` |  | Portfolios you made or that are shared with everyone, with the spaces you can see in each |  | no | yes |
+| `portfolio` | `{portfolio}` | each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot\|warm\|cooling\|cold) and risk (on_track\|at_risk\|off_track) with reasons, and totals |  | no | yes |
+| `set_portfolio` | `{portfolio?, name?, spaces?, shared?, remove?}` | make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it |  | no | yes |
+| `react` | `{target, emoji, on?}` |  |  | no | yes |
+| `card_action` | `{target, id, confirmed?, ...input}` | press button id of the card on post or comment target. Buttons may run only ai_borrow_answer, app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, approves a skill, or approves a run on your lent AI, needs confirmed: true, else the error starts "confirm:". Other members are input, such as body |  | no | yes |
+| `run` | `{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}` | node is a device id or "here"; artifacts [{kind: plan\|screenshot\|walkthrough\|diff\|change_post\|file, title, url\|post\|comment}] adds what the run made |  | yes | yes |
+| `runs` | `{space?, state?: active\|queued\|running\|paused\|waiting\|done\|failed\|cancelled\|review, agent?, mine?, node?, limit?, before?}` | Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page |  | yes | yes |
+| `run_control` | `{run, do: pause\|resume\|stop\|retry, node?}` | control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or "here"), or on "any" node taking work |  | yes | yes |
+| `agent_start` | `{space, ask, agents: [id or @handle], node?: device id\|"here"\|"any", title?, post?, on?: @lender, repo?, branch?}` | ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request) |  | yes | yes |
+| `run_review` | `{run, verdict: accept\|send_back, note?}` | accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again |  | yes | yes |
+| `review_inbox` |  | Finished runs you asked for that wait for your review |  | no | yes |
+| `ai_offers` |  | Offers of AI: {mine: your offers with who they're for and today's usage, available: live offers you may borrow, each with the spaces you can use it in} | read-only | no | yes |
+| `ai_offer_revoke` | `{offer, pause?, running?: stop\|finish}` | withdraw an offer (or pause it: resume with ai_offer_set paused: false); waiting requests are cancelled; runs under way stop or finish (default finish) -> {offer, status, cancelled, events} |  | no | yes |
+| `ai_borrow_request` | `{lender, space, prompt, offer?, post?, agent?, repo?, branch?, title?}` | ask for an agent run on a teammate's lent AI: a Request post (unless post), your ask with a card "Agent of @you, on @lender's AI", and a run placed on their node, queued (auto) or waiting for their approval (they get a card and a nudge) -> {request, status: approved\|pending, run, post, comment, attribution} |  | yes | yes |
+| `ai_borrow_requests` | `{dir?: incoming\|outgoing, status?: pending\|approved\|declined\|cancelled}` | requests to use your AI (incoming) and yours to others' (outgoing), with run state, minutes and cost | read-only | no | yes |
+| `ai_usage` | `{as?: lender\|borrower, with?: @handle}` | usage of lent AI: lent (what others ran on yours, per borrower and offer) and borrowed (what you ran on others'): runs today, minutes, cost | read-only | no | yes |
+| `ai_borrow_check` | `{run}` | (a lender's worker) may this run placed on this device start? -> {allowed, borrowed, wait?, reason?, max_minutes?, attribution?}; records the start of a borrowed run |  | yes | yes |
+| `ai_borrow_tool_ask` | `{run, tool?}` | (a lender's worker) an ACP agent on a borrowed run asks to use a tool: nudge the lender, who answers on the run's post |  | yes | yes |
+| `ai_borrow_done` | `{run, ok, outcome?: done\|failed\|stopped\|timed_out, cost_usd?, tokens_in?, tokens_out?}` | (a lender's worker) a borrowed run finished, with its cost when the runner can tell |  | yes | yes |
+| `memory` | `{scope?: mine\|team}` | notes kept in memory (yours on this device, or the team's on the server) | read-only | no | yes |
+| `memory_read` | `{path, scope?}` |  | read-only | no | yes |
+| `memory_write` | `{path, body, scope?}` | add or replace a note (Markdown) |  | no | yes |
+| `memory_delete` | `{path, scope?}` |  | destructive | no | yes |
+| `library` |  | The team's Library: specs, manuals, past jobs (written up by the Scribe) and logs | read-only | no | yes |
+| `library_read` | `{path}` |  | read-only | no | yes |
+| `library_write` | `{path, body}` | add or fix a document (jobs and logs are the Scribe's) |  | no | yes |
+| `library_delete` | `{path}` | Maesters only | destructive | no | yes |
+| `maesters` |  | Who looks after the Library | read-only | no | yes |
+| `calendar` | `{from?: 2026-12-14, days?: 14, space?}` | the team's events and the calendars it brought in | read-only | yes | yes |
+| `calendar_add` | `{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` |  |  | yes | yes |
+| `calendar_delete` | `{id}` |  | destructive | no | yes |
+| `calendars` |  | Calendars brought in from Google, Outlook, iCloud or a CalDAV server | read-only | no | yes |
+| `calendar_connect` | `{name, kind: ics\|caldav, url, username?, password?, space?}` | Master Smiths |  | yes | yes |
+| `calendar_disconnect` | `{id}` |  | destructive | no | yes |
+| `calendar_link` |  | Your private link to subscribe to the team's calendar from Apple, Google or Outlook Calendar | read-only | no | yes |
+| `firewall` |  | The team's prompt firewall policy (mode: block\|redact\|warn\|off; exempt_dms) | read-only | no | yes |
+| `firewall_scan` | `{text}` | the secrets in a text, and the text with them redacted | read-only | no | yes |
+| `memory_context` |  | Your and the team's memory index, for an agent's prompt | read-only | no | yes |
+| `nodes` | `{space?}` | machines offering to run agents | read-only | yes | yes |
+| `share` | `{file \| text+name, start?, end?, post? \| space?, title?, note?}` | send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to |  | no | yes, without `file` |
+| `offer_node` | `{name, runners?, accepting?, space?}` | this device runs agents (in one space, or all of yours) |  | no | yes |
+| `hand_off` | `{run, node}` | move a run to another node (a device id, or "here") |  | yes | yes |
+| `node_runs` |  | Runs placed on this device that are waiting, under way, paused or waiting for approval | read-only | no | yes |
+| `acp_agents` | `{space?, node?, local?}` | ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: "acp:&lt;name>", node, node_name, space, account, accepting, active_runs}]; node is a device id or "here"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos} | read-only | yes | yes, without `local` |
+| `search` | `{query, space?, limit?}` |  | read-only | yes | yes |
+| `find` | `{query, space?, limit?, team?}` | search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post\|comment\|code\|task\|run\|list\|library\|memory\|event, from:handle, in:space-id, in:#space-name, in:@handle (a direct message), before:/after:/on:YYYY-MM-DD, during:YYYY-MM or YYYY, has:file\|link\|image\|poll\|task\|pin, is:unread\|saved\|pinned\|thread\|mine, mentions:@handle (or me), "phrases", -word and -"phrase" (leave out), any: (match any word). Filters run on this device, so they work in encrypted spaces too (feature search 2) | read-only | yes | yes |
+| `reindex` |  | Rebuild this device's search index |  | no | yes |
+| `lists` | `{space?, pinned?: a post id, event id or "space", archived?}` | lists (trackers) you can see |  | yes | yes |
+| `list` | `{list}` | a list's columns and items |  | no | yes |
+| `list_create` | `{space, name, columns?: [{id, name, ty: text\|status\|select\|person\|date\|number\|check\|link, options?}], view?: table\|list\|board, group_by?, pinned?: [ids]}` |  |  | yes | yes |
+| `list_update` | `{list, name?, columns?, view?, group_by?, pinned?, archived?}` |  |  | no | yes |
+| `list_pin` | `{list, target: post id, event id or "space", on?}` | pin a list to a post, a meeting or the space |  | no | yes |
+| `list_item` | `{list or item, item?, values: {column id or name: value}, position?}` | add or change an item; people by handle |  | no | yes |
+| `list_item_remove` | `{item}` |  |  | no | yes |
+| `list_import_tasks` | `{list}` | add the space's open tasks to a list, linked |  | no | yes |
+| `counter_setup` | `{space, slug, name?, open?, forecourt?, welcome?, pow_bits?, sla_hours?, resolution_hours?, sla_warn_percent?, business_hours?: {days, start, end, tz_offset_minutes}, sla_alerts?, widget_origins?, mail?, forum_posting?: off\|review\|open, notify_url?}` | open a space to the public as The Counter (support) with The Forecourt (forum), or change its settings (those left out stay); space admins |  | yes | yes |
+| `lock_setup` | `{passcode, touch_id?}` | set the second lock's passcode; returns a 12-word recovery phrase, shown once |  | no | yes |
+| `lock` | `{space or post}` | hide it on this device until unlocked |  | no | yes |
+| `lock_remove` | `{space or post}` | stop locking it (unlock first) |  | no | yes |
+| `unlock` | `{passcode or phrase}` | open locked spaces and posts until idle |  | no | yes |
+| `relock` |  | Lock again now |  | no | yes |
+| `lock_status` |  | What's locked, and whether it's open |  | no | yes |
+| `lock_settings` | `{relock_minutes?, touch_id?}` |  |  | no | yes |
+| `logs` |  | This device's encrypted logs (PLE1): agent runs in full, with their working files |  | no | no (LOCAL_ONLY) |
+| `log_read` | `{path}` | open one log with this device's key |  | no | no (LOCAL_ONLY) |
+| `logs_wipe` | `{keep_days?}` | shred logs older than that (0 for all) |  | no | no (LOCAL_ONLY) |
+| `log_retention` | `{days?}` | how long logs are kept before they're shredded; without days, the current setting -> {days} |  | no | no (LOCAL_ONLY) |
+| `log_escrow` | `{cert?, remove?: fingerprint}` | add a FrontierStack escrow holder's certificate (JSON), remove one by fingerprint, or list them [{holder, fingerprint}] |  | no | no (LOCAL_ONLY) |
+| `bellows` | `{space?}` | the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders |  | yes | yes |
+| `bellows_set` | `{space or post, level: off\|gentle\|steady\|full}` | how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post) |  | no | yes |
+| `bellows_me` | `{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}` | your own Bellows, which caps how hard you're nudged |  | no | yes |
+| `remind` | `{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at\|repeat\|no_reply\|until_resolved\|when_build, every_minutes?, ref?}` | a reminder; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha |  | yes | yes |
+| `remind_cancel` | `{id}` |  |  | no | yes |
+| `nudge` | `{id, snooze_hours?, not_me?, done?}` | answer a nudge |  | no | yes |
+| `bellows_tick` |  | Run the Bellows now (server admins) |  | no | yes |
+| `channel_adapters` |  | Messaging channels (Tuyeres) for server admins: [{kind: discord\|email\|line\|matrix\|sms\|telegram\|whatsapp, name, configured, enabled?, inbound?, config?, secrets_set?, webhook_url?, error?, linked, capabilities: {inbound, verified_by, threaded_replies, buttons, receipts, max_len, window_hours}}]; never the secrets |  | no | yes |
+| `set_channel_adapter` | `{kind, enabled?, inbound?, ...config}` | set up a messaging channel (server admins). Telegram {token}; Discord {application_id, public_key, bot_token}; Matrix {homeserver, access_token}; WhatsApp {phone_number_id, access_token, app_secret, template?, template_language?, api_version?}; LINE {channel_access_token, channel_secret}; SMS (Twilio) {account_sid, auth_token, from or messaging_service_sid}; Email {send_url, from, send_token?, inbound_address?}. Checks the credentials and registers the webhook where the platform allows; enabled: false is the kill switch, inbound: false stops what comes in. Secrets the server makes are in show_once |  | no | yes |
+| `channel_link_code` | `{kind}` | a one-time code (15 minutes) to send to the channel's bot, which links your account there -> {kind, code, expires_at, how} |  | no | yes |
+| `channel_identities` |  | Your linked messaging accounts, and the channels you can link: {identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]} |  | no | yes |
+| `channel_unlink` | `{id or kind}` | unlink a messaging account |  | no | yes |
+| `delivery_prefs` |  | How Blastfurnace reaches you off the app: {channels: [kind…] in order, fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour} (quiet hours are your Bellows ones) |  | no | yes |
+| `set_delivery_prefs` | `{channels?: [kind…], fallback?, kinds?: {nudges?, reminders?, digests?, mentions?}, quiet_start?: HH:MM, quiet_end?, tz_offset?, digest_hour?}` |  |  | no | yes |
+| `delivery_receipts` | `{limit?}` | messages sent to your channels, newest first: [{id, kind, purpose: nudge\|reminder\|digest\|mention\|answer, status: queued\|sending\|sent\|delivered\|read\|failed, reason, post, nudge, attempts, fallback_from, at, updated_at}] |  | no | yes |
+| `mail_settings` | `{domain?, enabled?, max_bytes?, authserv_id?, digest_hour?, time_zone?}` | project mail for server admins; with any field, set it -> {domain, enabled, max_bytes, authserv_id, digest_hour, time_zone (the default for spaces: UTC, an offset such as +09:00, or a zone name), inbound_url, inbound_secret_set, outbound: {ready, from}, how}. Mail comes in from a relay posting to inbound_url, signed with the email channel's inbound secret, and goes out through its send_url; delivery reports go to inbound_url (DSN) or /v1/mail/status (JSON) |  | no | yes |
+| `space_mail` | `{space}` | a space's mail address -> {space, name, enabled, ready, address (slug+tag@domain), task_address, alias, alias_address, guests: off\|guest\|moderate, stakeholders, held, digest_hour, time_zone, digest_default} |  | yes | yes |
+| `space_mail_set` | `{space, enabled?, alias? ("" removes), guests?: off\|guest\|moderate, digest_hour? (0-23, null: the server's), time_zone? ("": the server's)}` | turn a space's address on or off, give it an alias, say what happens to mail from people who aren't members, and when stakeholders' digests go out (space admins; @furnace must be in the space) |  | yes | yes |
+| `mail_threads` | `{space, limit?, before?}` | the space's email threads for a Mail tab, newest mail first (members) -> {space, threads: [{post, title, type, state, last_message_at, activity_at, messages, participants: [{kind: member\|stakeholder\|guest, name, email?, handle?}], unread (null when read state isn't known), held}], held, next_before}; pass next_before as before for more. A member's address shows only to them and space admins |  | yes | yes |
+| `stakeholders` | `{space}` | people without an account who follow the space by email: [{id, email, name, added_by, added_at, last_digest, unsubscribed_at, unsubscribed_via: link\|one_click\|mail\|complaint, bouncing_at, bounce_reason, digest_hour, time_zone}]; unsubscribed people get no digest or notifications, bouncing addresses no automatic mail |  | yes | yes |
+| `stakeholder_add` | `{space, email, name?, digest_hour?, time_zone?}` | add a stakeholder or update one (space admins); they get a daily digest and the comments on threads they write to, and can answer by email. digest_hour and time_zone are their own (null or "": the space's). Adding an address again clears a bounce mark, never an unsubscribe |  | yes | yes |
+| `stakeholder_remove` | `{space, email or id}` | remove a stakeholder; their reply addresses stop working |  | yes | yes |
+| `stakeholder_digest` | `{space}` | send the stakeholders their digest now (space admins) -> {queued} |  | yes | yes |
+| `email_post` | `{post, comment?, to?: [email], note?}` | Email this / Reply by email: send a post or comment to the space's stakeholders or people who wrote to the thread by email (default: the people on the thread), each with a reply address -> {queued, to} |  | yes | yes |
+| `email_approval` | `{post, approval, summary?, to?: [email]}` | ask stakeholders for an approval by email (reviewers and admins; default: every stakeholder); approval names the action (deploy, release, merge_main, money, delete, …); they answer with a one-time link or by replying approve or reject -> {request, action, native, to} |  | yes | yes |
+| `email_approvals` | `{post?, request?}` | approval requests sent by email and their answers: [{request, post, action, native, summary, to, asked_by, at, satisfied, answers: [{email, name, approve, assurance: email, satisfies, via: link\|reply, reason, at}]}]; satisfies is never true for actions that need a native approval |  | yes | yes |
+| `mail_held` | `{space}` | mail held for moderation (space admins): [{id, from, name, subject, excerpt, spf, dkim, dmarc, at, expires_at, post (the thread it answers), files: [{name, mime, size}], skipped}]; held mail and its files go after 30 days |  | yes | yes |
+| `mail_moderate` | `{id, accept}` | post held mail as a guest's, with its files (accept: true), or drop it and delete its files |  | no | yes |
+| `mail_outbox` | `{space, limit?}` | mail the space sent, newest first (space admins): [{id, post, to, subject, purpose: digest\|notification\|email_post\|approval, status: queued\|sent\|failed, reason, attempts, at, updated_at, delivery: null\|{status: delivered\|deferred\|bounced\|complained, code, detail, at}}]; delivery is what the relay reported |  | yes | yes |
+| `slag` | `{space?}` | the Slag list: what was cut, and why |  | yes | yes |
+| `slag_add` | `{space or post, title, reason}` |  |  | no | yes |
+| `slag_remove` | `{id}` |  |  | no | yes |
+| `skills` | `{run?, space?, served?}` | the team's skill library: skills you can use, review or keep [{id, name, description, version, number, digest, files, executable, granted, archived, pending: [{version, number, post, space, proposed_by, flagged}], grants?}]; with served (or for agents and runs) only approved versions granted to you | read-only | yes | yes |
+| `skills_list` | `{space?, run?}` | the approved skills granted to you, or to the Apprentice of run (BLASTFURNACE_RUN by default): [{name, description, version, number}] | read-only | yes | yes |
+| `skill` | `{skill (a name or id), version?, run?, space?}` | one skill with its files {id, name, description, version, number, status, current, served, digest, files: {path: text}, entries, executable, statement, flagged, post, space}; a draft only for its reviewers | read-only | yes | yes |
+| `skill_get` | `{name, space?, run?}` | an approved skill granted to you (or the run's Apprentice), its company signature and files checked: {name, description, version, number, digest, files: {path: text}, executable, verified}. Counted as a use |  | yes | yes |
+| `skill_propose` | `{dir? (a skill folder with SKILL.md) or files?: {path: text}, space?, merge_of?: [skill…], note?}` | propose a new skill or a change; makes a draft version and a review post with the diff (in space, or the Skills space). Secrets are refused; prompt-injection text is flagged. -> {skill, name, version, number, status, post, space, digest, flagged, executable} |  | no | yes, without `dir` or `folder` |
+| `skill_review` | `{version, decision: approve\|reject, note?}` | an Artisan of the review space or a Maester (a person, not the proposer) approves or sends back a draft; a flagged version needs a note |  | no | yes |
+| `skill_grant` | `{skill, company?: true \| space? \| account?}` | let the whole company (Maesters), a space (its admins) or a named Apprentice (Maesters) use a skill |  | no | yes |
+| `skill_revoke` | `{skill, company?: true \| space? \| account?}` | take a grant away |  | no | yes |
+| `skill_versions` | `{skill}` | every version: [{version, number, status: proposed\|approved\|rejected, current, digest, base, proposed_by, reviewed_by, note, post, flagged}] | read-only | no | yes |
+| `skill_rollback` | `{skill, version (an id or number)}` | serve an earlier approved version again (Maesters, Artisans of its review space) |  | no | yes |
+| `skill_usage` | `{days?}` | for the Maester: per skill uses (all, recent, by via), accounts, unused, stale, ungranted; and possible duplicates | read-only | no | yes |
+| `skill_curate` | `{agent?, days?}` | ask for the library to be tidied: a Request post with the usage report in the Skills space, and a run for agent (an Apprentice) on a node there |  | no | yes |
+| `tools` | `{id?}` | tools asked for, built, approved and on the server's shelf (with an id: its files) |  | no | yes |
+| `tool_request` | `{space, name, kind?: cli\|skill\|mcp\|memory, description, agent?}` | make me a tool; with agent, an Apprentice is asked to build it |  | yes | yes |
+| `tool_submit` | `{id, files?: {path: text}, dir?}` | send the built files (an agent's working folder by default); secrets are refused |  | no | yes, without `dir` |
+| `tool_review` | `{id, approve, note?}` | an Artisan (reviewer) approves or sends back; not the builder |  | no | yes |
+| `tool_publish` | `{id}` | a Master Smith puts an approved tool on the server's shelf (Tools/&lt;name>.md in the Library) |  | no | yes |
+| `tool_install` | `{id, dest?}` | install an approved tool on this device: CLIs and MCP servers to ~/.blastfurnace/tools/&lt;name>, skills to ~/.claude/skills/&lt;name>, memory into your notes |  | no | no (LOCAL_ONLY) |
+| `files` | `{space?}` | file stores connected to spaces (Google Drive, OneDrive and SharePoint, Dropbox, Box, Notion, Confluence); their files are cards in the Library under Files/ |  | yes | yes |
+| `files_connect` | `{space, provider: google\|microsoft\|dropbox\|box\|notion\|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, drive?}` | connect one (space admins); returns a sign-in address for OAuth providers |  | yes | yes |
+| `files_sign_in` | `{id}` | a fresh sign-in address |  | no | yes |
+| `files_sync` | `{id}` | fetch changes now |  | no | yes |
+| `files_disconnect` | `{id}` | disconnect and take its cards out of the Library |  | no | yes |
+| `workflows` | `{space?}` | workflows you can see, with their webhook secret if you run the space |  | yes | yes |
+| `workflow_save` | `{id?, space, name, workflow: {trigger: {on: post\|comment\|reaction\|task_done\|list_item\|schedule\|webhook\|manual\|bellows_nudge\|reminder_due\|bellows_level\|form_submitted, every_minutes?, at?, form?}, when?: [{field, op, value}], steps: [{do: comment\|react\|resolve\|reopen\|create_post\|add_list_item\|assign_task\|ask_agent\|call_url, ...}]}, enabled?}` | make or change a workflow (space admins); text takes {{post.title}} and other event fields |  | yes | yes |
+| `workflow_remove` | `{id}` |  |  | no | yes |
+| `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | no | yes |
+| `workflow_run` | `{id, post?, input?}` | run it now (space admins) |  | yes | yes |
+| `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | yes | yes |
+| `forms` | `{space?}` | intake forms in your spaces, with their links and how many responses; with a space, also its open posts (for a task form) and whether it's a Counter |  | yes | yes |
+| `form_create` | `{space, title, description?, fields: [{id?, label, kind: short_text\|long_text\|choice\|multi_choice\|email\|date\|number\|checkbox\|file_link, required?, options?, help?}], target: {kind: task\|post\|ticket, post?, owner?, title?, ticket_kind?}, public?, open?, pow_bits?, confirmation?}` | make an intake form (space admins); each response becomes a task on a post, a Request post or a Counter ticket, written by @furnace with a form_submission card |  | yes | yes |
+| `form_update` | `{form, title?, description?, fields?, target?, public?, open?, pow_bits?, confirmation?}` | change a form (space admins); open false stops responses |  | no | yes |
+| `form_delete` | `{form}` | remove a form and its list of responses; the posts, tasks and tickets it made stay |  | no | yes |
+| `form_submissions` | `{form, limit?}` | a form's responses, newest first (space admins) |  | no | yes |
+| `form_submit` | `{form, answers}` | answer a form as yourself; answers are {field id: value} |  | no | yes |
+| `form_builder` | `{space}` | a link to the form builder page for a space (space admins), for a web panel; good for 12 hours |  | yes | yes |
+| `form_open` | `{form}` | a link to fill in a form as yourself, for a web panel; good for 12 hours |  | no | yes |
+| `spend` | `{by?: person\|space\|vendor\|kind\|item\|month, days?}` | AI and SaaS spend you can see, with what's missing |  | no | yes |
+| `spend_lines` | `{limit?}` | the latest spend lines |  | no | yes |
+| `spend_add` | `{vendor, item?, kind?: ai\|saas\|seat\|infra\|other, amount?, currency?, tokens_in?, tokens_out?, person?, space?, note?}` | record spend; AI usage is priced from the model |  | yes | yes |
+| `spend_import` | `{file or csv, source?}` | CSV of date,person,space,vendor,item,kind,amount,currency,note (invoices, seats, KeyRotate or FrontierStack exports) |  | no | yes, without `file` |
+| `spend_prices` |  | Prices per million tokens for each model |  | no | yes |
+| `spend_price` | `{model, input?, output?, currency?}` | set a model's price per million tokens (Master Smiths); leave the prices out to remove |  | no | yes |
+| `counters` |  | The Counters you work, with how many tickets wait and how many are past their SLA |  | no | yes |
+| `counter` | `{space, status?}` | The Counter's tickets, most urgent first, each with sla {first_response_due, resolution_due, state: ok\|warning\|breached\|paused\|met}, tags and votes |  | yes | yes |
+| `ticket` | `{ticket}` | one ticket, its SLA, and what the customer has seen |  | no | yes |
+| `ticket_update` | `{ticket, status?, priority?, assignee?, kind?, public?, tags?}` | status new/open/waiting/solved/closed (waiting, solved and closed stop the SLA clock); public puts it on The Forecourt |  | no | yes |
+| `desk_report` | `{space, from?, to?}` | The Counter's report for a period (ms or YYYY-MM-DD; the last 30 days by default): opened, closed, median first-response and resolution times, SLA met %, by priority, owner and tag, and the Forecourt's top suggestions by votes |  | yes | yes |
+| `desk_report_csv` | `{space, from?, to?, to_file?}` | the Counter's report for a period as a CSV, one row per ticket, no customer names or addresses; space admins. With to_file (a path on this device) it is saved there -> {path, bytes, rows}; else -> {csv, rows} |  | yes | yes, without `to_file` |
+| `ticket_reply` | `{ticket, body}` | answer the customer (also posted in the ticket's thread); other comments stay internal |  | no | yes |
+| `ticket_escalate` | `{ticket, space, title?, note?, type?}` | turn a report into a work post in a team space, linked both ways |  | yes | yes |
+| `ticket_to_list` | `{ticket, list, values?}` | add a suggestion to a list, linked back to the ticket |  | no | yes |
+| `company` |  | This server's company id (a hash of its post-quantum key) and its signed record |  | no | yes |
+| `find_company` | `{id: c_…}` | find a company's servers through Blastfurnace's discovery table, checked against its key |  | no | yes |
+| `anchor` | `{post}` | snapshot an important thread for anchoring on the host's blockchain (space admins and checkers) |  | yes | yes |
+| `anchors` | `{post}` | a thread's anchors: batch, Merkle proof, chain and transaction |  | yes | yes |
+| `anchor_verify` | `{post}` | check the anchored snapshots against this device's own copy of the thread |  | yes | yes |
+| `mark_read` | `{post}` |  |  | yes | yes |
+| `mark_unread` | `{post}` |  |  | yes | yes |
+| `mark_space_read` | `{space}` |  |  | yes | yes |
+| `follow` | `{post, on?}` |  |  | yes | yes |
+| `snooze` | `{post, until?}` | until is ms since 1970, null to wake |  | yes | yes |
+| `versions` | `{target}` | earlier versions of a post or comment | read-only | no | yes |
+| `pin` | `{target, on?}` | pin a post or comment in its space (members), or unpin it with on: false (feature pins) |  | no | yes |
+| `pins` | `{space}` | the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}] |  | yes | yes |
+| `save` | `{target, on?, note?, done?, remind_at? (ms or RFC 3339; null takes it away) \| remind_in_minutes?}` | save a post or comment for later (only you see it), or take it off with on: false; remind_at sets a Bellows reminder about it then (feature saved) |  | no | yes |
+| `saved` | `{done?}` | your saved items, newest first; done ones too with done: true |  | no | yes |
+| `set_status` | `{emoji?, text?, until? (ms) \| in_minutes?, clear?, dnd_minutes? \| dnd_until?}` | your custom status, and do not disturb (quiet like quiet hours until it ends; dnd_minutes: 0 ends it) (feature status) |  | no | yes |
+| `presence` | `{handles?}` | status and presence of people (all, or these handles): [{handle, emoji, text, until, dnd_until, presence: active\|away\|dnd, last_active}] |  | no | yes |
+| `usergroups` |  | User groups (@team handles): [{handle, name, description, members, mine}]; also updates which groups count as mentioning you (feature usergroups) |  | no | yes |
+| `usergroup` | `{handle, name?, description?, members?: [handles], add?, remove?}` | make a user group, or change one you made (server admins: any); mentioning @handle reaches its members in the space |  | no | yes |
+| `usergroup_delete` | `{handle}` | delete a user group you made (server admins: any) |  | no | yes |
+| `keywords` |  | Your notification keywords (feature keywords) |  | no | yes |
+| `set_keywords` | `{keywords: [words or phrases]}` | new posts and comments with any of them show in Needs you |  | no | yes |
+| `schedule` | `{space, title, body?, type? \| post, body, parent?; at (ms or RFC 3339) \| in_minutes}` | sign a post or comment now to go out later; the server sends it then. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled) |  | yes | yes |
+| `scheduled` |  | Your scheduled messages: waiting, and sent or failed in the last week, and those held on this device for encrypted spaces: [{id, kind, space, post?, title?, body, at, state: pending\|held\|sent\|failed, error, on_device?}] |  | yes | yes |
+| `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out |  | no | yes |
+| `mute` | `{target: space or post, until? (ms) \| in_minutes?, mentions?: true}` | mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute) |  | no | yes |
+| `unmute` | `{target}` | end a mute |  | no | yes |
+| `mutes` |  | Your mutes in force: [{target, kind: space\|post, name, until, mentions, muted_at}] |  | no | yes |
+| `folders` |  | Your own folders of spaces, in order (only you see them): [{id, name, position, spaces}] (feature folders) |  | no | yes |
+| `folder` | `{id?, name?, spaces?: [space ids, in order], position?}` | make a folder of yours (no id) or change one; a space is in one folder at a time |  | no | yes |
+| `folder_delete` | `{id}` | delete a folder of yours (its spaces stay) |  | no | yes |
+| `personal` |  | Your mutes, folders and settings as the server keeps them for all your devices: {rev, mutes, folders, prefs: {read_receipts, translate_to, auto_translate}} |  | no | yes |
+| `personal_prefs` | `{read_receipts?: bool (null: the default, on), translate_to?: language tag, auto_translate?: bool}` | your own settings; turning read receipts off also hides others' from you |  | no | yes |
+| `categories` |  | The server's categories of spaces, in order, each with the spaces in it you can see: [{id, name, position, spaces: [{space, name, kind, position}]}] (feature categories) |  | no | yes |
+| `category` | `{id?, name?, position?, delete?}` | make, rename, move or delete a server category (server admins) |  | no | yes |
+| `space_category` | `{space, category: id \| null, position?}` | put a space in a category or take it out (manage.space in that space, or a server admin) |  | yes | yes |
+| `receipts` | `{post \| space}` | who in the space has read a post and how far down its comments: {shown, why?, readers: [{handle, name, upto, upto_kind, all, seen_at}], unread: [handles]}; with space, whether receipts show there (feature receipts) |  | no | yes |
+| `receipts_set` | `{space, on}` | turn read receipts on or off for a space (manage.space; in a direct message, anyone in it). Off by default, direct messages too; in an encrypted space they show only when every member turned theirs on |  | yes | yes |
+| `translate` | `{target, to?: language tag (default: your translate_to)}` | a post or comment translated by the server's AI, kept per language -> {text, to, cached, model}; in an encrypted space it isn't asked ({skipped: "e2ee"}); refused where the space turned it off (feature translate) |  | no | yes |
+| `translate_set` | `{space, on}` | let the server's AI translate in this space or not (manage.space) |  | yes | yes |
+| `space_export` | `{space, scope?: space \| mine}` | start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export) |  | yes | yes |
+| `space_exports` | `{export?}` | your exports (or one): [{export, space, scope, state: queued\|running\|done\|failed\|expired, size, digest, download, expires_at}] |  | no | yes |
+| `space_export_download` | `{export, save_to: a path or folder on this device}` | download a finished export -> {path, size, sha256} |  | no | yes |
+| `unfurl` | `{url, space?}` | a link's preview: {url, title, description, site_name, image, kind: page\|oembed, card}; the server fetches it safely; in an encrypted space it isn't asked ({skipped: "e2ee"}) (feature unfurl) |  | yes | yes |
+| `dm` | `{handles: [..], name?}` | the direct message with exactly these people (a group one with several), made if there isn't one -> {space, created} |  | no | yes |
+| `forward` | `{target, space \| post, note?, title?}` | share a post or comment in another space (a new post) or thread (a comment), quoted, with a forwarded card; never out of an encrypted space into one that isn't |  | no | yes |
+| `templates` |  | Built-in space templates: community, incident, project, support, team |  | no | yes |
+| `space_template` | `{space}` | a template from a space: topic, kind, pinned posts and lists' columns (no conversation) |  | yes | yes |
+| `create_from_template` | `{template: id or template, name, topic?, kind?}` | make a space from a template, with its posts (pinned as marked) and lists |  | no | yes |
+| `find_server` | `{query?, via?: [server urls], hub?: {url, key}}` | find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns\|well_known\|tailnet\|local\|dht_name\|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last |  | no | yes |
+| `connect_forge` | `{space, forge: gitea\|forgejo\|github\|gitlab, repo_url?}` | webhook URL and secret, and where to paste them |  | yes | yes |
+| `disconnect_forge` | `{hook}` | stop a forge posting into a space (space admins) |  | no | yes |
+| `connect_radicle` | `{space, rid, httpd, web?}` | follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI |  | yes | yes |
+| `radicle_connections` | `{space?}` | the Radicle repositories followed in your spaces: [{hook, space, rid, name, httpd, url, write, last_sync, error, can_manage}] |  | yes | yes |
+| `forge_sync` | `{hook}` | read a polled forge connection (Radicle) now -> {events} |  | no | yes |
+| `server_ai` |  | The server's own AI (admins): {provider, model, endpoint, has_key} |  | no | yes |
+| `set_server_ai` | `{provider, model?, endpoint?, key?}` | set the server's AI (admins). provider: off; a subscription with no API key: vibeproxy (VibeProxy on the server's machine, default http://127.0.0.1:8317/v1), claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (any OpenAI-compatible endpoint, such as Ollama); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key "" forgets a stored key |  | no | yes |
+| `server_ai_models` |  | The models the server's AI provider offers: {provider, models} |  | no | yes |
+| `mcp_add` | `{space, name, url, token?, client_id?, client_secret?}` | add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server |  | yes | yes |
+| `mcp_servers` | `{space?}` | the MCP servers you can see: [{id, space, name, url, status: connected\|needs sign-in, granted_to}] |  | yes | yes |
+| `mcp_sign_in` | `{mcp}` | a fresh sign-in link for an MCP server (space admins) |  | no | yes |
+| `mcp_grant` | `{mcp, account, on?}` | let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle |  | no | yes |
+| `mcp_remove` | `{mcp}` | remove an MCP server (space admins) |  | no | yes |
+| `mcp_tools` | `{mcp, run?}` | the tools an MCP server offers |  | yes | yes |
+| `mcp_call` | `{mcp, tool, arguments?, run?}` | call one tool of an MCP server through the server, for the run's Apprentice when run is given; {content, structured?, is_error}. Recorded in the run's log |  | yes | yes |
+| `mcp_calls` | `{run}` | \| {mcp}: the MCP tool calls made for a run, or through a server: [{tool, server, agent, ok, ms, error, at}] |  | yes | yes |
+| `mcp_config` | `{run?, space?}` | an MCP configuration for Claude Code or Codex ({mcpServers: {name: {type: http, url, headers}}}) that reaches this space's servers through Blastfurnace, as this device; give run so calls count for the run's Apprentice |  | no | yes |
+| `connect_basecamp` | `{space, client_id, client_secret, account?, name?}` | connect Basecamp to a space (space admins). Register an app at launchpad.37signals.com/integrations with redirect_uri as answered; open sign_in in a browser. To-dos become Request posts, messages Discussion posts, comments arrive as comments |  | yes | yes |
+| `basecamps` | `{space?}` | Basecamp connections: [{id, space, name, status, last_sync, error}] |  | yes | yes |
+| `basecamp_sign_in` | `{basecamp}` | a fresh sign-in link (space admins) |  | no | yes |
+| `basecamp_sync` | `{basecamp}` | read what changed in Basecamp now |  | no | yes |
+| `disconnect_basecamp` | `{basecamp}` | stop following a Basecamp account (space admins) |  | no | yes |
+| `basecamp_action` | `{post, do: comment\|complete\|reopen, body?}` | act in Basecamp on the to-do or message a post came from; comments go through the secret firewall |  | yes | yes |
+| `tool_projects` | `{space, tool, token, email?, site?, key?}` | what a project tool's token can follow, to pick from (space admins); nothing is kept: [{id, name, extra?}]. tool is linear, jira, asana, trello, monday or clickup; Jira also needs email and site (acme.atlassian.net), Trello key |  | yes | yes |
+| `connect_tool` | `{space, tool, token, project, email?, site?, key?, name?}` | follow a Linear team, Jira project, Asana project, Trello board, monday.com board or ClickUp list in a space (space admins). project is an id, key or name from tool_projects. Items become Request posts with a card, comments arrive as comments; the first sync starts at once. -> {id, tool, project: {id, name}, status} |  | yes | yes |
+| `tool_connections` | `{space?}` | project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error}]; never their tokens |  | yes | yes |
+| `tool_sync` | `{connection}` | read what changed in the tool now -> {events} |  | no | yes |
+| `disconnect_tool` | `{connection}` | stop following a project tool (space admins); its posts stay |  | no | yes |
+| `connect_t3` | `{space, url, project?, name?, token?}` | connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts |  | yes | yes |
+| `t3_connections` | `{space?}` | T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error}] |  | yes | yes |
+| `t3_sign_in` | `{t3}` | a fresh T3 Code sign-in link (space admins) |  | no | yes |
+| `t3_sync` | `{t3}` | read what changed in T3 Code now |  | no | yes |
+| `disconnect_t3` | `{t3}` | stop following a T3 Code environment (space admins) |  | no | yes |
+| `t3_action` | `{post, do: reply\|answer\|deny, body?, run?}` | act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code |  | yes | yes |
+| `tool_action` | `{post, do: comment\|status\|close\|reopen\|assign\|due, body?, status?, assignee?, due?}` | act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall |  | yes | yes |
+| `tool_statuses` | `{post}` | the statuses the item behind a post can move to: [{id, name, done}] |  | yes | yes |
+| `tool_people` | `{post}` | the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username) |  | yes | yes |
+| `slack_connect` | `{bot_token, signing_secret?, app_token?}` | connect the server to a Slack app (server admins). bot_token is xoxb-…; signing_secret checks the Events API (point it at events_url); app_token (xapp-…) turns on Socket Mode for servers without a public address. Tokens stay in the server's encrypted database -> {id, team, team_name, bot_user, status, socket_mode, events_url} |  | no | yes |
+| `slack_status` | `{}` | Slack connections: {connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links, error?, events_url?}]}; never tokens |  | no | yes |
+| `slack_disconnect` | `{connection?}` | disconnect Slack and unlink its channels (server admins); posts stay |  | no | yes |
+| `slack_link` | `{space, channel, connection?, outbound?}` | link a Slack channel (id or #name) to a space (space admins); adds @furnace as an agent. Messages become Discussion posts and thread replies comments, with a slack_message card; posts and comments written in the space go to Slack (posts to the space's first outbound channel) -> {id, space, channel, channel_name, outbound, note?} |  | yes | yes |
+| `slack_links` | `{space?}` | linked Slack channels: [{id, connection, space, channel, channel_name, outbound, team_name, created_at}] |  | yes | yes |
+| `slack_unlink` | `{link}` | stop bridging a channel (space admins); posts stay |  | no | yes |
+| `slack_backfill` | `{link, limit?, replies?}` | import a linked channel's recent history, oldest first (space admins): limit top-level messages (default 100, at most 1000) and, unless replies is false, up to 50 threads -> {posts, comments, read, threads} |  | no | yes |
+| `slack_link_me` | `{unlink?}` | a one-time code (15 minutes) to send the Slack app in a direct message, so your Slack messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Slack identity |  | no | yes |
+| `slack_people` | `{connection?}` | Slack people seen, for matching to accounts (server admins): [{connection, user, name, avatar, email, account, handle}] |  | no | yes |
+| `slack_confirm` | `{user, account?, connection?}` | link a Slack person (U…) to an account (id or @handle), say after checking their email matches; without account, unlink (server admins) |  | no | yes |
+| `flux_status` | `{}` | Flux, the Buzz/Nostr link: {enabled, pubkey, npub, company, endpoint, node, relays: [{url, state, authed, queued, failed, refused, last_event, relay_pubkey, error?}], links, announcement} |  | no | yes |
+| `flux_link` | `{space, relays, group, mode?, name?, outbound?, backfill_hours?}` | link a space to a Buzz channel (Master Smiths): relays are wss:// addresses (a list or comma-separated), group the channel's NIP-29 id (h tag), mode forum (roots become posts, replies comments) or stream (a chat: each day's messages on one post). Adds @furnace as an agent. The link is pending until the channel's admin adds the furnace's npub -> {id, space, relays, group, mode, state, furnace: {pubkey, npub}, next} |  | yes | yes |
+| `flux_links` | `{space?}` | Buzz links: [{id, space, relays, group, group_id, mode, state, outbound, node, error, last_event, refused, queued, bridged, created_by, created_at}] |  | yes | yes |
+| `flux_unlink` | `{link}` | stop bridging a Buzz channel (Master Smiths and space admins); posts stay |  | no | yes |
+| `flux_rotate` | `{}` | give the furnace a new Nostr key (server admins); links go back to pending until each channel's admin adds the new npub -> {pubkey, npub, previous} |  | no | yes |
+| `flux_node` | `{relay?}` | run as a Flux node beside this Buzz relay (server admins): every channel whose admins add the furnace becomes a space of its own; without relay, stop -> {node} |  | no | yes |
+| `flux_identity_start` | `{unlink?}` | link your Nostr key: a one-time challenge (30 minutes) and the kind 31641 claim to sign with your key, in Buzz say -> {challenge, expires_at, company, account, furnace, template, how}; with unlink, forget your Nostr key |  | no | yes |
+| `flux_identity_finish` | `{event}` | finish linking with your signed claim (a Nostr event, as JSON or a string); the furnace answers with an ML-DSA attestation of your key (kind 31642) -> {pubkey, npub, account, attestation, event} |  | no | yes |
+| `flux_policy` | `{space, buzz?, native_only?}` | a space's approval policy for Buzz; with buzz or native_only, set it (space admins). Buzz approvals are classical-signed; actions in native_only (default release, merge_main, money, delete) need an approval in Blastfurnace -> {space, policy: {buzz, native_only}} |  | yes | yes |
+| `flux_approval_request` | `{post, approval, summary?}` | ask the post's linked Buzz channel to approve an action (reviewers and up); approval names the action (release, merge_main, money, delete, deploy, …) -> {request, event, action, native, link} |  | yes | yes |
+| `flux_approvals` | `{request?, post?}` | answers from Buzz: [{request, post, action, native, request_event, event, pubkey, account, approve, assurance, satisfies, reason, sig, at}]; satisfies is false for unlinked people and for actions that need a native approval |  | yes | yes |
+| `server_ai_providers` | `{}` | every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's) |  | no | yes |
+| `ai_complete` | `{prompt, system?, space?}` | one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model} |  | no | yes |
+| `connectors` |  | Claude, ChatGPT and other MCP connectors signed in as you through &lt;server>/mcp: [{id, space?, name, device, live, created_at, last_used}] |  | yes | yes |
+| `disconnect_connector` | `{connector}` | sign a connector out for good (its device too) |  | no | yes |
+| `connector_url` | `{space?}` | the address to add as a connector in Claude or ChatGPT (one workspace with space) |  | yes | yes |
+| `integration_tokens` | `{all?}` | integration tokens (bfit_…) for apps such as Butter: yours and those naming spaces you're an admin of; all: true lists every token and space hook on the server (server admins): [{id, kind, name, account, handle, spaces, scopes, device, created_at, expires_at, last_used, revoked}] |  | no | yes |
+| `integration_token_revoke` | `{id}` | revoke an integration token (yours, one naming a space you're an admin of, or any as a server admin) or delete a space hook; its device is signed out at once |  | no | yes |
+| `integration_policy` | `{space, who?: members\|admins}` | who may make integration tokens for the space, and the tokens and hooks that name it (space admins) |  | yes | yes |
+| `space_hooks` | `{space}` | the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}] |  | yes | yes |
+| `space_hook_delete` | `{id}` | delete a space hook |  | no | yes |
+| `communities` | `{server?}` | the server's listed communities, for anyone (no sign-in needed with server): [{space, name, topic, description, members, verification, join_url?, counter?, forked_from?, moved_to?}] | read-only | no | yes |
+| `community` | `{space}` | a community's settings and state; moderators also get settings, owner and open_posts | read-only | yes | yes |
+| `community_enable` | `{space, listed?, description?, verification?: none\|email\|approved, slow_mode_secs?, guest_write?: all\|open_posts\|none, guest_uploads?, guest_commands?, rules?, notify_url?, pow_bits?}` | make a space a public community (space admins): adds @furnace as an admin, then -> the community, with notify_secret once. Waits for a server admin when the server's policy is approval |  | yes | yes |
+| `community_update` | `{space, ...settings}` | change a community's settings (space admins); settings left out stay; hub_listed: true also publishes a listed community to the hub's directory |  | yes | yes |
+| `community_approve` | `{space}` | let a waiting community go live (server admins) |  | yes | yes |
+| `community_link_create` | `{space, role?: guest\|member, expires?, max_uses?}` | a join link /join/{code} (space admins) -> {code, url, role, expires_at, max_uses, uses} |  | yes | yes |
+| `community_links` | `{space}` | the community's join links (space admins) | read-only | yes | yes |
+| `community_link_revoke` | `{code}` | stop a join link |  | no | yes |
+| `community_verify` | `{space, code}` | the code a community mailed you (verification email) |  | yes | yes |
+| `community_waiting` | `{space}` | people waiting to be let in (moderators) | read-only | yes | yes |
+| `community_admit` | `{id, accept?}` | let someone in, or not (moderators) |  | no | yes |
+| `community_moderate` | `{space, handle, do: mute\|timeout\|ban\|unmute\|unban, minutes?, reason?}` | moderators (reviewers, admins, owners); a timeout is a mute that ends (10 minutes unless minutes); a ban removes them and keeps join links from letting them back |  | yes | yes |
+| `community_moderation` | `{space}` | who is muted, timed out or banned (moderators) | read-only | yes | yes |
+| `community_report` | `{target, reason?}` | report a post or comment to the community's moderators -> {report} |  | no | yes |
+| `community_reports` | `{space, state?: open\|resolved\|all}` | the moderator queue | read-only | yes | yes |
+| `community_report_resolve` | `{id, do: dismiss\|delete\|mute\|timeout\|ban, minutes?}` | settle a report (moderators) |  | no | yes |
+| `community_post_open` | `{post, open?}` | let guests comment on a post when guest_write is open_posts (moderators) |  | yes | yes |
+| `community_export` | `{space}` | the community as a signed bundle (its signed events, members' public profiles and keys, installed apps' manifests; no secrets) to fork it onto another server (space admins) -> {bundle, digest, sig} |  | yes | yes |
+| `community_import` | `{bundle}` | a bundle from community_export becomes a new community here, marked forked_from -> {space, posts, comments, forked_from, apps} |  | no | yes |
+| `community_forks` | `{space}` | the community's fork links, forked_from and moved_to (members) |  | yes | yes |
+| `community_fork_link` | `{space, mirror?: both\|to_fork\|to_original, domain?}` | ask the original's server to link this fork with it (owners of a community made by community_import); the original's owners accept or decline. domain when forked_from's server can't be reached -> the link, state requested |  | yes | yes |
+| `community_fork_accept` | `{link, mirror?, moved?}` | accept a fork's request to link (the original's owners): new posts are mirrored as mirror says (both, to_fork or to_original); moved: true also marks the original moved_to the fork |  | no | yes |
+| `community_fork_decline` | `{link}` | decline a fork's request to link (the original's owners) |  | no | yes |
+| `community_fork_stop` | `{link}` | stop a fork link, from either side; nothing more is mirrored |  | no | yes |
+| `community_moved` | `{space, to: {server, space?, url?, note?} \| null}` | mark a community as moved (owners); clients show where it went |  | yes | yes |
+| `self_serve_policy` | `{communities?, apps?: open\|approval\|off, communities_per_account?, apps_per_account?, max_concurrency?}` | who may make communities and apps without an admin; with values, change it (server admins) |  | no | yes |
+| `apps` | `{all?}` | bot apps: yours in full, others' active ones in brief; all lists every app (server admins) | read-only | no | yes |
+| `app` | `{app}` | one app (id or @handle) | read-only | no | yes |
+| `app_update` | `{app, manifest}` | a new manifest (the handle stays) |  | no | yes |
+| `app_approve` | `{app}` | let a waiting app go live (server admins) |  | no | yes |
+| `app_delete` | `{app}` | delete an app; its bot leaves every space |  | no | yes |
+| `app_manifest_check` | `{manifest}` | what a conforming server makes of a manifest -> {ok, digest, handle, commands} | read-only | no | yes |
+| `app_install` | `{app, space, scopes?: [commands, post, read], quota?: {per_hour?, per_day?}}` | install an app in a space (space admins): adds its bot as an agent, then records the install |  | yes | yes |
+| `app_uninstall` | `{app, space}` | uninstall an app; its bot leaves |  | yes | yes |
+| `space_apps` | `{space}` | the apps installed in a space, with their scopes and quotas | read-only | yes | yes |
+| `commands` | `{space}` | the slash commands you can run in a space, for autocomplete: {builtins, commands: [{name, invoke, qualified, ambiguous, description, options, scope, cooldown_secs, cost, app}]}; invoke is /app:name when two apps define the name | read-only | yes | yes |
+| `command_run` | `{space \| post, parent?, text: "/imagine a red kiln" \| command + options, app?}` | run an app's slash command -> {invocation, state: queued\|running, position?, placeholder: {post, comment}}; refusals (quota, cooldown, credits, bad options) are answered only to you |  | no | yes |
+| `command_cancel` | `{invocation}` | cancel your queued or running command (or, as a moderator, anyone's) |  | no | yes |
+| `command_invocations` | `{space?}` | your recent commands and their state and queue position | read-only | yes | yes |
+| `app_action` | `{target, button}` | press an app's button (what card_action runs for app_action buttons): the app gets the button's custom_id as a new interaction |  | no | yes |
+| `credits` | `{app}` | your credits with an app, and the ledger | read-only | no | yes |
+| `community_directory` | `{server?, q?, category?, tag?, language?, sort?: members\|new\|name, across?}` | find communities: this server's listed ones and, unless across is false, those of the servers it federates with or its admin added, and those published to the hub's directory when the server uses one (each marked with its server and how: here\|peer\|hub; hub: false skips the hub); works signed out with server -> {communities, servers, categories} | read-only | no | yes |
+| `app_directory` | `{server?, q?, category?, sort?: installs\|new\|name, across?, hub?}` | find bot apps to install, with their commands, scopes and portable manifest: this server's, its peers' and the hub directory's (how: here\|peer\|hub; a hub entry names its home server and manifest digest) -> {apps, servers, categories} | read-only | no | yes |
+| `app_list` | `{app, listed?, hub?}` | show (or hide, listed: false) your app in the app directory; hub: true also publishes it, signed by this server, to the hub's directory so any server can find it (when this server uses a hub's directory) |  | no | yes |
+| `community_templates` | `{server?}` | templates to start a community from: [{id, name, description, settings, posts, apps}] | read-only | no | yes |
+| `community_template` | `{space}` | a template made from a community: its settings (no notify_url), starter posts and apps by handle and manifest digest (space admins) | read-only | yes | yes |
+| `community_from_template` | `{name, template: id \| template}` | a new community from a template: the space, its settings, starter posts (opened to guests where the template says) and its apps where this server has the same manifest -> {space, community, posts, apps_installed, apps_missing} |  | no | yes |
+| `directory_settings` | `{federated?, peers?: [url]}` | which other servers the directory asks: those this one federates with (federated) and peers; with values, change it (server admins) |  | no | yes |
+| `credits_grant` | `{app, handle, amount, note?}` | give (or take, negative) credits (the app's owner or server admins) |  | no | yes |
+| `admin_health` |  | Server admins: the server's health, {status: ok\|warning\|error, checks: [{id, label, value, status: ok\|warning\|error\|off, detail?}]} |  | no | yes |
+| `admin_settings` |  | Server admins: every server setting, {settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?: [{value, label}], help?, restart}]} |  | no | yes |
+| `set_admin_settings` | `{values: {key: value}}` | change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start |  | no | yes |
+| `admin_logs` | `{level?: info\|warning\|error, since?, limit?}` | the server's recent log lines, [{at, level, target, message}] (server admins) |  | no | yes |
+| `admin_log_segments` |  | The server's encrypted (PLE1) log segments: [path] (server admins) |  | no | yes |
+| `admin_log_read` | `{path}` | open one encrypted log segment, {source, opened, ending, records} (server admins; audited) |  | no | yes |
+| `admin_audit` |  | The audit log, {verified_entries, entries} (server admins) |  | no | yes |
+| `admin_anchor` |  | Where important threads are anchored: {chain, command, every_minutes, explorer} (server admins) |  | no | yes |
+| `set_admin_anchor` | `{chain?, every_minutes?, explorer?}` | change anchoring (server admins; the command is set on the server's machine) |  | no | yes |
+| `admin_keys` |  | Admin keys held by supervisors: [{id, name, account, created_at, last_used}] (server admins) |  | no | yes |
+| `create_admin_key` | `{name}` | an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only, shown once: {id, name, key} |  | no | yes |
+| `revoke_admin_key` | `{key}` | revoke an admin key by id |  | no | yes |
+| `connect_meetings` | `{space, provider: granola\|fireflies, api_key, name?}` | bring a meeting-notes tool's minutes into a space (space admins). Each meeting becomes a post with a meeting card (When, Attendees, Source, Link, Action items) and a Make to-dos button |  | yes | yes |
+| `meeting_sources` | `{space?}` | meeting-notes connections: [{id, space, provider, name, last_sync, error}] |  | yes | yes |
+| `meetings_sync` | `{meetings}` | read new meetings now |  | no | yes |
+| `disconnect_meetings` | `{meetings}` | stop reading a meeting-notes tool (space admins) |  | no | yes |
+| `meeting_import` | `{space, title, minutes, source?, url?, when?, attendees?, id?}` | bring in minutes from anywhere (Otter, Fathom, Zoom, Google Meet, Teams, a Gathering) as a meeting post; action items are found in them -> {post, action_items} |  | yes | yes |
+| `voice_rooms` | `{space?}` | voice and stage rooms and live huddles in your spaces, each with who is in it (live: participants, speakers, audience, queue) and what you may do there (you) |  | yes | yes |
+| `voice_room` | `{room}` | one room: settings, media (mesh or sfu), live state, recordings |  | no | yes |
+| `voice_room_create` | `{space, name, kind?: voice\|stage, max?, locked?, allow_agents?, allow_guests?, recording_consent?}` | a persistent voice or stage room (space admins) |  | yes | yes |
+| `voice_room_update` | `{room, name?, max?, locked?, allow_agents?, allow_guests?, recording_consent?}` | change a room; people no longer allowed are let go |  | no | yes |
+| `voice_room_delete` | `{room}` | delete a voice or stage room; everyone in it is let go |  | no | yes |
+| `huddle_start` | `{space? \| post?, name?}` | start a huddle on a space or a post (or get the one already live); @furnace posts a card that is updated with duration and participants when it ends |  | no | yes |
+| `huddle_end` | `{room}` | end a huddle (its starter or a space admin) |  | no | yes |
+| `voice_join` | `{room, consent?, muted?, as?: speaker}` | join a room -> {session, participant, media, peers, ice, sfu?: {url, token}, room}; in a mesh, the joiner sends offers to peers |  | no | yes |
+| `voice_leave` | `{room}` | leave a room; the last one out of a huddle ends it |  | no | yes |
+| `voice_state` | `{room, muted?, deafened?, video?, screen?, speaking?, hand?}` | your flags, seen by everyone in the room |  | no | yes |
+| `voice_signal` | `{room, to, type: offer\|answer\|ice\|bye\|restart, data}` | a WebRTC signalling message to one participant |  | no | yes |
+| `voice_poll` | `{room, after?, wait?}` | wait up to 25 s for signalling messages and room changes -> {messages, next, reset, room}; remembers where it got to |  | no | yes |
+| `voice_token` | `{room}` | a fresh SFU access token for a room on the SFU |  | no | yes |
+| `voice_ice` |  | ICE servers with time-limited TURN credentials |  | no | yes |
+| `voice_moderate` | `{room, do: mute\|unmute\|kick\|ban\|unban\|invite\|audience, account}` | moderators: server-mute, remove, ban, invite to speak or move to the audience |  | no | yes |
+| `voice_stage` | `{room, do: request\|cancel\|accept\|decline\|audience}` | on a stage, ask to speak, take up an invitation or step down |  | no | yes |
+| `voice_settings` | `{mesh_max?, signal_rate?, sfu_url?, sfu_api_key?, sfu_api_secret?, stun?, turn?, turn_secret?, turn_ttl?, token_ttl?}` | server admins: the SFU, STUN and TURN; no fields reads them |  | no | yes |
+| `file_upload` | `{local_file, name?, mime?, post? \| comment?}` | send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day |  | no | yes |
+| `attach` | `{target \| post \| comment, file \| files, off?}` | attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]} |  | no | yes |
+| `file_download` | `{file, to, range?, text?}` | save a file you may read to a path or folder on this device (range: "bytes=0-99"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted} |  | no | yes, without `to` |
+| `attachments` | `{space?, post?}` | files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]} |  | yes | yes |
+| `file_info` | `{file}` | a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]} |  | no | yes |
+| `library_file` | `{file \| local_file, path, note?}` | put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path} |  | no | yes |
+| `smelter_upload` | `{local_file}` | send a file on this device (a Slack export ZIP, a Discord export, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size} |  | no | yes |
+| `smelter_preview` | `{source, space?, file? \| local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}` | read a Slack export, a Discord export (DiscordChatExporter JSON, one file or a ZIP), or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], roles (Discord's, with members, kept for mapping later), warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id\|new\|skip}, people: {person: handle\|""}, statuses: {status: todo\|doing\|done\|cancelled}, add_members?} |  | yes | yes |
+| `smelter_import` | `{...as smelter_preview}` | start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported |  | no | yes |
+| `smelter_jobs` |  | Your imports, newest first: [{id, source, state: queued\|running\|done\|failed\|cancelled, counts, errors, error, request, created_at, finished_at}] |  | no | yes |
+| `smelter_job` | `{id}` | one import's progress, counts and errors |  | no | yes |
+| `smelter_cancel` | `{id}` | stop an import; what it wrote stays, and running it again carries on |  | no | yes |
+| `meeting_tasks` | `{post, items?: [{text, who?, owner?, due?}]}` | make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]} |  | yes | yes |
+| `ui_map` | `{app?}` | the Mac app's UI map (uimap/1; Smithy unless app is another bundle id): its screens and their controls, each with an id, label, role and action. macOS, on your own computer only -> {app, path, map} | read-only | no | no (LOCAL_ONLY) |
+| `ui_state` | `{app?}` | what the Mac app shows now, from its ui-state.json (uistate/1) -> {app, path, state: {screen, visible: [control ids], focused?, at}} | read-only | no | no (LOCAL_ONLY) |
+| `ui_do` | `{id, app?}` | press a control of the Mac app by its id from ui_map (unknown ids are refused), through the app's blastfurnace://ui/do URL -> {via: url, url, screen, id, label?, action?: the core action it runs, which you may call directly instead} |  | no | no (LOCAL_ONLY) |
+| `ui_go` | `{screen, app?}` | show one of the Mac app's screens by its id from ui_map, through its blastfurnace://ui/go URL -> {via: url, url, screen} |  | no | no (LOCAL_ONLY) |
+| `jj_changes` | `{path, revset?, repo?}` | the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit and the change it sits on; {repo, changes: [{change, commit, title, parent}]}. Reads only |  | no | no (LOCAL_ONLY) |
+| `jj_publish` | `{path, revset?, repo?}` | tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked} |  | no | no (LOCAL_ONLY) |
+| `link_change` | `{post, repo, change}` | link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change |  | yes | yes |
+| `changes` | `{post}` | \| {repo, change} \| {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts} |  | yes | yes |
+| `forge_action` | `{post, do: comment\|close\|reopen\|label\|merge\|review\|merge_stack\|queue_add\|queue_remove\|swarm_approve\|swarm_close\|swarm_queue, body?, labels?, method?: merge\|squash\|rebase, delete_branch?, event?: approve\|request_changes\|comment, confirmed?}` | act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts "confirm:". Comments and reviews go through the secret firewall |  | yes | yes |
+| `stacks` | `{space?, repo?}` | stacked changes in your spaces (a pull request whose base is another's head branch, a jj change on another's change, a Radicle patch on another's head): [{post (the stack's post: the bottom change's), space, space_name, hook, forge, repo, via: branch\|change\|patch, title, changes: [{post, number, label, title, state, checks, mergeable, review, head, base, on, queued, url}] bottom first}] |  | yes | yes |
+| `merge_queue` | `{space?, repo?}` | the merge queues of your spaces' forge connections (those with anything queued lately, or the one repo): [{hook, space, space_name, forge, repo, mode: server\|github, items: [{post, number, label, title, state: queued\|merging\|forge, position, checks, mergeable, review, method, added_by, added_at, updated_at, reason, url}], recent: [the last 10 merged, dropped or removed, with reason]}] |  | yes | yes |
+| `queue_add` | `{post, method?: merge\|squash\|rebase}` | put an open pull request in its repository's merge queue: GitHub's own when the base branch has one, else the server's, which merges queued pull requests one at a time once checks pass, dropping (with a note, and a run asked of the space's fixer agent if set) any that fail or conflict; {ok, post, mode, position, queue} |  | yes | yes |
+| `queue_remove` | `{post}` | take a pull request out of the merge queue; {ok, post, queue} |  | yes | yes |
+| `swarms` | `{space?}` | agent change swarms (two or more changes naming the same post or task id) in your spaces: [{task_post, task_title, space, swarm_post, summary, counts: {total, open, merged, closed, checks: {passed, failed, pending}, approved, changes_requested, queued}, changes: [{post, forge, repo, number, label, title, state, checks, mergeable, review, queued, url}]}] |  | yes | yes |
+| `swarm_action` | `{post, do: approve\|close\|queue, method?, confirmed}` | approve, close or queue every open change of the swarm (post: the swarm's post or its task's); needs confirmed: true, else the error starts "confirm:"; carries on past failures: {ok, swarm, task_post, do, done, skipped: [{…, why}], failed: [{…, error}]} |  | yes | yes |
+| `release_create` | `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` | publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts "confirm:"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as} |  | yes | yes |
+| `releases` | `{space?, repo?}` | releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}] |  | yes | yes |
+| `forge_settings` | `{space, fixer?, scribe?, anchor_releases?}` | the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors} |  | yes | yes |
+| `pull_requests` | `{space?, state?: open\|merged\|closed, sort?: updated\|heat, limit?}` | pull requests (and Radicle patches) in your spaces, newest activity first or hottest first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending\|passed\|failed, mergeable?, review?: approved\|changes_requested, updated_at, url, heat: {score, level: spark\|flame\|wildfire\|none, label}}] |  | yes | yes |
+| `forge_token` | `{host, token?}` | link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it |  | no | yes |
+| `forge_tokens` |  | The forges you've linked a token for |  | no | yes |
+| `forge_connection_token` | `{hook, token?}` | the token a forge connection uses for people without their own (space admins); no token clears it |  | no | yes |
+| `activity` |  | A feel for what's moving: pulse, who's active, agents at work, hottest posts, latest happenings | read-only | no | yes |
+| `heat_map` | `{range?: day\|week\|month}` | activity per space and per person over time | read-only | no | yes |
+| `forges` |  | The forges on this Mac, the repositories connected to your spaces, and their settings pages | read-only | no | yes |
+| `add_forge` | `{kind: gitea\|forgejo\|github, url?, name?}` |  |  | no | yes |
+| `remove_forge` | `{forge}` | forget a forge on this device (connections stay) |  | no | yes |
+| `federation_status` |  | Cross-company federation on this server: {enabled, domain, url, key_id, fingerprint, agent, admin, pending_requests}; agent is the federation agent's account, which a space admin makes an admin of a space before inviting |  | no | yes |
+| `federation_settings` | `{enabled?, domain?, url?, hosts?: {domain: url}, rate_per_5min?}` | turn federation on or off and set this server's domain and public address (server admins); hosts pins addresses for domains, tried before DNS. Federation is off until turned on, and then accepts only invites and peers it has a link with -> the settings, key id, fingerprint, pinned peers and blocks |  | no | yes |
+| `federation_invite` | `{space, domain, backfill?: full\|from_now, rules?: {outside_agents?, min_retention_days?, max_retention_days?, moderation?}, days?}` | share a space you host with another company (space admins): finds its server from the domain (DNS SRV _blastfurnace._tcp, then https://domain/.well-known/blastfurnace) or a company id, pins its key and sends a signed invite bound to that domain (single use, expires in days, default 7). Makes the federation agent a space admin first. -> {link, state, domain, code}: read code to the other admin to check |  | yes | yes |
+| `federation_requests` |  | Invites from other companies waiting for this server's admin: [{id, space, space_name, topic, host, rules, backfill, code, expires_at, peer_key_id}] (server admins) |  | yes | yes |
+| `federation_accept` | `{request, policy?: {agents?, retention_days?, ai?: allowed\|local_only\|not_allowed, legal_hold?}}` | accept an invite (server admins): you become your company's delegate in the space (you add and remove your own people), both servers pin each other's keys and this server copies the space -> the link |  | no | yes |
+| `federation_decline` | `{request}` | decline an invite (server admins) |  | no | yes |
+| `federation_links` | `{space?}` | shared-space links: with space, that space's host, companies and links; without, every link on the server (server admins). Each {id, space, role: host\|partner, peer, state: invited\|pending\|active\|declined\|disconnected\|removed\|cancelled\|expired, muted, rules, policy, backfill, code, cursor, queued, partner_members, error} |  | yes | yes |
+| `federation_disconnect` | `{link}` | end a link. The host removes the partner company's people and stops sending; a partner keeps its copy as it is and receives nothing new (host: space admins or server admins; partner: server admins) |  | no | yes |
+| `federation_mute` | `{link, on?}` | mute a partner company in a space you host (its people read but can't post), or unmute (on false) |  | no | yes |
+| `federation_block` | `{domain \| key, on?}` | refuse a domain or a federation key (key id fk_… or public key) for every request and link; on false unblocks (server admins) |  | no | yes |
+| `federation_rotate_key` |  | Replace this server's federation key; the change is signed by the old key and announced to every pinned peer (server admins) |  | no | yes |
+| `federation_sync` |  | Push, forward and pull shared spaces now instead of waiting (server admins) -> {pushed, forwarded, pulled, errors} |  | no | yes |
+| `hub_status` |  | The optional hub this server uses (spec §16): {url, name, services: {directory, invites, relay, push, blocklist, reports}}; server admins also get {key_id, fingerprint, registered, listed, verified, verified_at, relay: {sent, received, refused, last_error, peers}, blocklist: {seq, entries}, reports, push_devices, last_error}. Every service is off until an admin turns it on |  | no | yes |
+| `hub_settings` | `{url?, key?, services?: {directory?, invites?, relay?, push?, blocklist?, reports?}}` | point this server at a hub and turn its services on or off (server admins). Without key, the key the hub shows is pinned (compare the fingerprint); with key, a hub showing another is refused. An empty url leaves the hub. -> hub_status |  | no | yes |
+| `hub_publish` |  | Publish this server's signed profile (domain, name, federation key, company record, relay key) to the hub now; it is refreshed every 30 minutes while a service is on (server admins) -> hub_status |  | no | yes |
+| `hub_lookup` | `{name \| domain}` | find a company through the hub's directory (needs the directory service) -> {results: [{domain, name, url, endpoint, company, key_id, services, relay, verified, verified_at, how: hub}], hub}; every profile is checked against its own signatures and any pinned key. verified means the hub saw the domain's TXT proof |  | no | yes |
+| `hub_verify_domain` | `{check?}` | get the verified badge (server admins): without check -> {domain, record: {name, type: TXT, value}, verified}; add that record to DNS, then call with check true -> {verified, verified_at} |  | no | yes |
+| `hub_invite_link` | `{space, domain, days?}` | a hub link for inviting a company to a space you admin (needs the invites service) -> {code, url, expires_at}; the link resolves to that company's server, or says it has none yet |  | yes | yes |
+| `hub_invite_resolve` | `{code \| url}` | what a hub invite link leads to -> {code, from: {domain, name, verified}, to, space_name, link, expires_at, has_server, server: {domain, name, url, relay, verified} \| null} |  | no | yes |
+| `hub_report` | `{domain \| key, reason?: spam\|harassment\|abuse\|illegal\|security\|other, details?}` | send an abuse report through the hub to that server's admin (server admins; needs the reports service) -> {id, delivered} |  | no | yes |
+| `hub_push_register` | `{platform: apns\|fcm\|webpush, token}` | register this device for content-free wake-ups through the hub (needs the push service); the server keeps only the hub's opaque handle -> {registered, platform} |  | no | yes |
+| `hub_sync` |  | Publish, fetch the blocklist and reports, and take relayed messages now instead of waiting (server admins) -> hub_status with sync: {published, blocklist, reports, relayed} |  | no | yes |
+| `weld_status` |  | Weld (a space linked with another company's Slack channel): {admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited} |  | no | yes |
+| `weld_gateway` | `{enabled?, product?, app_name?, client_id?, client_secret?, signing_secret?, listed?, bot_token?}` | run this server as a Weld gateway, the Slack-facing end (server admins). With no settings, shows them (never secrets) with the Slack app manifest, the install, events, commands and redirect addresses, installs and links; bot_token adds a Slack workspace's install by hand (a self-run app) -> {enabled, product, app_name, manifest, install_url, events_url, commands_url, installs, links, queued} |  | no | yes |
+| `weld_invite` | `{space, gateway?, company_name?, retention_days?, days?}` | weld a space with a channel in another company's Slack (server admins): gateway is the domain of the server running the Slack app, or direct for this server's own; adds @furnace to the space. company_name is how you're named in Slack; retention_days how long their messages stay (365). -> {link, code, expires_at, app_name, install, how}: give code to the Slack workspace's admin, who runs /weld connect &lt;code> in the channel |  | yes | yes |
+| `weld_requests` |  | Welds the Slack side approved, waiting for this server's admin: {requests: [{id, space, space_name, team_name, team_domain, channel_name, approved_by, plan, code, …}]} (server admins); compare code with the Slack admin |  | yes | yes |
+| `weld_accept` | `{request, retention_days?, slack_plan?: free\|paid\|auto, ai?: allowed\|local_only\|not_allowed}` | accept a weld (server admins): the gateway posts a notice in the channel and new messages flow both ways. The space's AI label becomes local_only unless set -> the link |  | no | yes |
+| `weld_decline` | `{request}` | decline a weld (server admins) |  | no | yes |
+| `weld_links` | `{space?}` | welds: [{id, space, space_name, gateway, state: invited\|pending\|active\|declined\|disconnected\|expired, company_name, team, team_name, team_domain, channel, channel_name, approved_by, product, plan, slack_plan, retention_days, keep_days, ai, code (the verification code), invite_code (while invited; server admins), error, messages_in, messages_out}] |  | yes | yes |
+| `weld_update` | `{link, retention_days?, slack_plan?: free\|paid\|auto, ai?}` | change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once |  | no | yes |
+| `weld_disconnect` | `{link}` | end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention |  | no | yes |
+| `needs_you_count` |  | Number of posts that need you | read-only | no | yes |
+| `automod` | `{space}` | the space's auto-mod rules (moderators) |  | yes | yes |
+| `automod_held` | `{space}` | what auto-mod is holding for a moderator |  | yes | yes |
+| `automod_review` | `{hold, decision: approve\|reject}` | let a held post or comment in, as its author signed it, or drop it |  | no | yes |
+| `ban` | `{space, handle, reason?, delete_hours?}` | bar someone below your highest role from the space, remove them, and delete their posts and comments from the last delete_hours (at most 168) | destructive | yes | yes |
+| `can` | `{space, permission, handle?}` | whether you (or someone) may do it there now, from this device's copy |  | yes | yes |
+| `emoji` | `{space?}` | custom emoji and stickers (the space's and the server's), each with :code: and the url of its image |  | yes | yes |
+| `emoji_add` | `{space, name, file, sticker?}` | add a custom emoji :name: (PNG, GIF or WebP; emoji up to 256 KiB and 128 px, stickers 512 KiB and 320 px); file as for post |  | yes | yes |
+| `emoji_remove` | `{space, name}` |  |  | yes | yes |
+| `event` | `{id}` | a community event: when, where, who's going or interested, your answer and reminders, and its card |  | no | yes |
+| `event_create` | `{space, title, start, end?, location_kind: voice\|url\|place, location?, notes?, recur?: daily\|weekly\|monthly, recur_count?, remind_minutes?, announce?}` | times in ms; announce posts it with an RSVP card |  | yes | yes |
+| `event_rsvp` | `{event, status: going\|interested\|none}` | answer; reminders come before each of the next occurrences |  | no | yes |
+| `events` | `{space?}` | upcoming community events |  | yes | yes |
+| `kick` | `{space, handle, reason?}` | remove someone below your highest role, on the moderation log | destructive | yes | yes |
+| `mod_log` | `{space, limit?}` | who moderated what, when and why, auto-mod included, and who is banned or timed out now |  | yes | yes |
+| `permissions` | `{space, handle?}` | everything you (or someone) may do in the space, their roles and place in the hierarchy, from this device's copy |  | yes | yes |
+| `poll` | `{poll}` | a poll and its results, when you may see them |  | no | yes |
+| `poll_close` | `{poll}` | close a poll and post its results card |  | no | yes |
+| `poll_create` | `{space, question, options, multi?, anonymous?, closes_in_minutes?, results?: always\|after_vote\|after_close, post?}` | a poll on your post, or on a new one with voting buttons; anonymous votes go to the server, which never says who voted for what |  | yes | yes |
+| `poll_vote` | `{poll, choices?: [0, 2] \| choice?: 1}` | vote, or change your vote; no choices takes it back |  | no | yes |
+| `role_assign` | `{space, role, handle, on?}` | give someone a custom role below your highest, or take it away |  | yes | yes |
+| `role_set` | `{space, role, name?, color?, position?, mentionable?, allow?, deny?, removed?}` | make or change a custom role (position 1 to 999), or override a built-in role's permissions with allow and deny |  | yes | yes |
+| `roles` | `{space}` | the space's roles, overrides and who holds them, and every permission name |  | yes | yes |
+| `server_emoji_add` | `{name, file, sticker?, removed?}` | a server-wide custom emoji (server admins) |  | no | yes |
+| `set_automod` | `{space, config: {enabled, rules: [{id, kind: keyword\|links\|invites\|mentions\|repeat\|new_account\|caps, action: block\|hold\|warn\|timeout\|alert, words?, regex?, domains?, all_links?, allow_domains?, max?, count?, window_secs?, min_age_hours?, min_len?, ratio?, timeout_secs?, exempt_roles?, alert?}], exempt_roles?}}` |  |  | yes | yes |
+| `slow_mode` | `{space, seconds}` | each person may post or comment once every so many seconds (0: off) |  | yes | yes |
+| `timeout` | `{space, handle, minutes, reason?}` | mute someone below your highest role (at most 366 days) |  | yes | yes |
+| `unban` | `{space, handle, reason?}` |  |  | yes | yes |
+| `untimeout` | `{space, handle, reason?}` |  |  | yes | yes |
+| `warn` | `{space, handle, reason}` | a warning on the moderation log |  | yes | yes |
+<!-- generated:mcp-tools end -->
+
+## Never offered (PERSON_ONLY)
+
+These actions are for a person at the app: they change the account
+itself, hand out lasting ways to write as the person, write into the
+person's own folders, or read their private coding-agent conversations.
+A `tools/call` for one answers "no tool called …".
+
+<!-- generated:mcp-person-only begin -->
+`agent_transcript_read`, `agent_transcripts`, `ai_borrow_answer`,
+`ai_offer_set`, `app_create`, `app_rotate`, `change_password`,
+`code_workspace_read`, `community_join`, `devices`, `discard`, `help`,
+`integration_token_create`, `invite`, `memory_folder`, `register`,
+`revoke_device`, `run_permission`, `set_firewall`, `set_maester`,
+`sign_in`, `sign_out`, `skill_pull`, `skills_sync` and
+`space_hook_create`.
+<!-- generated:mcp-person-only end -->

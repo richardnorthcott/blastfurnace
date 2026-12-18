@@ -32,6 +32,13 @@ can be built on the client core here.
 
 See [LICENSE](LICENSE) for what the licences mean in practice.
 
+## Quick starts
+
+Step by step, from install to a first admin, the web client, the CLI,
+backups and upgrades: [macOS](docs/quickstart/macos.md),
+[Linux](docs/quickstart/linux.md) (systemd) and
+[Docker](docs/quickstart/docker.md) (`Dockerfile` and `compose.yaml` here).
+
 ## Install with Homebrew
 
 On macOS or Linux, Homebrew installs the server (`blastfurnace-server`) and
@@ -110,7 +117,9 @@ http://127.0.0.1:8640/web.
 - [docs/protocol/](docs/protocol/README.md): events, operations and the HTTP API
 - [docs/spec/](docs/spec/blastfurnace-protocol-1.0.md): the normative protocol specification (1.0 draft) and its test vectors
 - [docs/SECURITY.md](docs/SECURITY.md): keys, encryption, transport, threat model, known gaps
+- [docs/quickstart/](docs/quickstart/README.md): quick starts for macOS, Linux and Docker
 - [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core
+- [docs/reference/](docs/reference/http-api.md): the [HTTP API](docs/reference/http-api.md), the [client actions](docs/reference/actions.md) and the [MCP tools](docs/reference/mcp.md), generated from the code
 - [docs/RELEASING.md](docs/RELEASING.md): versions and how releases are made
 
 ## Writing your own server or client

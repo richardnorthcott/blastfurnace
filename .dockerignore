@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Kept out of the image's build context (the Dockerfile here and in
+# packaging/flux-node both build from the repository's root).
+.git
+.claude
+target
+target-agents
+dev-data
+blastfurnace-data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/db.key
+**/.env
+**/.DS_Store
+web/blastfurnace.wasm

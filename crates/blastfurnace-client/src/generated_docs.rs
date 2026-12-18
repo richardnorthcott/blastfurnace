@@ -25,6 +25,18 @@
 //!   `protocol-index`) and the old `docs/PROTOCOL.md`'s list of where each
 //!   section went (`protocol-moved`): every file in `docs/protocol/`, its
 //!   title (`#`) and its sections (`##`) with their anchors.
+//! - The HTTP API reference (`docs/reference/http-api.md`, `http-routes`):
+//!   every `.route("…", …)` in the server's source (Axum keeps its route
+//!   table private), linked to the spec and `docs/protocol/` sections
+//!   that name its path (with its method, where one does), or else with
+//!   its handler's first doc sentence.
+//! - The actions reference (`docs/reference/actions.md`, `actions`): every
+//!   entry of `ACTIONS`, marked `PERSON_ONLY` (`mcp.rs`) and `LOCAL_ONLY`
+//!   (`actions.rs`).
+//! - The MCP reference (`docs/reference/mcp.md`, `mcp-tools` and
+//!   `mcp-person-only`): the tools `mcp::tools` offers, with their hints,
+//!   whether a one-workspace session offers them, and whether the server's
+//!   `/mcp` does.
 //!
 //! Checked but not generated: `FEATURES` and `CLIENT_FEATURES` are
 //! identical and sorted; every name in the §7.4 table is a feature; every
@@ -40,6 +52,9 @@ const REGENERATE: &str =
 const SPEC: &str = "docs/spec/blastfurnace-protocol-1.0.md";
 const PROTOCOL_INDEX: &str = "docs/protocol/README.md";
 const PROTOCOL_MOVED: &str = "docs/PROTOCOL.md";
+const HTTP_API: &str = "docs/reference/http-api.md";
+const ACTIONS_REF: &str = "docs/reference/actions.md";
+const MCP_REF: &str = "docs/reference/mcp.md";
 
 /// One row of spec §5.13's card actions table.
 struct CardActionDoc {
@@ -343,10 +358,22 @@ fn expected() -> Vec<(&'static str, String)> {
         "protocol-moved",
         &protocol_index("protocol/"),
     );
+    let http = put(&read(HTTP_API), HTTP_API, "http-routes", &http_api());
+    let actions = put(
+        &read(ACTIONS_REF),
+        ACTIONS_REF,
+        "actions",
+        &actions_reference(),
+    );
+    let mcp = put(&read(MCP_REF), MCP_REF, "mcp-tools", &mcp_tools());
+    let mcp = put(&mcp, MCP_REF, "mcp-person-only", &mcp_person_only());
     vec![
         (SPEC, spec),
         (PROTOCOL_INDEX, index),
         (PROTOCOL_MOVED, moved),
+        (HTTP_API, http),
+        (ACTIONS_REF, actions),
+        (MCP_REF, mcp),
     ]
 }
 
@@ -559,4 +586,399 @@ fn wrap(text: &str) -> String {
     out.push_str(&line);
     out.push('\n');
     out
+}
+
+// ---- References: the HTTP API, the actions and the MCP tools ----
+
+/// One route of the server: its path, methods and handlers, and the file
+/// it is declared in (relative to the server's `src/`).
+struct Route {
+    path: String,
+    methods: Vec<(String, String)>,
+    file: String,
+}
+
+const METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options", "any"];
+
+/// The server's source files, by path relative to its `src/`, sorted.
+fn server_sources() -> Vec<(String, String)> {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, base, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                out.push((rel, std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    let base = root().join("crates/blastfurnace-server/src");
+    let mut out = Vec::new();
+    walk(&base, &base, &mut out);
+    out.sort();
+    out
+}
+
+/// The text from `at` (just after an opening parenthesis) to its closing
+/// one, skipping string literals.
+fn to_close(s: &str, at: usize) -> &str {
+    let b = s.as_bytes();
+    let (mut depth, mut i, mut quoted) = (1usize, at, false);
+    while i < b.len() {
+        match b[i] {
+            b'\\' if quoted => i += 1,
+            b'"' => quoted = !quoted,
+            b'(' if !quoted => depth += 1,
+            b')' if !quoted => {
+                depth -= 1;
+                if depth == 0 {
+                    return &s[at..i];
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    &s[at..]
+}
+
+/// Every `.route("PATH", method(handler)…)` in the server's code (tests
+/// left out), sorted by path. Axum keeps its table private, so the
+/// routes are read from the source; every route is a string literal.
+fn http_routes() -> Vec<Route> {
+    let mut out = Vec::new();
+    for (file, text) in server_sources() {
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        for (at, m) in code.match_indices(".route(") {
+            let args = to_close(code, at + m.len());
+            let rest = args.trim_start();
+            let Some(rest) = rest.strip_prefix('"') else {
+                panic!("{file}: a route whose path isn't a string literal");
+            };
+            let end = rest.find('"').unwrap();
+            let path = rest[..end].to_string();
+            let expr = &rest[end + 1..];
+            let mut methods = Vec::new();
+            for (i, _) in expr.match_indices('(') {
+                let before = &expr[..i];
+                let word_at = before
+                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .map_or(0, |p| p + 1);
+                let word = &before[word_at..];
+                if !METHODS.contains(&word) {
+                    continue;
+                }
+                let inner = to_close(expr, i + 1).trim();
+                let handler = if inner
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == ':')
+                {
+                    inner.rsplit("::").next().unwrap_or(inner).to_string()
+                } else {
+                    String::new()
+                };
+                methods.push((word.to_uppercase(), handler));
+            }
+            assert!(!methods.is_empty(), "{file}: route {path} has no method");
+            out.push(Route {
+                path,
+                methods,
+                file: file.clone(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// The first sentence of the `///` comment above `fn name` in `text`.
+fn fn_doc(text: &str, name: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines.iter().position(|l| {
+        let l = l.trim_start();
+        let l = l.strip_prefix("pub(crate) ").or_else(|| l.strip_prefix("pub ")).unwrap_or(l);
+        let l = l.strip_prefix("async ").unwrap_or(l);
+        l.strip_prefix("fn ")
+            .and_then(|r| r.strip_prefix(name))
+            .is_some_and(|r| r.starts_with('(') || r.starts_with('<'))
+    })?;
+    let mut doc = Vec::new();
+    for l in lines[..at].iter().rev() {
+        let l = l.trim();
+        if l.starts_with("#[") {
+            continue;
+        }
+        match l.strip_prefix("///") {
+            Some(d) => doc.push(d.trim()),
+            None => break,
+        }
+    }
+    doc.reverse();
+    let doc = doc.join(" ");
+    let doc = doc.trim();
+    if doc.is_empty() {
+        return None;
+    }
+    let first = match doc.find(". ") {
+        Some(i) => &doc[..=i],
+        None => doc,
+    };
+    Some(first.to_string())
+}
+
+/// Markdown table cell text: no `|`, no raw HTML.
+fn cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('<', "&lt;").replace('\n', " ")
+}
+
+/// A route path with its parameters made alike (`{id}`, `<id>`, `:id` → `*`).
+fn route_shape(path: &str) -> String {
+    path.trim_end_matches('/')
+        .split('/')
+        .map(|seg| {
+            if seg.starts_with('{') || seg.starts_with('<') || seg.starts_with(':') {
+                "*"
+            } else {
+                seg
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A route path's mention in the docs: the file (relative to `docs/`),
+/// the heading and anchor of the section, and whether a method
+/// (`GET /v1/…`) comes before it.
+type Mention = (String, String, String, bool);
+
+/// Where the docs name each route shape: the first section of each file
+/// that names it, preferring sections that give it with its method.
+fn route_mentions() -> BTreeMap<String, Vec<Mention>> {
+    let mut files = vec![SPEC.trim_start_matches("docs/").to_string()];
+    files.extend(
+        protocol_files()
+            .into_iter()
+            .map(|(name, ..)| format!("protocol/{name}")),
+    );
+    let mut out: BTreeMap<String, Vec<Mention>> = BTreeMap::new();
+    for file in files {
+        let text = read(&format!("docs/{file}"));
+        let mut heads = headings(&text).into_iter();
+        let mut here = (String::new(), String::new());
+        let mut fence = false;
+        for line in text.lines() {
+            if line.starts_with("```") {
+                fence = !fence;
+            }
+            let level = line.bytes().take_while(|b| *b == b'#').count();
+            if !fence && level > 0 && line[level..].starts_with(' ') {
+                if let Some((_, h, a)) = heads.next() {
+                    here = (h, a);
+                }
+                continue;
+            }
+            let b = line.as_bytes();
+            for (i, _) in line.match_indices('/') {
+                if i > 0 && !matches!(b[i - 1], b' ' | b'`' | b'(' | b'|') {
+                    continue;
+                }
+                let end = line[i..]
+                    .find(|c: char| {
+                        !(c.is_ascii_alphanumeric() || "/_-.{}<>:".contains(c))
+                    })
+                    .map_or(line.len(), |e| i + e);
+                let shape = route_shape(&line[i..end]);
+                let word = line[..i].trim_end_matches(' ');
+                let word = &word[word.rfind([' ', '`', '(', '|']).map_or(0, |p| p + 1)..];
+                let method = !word.is_empty()
+                    && i > 0
+                    && b[i - 1] == b' '
+                    && word.bytes().all(|c| c.is_ascii_uppercase() || c == b'/');
+                let seen = out.entry(shape).or_default();
+                match seen.iter_mut().find(|m| m.0 == file) {
+                    Some(m) if method && !m.3 => {
+                        *m = (file.clone(), here.0.clone(), here.1.clone(), true)
+                    }
+                    Some(_) => {}
+                    None => seen.push((file.clone(), here.0.clone(), here.1.clone(), method)),
+                }
+            }
+        }
+    }
+    out
+}
+
+fn http_api() -> String {
+    let sources: BTreeMap<String, String> = server_sources().into_iter().collect();
+    let mentions = route_mentions();
+    let mut out = String::from(
+        "| Path | Method: handler | Described in | Declared in |\n| --- | --- | --- | --- |\n",
+    );
+    for r in http_routes() {
+        let src = &sources[&r.file];
+        let methods: Vec<String> = r
+            .methods
+            .iter()
+            .map(|(m, h)| {
+                if h.is_empty() {
+                    m.clone()
+                } else {
+                    format!("{m}: `{h}`")
+                }
+            })
+            .collect();
+        let mut described: Vec<String> = mentions
+            .get(&route_shape(&r.path))
+            .map(|v| {
+                let with_method = v.iter().any(|m| m.3);
+                v.iter()
+                    .filter(|m| m.3 || !with_method)
+                    .take(3)
+                    .map(|(file, head, anchor, _)| {
+                        let label = if head.is_empty() { file.clone() } else { head.replace('`', "") };
+                        if anchor.is_empty() {
+                            format!("[{}](../{file})", cell(&label))
+                        } else {
+                            format!("[{}](../{file}#{anchor})", cell(&label))
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if described.is_empty() {
+            described = r
+                .methods
+                .iter()
+                .filter(|(_, h)| !h.is_empty())
+                .filter_map(|(_, h)| fn_doc(src, h))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|d| cell(&d))
+                .collect();
+        }
+        out.push_str(&format!(
+            "| `{}` | {} | {} | [{}](../../crates/blastfurnace-server/src/{}) |\n",
+            r.path,
+            methods.join("<br>"),
+            described.join("<br>"),
+            r.file,
+            r.file
+        ));
+    }
+    out
+}
+
+/// An action's description split into its parameters (`{…}`) and the rest.
+fn split_about(about: &str) -> (String, String) {
+    if !about.starts_with('{') {
+        return (String::new(), about.to_string());
+    }
+    let mut depth = 0;
+    for (i, c) in about.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = about[i + 1..].trim_start_matches(':').trim();
+                    return (about[..=i].to_string(), rest.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    (String::new(), about.to_string())
+}
+
+/// Where an action can't be used, from `LOCAL_ONLY` and `PERSON_ONLY`.
+fn fences(action: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if crate::mcp::PERSON_ONLY.contains(&action) {
+        out.push("PERSON_ONLY".to_string());
+    }
+    for (a, p) in crate::actions::LOCAL_ONLY {
+        if *a == action {
+            out.push(match p {
+                None => "LOCAL_ONLY".to_string(),
+                Some(p) => format!("LOCAL_ONLY with `{p}`"),
+            });
+        }
+    }
+    out
+}
+
+fn params_cell(params: &str) -> String {
+    if params.is_empty() {
+        String::new()
+    } else {
+        format!("`{}`", params.replace('|', "\\|"))
+    }
+}
+
+fn actions_reference() -> String {
+    let mut out = String::from(
+        "| Action | Parameters | What it does | Fencing |\n| --- | --- | --- | --- |\n",
+    );
+    for (a, about) in crate::ACTIONS {
+        let (params, rest) = split_about(about);
+        out.push_str(&format!(
+            "| `{a}` | {} | {} | {} |\n",
+            params_cell(&params),
+            cell(&rest),
+            fences(a).join("<br>")
+        ));
+    }
+    out
+}
+
+fn mcp_tools() -> String {
+    let scoped: BTreeSet<String> = crate::mcp::tools_for(Some("s_docs"))
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_string))
+        .collect();
+    let mut out = String::from(
+        "| Tool | Parameters | What it does | Hints | One workspace | On `/mcp` |\n| --- | --- | --- | --- | --- | --- |\n",
+    );
+    for t in crate::mcp::tools() {
+        let name = t["name"].as_str().unwrap();
+        let (params, rest) = split_about(t["description"].as_str().unwrap_or(""));
+        let mut hints = Vec::new();
+        if t["annotations"]["readOnlyHint"] == true {
+            hints.push("read-only");
+        }
+        if t["annotations"]["destructiveHint"] == true {
+            hints.push("destructive");
+        }
+        let local: Vec<&Option<&str>> = crate::actions::LOCAL_ONLY
+            .iter()
+            .filter(|(a, _)| *a == name)
+            .map(|(_, p)| p)
+            .collect();
+        let remote = if local.iter().any(|p| p.is_none()) {
+            "no (LOCAL_ONLY)".to_string()
+        } else if local.is_empty() {
+            "yes".to_string()
+        } else {
+            let ps: Vec<String> = local
+                .iter()
+                .filter_map(|p| p.map(|p| format!("`{p}`")))
+                .collect();
+            format!("yes, without {}", ps.join(" or "))
+        };
+        out.push_str(&format!(
+            "| `{name}` | {} | {} | {} | {} | {remote} |\n",
+            params_cell(&params),
+            cell(&rest),
+            hints.join(", "),
+            if scoped.contains(name) { "yes" } else { "no" },
+        ));
+    }
+    out
+}
+
+fn mcp_person_only() -> String {
+    let mut names: Vec<&str> = crate::mcp::PERSON_ONLY.to_vec();
+    names.sort_unstable();
+    wrap(&format!("{}.", and_list(&names)))
 }

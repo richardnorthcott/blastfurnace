@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A Blastfurnace server in Docker. See docs/quickstart/docker.md.
+#
+#   docker compose up -d --build
+#   docker compose exec -e BLASTFURNACE_PASSWORD='a long passphrase' furnace \
+#     blastfurnace-server user add --handle me --name "Me" --admin
+#
+# It listens on 127.0.0.1:8640 of this machine with plain HTTP. To open it
+# to others, put a TLS proxy (Caddy, nginx, a tunnel) in front and set
+# --public-url to the address people reach it at.
+
+services:
+  furnace:
+    build: .
+    image: blastfurnace:local
+    command:
+      - serve
+      - --listen
+      - 0.0.0.0:8640
+      - --insecure-http
+      - --tailscale
+      - "off"
+      - --no-bonjour
+      - --public-url
+      - http://127.0.0.1:8640
+      - --name
+      - Blastfurnace
+    ports:
+      - "127.0.0.1:8640:8640"
+    volumes:
+      - furnace-data:/data
+    # Or keep the database key out of the volume: set BLASTFURNACE_DB_KEY
+    # (64 hex digits) from a secret instead of letting the server make db.key.
+    # environment:
+    #   BLASTFURNACE_DB_KEY: ${BLASTFURNACE_DB_KEY}
+    restart: unless-stopped
+
+volumes:
+  furnace-data:

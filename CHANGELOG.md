@@ -9,6 +9,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Quick starts and references.** Quick starts for macOS, Linux
+  (systemd) and Docker (`docs/quickstart/`), a `Dockerfile` (server, CLI
+  and the web client's WebAssembly; non-root, data in `/data`, health
+  check on `/.well-known/blastfurnace`) with `.dockerignore` and an
+  example `compose.yaml`, and references generated from the code so they
+  can't go stale: the server's HTTP routes (`docs/reference/http-api.md`),
+  the client actions (`docs/reference/actions.md`) and the MCP tools of
+  `blastfurnace mcp` and `/mcp` (`docs/reference/mcp.md`).
 - **Profile pictures** (feature `avatars`). People set their own picture
   (`avatar_set`, `avatar_clear`, `PUT/POST/DELETE /v1/avatar`); agents'
   pictures are set by the agent, its app's managers or a server admin.

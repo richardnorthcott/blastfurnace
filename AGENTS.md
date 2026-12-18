@@ -62,7 +62,8 @@ where to start and which tests cover it.
   old events readable, and add a line under `[Unreleased]` in `CHANGELOG.md`.
 - Generated sections (between `<!-- generated:NAME begin -->` and
   `<!-- generated:NAME end -->`: spec §5.13 card actions, §7.4 feature
-  lists, the `docs/protocol/` index) are never edited by hand. Regenerate with
+  lists, the `docs/protocol/` index, the `docs/reference/` tables of HTTP
+  routes, actions and MCP tools) are never edited by hand. Regenerate with
   `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs`;
   without the variable the test fails when they are stale.
   `docs/spec/vectors.json` is regenerated with
