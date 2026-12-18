@@ -35,6 +35,7 @@ pub fn map_item(project: &str, v: &Value) -> Item {
         })
         .and_then(|f| opt(&f["display_value"]));
     Item {
+        pm: None,
         id: sid(&v["gid"]),
         key: None,
         title: v["name"].as_str().unwrap_or("").to_string(),

@@ -19,6 +19,7 @@ pub fn map_item(v: &Value) -> Item {
     let ty = v["state"]["type"].as_str().unwrap_or("");
     let who = opt(&v["assignee"]["displayName"]).or_else(|| opt(&v["assignee"]["name"]));
     Item {
+        pm: None,
         id: v["id"].as_str().unwrap_or("").to_string(),
         key: opt(&v["identifier"]),
         title: v["title"].as_str().unwrap_or("").to_string(),

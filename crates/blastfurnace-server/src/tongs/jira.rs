@@ -8,12 +8,21 @@
 //! in the `done` category count as finished; a status is set through the
 //! workflow transition that leads to it. Descriptions and comments are
 //! Atlassian Document Format, read and written as plain paragraphs.
+//!
+//! Each issue's sprint, epic (its parent, or the older Epic Link field),
+//! custom fields and status category also come along ([`Pm`]), so the
+//! issue becomes a task in the space's sprints, under its epic, with the
+//! space's own fields and statuses. Which custom field is the sprint and
+//! what type each one has comes from `GET /rest/api/3/field`.
 
-use super::{day_of, ms_of, now_ms, opt, sid, Api, Choice, Comment, Item};
+use super::{day_of, ms_of, now_ms, opt, sid, Api, Choice, Comment, Item, Pm, PmField, PmSprint};
 use anyhow::{Context, Result};
+use blastfurnace_proto::projects::FieldType;
 use serde_json::{json, Value};
 
-const FIELDS: [&str; 9] = [
+const FIELDS: [&str; 11] = [
+    "issuetype",
+    "parent",
     "summary",
     "description",
     "status",
@@ -71,10 +80,175 @@ pub fn adf_of(text: &str) -> Value {
     json!({"type": "doc", "version": 1, "content": content})
 }
 
+/// What the site's custom fields are: which is the sprint, which the old
+/// Epic Link, and the type of the others we can keep.
+#[derive(Debug, Clone, Default)]
+pub struct Fields {
+    pub sprint: Option<String>,
+    pub epic_link: Option<String>,
+    /// (field id, name, type)
+    pub custom: Vec<(String, String, FieldType)>,
+}
+
+impl Fields {
+    /// Reads `GET /rest/api/3/field`'s answer.
+    pub fn parse(v: &Value) -> Fields {
+        let mut out = Fields::default();
+        for f in v.as_array().into_iter().flatten() {
+            if f["custom"] != true {
+                continue;
+            }
+            let id = sid(&f["id"]);
+            let name = f["name"].as_str().unwrap_or("").to_string();
+            let sch = &f["schema"];
+            let custom = sch["custom"].as_str().unwrap_or("");
+            if custom.ends_with(":gh-sprint") {
+                out.sprint = Some(id);
+                continue;
+            }
+            if custom.ends_with(":gh-epic-link") {
+                out.epic_link = Some(id);
+                continue;
+            }
+            if custom.contains(":gh-") {
+                continue;
+            }
+            let ty = match (sch["type"].as_str(), sch["items"].as_str()) {
+                _ if custom.ends_with(":url") => FieldType::Url,
+                (Some("number"), _) => FieldType::Number,
+                (Some("date" | "datetime"), _) => FieldType::Date,
+                (Some("option"), _) => FieldType::Select,
+                (Some("array"), Some("option")) => FieldType::Multi,
+                (Some("string"), _) => FieldType::Text,
+                // People are named, not members here.
+                (Some("user"), _) => FieldType::Text,
+                _ => continue,
+            };
+            if out.custom.len() < 40 {
+                out.custom.push((id, name, ty));
+            }
+        }
+        out
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.sprint
+            .iter()
+            .chain(self.epic_link.iter())
+            .cloned()
+            .chain(self.custom.iter().map(|c| c.0.clone()))
+            .collect()
+    }
+}
+
+/// The site's fields; none when Jira won't say (old permissions, a stand-in).
+async fn fields_of(a: &Api) -> Fields {
+    match a.get("/rest/api/3/field").await {
+        Ok(v) => Fields::parse(&v),
+        Err(_) => Fields::default(),
+    }
+}
+
+/// The sprint an issue is in now: an active one, else a future one, else
+/// the last it was in.
+fn sprint_of(v: &Value) -> Option<PmSprint> {
+    let all: Vec<&Value> = v.as_array().into_iter().flatten().collect();
+    let pick = all
+        .iter()
+        .find(|s| s["state"] == "active")
+        .or_else(|| all.iter().find(|s| s["state"] == "future"))
+        .or_else(|| all.last())?;
+    let when = |k: &str| pick[k].as_str().map(ms_of).filter(|t| *t > 0);
+    Some(PmSprint {
+        id: sid(&pick["id"]),
+        name: pick["name"].as_str().unwrap_or("").to_string(),
+        state: pick["state"].as_str().unwrap_or("").to_lowercase(),
+        start: when("startDate"),
+        end: when("endDate"),
+        goal: pick["goal"].as_str().unwrap_or("").to_string(),
+    })
+    .filter(|s| !s.id.is_empty())
+}
+
+fn value_of(v: &Value, ty: FieldType) -> Option<Value> {
+    let s = |x: &Value| x.as_str().map(|t| Value::String(t.to_string()));
+    match ty {
+        FieldType::Number => v.as_f64().filter(|n| n.is_finite()).map(|_| v.clone()),
+        FieldType::Date => v
+            .as_str()
+            .and_then(|d| d.get(..10))
+            .filter(|d| blastfurnace_proto::projects::is_day(d))
+            .map(|d| Value::String(d.into())),
+        FieldType::Select => s(&v["value"]),
+        FieldType::Multi => {
+            let vals: Vec<Value> = v
+                .as_array()?
+                .iter()
+                .filter_map(|o| s(&o["value"]))
+                .collect();
+            (!vals.is_empty()).then_some(Value::Array(vals))
+        }
+        FieldType::Text => s(v)
+            .or_else(|| s(&v["displayName"]))
+            .filter(|t| t.as_str().is_some_and(|x| !x.is_empty() && x.len() <= 2000)),
+        FieldType::Url => s(v),
+        FieldType::Person => None,
+    }
+}
+
+fn pm_of(f: &Value, meta: &Fields) -> Pm {
+    let st = &f["status"];
+    let category = match st["statusCategory"]["key"].as_str() {
+        Some("done") => "done",
+        Some("indeterminate") => "doing",
+        _ => "todo",
+    };
+    let parent = match &f["parent"] {
+        p if p.is_object() => Some(sid(&p["id"])).filter(|x| !x.is_empty()),
+        _ => None,
+    }
+    .or_else(|| {
+        // The older Epic Link holds the epic's key; its issue id isn't
+        // known here, so it's matched by key when the epic was followed.
+        meta.epic_link
+            .as_ref()
+            .and_then(|k| f[k].as_str())
+            .map(|key| format!("key:{key}"))
+    });
+    Pm {
+        epic: f["issuetype"]["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case("epic"))
+            || f["issuetype"]["hierarchyLevel"] == 1,
+        parent,
+        sprint: meta.sprint.as_ref().and_then(|k| sprint_of(&f[k])),
+        status_id: sid(&st["id"]),
+        status_name: st["name"].as_str().unwrap_or("").to_string(),
+        category: category.into(),
+        fields: meta
+            .custom
+            .iter()
+            .filter_map(|(id, name, ty)| {
+                value_of(&f[id], *ty).map(|value| PmField {
+                    id: id.clone(),
+                    name: name.clone(),
+                    ty: *ty,
+                    value,
+                })
+            })
+            .collect(),
+    }
+}
+
 pub fn map_item(base: &str, v: &Value) -> Item {
+    map_item_with(base, v, &Fields::default())
+}
+
+pub fn map_item_with(base: &str, v: &Value, meta: &Fields) -> Item {
     let f = &v["fields"];
     let key = opt(&v["key"]);
     Item {
+        pm: Some(Box::new(pm_of(f, meta))),
         id: sid(&v["id"]),
         url: key
             .as_deref()
@@ -169,11 +343,14 @@ pub async fn items(a: &Api, since: Option<i64>) -> Result<Vec<Item>> {
         jql.push_str(&format!(" AND updated >= -{mins}m"));
     }
     jql.push_str(" ORDER BY updated DESC");
+    let meta = fields_of(a).await;
+    let mut wanted: Vec<String> = FIELDS.iter().map(|f| f.to_string()).collect();
+    wanted.extend(meta.ids());
     let mut out = vec![];
     let mut next: Option<String> = None;
     let pages = if since.is_some() { 20 } else { 2 };
     for _ in 0..pages {
-        let mut body = json!({"jql": jql, "fields": FIELDS, "maxResults": 100});
+        let mut body = json!({"jql": jql, "fields": wanted, "maxResults": 100});
         if let Some(n) = &next {
             body["nextPageToken"] = json!(n);
         }
@@ -183,7 +360,7 @@ pub async fn items(a: &Api, since: Option<i64>) -> Result<Vec<Item>> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|i| map_item(&a.base, i)),
+                .map(|i| map_item_with(&a.base, i, &meta)),
         );
         match v["nextPageToken"].as_str() {
             Some(n) if v["isLast"] != true && next.as_deref() != Some(n) => {

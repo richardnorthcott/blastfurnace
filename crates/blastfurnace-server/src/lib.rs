@@ -20,6 +20,7 @@ pub mod avatars;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
+pub mod budgets;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
@@ -345,6 +346,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/hooks/{id}", post(webhook))
         .merge(desk::routes(srv.clone()))
         .merge(spend::routes())
+        .merge(budgets::routes())
         .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(forms::routes())
@@ -428,6 +430,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("bellows.digest", 1),
     ("bellows.when_build", 1),
     ("branching", 1),
+    ("budgets", 1),
     ("calendar", 1),
     ("cards", 1),
     ("cards.links", 1),
@@ -450,8 +453,10 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("e2ee", 1),
     ("emoji", 1),
+    ("epics", 1),
     ("events.rsvp", 1),
     ("federation", 2),
+    ("fields", 1),
     ("files", 1),
     ("files.attachments", 2),
     ("floor", 1),
@@ -490,6 +495,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("posts", 1),
     ("readstate", 1),
     ("receipts", 1),
+    ("recurring", 1),
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
@@ -503,6 +509,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("spend", 1),
+    ("sprints", 1),
     ("status", 1),
     ("t3code", 1),
     ("tasks", 1),

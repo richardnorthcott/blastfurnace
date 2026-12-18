@@ -47,9 +47,19 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears"),
-    ("task_status", "{task, status}"),
-    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?, sprint?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears"),
+    ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes; marking a repeating task done makes its next occurrence (answered as next)"),
+    ("task_update", "{task, sprint?, status?, fields?, kind?: task|epic, parent?, repeat?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values"),
+    ("task_fields_set", "{task, values}: set some of a task's custom field values ({field id: value}; null removes one), checked against the space's fields"),
+    ("field_defs", "{space, archived?}: the space's custom task fields: [{id, name, type, options, archived}]"),
+    ("field_def_save", "{space, id?, name, type: text|number|date|select|multi|person|url, options?, archived?}: make or change a custom field (its type can't change); space admins"),
+    ("field_def_delete", "{id}: remove a custom field and its values from every task; space admins"),
+    ("status_defs", "{space, archived?}: the space's statuses: [{id, name, category: todo|doing|done|cancelled, color, position, archived, builtin}]; a built-in one stands in for each category with no custom status"),
+    ("status_def_save", "{space, id?, name, category, color?, position?, archived?}: make or change a custom status; its category is what done-ness goes by; space admins"),
+    ("sprints", "{space, archived?}: the space's sprints, earliest first: [{id, name, start, end, goal, state: planned|active|closed, closed_at, velocity: {planned, done, planned_minutes, done_minutes, carried}}]"),
+    ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins"),
+    ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again"),
+    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence"),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused"),
     ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals"),
     ("time_start", "{task or post, note?}: start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped)"),
@@ -210,6 +220,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("form_open", "{form}: a link to fill in a form as yourself, for a web panel; good for 12 hours"),
     ("spend", "{by?: person|space|vendor|kind|item|month, days?}: AI and SaaS spend you can see, with what's missing"),
     ("spend_lines", "{limit?}: the latest spend lines"),
+    ("budget", "{space}: the space's budget against its spend: {amount, currency, period, period_start, period_end, spent, forecast, remaining, over, forecast_over, other_currencies}; amount null when it has none"),
+    ("budget_set", "{space, amount, currency?, period?: month|quarter|year|total}: set the space's budget (space admins); amount null removes it"),
     ("spend_add", "{vendor, item?, kind?: ai|saas|seat|infra|other, amount?, currency?, tokens_in?, tokens_out?, person?, space?, note?}: record spend; AI usage is priced from the model"),
     ("spend_import", "{file or csv, source?}: CSV of date,person,space,vendor,item,kind,amount,currency,note (invoices, seats, KeyRotate or FrontierStack exports)"),
     ("spend_prices", "Prices per million tokens for each model"),
@@ -624,7 +636,7 @@ fn urlencoding(v: &str) -> String {
 
 /// A task as the replica has it, as a `task_set` that changes nothing:
 /// its plan (start, milestone, dependencies) is left out, so it keeps.
-fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
+pub(crate) fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
     let row = c.with_store(|st| {
         st.conn()
             .query_row(
@@ -662,6 +674,7 @@ fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
         depends_on: None,
         clear: vec![],
         estimate_minutes: None,
+        work: Default::default(),
     };
     Ok((space, op))
 }
@@ -1398,14 +1411,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                         .context("invalid: estimate_minutes is 1 to 100000")?,
                 ),
             };
-            let op = Op::TaskSet {
+            let work = crate::projects::work_of(r, &mut clear)?;
+            let mut op = Op::TaskSet {
                 task: task.clone(),
                 post: post.into(),
                 comment: os(r, "comment"),
                 title: s(r, "title")?.into(),
                 owner,
                 due: r["due"].as_i64(),
-                status: enum_from(r, "status")?.unwrap_or_default(),
+                status: TaskStatus::default(),
                 priority: r["priority"].as_u64().unwrap_or(0).min(3) as u8,
                 labels: enum_from(r, "labels")?.unwrap_or_default(),
                 start,
@@ -1413,21 +1427,32 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 depends_on: deps_of(&r["depends_on"])?,
                 clear,
                 estimate_minutes,
+                work,
             };
+            if let Some(st) = os(r, "status") {
+                crate::projects::set_status(c, &mut op, &st)?;
+            }
+            let was = crate::projects::is_done(c, &task)?;
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
+            if let Some(n) = crate::projects::next_occurrence(c, &task, was)? {
+                out["next"] = json!(n);
+            }
             if made_post.is_some() {
                 out["post"] = json!(post);
             }
             Ok(out)
         }
         "task_status" => {
-            let status: TaskStatus = enum_from(r, "status")?.context("status is required")?;
-            let (space, mut op) = current_task(c, s(r, "task")?)?;
-            if let Op::TaskSet { status: st, .. } = &mut op {
-                *st = status;
+            let task = s(r, "task")?;
+            let (space, mut op) = current_task(c, task)?;
+            crate::projects::set_status(c, &mut op, s(r, "status")?)?;
+            let was = crate::projects::is_done(c, task)?;
+            let mut out = c.submit_now(&space, op)?;
+            if let Some(n) = crate::projects::next_occurrence(c, task, was)? {
+                out["next"] = json!(n);
             }
-            c.submit_now(&space, op)
+            Ok(out)
         }
         "tasks" => {
             let sess = c.require_session()?;
@@ -1969,6 +1994,19 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let to = blastfurnace_proto::now_ms() + 1;
             let from = to - days * 86_400_000;
             c.get(&sess, &format!("/v1/spend?by={}&from={from}&to={to}", pct(&os(r, "by").unwrap_or_else(|| "person".into()))), std::time::Duration::from_secs(20))
+        }
+        "budget" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/budget?space={}", pct(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "budget_set" => {
+            let sess = c.require_session()?;
+            let amount = match r.get("amount") {
+                None | Some(Value::Null) => Value::Null,
+                Some(v) => json!(v.as_f64().or_else(|| v.as_str().and_then(|x| x.trim().parse().ok())).context("invalid: amount is a number (null removes the budget)")?),
+            };
+            c.put(&sess, "/v1/budget", &json!({"space": s(r, "space")?, "amount": amount,
+                "currency": os(r, "currency").unwrap_or_else(|| "USD".into()), "period": os(r, "period").unwrap_or_else(|| "month".into())}))
         }
         "spend_lines" => {
             let sess = c.require_session()?;
@@ -3673,6 +3711,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             crate::voice::action(c, action, r)
         }
         "communities" | "community" | "community_enable" | "community_update" | "community_approve" | "community_link_create" | "community_links" | "community_link_revoke" | "community_join" | "community_verify" | "community_waiting" | "community_admit" | "community_moderate" | "community_moderation" | "community_report" | "community_reports" | "community_report_resolve" | "community_post_open" | "community_export" | "community_import" | "community_moved" | "community_forks" | "community_fork_link" | "community_fork_accept" | "community_fork_decline" | "community_fork_stop" | "self_serve_policy" | "apps" | "app" | "app_create" | "app_update" | "app_rotate" | "app_approve" | "app_delete" | "app_manifest_check" | "app_install" | "app_uninstall" | "space_apps" | "commands" | "command_run" | "command_cancel" | "command_invocations" | "app_action" | "credits" | "credits_grant" | "community_directory" | "app_directory" | "app_list" | "community_templates" | "community_template" | "community_from_template" | "directory_settings" => crate::communities::action(c, action, r),
+        a @ ("sprint_save" | "sprints" | "sprint_close" | "task_update" | "task_fields_set" | "field_defs"
+        | "field_def_save" | "field_def_delete" | "status_defs" | "status_def_save") => crate::projects::action(c, a, r),
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),

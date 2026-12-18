@@ -221,6 +221,10 @@ pub struct TaskRow {
     pub estimate_minutes: Option<i64>,
     /// Who the task is assigned to: its owner, as a list (`workload`).
     pub assignees: Vec<Person>,
+    /// Sprint, fields, epic and repeat (`sprints`, `fields`, `epics`,
+    /// `recurring`).
+    #[serde(flatten)]
+    pub work: crate::projects::TaskWorkRow,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1336,9 +1340,11 @@ impl Store {
                 )| {
                     let plan = self.task_plan(&id)?;
                     let owner = owner.map(|o| self.person(&o)).transpose()?;
+                    let work = self.task_work(&id)?;
                     Ok(TaskRow {
                         estimate_minutes: plan.estimate_minutes,
                         assignees: owner.iter().cloned().collect(),
+                        work,
                         start: plan.start,
                         milestone: plan.milestone,
                         depends_on: plan.depends_on,
