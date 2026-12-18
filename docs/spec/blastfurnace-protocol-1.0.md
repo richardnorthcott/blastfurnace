@@ -1418,22 +1418,25 @@ These features are specified, for now, only in the protocol reference
 draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `admin.settings`, `agent_transcripts`, `ai.complete`, `ai.lend`,
 `ai.providers`, `apps.queue`, `automod`, `basecamp`, `bellows`,
-`bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
-`changes`, `channels`, `channels.inbound`, `code_workspace`,
-`community`, `community.directory`, `community.templates`, `counter`,
-`counter.mail`, `counter.reports`, `counter.sdk`, `counter.sla`,
-`counter.widget`, `events.rsvp`, `files`, `folders`, `forecourt`,
-`forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
-`forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
-`integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
-`meetings`, `memory`, `mute`, `pins`, `portfolios`, `receipts`,
-`reminders`, `saved`, `scheduled`, `search`, `slack`, `smelter`,
-`space_export`, `spend`, `status`, `t3code`, `tongs`, `tools`,
-`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms` and `workflows.simulate`.
+`bellows.digest`, `bellows.when_build`, `budgets`, `calendar`,
+`categories`, `changes`, `channels`, `channels.inbound`,
+`code_workspace`, `community`, `community.directory`,
+`community.templates`, `counter`, `counter.mail`, `counter.reports`,
+`counter.sdk`, `counter.sla`, `counter.widget`, `epics`, `events.rsvp`,
+`fields`, `files`, `folders`, `forecourt`, `forge.merge`, `forge.queue`,
+`forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
+`forge.swarms`, `forge.write`, `forms`, `integrations`, `keywords`,
+`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
+`pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
+`scheduled`, `search`, `slack`, `smelter`, `space_export`, `spend`,
+`sprints`, `status`, `t3code`, `time`, `tongs`, `tools`, `translate`,
+`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
-None of these changes the event format. Two touch end-to-end encrypted
+None of these changes the event format, except `time` (the `time_set`
+and `time_delete` ops) and `workload` (`task_set.estimate_minutes`,
+kept when absent like the task plan members). Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other
 implementations: a server MUST NOT translate, export or hold a scheduled
 event for an encrypted space (clients schedule there by keeping the

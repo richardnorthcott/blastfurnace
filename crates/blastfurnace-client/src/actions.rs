@@ -43,7 +43,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?, sprint?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears"),
     ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes; marking a repeating task done makes its next occurrence (answered as next)"),
     ("task_update", "{task, sprint?, status?, fields?, kind?: task|epic, parent?, repeat?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values"),
     ("task_fields_set", "{task, values}: set some of a task's custom field values ({field id: value}; null removes one), checked against the space's fields"),
@@ -55,9 +55,17 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("sprints", "{space, archived?}: the space's sprints, earliest first: [{id, name, start, end, goal, state: planned|active|closed, closed_at, velocity: {planned, done, planned_minutes, done_minutes, carried}}]"),
     ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins"),
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again"),
-    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on and goals"),
+    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence"),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused"),
     ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals"),
+    ("time_start", "{task or post, note?}: start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped)"),
+    ("time_stop", "Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440)"),
+    ("time_log", "{task or post, minutes, at?, note?}: log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago"),
+    ("time_entries", "{space?, person?, since?, until?}: time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]; since and until (ms) bound started_at; a running timer counts the minutes so far"),
+    ("time_delete", "{id}: delete a time entry: your own, or anyone's with manage.posts in its space"),
+    ("time_report", "{space?, by: person|task|space|day, since, until, utc_offset?}: minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC"),
+    ("workload", "{space?, since, until}: per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline"),
+    ("workload_capacity_set", "{person?, minutes_per_week}: how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin"),
     ("goal", "{space or goal, title?, description?, target?, owner?, status?: on_track|at_risk|off_track|done, progress?, archived?}: make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks"),
     ("goals", "{space?, goal?, archived?}: goals with progress, tasks done of total, owner and linked tasks and posts"),
     ("goal_link", "{goal, target, on?}: link a task or post in the goal's space to it (a post brings its tasks); on false unlinks"),
@@ -661,6 +669,7 @@ pub(crate) fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
         milestone: None,
         depends_on: None,
         clear: vec![],
+        estimate_minutes: None,
         work: Default::default(),
     };
     Ok((space, op))
@@ -1381,6 +1390,19 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 Some(Value::Null) => (None, vec!["start".to_string()]),
                 Some(v) => (Some(ms_of(v).context("bad start: give ms since 1970")?), vec![]),
             };
+            let estimate_minutes = match r.get("estimate_minutes") {
+                None => None,
+                Some(Value::Null) => {
+                    clear.push("estimate_minutes".to_string());
+                    None
+                }
+                Some(v) => Some(
+                    ms_of(v)
+                        .and_then(|m| u32::try_from(m).ok())
+                        .filter(|m| (1..=100_000).contains(m))
+                        .context("invalid: estimate_minutes is 1 to 100000")?,
+                ),
+            };
             let work = crate::projects::work_of(r, &mut clear)?;
             let mut op = Op::TaskSet {
                 task: task.clone(),
@@ -1396,6 +1418,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 milestone: r["milestone"].as_bool(),
                 depends_on: deps_of(&r["depends_on"])?,
                 clear,
+                estimate_minutes,
                 work,
             };
             if let Some(st) = os(r, "status") {
@@ -1457,6 +1480,8 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let space = s(r, "space")?;
             c.with_store(|st| Ok(serde_json::to_value(st.gantt(&sess.account, space, now_ms())?)?))
         }
+        "time_start" | "time_stop" | "time_log" | "time_entries" | "time_delete" | "time_report"
+        | "workload" | "workload_capacity_set" => crate::timework::act(c, action, r),
         "goal" => {
             let sess = c.require_session()?;
             let old = match os(r, "goal") {

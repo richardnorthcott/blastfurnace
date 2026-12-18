@@ -28,13 +28,13 @@ All notable changes are recorded here. The format follows
   `occurrence_id(first, n)` (SHA-256 of the series and number), and every
   replica applies such a `task_set` only if the task doesn't exist yet, so
   two devices marking it done make one. `task_status` answers `next`.
-  Engine migration 13.
+  Engine migration 15.
 - **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
   `epic`) and `parent` (a task in the same space; every replica refuses
   loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and
   `parent`, and epics `rollup: {total, done, estimate_minutes,
   done_minutes, progress}` over every task under them. Engine migration
-  12.
+  14.
 - **Custom fields and statuses** (feature `fields`). New ops
   `field_def_set {field, name, type, options?, archived?, removed?}`
   (text, number, date, select, multi, person, url) and `status_def_set
@@ -45,7 +45,7 @@ All notable changes are recorded here. The format follows
   done-ness reads the same everywhere). Actions `field_defs`,
   `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
   `status_def_save`; `task_status` takes a custom status's id. Engine
-  migration 11.
+  migration 13.
 - **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
   start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
   admins (and agents, for integrations); `task_set` gains `sprint`
@@ -54,7 +54,20 @@ All notable changes are recorded here. The format follows
   carried. Actions `sprints {space}` (with velocity: planned and done
   tasks and estimate minutes), `sprint_save`, `sprint_close`, and
   `task_update {task, sprint}`; task rows carry `sprint`. Engine migration
-  10. See [docs/protocol/projects.md](docs/protocol/projects.md).
+  12. See [docs/protocol/projects.md](docs/protocol/projects.md).
+- **Time tracking** (feature `time`). Timers and hand-logged time on
+  tasks and posts, as signed `time_set` / `time_delete` events in the
+  task's space, so they sync to every member and work offline:
+  `time_start` (one running timer per person; starting another stops it),
+  `time_stop`, `time_log` (1 to 1440 minutes), `time_entries`,
+  `time_delete` (your own, or anyone's with `manage.posts`) and
+  `time_report` by person, task, space or day.
+- **Workload** (feature `workload`). Tasks gain `estimate_minutes` (kept
+  when an older app re-saves a task) and task rows list `assignees`.
+  `workload` shows, per person over a range, each open task's estimate
+  spread from its start to its due date, the time logged, and their
+  weekly capacity scaled to the range (`workload_capacity_set`; kept by
+  the server, set by yourself or a server admin).
 - **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
   of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
   label}`, shaped as a post's, on the idea scale (Spark, Flame,

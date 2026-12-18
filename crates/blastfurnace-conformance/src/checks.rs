@@ -513,6 +513,7 @@ fn task_op(task: &str, post: &str, start: Option<i64>, due: Option<i64>, deps: &
         }),
         clear: vec![],
         work: Default::default(),
+        estimate_minutes: None,
     }
 }
 

@@ -242,6 +242,7 @@ pub(crate) fn next_occurrence(c: &Client, task: &str, was_done: bool) -> Result<
         milestone: None,
         depends_on: None,
         clear: vec![],
+        estimate_minutes: None,
         work: TaskWork {
             fields: serde_json::from_str::<BTreeMap<String, Value>>(&fields)
                 .ok()

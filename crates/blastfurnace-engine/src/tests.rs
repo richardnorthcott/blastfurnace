@@ -359,6 +359,7 @@ fn tasks_runs_and_permissions() {
             depends_on: None,
             clear: vec![],
             work: Default::default(),
+            estimate_minutes: None,
         },
     ))
     .unwrap();
@@ -898,6 +899,7 @@ fn task_on(post: &str, id: &str, title: &str, due: Option<i64>, deps: Option<Vec
                 })
                 .collect()
         }),
+        estimate_minutes: None,
         clear: vec![],
         work: Default::default(),
     }
@@ -1487,7 +1489,16 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE roles; DROP TABLE role_members; DROP TABLE mod_timeouts;
+            "ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
+             ALTER TABLE tasks DROP COLUMN occurrence;
+             DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
+             ALTER TABLE tasks DROP COLUMN kind;
+             DROP INDEX tasks_status_id; ALTER TABLE tasks DROP COLUMN status_id;
+             ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;
+             DROP INDEX tasks_sprint; ALTER TABLE tasks DROP COLUMN sprint; DROP TABLE sprints;
+             ALTER TABLE accounts DROP COLUMN avatar;
+             DROP TABLE time_entries; ALTER TABLE tasks DROP COLUMN estimate_minutes;
+             DROP TABLE roles; DROP TABLE role_members; DROP TABLE mod_timeouts;
              DROP TABLE mod_bans; DROP TABLE mod_log; DROP TABLE emoji;
              DROP TABLE polls; DROP TABLE poll_votes;
              ALTER TABLE spaces DROP COLUMN slow_mode;
@@ -1531,16 +1542,27 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
             .query_row("SELECT v FROM meta WHERE k = 'schema'", [], |r| r.get(0))
             .unwrap()
     };
-    assert_eq!(schema(&host), "9");
-    // As a build of main with placeholders 9 to 11 left it: roles at 12.
+    let latest = schema(&host);
+    // As a build of main with placeholders 9 to 11 left it: roles at 12,
+    // and nothing after them.
     host.conn
         .execute_batch(
             "UPDATE meta SET v = '12' WHERE k = 'schema';
-             DELETE FROM meta WHERE k = 'schema_numbering';",
+             DELETE FROM meta WHERE k = 'schema_numbering';
+             ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
+             ALTER TABLE tasks DROP COLUMN occurrence;
+             DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
+             ALTER TABLE tasks DROP COLUMN kind;
+             DROP INDEX tasks_status_id; ALTER TABLE tasks DROP COLUMN status_id;
+             ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;
+             DROP INDEX tasks_sprint; ALTER TABLE tasks DROP COLUMN sprint; DROP TABLE sprints;
+             ALTER TABLE accounts DROP COLUMN avatar;
+             DROP TABLE time_entries; ALTER TABLE tasks DROP COLUMN estimate_minutes;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
-    assert_eq!(schema(&host), "9");
+    // Continued from 9 and ran what came after it.
+    assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12 and is left alone.
     host.conn
         .execute_batch("UPDATE meta SET v = '12' WHERE k = 'schema';")
@@ -1824,3 +1846,155 @@ fn floor_pause_is_kept_and_reviews_requeue() {
 
 #[path = "roles_tests.rs"]
 mod roles_tests;
+
+fn time_on(
+    entry: &str,
+    task: Option<&str>,
+    post: Option<&str>,
+    at: i64,
+    minutes: Option<u32>,
+) -> Op {
+    Op::TimeSet {
+        entry: entry.into(),
+        task: task.map(str::to_string),
+        post: post.map(str::to_string),
+        started_at: at,
+        minutes,
+        note: String::new(),
+    }
+}
+
+#[test]
+fn time_entries_follow_the_rules_on_every_replica() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    let ken = User::new(&s, "ken");
+    space(&mut s, &aiko, "s_a");
+    space(&mut s, &aiko, "s_b");
+    add(&mut s, &aiko, "s_a", &ken);
+    add(&mut s, &aiko, "s_b", &ken);
+    s.host_apply(&aiko.ev("s_a", post("p_1", "Launch")))
+        .unwrap();
+    s.host_apply(&aiko.ev("s_b", post("p_2", "Other"))).unwrap();
+    s.host_apply(&aiko.ev("s_a", task("t_1", "Build", None, None)))
+        .unwrap();
+    let now = now_ms();
+    // A running timer in one space blocks a second one anywhere.
+    s.host_apply(&ken.ev("s_a", time_on("te_1", Some("t_1"), None, now, None)))
+        .unwrap();
+    let e = s
+        .host_apply(&ken.ev("s_b", time_on("te_2", None, Some("p_2"), now, None)))
+        .unwrap_err();
+    assert!(e.to_string().contains("timer running"), "{e}");
+    // Stopping it frees the way; a stopped timer can't run again.
+    s.host_apply(&ken.ev("s_a", time_on("te_1", Some("t_1"), None, now, Some(5))))
+        .unwrap();
+    s.host_apply(&ken.ev("s_b", time_on("te_2", None, Some("p_2"), now, None)))
+        .unwrap();
+    assert!(s
+        .host_apply(&ken.ev("s_a", time_on("te_1", Some("t_1"), None, now, None)))
+        .is_err());
+    // Only the author changes an entry.
+    let e = s
+        .host_apply(&aiko.ev("s_a", time_on("te_1", Some("t_1"), None, now, Some(9))))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("forbidden"), "{e}");
+    // The task's post, not another; the task's space, not another.
+    assert!(s
+        .host_apply(&ken.ev(
+            "s_a",
+            time_on("te_3", Some("t_1"), Some("p_2"), now, Some(5))
+        ))
+        .is_err());
+    assert!(s
+        .host_apply(&ken.ev("s_b", time_on("te_3", Some("t_1"), None, now, Some(5))))
+        .is_err());
+    // Limits: minutes 1..1440, a start not in the future nor over a year ago.
+    for (at, m) in [
+        (now, 0),
+        (now, 1441),
+        (now + 3_600_000, 5),
+        (now - 400 * 86_400_000, 5),
+    ] {
+        assert!(s
+            .host_apply(&ken.ev("s_a", time_on("te_4", Some("t_1"), None, at, Some(m))))
+            .is_err());
+    }
+    // Neither task nor post.
+    assert!(s
+        .host_apply(&ken.ev("s_a", time_on("te_4", None, None, now, Some(5))))
+        .is_err());
+    // An estimate is kept when a task is re-saved without it, and cleared
+    // on request.
+    let mut t = task("t_1", "Build", None, None);
+    if let Op::TaskSet {
+        estimate_minutes, ..
+    } = &mut t
+    {
+        *estimate_minutes = Some(600);
+    }
+    s.host_apply(&aiko.ev("s_a", t)).unwrap();
+    s.host_apply(&aiko.ev("s_a", task("t_1", "Build it", None, None)))
+        .unwrap();
+    assert_eq!(s.task_plan("t_1").unwrap().estimate_minutes, Some(600));
+
+    // Every replica ends with the same entries.
+    let mut replica = replica_of(&s);
+    for e in s.events_for(&ken.id, 0, 1000).unwrap() {
+        replica.replica_apply(&e).unwrap();
+    }
+    let f = TimeFilter::default();
+    let host_view = s.time_entries(&ken.id, &f, now).unwrap();
+    let replica_view = replica.time_entries(&ken.id, &f, now).unwrap();
+    assert_eq!(host_view.len(), 2);
+    assert_eq!(
+        host_view
+            .iter()
+            .map(|e| (&e.id, e.minutes, e.running))
+            .collect::<Vec<_>>(),
+        replica_view
+            .iter()
+            .map(|e| (&e.id, e.minutes, e.running))
+            .collect::<Vec<_>>()
+    );
+    s.host_apply(&aiko.ev(
+        "s_a",
+        planned(
+            task("t_1", "Build", None, None),
+            None,
+            None,
+            &["estimate_minutes"],
+        ),
+    ))
+    .unwrap();
+    assert_eq!(s.task_plan("t_1").unwrap().estimate_minutes, None);
+
+    // Deleting: not someone else's without manage.posts; the owner may.
+    let mai = User::new(&s, "mai");
+    add(&mut s, &aiko, "s_a", &mai);
+    let e = s
+        .host_apply(&mai.ev(
+            "s_a",
+            Op::TimeDelete {
+                entry: "te_1".into(),
+            },
+        ))
+        .unwrap_err();
+    assert!(e.to_string().starts_with("forbidden"), "{e}");
+    assert!(s
+        .host_apply(&ken.ev(
+            "s_b",
+            Op::TimeDelete {
+                entry: "te_1".into()
+            }
+        ))
+        .is_err());
+    s.host_apply(&aiko.ev(
+        "s_a",
+        Op::TimeDelete {
+            entry: "te_1".into(),
+        },
+    ))
+    .unwrap();
+    assert!(s.time_entry_owner(&ken.id, "te_1").unwrap().is_none());
+}

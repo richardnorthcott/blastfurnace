@@ -902,6 +902,7 @@ pub fn submit(
                     depends_on: None,
                     clear: vec![],
                     work: Default::default(),
+                    estimate_minutes: None,
                 },
             )?;
             post = Some(p);

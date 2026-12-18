@@ -506,10 +506,14 @@ pub enum Op {
         /// keeps them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depends_on: Option<Vec<TaskDep>>,
-        /// Fields to clear that have no empty value: "start", and those of
-        /// [`projects::TaskWork::CLEARABLE`].
+        /// Fields to clear that have no empty value: "start",
+        /// "estimate_minutes", and those of [`projects::TaskWork::CLEARABLE`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear: Vec<String>,
+        /// How long the work should take, in minutes (feature `workload`).
+        /// Absent keeps the task's estimate, like `start`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimate_minutes: Option<u32>,
         /// Sprint, custom fields, epic, repeat (see [`projects`]): members of
         /// the `task_set` itself on the wire, each left out when absent.
         #[serde(flatten)]
@@ -782,7 +786,32 @@ pub enum Op {
         #[serde(default)]
         choices: Vec<u8>,
     },
+    /// Start, stop, log or change one of the author's own time entries on
+    /// a task or a post (feature `time`). `minutes` left out means a timer
+    /// that is running; only the author changes their entries.
+    TimeSet {
+        entry: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        /// When the time began (ms).
+        started_at: i64,
+        /// 1 to 1440; absent while the timer runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
+    /// Take a time entry off: its author's own, or anyone's with
+    /// `manage.posts` (feature `time`).
+    TimeDelete {
+        entry: String,
+    },
 }
+
+/// The longest one time entry may be, in minutes (a day).
+pub const MAX_TIME_MINUTES: u32 = 1440;
 
 /// A server-driven card: structured facts and buttons shown with a post or
 /// comment, so an app can show something it has no special screen for.
@@ -999,6 +1028,7 @@ impl Op {
             } => std::iter::once(question)
                 .chain(options.iter_mut())
                 .collect(),
+            Op::TimeSet { note, .. } => vec![note],
             _ => vec![],
         }
     }
@@ -1059,6 +1089,8 @@ impl Op {
             Op::EmojiSet { .. } => "emoji_set",
             Op::PollSet { .. } => "poll_set",
             Op::PollVote { .. } => "poll_vote",
+            Op::TimeSet { .. } => "time_set",
+            Op::TimeDelete { .. } => "time_delete",
         }
     }
 
@@ -1078,6 +1110,7 @@ impl Op {
                 | Op::RunArtifacts { .. }
                 | Op::ListSet { .. }
                 | Op::ListItemSet { .. }
+                | Op::TimeSet { .. }
         )
     }
 
@@ -1240,6 +1273,7 @@ impl Op {
                 labels,
                 depends_on,
                 clear,
+                estimate_minutes,
                 work,
                 ..
             } => {
@@ -1280,11 +1314,15 @@ impl Op {
                     );
                 }
                 ensure!(
-                    clear.iter().all(
-                        |c| c == "start" || projects::TaskWork::CLEARABLE.contains(&c.as_str())
-                    ),
-                    "only start, {} can be cleared",
+                    clear.iter().all(|c| c == "start"
+                        || c == "estimate_minutes"
+                        || projects::TaskWork::CLEARABLE.contains(&c.as_str())),
+                    "only start, estimate_minutes, {} can be cleared",
                     projects::TaskWork::CLEARABLE.join(", ")
+                );
+                ensure!(
+                    estimate_minutes.is_none_or(|m| (1..=100_000).contains(&m)),
+                    "an estimate is 1 to 100000 minutes"
                 );
                 work.validate()
             }
@@ -1563,6 +1601,31 @@ impl Op {
                 );
                 Ok(())
             }
+            Op::TimeSet {
+                entry,
+                task,
+                post,
+                started_at,
+                minutes,
+                note,
+            } => {
+                check_id(entry)?;
+                ensure!(
+                    task.is_some() || post.is_some(),
+                    "time goes on a task or a post"
+                );
+                task.as_deref().map(check_id).transpose()?;
+                post.as_deref().map(check_id).transpose()?;
+                // 2000-01-01: anything earlier is a mistake.
+                ensure!(*started_at >= 946_684_800_000, "bad started_at");
+                ensure!(
+                    minutes.is_none_or(|m| (1..=MAX_TIME_MINUTES).contains(&m)),
+                    "minutes is 1 to {MAX_TIME_MINUTES}"
+                );
+                ensure!(note.len() <= 1000, "a note is at most 1000 bytes");
+                Ok(())
+            }
+            Op::TimeDelete { entry } => check_id(entry),
         }
     }
 }

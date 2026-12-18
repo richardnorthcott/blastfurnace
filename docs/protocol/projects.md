@@ -42,7 +42,7 @@ A sprint (a cycle) is a time box in a space that tasks are planned in.
 Velocity counts the sprint's tasks (cancelled ones left out) plus those
 it carried on when it closed as **planned**, and its done tasks as
 **done**; `planned_minutes` and `done_minutes` sum their estimates
-(`estimate_minutes`, feature `workload`; 0 without it).
+(`estimate_minutes`, feature `workload`; a task without one counts 0).
 
 | Action | Answer |
 | --- | --- |
@@ -126,7 +126,7 @@ An epic's row carries `rollup: {total, done, estimate_minutes,
 done_minutes, progress}` over every task under it (children, their
 children and so on; cancelled ones left out). `progress` is done over
 total, 0 to 100, rounded down; estimates are `estimate_minutes`
-(feature `workload`; 0 without it).
+(feature `workload`; a task without one counts 0).
 
 | Action | Answer |
 | --- | --- |

@@ -1199,6 +1199,35 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         // The encrypted group's history is structure: every copy needs
         // every commit to follow the epochs.
         Op::MlsCommit { .. } => true,
+        // Time goes with the post it is on (deleted entries keep their row).
+        Op::TimeSet { task, post, .. } => {
+            let post = match (post, task) {
+                (Some(p), _) => Some(p.clone()),
+                (None, Some(t)) => s
+                    .conn()
+                    .query_row("SELECT post FROM tasks WHERE id = ?1", [t], |r| r.get(0))
+                    .ok(),
+                (None, None) => None,
+            };
+            match post {
+                Some(p) => post_visible(s, &p, from, 0)?,
+                None => false,
+            }
+        }
+        Op::TimeDelete { entry } => {
+            let post: Option<String> = s
+                .conn()
+                .query_row(
+                    "SELECT post FROM time_entries WHERE id = ?1",
+                    [entry],
+                    |r| r.get(0),
+                )
+                .ok();
+            match post {
+                Some(p) => post_visible(s, &p, from, 0)?,
+                None => false,
+            }
+        }
     })
 }
 

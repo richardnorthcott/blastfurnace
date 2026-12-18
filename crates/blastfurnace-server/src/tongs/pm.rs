@@ -244,6 +244,7 @@ pub(super) fn apply(cx: &mut Ctx, post: &str, it: &Item, pm: &Pm) -> Result<()> 
         milestone: None,
         depends_on: None,
         clear,
+        estimate_minutes: None,
         work: TaskWork {
             sprint,
             status_id,

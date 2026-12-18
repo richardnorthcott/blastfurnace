@@ -428,7 +428,35 @@ CREATE TABLE poll_votes(
     PRIMARY KEY(poll, account)
 );
 "#,
-    // 10: sprints (`sprints`): time boxes tasks are planned in. `carried`
+    // 10: time tracking and workload (features `time`, `workload`): task
+    // estimates and the signed time entries.
+    r#"
+ALTER TABLE tasks ADD COLUMN estimate_minutes INTEGER;
+CREATE TABLE time_entries(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    person TEXT NOT NULL,
+    task TEXT,
+    post TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    -- NULL while the timer runs
+    minutes INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    -- a tombstone: deleted entries keep their row
+    deleted INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX time_entries_space ON time_entries(space, started_at);
+CREATE INDEX time_entries_person ON time_entries(person, started_at);
+CREATE INDEX time_entries_task ON time_entries(task);
+"#,
+    // 11: profile pictures (feature `avatars`): the SHA-256 of the
+    // account's picture, from the directory.
+    r#"
+ALTER TABLE accounts ADD COLUMN avatar TEXT;
+"#,
+    // 12: sprints (`sprints`): time boxes tasks are planned in. `carried`
     // counts the open tasks (and their estimate) a close handed on, so a
     // closed sprint's velocity still knows what was planned.
     r#"
@@ -453,7 +481,7 @@ CREATE INDEX sprints_space ON sprints(space, start);
 ALTER TABLE tasks ADD COLUMN sprint TEXT;
 CREATE INDEX tasks_sprint ON tasks(sprint);
 "#,
-    // 11: custom task fields and statuses per space (`fields`). A task's
+    // 13: custom task fields and statuses per space (`fields`). A task's
     // `status` stays its category, so done-ness reads the same everywhere.
     r#"
 CREATE TABLE field_defs(
@@ -484,13 +512,13 @@ ALTER TABLE tasks ADD COLUMN status_id TEXT;
 ALTER TABLE tasks ADD COLUMN fields TEXT NOT NULL DEFAULT '{}';
 CREATE INDEX tasks_status_id ON tasks(status_id);
 "#,
-    // 12: epics (`epics`): a task's kind, and the task it belongs to.
+    // 14: epics (`epics`): a task's kind, and the task it belongs to.
     r#"
 ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task';
 ALTER TABLE tasks ADD COLUMN parent TEXT;
 CREATE INDEX tasks_parent ON tasks(parent);
 "#,
-    // 13: repeating tasks (`recurring`): the rule, and for an occurrence
+    // 15: repeating tasks (`recurring`): the rule, and for an occurrence
     // the series' first task and its number.
     r#"
 ALTER TABLE tasks ADD COLUMN repeat TEXT;

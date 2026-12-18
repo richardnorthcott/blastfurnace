@@ -12,20 +12,8 @@ use blastfurnace_proto::projects::{FieldType, TaskWork, BUILTIN_STATUSES};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-/// The SQL for a task's estimate in minutes: the `estimate_minutes`
-/// column when this database has it (feature `workload`), else 0.
-pub(crate) fn estimate_sql(c: &Connection) -> Result<&'static str> {
-    let has: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'estimate_minutes')",
-        [],
-        |r| r.get(0),
-    )?;
-    Ok(if has {
-        "coalesce(estimate_minutes, 0)"
-    } else {
-        "0"
-    })
-}
+/// A task's estimate (feature `workload`) in sums: none counts as 0.
+const EST: &str = "coalesce(estimate_minutes, 0)";
 
 /// Applies a `task_set`'s project members to a task already saved.
 pub(crate) fn apply_task_work(
@@ -219,7 +207,7 @@ pub(crate) fn apply_sprint(
     )?;
     if closed && !was_closed {
         // What's still open goes on: to the next sprint, or the backlog.
-        let est = estimate_sql(c)?;
+        let est = EST;
         let (n, mins): (i64, i64) = c.query_row(
             &format!(
                 "SELECT count(*), coalesce(sum({est}), 0) FROM tasks
@@ -425,7 +413,7 @@ impl Store {
             "not found: no such space"
         );
         let c = self.conn();
-        let est = estimate_sql(c)?;
+        let est = EST;
         type R = (
             String,
             String,
@@ -634,7 +622,7 @@ impl Store {
     /// and so on), cancelled ones left out.
     pub fn rollup(&self, task: &str) -> Result<Rollup> {
         let c = self.conn();
-        let est = estimate_sql(c)?;
+        let est = EST;
         let (total, done, minutes, done_minutes): (i64, i64, i64, i64) = c.query_row(
             &format!(
                 "WITH RECURSIVE down(t, n) AS (

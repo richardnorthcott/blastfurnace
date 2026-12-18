@@ -181,6 +181,7 @@ pub fn generate() -> Value {
             }]),
             clear: vec![],
             work: Default::default(),
+            estimate_minutes: None,
         },
     )
     .sign(&bob);

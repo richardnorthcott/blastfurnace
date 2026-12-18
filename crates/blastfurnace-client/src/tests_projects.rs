@@ -104,13 +104,23 @@ fn sprints_plan_close_and_sync() {
     assert!(e["error"].as_str().unwrap().contains("ends after"), "{e}");
 
     // Members plan tasks into a sprint.
-    let a = task(&ken, &space, "Write the docs", json!({"sprint": s1}));
+    let a = task(
+        &ken,
+        &space,
+        "Write the docs",
+        json!({"sprint": s1, "estimate_minutes": 60}),
+    );
     let b = task(&ken, &space, "Fix the build", json!({}));
     ok(
         &ken,
         json!({"action": "task_update", "task": b, "sprint": s1}),
     );
-    let c = task(&aiko, &space, "Polish", json!({"sprint": s1}));
+    let c = task(
+        &aiko,
+        &space,
+        "Polish",
+        json!({"sprint": s1, "estimate_minutes": 30}),
+    );
     ok(
         &ken,
         json!({"action": "task_status", "task": a, "status": "done"}),
@@ -145,6 +155,8 @@ fn sprints_plan_close_and_sync() {
     assert_eq!(sp[0]["state"], "closed", "{sp}");
     assert_eq!(sp[0]["velocity"]["planned"], 3);
     assert_eq!(sp[0]["velocity"]["done"], 1);
+    assert_eq!(sp[0]["velocity"]["done_minutes"], 60);
+    assert_eq!(sp[0]["velocity"]["planned_minutes"], 90, "{sp}");
     assert_eq!(sp[0]["velocity"]["carried"], 2);
     assert_eq!(sp[1]["velocity"]["planned"], 2);
     for t in [&b, &c] {
@@ -215,7 +227,7 @@ fn custom_fields_are_checked_and_synced() {
     );
 
     let t = task(&ken, &space, "Checkout", json!({}));
-    let reviewer = task_row(&aiko, &space, &t)["created_by"]["id"]
+    let reviewer = task_row(&ken, &space, &t)["created_by"]["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -317,7 +329,25 @@ fn custom_statuses_drive_doneness() {
 
     // An overdue task, linked to a goal.
     let now = blastfurnace_proto::now_ms();
-    let t = task(&ken, &space, "Release", json!({"due": now - DAY}));
+    let t = task(
+        &ken,
+        &space,
+        "Release",
+        json!({"due": now - DAY, "owner": "ken", "estimate_minutes": 120}),
+    );
+    // Workload plans open tasks only: a custom status's category decides.
+    let planned = |c: &Client| -> Value {
+        let w = ok(
+            c,
+            json!({"action": "workload", "space": space, "since": now - 3 * DAY, "until": now + DAY}),
+        );
+        w.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["planned_minutes"].clone())
+            .find(|m| m != &json!(0))
+            .unwrap_or(json!(0))
+    };
     let goal = ok(
         &aiko,
         json!({"action": "goal", "space": space, "title": "Launch"}),
@@ -340,6 +370,7 @@ fn custom_statuses_drive_doneness() {
     assert_eq!(row["status_name"], "In review");
     let g = ok(&ken, json!({"action": "gantt", "space": space}));
     assert_eq!(g["tasks"][0]["late"], true, "{g}");
+    assert_eq!(planned(&ken), 120);
 
     // Shipped counts as done: off the open list, not late, the goal full.
     ok(
@@ -354,6 +385,7 @@ fn custom_statuses_drive_doneness() {
     assert!(open.as_array().unwrap().is_empty(), "{open}");
     let g = ok(&aiko, json!({"action": "gantt", "space": space}));
     assert_eq!(g["tasks"][0]["late"], false, "{g}");
+    assert_eq!(planned(&aiko), 0);
     let goals = ok(&aiko, json!({"action": "goals", "space": space}));
     assert_eq!(goals[0]["progress"], 100, "{goals}");
 
@@ -387,7 +419,12 @@ fn epics_roll_up_and_refuse_loops() {
     let (_url, _sd, _dir, aiko, ken, space) = setup();
     let epic = task(&aiko, &space, "Checkout v2", json!({"kind": "epic"}));
     ok(&ken, json!({"action": "sync"}));
-    let a = task(&ken, &space, "Cart", json!({"parent": epic}));
+    let a = task(
+        &ken,
+        &space,
+        "Cart",
+        json!({"parent": epic, "estimate_minutes": 45}),
+    );
     let b = task(&ken, &space, "Payment", json!({"parent": epic}));
     let b1 = task(&ken, &space, "Card form", json!({"parent": b}));
     let c = task(&ken, &space, "Receipts", json!({}));
@@ -444,6 +481,10 @@ fn epics_roll_up_and_refuse_loops() {
     assert_eq!(row["rollup"]["total"], 4, "{row}");
     assert_eq!(row["rollup"]["done"], 2);
     assert_eq!(row["rollup"]["progress"], 50);
+    assert!(
+        row["rollup"]["estimate_minutes"].as_i64().unwrap() >= 45,
+        "{row}"
+    );
     let child = task_row(&aiko, &space, &b1);
     assert_eq!(child["parent"], b.as_str());
     assert_eq!(child["kind"], "task");
@@ -507,6 +548,7 @@ fn repeating_tasks_come_back_once() {
         milestone: None,
         depends_on: None,
         clear: vec![],
+        estimate_minutes: None,
         work: blastfurnace_proto::projects::TaskWork {
             repeat_of: Some(t.clone()),
             occurrence: Some(1),
@@ -529,6 +571,7 @@ fn repeating_tasks_come_back_once() {
         milestone: None,
         depends_on: None,
         clear: vec![],
+        estimate_minutes: None,
         work: blastfurnace_proto::projects::TaskWork {
             repeat_of: Some(t.clone()),
             occurrence: Some(2),

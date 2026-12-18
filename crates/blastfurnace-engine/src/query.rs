@@ -195,6 +195,10 @@ pub struct TaskRow {
     pub depends_on: Vec<crate::plan::DepRow>,
     /// Goals it counts toward, directly or through its post (`goals`).
     pub goals: Vec<String>,
+    /// How long the work should take, in minutes (`workload`).
+    pub estimate_minutes: Option<i64>,
+    /// Who the task is assigned to: its owner, as a list (`workload`).
+    pub assignees: Vec<Person>,
     /// Sprint, fields, epic and repeat (`sprints`, `fields`, `epics`,
     /// `recurring`).
     #[serde(flatten)]
@@ -1310,8 +1314,11 @@ impl Store {
                     updated_at,
                 )| {
                     let plan = self.task_plan(&id)?;
+                    let owner = owner.map(|o| self.person(&o)).transpose()?;
                     let work = self.task_work(&id)?;
                     Ok(TaskRow {
+                        estimate_minutes: plan.estimate_minutes,
+                        assignees: owner.iter().cloned().collect(),
                         work,
                         start: plan.start,
                         milestone: plan.milestone,
@@ -1324,7 +1331,7 @@ impl Store {
                         post_title,
                         comment,
                         title,
-                        owner: owner.map(|o| self.person(&o)).transpose()?,
+                        owner,
                         due,
                         status,
                         priority,

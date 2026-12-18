@@ -1857,6 +1857,7 @@ fn land(
                         depends_on: None,
                         clear: vec![],
                         work: Default::default(),
+                        estimate_minutes: None,
                     },
                 )?;
                 Some(t)
