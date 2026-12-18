@@ -105,7 +105,8 @@ on the server's machine. Its client is marked as server-side, and the
 client's dispatch refuses, with a `forbidden` error, every action that
 works on local files (`skills_sync`, `skill_pull`, `tool_install`,
 `memory_folder`, `jj_changes`, `jj_publish`, the device log actions,
-`agent_transcript_read`, `agent_transcripts`, `code_workspace_read`) and
+`agent_transcript_read`, `agent_transcripts`, `code_workspace_read`, the
+UI map actions `ui_map`, `ui_state`, `ui_do` and `ui_go`) and
 every local path parameter (`skill_propose dir`/`folder`, `tool_submit
 dir` or its working-folder default, `share file`, `spend_import file`, and
 `local_file`, `local_path`, `download_to` or `save_to` on any action).
@@ -141,6 +142,18 @@ pasted into a prompt, so:
 - They drop what an index doesn't need: thinking, images and base64,
   harness instructions and `<system-reminder>` blocks; tool output is cut
   to 500 characters; workspace settings come back as names only.
+
+**UI maps.** `ui_map`, `ui_state`, `ui_do` and `ui_go` (macOS only) read
+an app's bundled UI map and its state file and ask that app to press a
+control or show a screen. They work only in the CLI and the local
+`blastfurnace mcp` on the person's own Mac, as that person: what an agent
+could already do by clicking. The app id is checked to be reverse-DNS
+before it reaches Spotlight; `mdfind`, `plutil` and `open` are run as
+programs with their arguments, never through a shell; files over 4 MiB
+are refused; a control or screen must be in the map before anything is
+opened, and the only thing opened is the app's own `blastfurnace://ui/…`
+URL with the value percent-encoded (`open -g -b <id>`, so it goes to that
+app). The app decides what a control may do.
 
 ## Integration tokens and space hooks
 

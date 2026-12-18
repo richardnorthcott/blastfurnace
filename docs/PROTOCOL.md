@@ -3006,6 +3006,58 @@ unknown parameters, strips control and text-direction characters from the
 title, and cuts the title at 300 characters and the body at 256 KiB
 (saying so).
 
+### Local tooling: a Mac app's UI map (`uimap/1`, a client convention)
+
+Not part of the server, and no feature flag: it works only in the CLI and
+the local `blastfurnace mcp` on the person's own Mac. A Mac app (Smithy,
+`jp.co.enfour.smithy`, by default; Butter and others by bundle id) ships
+`Contents/Resources/UIMap.json` and, while it runs, writes `ui-state.json`,
+so an agent can act on the app by a control's id instead of walking the
+accessibility tree. The app's own project owns the full format; the client
+core reads only the fields below and ignores the rest.
+
+```json
+{"format": "uimap/1", "app": "jp.co.enfour.smithy", "version": "1.4",
+ "screens": [{"id": "feed", "title": "Feed", "controls": [
+   {"id": "feed.new_post", "label": "New Post", "role": "button",
+    "action": {"kind": "url", "url": "blastfurnace://compose"}},
+   {"id": "feed.mark_read", "label": "Mark Read", "role": "button",
+    "action": {"kind": "mcp", "name": "mark_read", "args": {"post": "p_1"}}}]}]}
+```
+
+`format` must be `uimap/1` and `screens` an array; a screen's and a
+control's `id` are the names agents use. `action.kind` is the app's
+business, except `mcp`: `name` is a client core action (with optional
+`args`), which `ui_do` reports so an agent can call it directly next
+time. The state file is
+
+```json
+{"format": "uistate/1", "screen": "feed", "visible": ["feed.new_post"],
+ "focused": "feed.new_post", "at": "2026-12-18T09:00:00Z"}
+```
+
+| Action (CLI) | Does |
+|---|---|
+| `ui_map {app?}` (`blastfurnace ui map`) | `{app, path, map}` |
+| `ui_state {app?}` (`blastfurnace ui state`) | `{app, path, state}` |
+| `ui_do {id, app?}` (`blastfurnace ui do <id>`) | `{via: "url", url, app, screen, id, label?, action?, args?}` |
+| `ui_go {screen, app?}` (`blastfurnace ui go <screen>`) | `{via: "url", url, app, screen}` |
+
+The CLI takes `--app <bundle id>`. The app id must be reverse-DNS
+(letters, digits and hyphens between dots). The bundle is the one
+Spotlight finds (`mdfind 'kMDItemCFBundleIdentifier == "<id>"'`), else
+`/Applications/Smithy.app` for Smithy, else any app in `/Applications` or
+`~/Applications` whose Info.plist names the id; its `CFBundleIdentifier`
+must match. The state is read from
+`~/Library/Containers/<id>/Data/Library/Application Support/<Name>/ui-state.json`,
+else `~/Library/Application Support/<Name>/ui-state.json` (`<Name>` is
+`Smithy`, or another app's `CFBundleName`). Files over 4 MiB are refused.
+`ui_do` and `ui_go` refuse ids and screens the map doesn't have, then run
+`open -g -b <id> "blastfurnace://ui/do?id=<id>"` (or `ui/go?screen=`),
+values percent-encoded, so the app does the rest. Elsewhere than macOS
+they answer `invalid: … only on macOS`; inside a server (connectors,
+`/mcp`) they're `forbidden` and not listed.
+
 ## Remote MCP servers (`mcp`)
 
 A space admin adds a remote MCP server (Streamable HTTP) with `POST

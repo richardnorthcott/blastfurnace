@@ -14,6 +14,9 @@
 //!
 //!     blastfurnace skills sync --target both --dry-run
 //!
+//!     blastfurnace ui map                 # macOS: the Smithy app's UI map
+//!     blastfurnace ui do feed.new_post --app jp.co.enfour.smithy
+//!
 //! Every action of the client core is available; output is the JSON
 //! envelope, so agents can call it as a tool. The library is encrypted with
 //! a key from BLASTFURNACE_KEY (64 hex digits) or `key` in the library folder
@@ -139,6 +142,44 @@ fn upload_request(args: &[String]) -> Result<Value> {
     Ok(Value::Object(m))
 }
 
+/// `blastfurnace ui map|state|do <id>|go <screen> [--app <bundle id>]`
+/// (macOS): `ui_map`, `ui_state`, `ui_do` and `ui_go`.
+fn ui_request(args: &[String]) -> Result<Value> {
+    const USAGE: &str = "usage: blastfurnace ui map|state|do <id>|go <screen> [--app <bundle id>]";
+    let sub = args.first().context(USAGE)?;
+    let (action, key) = match sub.as_str() {
+        "map" => ("ui_map", None),
+        "state" => ("ui_state", None),
+        "do" => ("ui_do", Some("id")),
+        "go" => ("ui_go", Some("screen")),
+        _ => bail!("{USAGE}"),
+    };
+    let mut m = Map::new();
+    m.insert("action".into(), json!(action));
+    let mut positional = vec![];
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = a.strip_prefix("--app=") {
+            m.insert("app".into(), json!(v));
+        } else if a == "--app" {
+            let v = it.next().context("--app needs a bundle id")?;
+            m.insert("app".into(), json!(v));
+        } else if a.starts_with("--") {
+            bail!("ui {sub}: unknown option {a}");
+        } else {
+            positional.push(a.clone());
+        }
+    }
+    match (key, positional.as_slice()) {
+        (None, []) => {}
+        (Some(k), [v]) => {
+            m.insert(k.into(), json!(v));
+        }
+        _ => bail!("{USAGE}"),
+    }
+    Ok(Value::Object(m))
+}
+
 fn request(args: &[String]) -> Result<Value> {
     let Some(first) = args.first() else {
         return Ok(json!({"action": "help"}));
@@ -158,6 +199,9 @@ fn request(args: &[String]) -> Result<Value> {
     }
     if first == "upload" {
         return upload_request(&args[1..]);
+    }
+    if first == "ui" {
+        return ui_request(&args[1..]);
     }
     let mut m = Map::new();
     m.insert("action".into(), json!(first));
@@ -402,5 +446,36 @@ mod tests {
         );
         assert!(request(&args(&["skills", "sync", "--force"])).is_err());
         assert!(request(&args(&["skills", "publish"])).is_err());
+    }
+
+    #[test]
+    fn ui_subcommands_become_actions() {
+        assert_eq!(
+            request(&args(&["ui", "map"])).unwrap(),
+            json!({"action": "ui_map"})
+        );
+        assert_eq!(
+            request(&args(&["ui", "state", "--app", "jp.co.enfour.butter"])).unwrap(),
+            json!({"action": "ui_state", "app": "jp.co.enfour.butter"})
+        );
+        assert_eq!(
+            request(&args(&["ui", "do", "feed.new_post"])).unwrap(),
+            json!({"action": "ui_do", "id": "feed.new_post"})
+        );
+        assert_eq!(
+            request(&args(&["ui", "go", "--app=a.b", "settings/general"])).unwrap(),
+            json!({"action": "ui_go", "screen": "settings/general", "app": "a.b"})
+        );
+        for bad in [
+            &["ui"][..],
+            &["ui", "click", "x"],
+            &["ui", "do"],
+            &["ui", "go", "a", "b"],
+            &["ui", "map", "x"],
+            &["ui", "map", "--force"],
+            &["ui", "map", "--app"],
+        ] {
+            assert!(request(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 }

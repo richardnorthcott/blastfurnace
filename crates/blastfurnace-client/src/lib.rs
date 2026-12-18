@@ -33,6 +33,7 @@ pub mod search;
 pub mod skills;
 pub mod tools;
 pub mod transcripts;
+pub mod uimap;
 mod voice;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
