@@ -131,6 +131,7 @@ doc comment, if it has one.
 | `/v1/bellows/reminders` | POST: `post_reminder` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
 | `/v1/bellows/reminders/{id}` | DELETE: `del_reminder` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
 | `/v1/bellows/tick` | POST: `post_tick` | Runs a pass now (server admins), for trying the Bellows out. | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/budget` | GET: `get_budget`<br>PUT: `put_budget` | [Budgets (budgets)](../protocol/projects.md#budgets-budgets) | [budgets.rs](../../crates/blastfurnace-server/src/budgets.rs) |
 | `/v1/calendar` | GET: `cal_list` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/calendar.ics` | GET: `cal_ics` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/calendar/community` | GET: `list`<br>POST: `create` | [Community events and RSVP (events.rsvp)](../protocol/roles.md#community-events-and-rsvp-eventsrsvp) | [calendar.rs](../../crates/blastfurnace-server/src/calendar.rs) |
