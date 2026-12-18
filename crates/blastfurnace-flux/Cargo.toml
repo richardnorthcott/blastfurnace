@@ -18,4 +18,4 @@ hex.workspace = true
 rand.workspace = true
 zeroize.workspace = true
 blastfurnace-proto.workspace = true
-k256 = { version = "0.13", default-features = false, features = ["schnorr", "std"] }
+k256 = { version = "0.14", default-features = false, features = ["schnorr", "std"] }

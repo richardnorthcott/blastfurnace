@@ -728,6 +728,16 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Dependency advisories.** OpenMLS moves from 0.8 to 0.9.2 (with
+  openmls_libcrux_crypto 0.4 and the 0.6 helper crates), which clears
+  eight advisories in the libcrux crates under end-to-end encryption.
+  The X-Wing cipher suite, wire format and stored group state are
+  unchanged; libraries written by the 0.8 build load and carry on. The
+  Nostr bridge's secp256k1 keys move to k256 0.14, off the crypto-bigint
+  0.5 line with timing variability (RUSTSEC-2026-0387). Three advisories
+  that OpenMLS 0.9 pins are ignored in `deny.toml` with the reason each
+  is unreachable (RUSTSEC-2026-0329, -0330, and -0387 through
+  openmls_basic_credential's unused ECDSA keys) until OpenMLS 0.10.
 - **Connector files and card links.** A connector's `post`, `comment`
   or `attach` given a string that wasn't an `f_` id would have read it as
   a path on the server's machine and uploaded that file; it is now
