@@ -32,6 +32,7 @@ mod readsync;
 pub mod search;
 pub mod skills;
 pub mod tools;
+pub mod uimap;
 mod voice;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};

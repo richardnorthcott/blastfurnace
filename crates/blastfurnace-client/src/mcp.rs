@@ -106,6 +106,8 @@ const READ_ONLY: &[&str] = &[
     "skill",
     "skill_versions",
     "skill_usage",
+    "ui_map",
+    "ui_state",
 ];
 
 fn reply(id: Value, result: Value) -> Value {

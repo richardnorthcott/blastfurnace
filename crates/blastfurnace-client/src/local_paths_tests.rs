@@ -215,6 +215,11 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ),
         ("feed", json!({"download_to": p(&landing)})),
         ("feed", json!({"save_to": p(&landing)})),
+        // The Mac app's UI map is the person's own screen.
+        ("ui_map", json!({})),
+        ("ui_state", json!({})),
+        ("ui_do", json!({"id": "feed.new_post"})),
+        ("ui_go", json!({"screen": "feed"})),
     ];
     // Every parameter listed in LOCAL_ONLY is tried.
     for (a, param) in LOCAL_ONLY {
@@ -272,6 +277,8 @@ fn a_server_side_client_refuses_local_paths_on_every_dispatch() {
         json!({"action": "tool_submit", "id": "t"}),
         json!({"action": "memory_folder", "folder": null}),
         json!({"action": "status", "local_file": "/etc/passwd"}),
+        json!({"action": "ui_do", "id": "feed.new_post"}),
+        json!({"action": "ui_go", "screen": "feed", "app": "jp.co.enfour.butter"}),
     ] {
         let e = c.call(&req).unwrap_err().to_string();
         assert!(e.starts_with("forbidden:"), "{req}: {e}");

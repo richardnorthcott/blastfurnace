@@ -685,6 +685,16 @@ All notable changes are recorded here. The format follows
   the head moves, and `changes` / `link_change` read and add links
   (`changes`).
 
+- **UI maps for the Mac apps** (macOS only). `blastfurnace ui map`,
+  `ui state`, `ui do <id>` and `ui go <screen>` (`--app <bundle id>`;
+  Smithy by default), and the client actions `ui_map`, `ui_state`,
+  `ui_do` and `ui_go`, offered as tools by the local `blastfurnace mcp`,
+  read an app's bundled `UIMap.json` (`uimap/1`) and its live
+  `ui-state.json` (`uistate/1`), and press a control or show a screen by
+  its id through the app's own `blastfurnace://ui/…` URL. Unknown ids are
+  refused; a control that runs a core action names it. Refused inside a
+  server (connectors, `/mcp`).
+
 ### Changed
 
 - `post_create`, `post_edit` and `comment_create` take an optional `card`.
