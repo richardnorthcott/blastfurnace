@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::LogEntry;
 use blastfurnace_proto::e2ee::{self as pe, Content, Sealed};
 use blastfurnace_proto::{b64, unb64, DeviceInfo, Event, Op, PublicDeviceKey, Signed};
-use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::tls_codec::{self, Deserialize as _};
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, Credential, CredentialWithKey, ExtensionType,
     GroupId, KeyPackage, KeyPackageIn, LeafNodeIndex, MlsGroup, MlsGroupCreateConfig,
@@ -33,6 +33,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 const SUITE: Ciphersuite = Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519;
+/// An X-Wing public key: ML-KEM-768 (1184 bytes) and X25519 (32). Every
+/// HPKE key in a key package we add must be this long: libcrux-kem 0.0.9
+/// panics decoding a shorter one (RUSTSEC-2026-0331).
+const XWING_PUBLIC_KEY_LEN: usize = 1184 + 32;
 /// One-time key packages kept on the server.
 const KEY_PACKAGES: usize = 20;
 /// Top up when fewer than this are left.
@@ -124,6 +128,42 @@ fn protocol(s: &str) -> Result<ProtocolMessage> {
     message_in(s)?
         .try_into_protocol_message()
         .map_err(|_| anyhow!("not an MLS protocol message"))
+}
+
+/// The length of a TLS-encoded HPKE public key (a variable-length vector).
+fn hpke_key_len(k: &impl tls_codec::Serialize) -> Result<usize> {
+    let raw = k
+        .tls_serialize_detached()
+        .map_err(|e| anyhow!("MLS encoding: {e}"))?;
+    Ok(tls_codec::VLBytes::tls_deserialize_exact(raw)
+        .map_err(|e| anyhow!("MLS encoding: {e}"))?
+        .as_slice()
+        .len())
+}
+
+/// OpenMLS (or a crypto crate under it) panicked; the call was undone.
+#[derive(Debug)]
+pub(crate) struct MlsPanic(pub(crate) String);
+
+impl std::fmt::Display for MlsPanic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "e2ee: the MLS library failed ({})", self.0)
+    }
+}
+
+impl std::error::Error for MlsPanic {}
+
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic".into())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests turn the key length check off to reach the panic guard.
+    pub(crate) static SKIP_KEY_LENGTH_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn identity(c: &Credential) -> Result<Vec<u8>> {
@@ -223,15 +263,53 @@ impl Client {
     }
 
     /// Runs `f` with the device's MLS state, then saves what changed.
+    ///
+    /// A panic inside `f` (in OpenMLS or the crypto under it) is caught
+    /// and becomes an [`MlsPanic`] error: what `f` changed is dropped (the
+    /// state is read again from the library next time), the lock isn't
+    /// poisoned, and a security warning is recorded.
     fn with_mls<T>(&self, f: impl FnOnce(&mut Mls) -> Result<T>) -> Result<T> {
-        let mut g = self.mls.lock().map_err(|_| anyhow!("MLS lock poisoned"))?;
+        self.mls_run(f, true)
+    }
+
+    /// Like [`Client::with_mls`], but nothing `f` does is kept: a trial.
+    fn mls_trial<T>(&self, f: impl FnOnce(&mut Mls) -> Result<T>) -> Result<T> {
+        self.mls_run(f, false)
+    }
+
+    fn mls_run<T>(&self, f: impl FnOnce(&mut Mls) -> Result<T>, keep: bool) -> Result<T> {
+        let mut g = match self.mls.lock() {
+            Ok(g) => g,
+            Err(poisoned) => {
+                // Only a panic elsewhere while holding it; start afresh
+                // from what the library holds.
+                self.mls.clear_poison();
+                let mut g = poisoned.into_inner();
+                *g = None;
+                g
+            }
+        };
         if g.is_none() {
             *g = Some(Mls::load(self)?);
         }
         let m = g.as_mut().expect("loaded");
-        let out = f(m);
-        m.persist(self)?;
-        out
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(m))) {
+            Ok(out) => {
+                if keep {
+                    m.persist(self)?;
+                } else {
+                    *g = None;
+                }
+                out
+            }
+            Err(p) => {
+                *g = None;
+                drop(g);
+                let what = panic_text(p.as_ref());
+                self.security_warning(format!("the MLS library failed: {what}"));
+                Err(MlsPanic(what).into())
+            }
+        }
     }
 
     /// This device's MLS signing key and credential, made on first use.
@@ -359,6 +437,20 @@ impl Client {
             kp.ciphersuite() == SUITE,
             "key package of another cipher suite"
         );
+        #[cfg(test)]
+        let skip = SKIP_KEY_LENGTH_CHECK.with(|c| c.get());
+        #[cfg(not(test))]
+        let skip = false;
+        if !skip {
+            ensure!(
+                kp.hpke_init_key().as_slice().len() == XWING_PUBLIC_KEY_LEN,
+                "key package with a malformed init key"
+            );
+            ensure!(
+                hpke_key_len(kp.leaf_node().encryption_key())? == XWING_PUBLIC_KEY_LEN,
+                "key package with a malformed encryption key"
+            );
+        }
         let leaf = kp.leaf_node();
         let key = PublicDeviceKey::from_b64(&dev.public)?;
         let d = pe::verify_credential(
@@ -394,6 +486,42 @@ impl Client {
             s.meta_set("security_warnings", &(n + 1).to_string())?;
             s.meta_set("last_security_warning", &what)
         });
+    }
+
+    /// Runs `f` under the MLS guard (tests of the guard itself).
+    #[cfg(test)]
+    pub(crate) fn e2ee_with_mls_for_test<T>(&self, f: impl FnOnce() -> T) -> Result<T> {
+        self.with_mls(|_| Ok(f()))
+    }
+
+    /// A key package of this device, validly signed and tied to it, whose
+    /// X-Wing init key is 32 bytes: what a hostile device could publish.
+    #[cfg(test)]
+    pub(crate) fn e2ee_short_key_package(&self) -> Result<String> {
+        use openmls_traits::signatures::Signer;
+        use tls_codec::{Serialize as _, VLBytes};
+        self.with_mls(|m| {
+            let (cred, sk) = self.mls_identity(m)?;
+            let good = KeyPackage::builder()
+                .leaf_node_capabilities(capabilities())
+                .mark_as_last_resort()
+                .build(SUITE, &m.p, &sk, cred)
+                .map_err(|e| anyhow!("{e:?}"))?
+                .key_package()
+                .tls_serialize_detached()?;
+            let mut rest: &[u8] = &good[4..];
+            VLBytes::tls_deserialize(&mut rest)?;
+            let sig_len = VLBytes::new(vec![0u8; 64]).tls_serialize_detached()?.len();
+            let mut tbs = good[..4].to_vec();
+            tbs.extend(VLBytes::new(rand::random::<[u8; 32]>().to_vec()).tls_serialize_detached()?);
+            tbs.extend_from_slice(&rest[..rest.len() - sig_len]);
+            let mut content =
+                VLBytes::new(b"MLS 1.0 KeyPackageTBS".to_vec()).tls_serialize_detached()?;
+            content.extend(VLBytes::new(tbs.clone()).tls_serialize_detached()?);
+            let sig = sk.sign(&content).map_err(|e| anyhow!("{e:?}"))?;
+            tbs.extend(VLBytes::new(sig).tls_serialize_detached()?);
+            Ok(b64(&tbs))
+        })
     }
 
     // MARK: keeping the group in step with the space
@@ -527,7 +655,45 @@ impl Client {
         if adds.is_empty() && remove.is_empty() {
             return Ok(false);
         }
-        self.e2ee_commit(sess, space, adds, remove, remove_idx)
+        match self.e2ee_commit(
+            sess,
+            space,
+            adds.clone(),
+            remove.clone(),
+            remove_idx.clone(),
+        ) {
+            Err(e) if e.is::<MlsPanic>() && !adds.is_empty() => {
+                // Some key package makes OpenMLS fail: try each alone,
+                // without keeping anything, and commit without those.
+                let mut good = vec![];
+                for (dev, kp) in adds {
+                    let trial = self.mls_trial(|m| {
+                        let (_, sk) = self.mls_identity(m)?;
+                        let mut g = m.group(space)?.context("no group")?;
+                        g.commit_builder()
+                            .propose_adds([kp.clone()])
+                            .load_psks(m.p.storage())
+                            .map_err(|e| anyhow!("MLS commit: {e:?}"))?
+                            .build(m.p.rand(), m.p.crypto(), &sk, |_| true)
+                            .map_err(|e| anyhow!("MLS commit: {e:?}"))?
+                            .stage_commit(&m.p)
+                            .map_err(|e| anyhow!("MLS commit: {e:?}"))?;
+                        Ok(())
+                    });
+                    match trial {
+                        Ok(()) => good.push((dev, kp)),
+                        Err(e) => self.security_warning(format!(
+                            "a key package for device {dev} was refused: {e}"
+                        )),
+                    }
+                }
+                if good.is_empty() && remove.is_empty() {
+                    return Ok(false);
+                }
+                self.e2ee_commit(sess, space, good, remove, remove_idx)
+            }
+            other => other,
+        }
     }
 
     /// Makes, sends and (once the host takes it) merges one commit.

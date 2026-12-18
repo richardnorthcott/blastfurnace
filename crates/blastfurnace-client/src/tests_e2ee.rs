@@ -399,3 +399,112 @@ fn encrypted_space_shared_between_companies() {
         "{st}"
     );
 }
+
+fn last_warning(c: &Client) -> String {
+    c.with_store(|s| s.meta_get("last_security_warning"))
+        .unwrap()
+        .unwrap_or_default()
+}
+
+/// A device that publishes a validly signed key package whose X-Wing init
+/// key is too short (libcrux-kem 0.0.9 panics decoding it,
+/// RUSTSEC-2026-0331): the device adding it refuses it, and, with that
+/// check off, the panic inside OpenMLS is caught, the key package skipped
+/// and the group carries on.
+#[test]
+fn a_key_package_with_a_short_init_key_is_skipped() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let hostile = |name: &str| {
+        let c = client(&dir, name);
+        ok(
+            &c,
+            json!({"action": "sign_in", "server": url, "handle": "ken", "password": "another long password"}),
+        );
+        // Signing in synced and stocked honest key packages; a full
+        // upload of bad ones pushes those out (the server keeps the
+        // newest 100).
+        let bad = c.e2ee_short_key_package().unwrap();
+        let sess = c.require_session().unwrap();
+        c.put(
+            &sess,
+            "/v1/e2ee/key_packages",
+            &json!({"packages": vec![bad.clone(); 100], "last_resort": bad}),
+        )
+        .unwrap();
+        c
+    };
+    let _evil = hostile("ken-evil");
+
+    let sp = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+    );
+    let space = sp["space"].as_str().unwrap().to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["devices"], 2, "Ken's honest device only: {st}");
+    assert!(
+        last_warning(&aiko).contains("malformed init key"),
+        "{}",
+        last_warning(&aiko)
+    );
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "First", "body": SECRET}),
+    );
+    wait("Ken reads the first post", || sees(&ken, &space, "First"));
+
+    // Without the length check the commit panics inside OpenMLS.
+    let _evil2 = hostile("ken-evil-2");
+    super::e2ee::SKIP_KEY_LENGTH_CHECK.with(|c| c.set(true));
+    ok(&aiko, json!({"action": "sync"}));
+    super::e2ee::SKIP_KEY_LENGTH_CHECK.with(|c| c.set(false));
+    assert!(
+        last_warning(&aiko).contains("was refused") && last_warning(&aiko).contains("MLS library"),
+        "{}",
+        last_warning(&aiko)
+    );
+    let st = ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["devices"], 2, "{st}");
+    // Nothing is poisoned: both keep sealing and opening.
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Second", "body": "still here"}),
+    );
+    wait("Ken reads the second post", || sees(&ken, &space, "Second"));
+    let p = ok(
+        &ken,
+        json!({"action": "post", "space": space, "title": "From Ken", "body": "hello"}),
+    );
+    assert!(p["post"].is_string());
+    wait("Aiko reads Ken's post", || sees(&aiko, &space, "From Ken"));
+}
+
+/// A panic inside an MLS call becomes an error and leaves the state usable.
+#[test]
+fn a_panic_inside_mls_is_an_error_not_a_poisoned_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = client(&dir, "solo");
+    let r: anyhow::Result<()> = c.e2ee_with_mls_for_test(|| panic!("boom"));
+    let e = r.unwrap_err();
+    assert!(e.is::<super::e2ee::MlsPanic>(), "{e}");
+    assert!(e.to_string().contains("boom"), "{e}");
+    assert!(c.e2ee_with_mls_for_test(|| ()).is_ok());
+    assert!(!c.mls.is_poisoned());
+}
