@@ -598,7 +598,9 @@ struct Route {
     file: String,
 }
 
-const METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options", "any"];
+const METHODS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "options", "any",
+];
 
 /// The server's source files, by path relative to its `src/`, sorted.
 fn server_sources() -> Vec<(String, String)> {
@@ -608,7 +610,11 @@ fn server_sources() -> Vec<(String, String)> {
             if p.is_dir() {
                 walk(&p, base, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
-                let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 out.push((rel, std::fs::read_to_string(&p).unwrap()));
             }
         }
@@ -697,7 +703,10 @@ fn fn_doc(text: &str, name: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let at = lines.iter().position(|l| {
         let l = l.trim_start();
-        let l = l.strip_prefix("pub(crate) ").or_else(|| l.strip_prefix("pub ")).unwrap_or(l);
+        let l = l
+            .strip_prefix("pub(crate) ")
+            .or_else(|| l.strip_prefix("pub "))
+            .unwrap_or(l);
         let l = l.strip_prefix("async ").unwrap_or(l);
         l.strip_prefix("fn ")
             .and_then(|r| r.strip_prefix(name))
@@ -729,7 +738,9 @@ fn fn_doc(text: &str, name: &str) -> Option<String> {
 
 /// Markdown table cell text: no `|`, no raw HTML.
 fn cell(s: &str) -> String {
-    s.replace('|', "\\|").replace('<', "&lt;").replace('\n', " ")
+    s.replace('|', "\\|")
+        .replace('<', "&lt;")
+        .replace('\n', " ")
 }
 
 /// A route path with its parameters made alike (`{id}`, `<id>`, `:id` → `*`).
@@ -784,9 +795,7 @@ fn route_mentions() -> BTreeMap<String, Vec<Mention>> {
                     continue;
                 }
                 let end = line[i..]
-                    .find(|c: char| {
-                        !(c.is_ascii_alphanumeric() || "/_-.{}<>:".contains(c))
-                    })
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || "/_-.{}<>:".contains(c)))
                     .map_or(line.len(), |e| i + e);
                 let shape = route_shape(&line[i..end]);
                 let word = line[..i].trim_end_matches(' ');
@@ -836,7 +845,11 @@ fn http_api() -> String {
                     .filter(|m| m.3 || !with_method)
                     .take(3)
                     .map(|(file, head, anchor, _)| {
-                        let label = if head.is_empty() { file.clone() } else { head.replace('`', "") };
+                        let label = if head.is_empty() {
+                            file.clone()
+                        } else {
+                            head.replace('`', "")
+                        };
                         if anchor.is_empty() {
                             format!("[{}](../{file})", cell(&label))
                         } else {
