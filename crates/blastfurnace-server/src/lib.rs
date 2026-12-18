@@ -11,6 +11,7 @@
 
 pub mod admin;
 pub mod ai;
+pub mod ai_lend;
 pub mod anchor;
 pub mod apps;
 pub mod attachments;
@@ -336,6 +337,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/hooks/{id}", post(webhook))
         .merge(desk::routes(srv.clone()))
         .merge(spend::routes())
+        .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(forms::routes())
         .merge(files::routes())
@@ -401,6 +403,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("admin.logs", 1),
     ("admin.settings", 1),
     ("ai.complete", 1),
+    ("ai.lend", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
     ("apps", 1),

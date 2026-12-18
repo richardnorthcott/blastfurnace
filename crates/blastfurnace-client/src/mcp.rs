@@ -42,6 +42,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "skill_pull",
     // An agent never answers an ACP agent's permission request.
     "run_permission",
+    // Lending a person's AI, and saying yes to a borrower, are theirs to do.
+    "ai_offer_set",
+    "ai_borrow_answer",
     // They hand out ways to write as the person that outlive the agent.
     "integration_token_create",
     "space_hook_create",
@@ -53,6 +56,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
 
 const READ_ONLY: &[&str] = &[
     "acp_agents",
+    "ai_borrow_requests",
+    "ai_offers",
+    "ai_usage",
     "app",
     "app_directory",
     "app_manifest_check",
