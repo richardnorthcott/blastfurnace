@@ -51,6 +51,19 @@ cargo test --workspace
    cargo test --workspace
    ```
 
+   Some sections of the docs are generated from the code (the spec's card
+   actions table and feature lists), between
+   `<!-- generated:NAME begin -->` and `<!-- generated:NAME end -->`
+   comments. Don't edit them by hand; after changing `FEATURES`,
+   `CARD_ACTIONS` or the protocol docs, regenerate them with
+
+   ```bash
+   BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs
+   ```
+
+   The same test without the variable, run by `cargo test --workspace`
+   and CI, fails when they are stale.
+
 4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) if people
    using Blastfurnace would notice the change.
 5. Open a pull request and fill in the template.

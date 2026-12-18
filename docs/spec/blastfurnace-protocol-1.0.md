@@ -748,6 +748,7 @@ these client actions, each of which acts only on the post the card is on,
 or only reads. The last column says which presses need the person's yes
 first (below):
 
+<!-- generated:card-actions begin -->
 | Action | What a press does | Asks first |
 | --- | --- | --- |
 | `ai_borrow_answer` | approve or decline the request to run an agent on the caller's lent AI that the card is for; servers MUST refuse it unless the card's post is that request's card and the caller is its lender (*feature `ai.lend`*) | every press whose `approve` isn't `false` |
@@ -766,6 +767,7 @@ first (below):
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
 | `voice_join` | join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*) | no; the app starts sending audio only once the person is in the call |
+<!-- generated:card-actions end -->
 
 Clients MUST check this when they make an event and hosts when they take a
 new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
@@ -1356,9 +1358,12 @@ Clients MUST only compare digests, never recompute them.
 Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
 PROTOCOL.md, for features this version doesn't specify) describes works.
+
+<!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `hub`, `mail`, `saved`, `scheduled`,
 `search`, `smelter` and `voice` (version 2).
+<!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1407,23 +1412,26 @@ the core ops whether or not it does.
 | `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
 | `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
 
-These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
-and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
-`admin.logs`, `admin.settings`, `agent_transcripts`, `ai.complete`,
-`ai.lend`, `ai.providers`, `apps.queue`, `automod`, `basecamp`,
-`bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
-`changes`, `channels`, `channels.inbound`, `code_workspace`, `community`, `community.directory`,
-`community.templates`, `counter`, `counter.mail`,
+<!-- generated:features-informative begin -->
+These features are specified, for now, only in
+[PROTOCOL.md](../PROTOCOL.md) and are informative in this draft: `acp`,
+`admin.health`, `admin.keys`, `admin.logs`, `admin.settings`,
+`agent_transcripts`, `ai.complete`, `ai.lend`, `ai.providers`,
+`apps.queue`, `automod`, `basecamp`, `bellows`, `bellows.digest`,
+`bellows.when_build`, `calendar`, `categories`, `changes`, `channels`,
+`channels.inbound`, `code_workspace`, `community`,
+`community.directory`, `community.templates`, `counter`, `counter.mail`,
 `counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
-`events.rsvp`, `files`, `folders`, `forecourt`,
-`forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
-`forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
-`integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
-`meetings`, `memory`, `mute`, `pins`, `portfolios`, `receipts`,
-`reminders`, `saved`, `scheduled`, `search`, `slack`, `smelter`,
-`space_export`, `spend`, `status`, `t3code`, `tongs`, `tools`,
-`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate`.
+`events.rsvp`, `files`, `folders`, `forecourt`, `forge.merge`,
+`forge.queue`, `forge.radicle`, `forge.releases`, `forge.review`,
+`forge.stacks`, `forge.swarms`, `forge.write`, `forms`, `integrations`,
+`keywords`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
+`memory`, `mute`, `pins`, `portfolios`, `receipts`, `reminders`,
+`saved`, `scheduled`, `search`, `slack`, `smelter`, `space_export`,
+`spend`, `status`, `t3code`, `tongs`, `tools`, `translate`, `unfurl`,
+`usergroups`, `workflows.bellows`, `workflows.forms` and
+`workflows.simulate`.
+<!-- generated:features-informative end -->
 
 None of these changes the event format. Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other

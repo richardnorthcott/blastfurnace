@@ -52,12 +52,18 @@ where to start and which tests cover it.
 - Feature names: add to both `FEATURES` (server `lib.rs`) and
   `CLIENT_FEATURES` (client `lib.rs`); the lists stay identical and sorted.
 - Card buttons: a new action goes in `CARD_ACTIONS` (proto `lib.rs`), its
-  confirm rule in client `cards.rs`, and its row in spec §5.13.
+  confirm rule in client `cards.rs`, and its row in `CARD_ACTION_DOCS`
+  (client `generated_docs.rs`), which writes spec §5.13's table.
 - Engine schema changes: append a new entry to `MIGRATIONS` in
   `crates/blastfurnace-engine/src/schema.rs`; never edit or reorder old ones.
 - Protocol changes: update the spec or `docs/PROTOCOL.md`, keep
   old events readable, and add a line under `[Unreleased]` in `CHANGELOG.md`.
-- `docs/spec/vectors.json` is generated: regenerate it with
+- Generated sections (between `<!-- generated:NAME begin -->` and
+  `<!-- generated:NAME end -->`: spec §5.13 card actions, §7.4 feature
+  lists) are never edited by hand. Regenerate with
+  `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs`;
+  without the variable the test (and CI) fails when they are stale.
+  `docs/spec/vectors.json` is regenerated with
   `cargo run -p blastfurnace-conformance -- --vectors > docs/spec/vectors.json`.
 
 ## Don't load

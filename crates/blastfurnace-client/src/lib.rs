@@ -605,6 +605,8 @@ mod attach_tests;
 #[cfg(test)]
 mod forge_flow_tests;
 #[cfg(test)]
+mod generated_docs;
+#[cfg(test)]
 mod integrations_tests;
 #[cfg(test)]
 mod local_paths_tests;
