@@ -33,6 +33,7 @@ mod readsync;
 pub mod search;
 pub mod skills;
 pub mod tools;
+pub mod transcripts;
 mod voice;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -66,6 +67,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("admin.keys", 1),
     ("admin.logs", 1),
     ("admin.settings", 1),
+    ("agent_transcripts", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
     ("ai.providers", 1),
@@ -87,6 +89,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("changes", 1),
     ("channels", 1),
     ("channels.inbound", 1),
+    ("code_workspace", 1),
     ("comments", 1),
     ("community", 1),
     ("community.directory", 2),
@@ -631,4 +634,8 @@ mod tests_parity2;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]
+mod tests_security;
+#[cfg(test)]
 mod tests_voice;
+#[cfg(test)]
+mod transcripts_tests;

@@ -430,6 +430,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
     ("jj_changes", "{path, revset?, repo?}: the Jujutsu changes in a local jj repository (default: those not yet in trunk), each with its current Git commit and the change it sits on; {repo, changes: [{change, commit, title, parent}]}. Reads only"),
+    ("agent_transcript_read", "{path, after_line?, max_messages?}: read one of your own coding-agent conversations on this computer (Claude Code .jsonl, Codex rollout .jsonl or .jsonl.zst) as plain messages, from after_line on; {source: claude_code|codex, session, cwd, branch?, started_at, title?, messages: [{role: user|assistant|tool, text, at, line}], lines, skipped, done}. This computer only; never offered to agents"),
+    ("agent_transcripts", "{roots?, since?}: your coding-agent conversation files on this computer (default roots ~/.claude/projects and ~/.codex/sessions), newest first, at most 5000; {transcripts: [{path, source, size, modified}], truncated}. This computer only; never offered to agents"),
+    ("code_workspace_read", "{path}: read a VS Code or T3 Code .code-workspace file (comments and trailing commas allowed) or a T3 Code t3.json; {kind: vscode|t3code, folders: [{path, name?, uri?}], settings_keys, scripts?}. This computer only; never offered to agents"),
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
@@ -941,7 +944,11 @@ impl Client {
 /// connector's `/mcp`) refuses them, so no one reaches the server's disk.
 pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("acp_agents", Some("local")),
+    ("agent_transcript_read", None),
+    ("agent_transcripts", None),
+    ("code_workspace_read", None),
     ("desk_report_csv", Some("to_file")),
+    ("file_download", Some("to")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -3372,6 +3379,9 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             }
             Ok(json!({ "tasks": made }))
         }
+        "agent_transcript_read" => crate::transcripts::read_action(r),
+        "agent_transcripts" => crate::transcripts::list_action(r),
+        "code_workspace_read" => crate::transcripts::workspace_action(r),
         "jj_changes" => {
             let path = std::path::PathBuf::from(s(r, "path")?);
             crate::jj::changes_json(&path, os(r, "revset").as_deref(), os(r, "repo").as_deref())

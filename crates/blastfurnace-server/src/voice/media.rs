@@ -223,6 +223,12 @@ impl Sfu for LiveKit {
             .strip_prefix("Bearer ")
             .unwrap_or(authorization.trim());
         let claims = jwt_verify_hs256(token, self.api_secret.as_bytes(), now_s)?;
+        // A token with no end would be good for ever: one seen once could
+        // be sent again at any time.
+        ensure!(
+            claims["exp"].is_i64(),
+            "unauthorized: the webhook's token has no expiry"
+        );
         ensure!(
             claims["iss"] == self.api_key.as_str(),
             "unauthorized: the webhook was signed with another API key"
@@ -394,6 +400,13 @@ mod tests {
             l.api_secret.as_bytes(),
         );
         assert!(l.webhook(&other, body, 200).is_err());
+        // Without an expiry, or past it: refused.
+        let forever = jwt_hs256(
+            &json!({"iss": "TESTKEY", "sha256": sum}),
+            l.api_secret.as_bytes(),
+        );
+        assert!(l.webhook(&forever, body, 200).is_err());
+        assert!(l.webhook(&auth, body, 100_000).is_err());
         let (url, _, b) = l.remove_participant("bf_vr_1", "a_ken", 200);
         assert_eq!(
             url,

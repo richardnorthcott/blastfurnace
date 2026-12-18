@@ -848,13 +848,14 @@ impl Server {
                         self.with_store(|s| Ok(crate::guard::outbound(s, &payload.to_string())))?;
                     if let Ok(h) = tokio::runtime::Handle::try_current() {
                         h.spawn(async move {
-                            let _ = reqwest::Client::new()
-                                .post(url)
-                                .header("content-type", "application/json")
-                                .body(payload)
-                                .timeout(Duration::from_secs(10))
-                                .send()
-                                .await;
+                            // Never into the server's own network.
+                            let _ = crate::outbound::post(
+                                &url,
+                                &[("content-type", "application/json".into())],
+                                payload.into_bytes(),
+                                Duration::from_secs(10),
+                            )
+                            .await;
                         });
                     }
                     Ok("called".into())

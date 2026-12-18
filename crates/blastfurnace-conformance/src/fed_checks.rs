@@ -396,4 +396,254 @@ pub(super) fn checks(c: &mut Ctx) {
             pass()
         },
     );
+    platform(c, fed.as_ref(), shared.as_deref());
+}
+
+/// Uploads a whole file in one request (`files.attachments` 2).
+fn upload_one(
+    h: &Http,
+    u: &User,
+    content: &[u8],
+    name: &str,
+) -> Result<blastfurnace_proto::FileRef> {
+    use sha2::{Digest, Sha256};
+    let v = h
+        .send(
+            "POST",
+            &format!(
+                "/v1/files/uploads?name={name}&mime=text/plain&sha256={}",
+                hex::encode(Sha256::digest(content))
+            ),
+            Some(&u.token),
+            Some(content.to_vec()),
+            &[("content-type", "application/octet-stream")],
+        )?
+        .ok()?;
+    let f: blastfurnace_proto::FileRef =
+        serde_json::from_value(v["file"].clone()).context("the upload answers {file}")?;
+    Ok(f)
+}
+
+/// Whether `u` at `h` sees a post titled `title` in `space`.
+fn sees(h: &Http, u: &User, space: &str, title: &str) -> Result<bool> {
+    let r = h.get(
+        &format!("/v1/spaces/{space}/events?since=0&limit=5000"),
+        Some(&u.token),
+    )?;
+    if r.status != 200 {
+        return Ok(false);
+    }
+    Ok(r.body["entries"].as_array().is_some_and(|es| {
+        es.iter()
+            .any(|e| e["event"]["event"]["op"]["title"] == title)
+    }))
+}
+
+/// Federation version 2: files in shared spaces (§14.9) and fork links
+/// between a community and its fork on another server (§14.11).
+fn platform(c: &mut Ctx, fed: Option<&Fed>, shared: Option<&str>) {
+    let v2 = |c: &Ctx| -> Result<()> {
+        if !c.caps.as_ref().is_some_and(|k| k.has("federation", 2)) {
+            return Err(skip("needs federation version 2"));
+        }
+        Ok(())
+    };
+    c.check(
+        "federation.files",
+        "14.9",
+        "A file attached at either server is read at the other with the same bytes",
+        FEATURE,
+        |c| {
+            v2(c)?;
+            if !c
+                .caps
+                .as_ref()
+                .is_some_and(|k| k.has("files.attachments", 2))
+            {
+                return Err(skip("needs files.attachments version 2"));
+            }
+            let f = fed.ok_or_else(|| skip("needs federation.well-known"))?;
+            let space = shared
+                .map(str::to_string)
+                .ok_or_else(|| skip("needs federation.invite-accept"))?;
+            let a = c.a()?;
+            let sync = |c: &Ctx| {
+                let _ = f
+                    .peer
+                    .post("/v1/admin/federation/sync", Some(&f.b.token), &json!({}));
+                if c.a_admin {
+                    let _ = c
+                        .http
+                        .post("/v1/admin/federation/sync", Some(&a.token), &json!({}));
+                }
+            };
+            // The partner's person attaches; the host holds the file.
+            let theirs = b"A file from the partner's side.\n".repeat(20);
+            let bp = new_id("p");
+            let ev = f.b.ev(&space, post_op(&bp, "Partner file", None));
+            let r = f
+                .peer
+                .post("/v1/events", Some(&f.b.token), &json!({"events": [ev]}))?
+                .ok()?;
+            accepted(&r["results"][0]).context("the partner forwards its member's post")?;
+            let fb = upload_one(&f.peer, &f.b, &theirs, "partner.txt")?;
+            let ev = f.b.ev(
+                &space,
+                Op::Attach {
+                    target: bp,
+                    file: fb.clone(),
+                    on: true,
+                },
+            );
+            let r = f
+                .peer
+                .post("/v1/events", Some(&f.b.token), &json!({"events": [ev]}))?
+                .ok()?;
+            accepted(&r["results"][0])
+                .context("the partner forwards the attach once the host has the file")?;
+            wait_for("the partner's file at the host", || {
+                sync(c);
+                let r = c
+                    .http
+                    .get(&format!("/v1/files/{}", fb.id), Some(&a.token))?;
+                Ok(r.status == 200 && r.text.as_bytes() == theirs.as_slice())
+            })?;
+            // The host's person attaches; the partner fetches it on first read.
+            let mine = b"A file from the host's side.\n".repeat(20);
+            let ap = new_id("p");
+            c.accept(
+                &a,
+                &a.ev(&space, post_op(&ap, "Host file", None)),
+                "a host post",
+            )?;
+            let fa = upload_one(&c.http, &a, &mine, "host.txt")?;
+            c.accept(
+                &a,
+                &a.ev(
+                    &space,
+                    Op::Attach {
+                        target: ap,
+                        file: fa.clone(),
+                        on: true,
+                    },
+                ),
+                "attaching at the host",
+            )?;
+            wait_for("the host's file at the partner", || {
+                sync(c);
+                let r = f
+                    .peer
+                    .get(&format!("/v1/files/{}", fa.id), Some(&f.b.token))?;
+                Ok(r.status == 200 && r.text.as_bytes() == mine.as_slice())
+            })?;
+            // Files aren't served to a server that isn't linked.
+            let k = DeviceKey::generate();
+            let path = format!(
+                "/v1/federation/files/{}?link=fl_000000000000000000000000&account={}",
+                fa.id, f.b.account
+            );
+            let hs = httpsig::sign(
+                &k,
+                &federation::key_id(&k.public()),
+                "GET",
+                &format!("{}{path}", c.http.base),
+                "unlinked.invalid",
+                b"",
+                now_ms() / 1000,
+                &new_id("n")[2..],
+            );
+            c.http
+                .send(
+                    "GET",
+                    &path,
+                    None,
+                    None,
+                    &[
+                        ("signature-input", &hs.signature_input),
+                        ("signature", &hs.signature),
+                        ("content-digest", &hs.content_digest),
+                        ("blastfurnace-from", &hs.from),
+                    ],
+                )?
+                .error(&[401, 403, 404])?;
+            pass()
+        },
+    );
+    c.check(
+        "federation.fork-link",
+        "14.11",
+        "A fork on another server links with its original once the original's owner accepts; new posts are mirrored",
+        FEATURE,
+        |c| {
+            v2(c)?;
+            if !c.caps.as_ref().is_some_and(|k| k.has("community.directory", 2) && k.has("community", 1)) {
+                return Err(skip("needs community and community.directory version 2"));
+            }
+            let f = fed.ok_or_else(|| skip("needs federation.well-known"))?;
+            let a = c.a()?;
+            let bot = c.wk["bot"]
+                .as_str()
+                .ok_or_else(|| skip("the server names no bot account"))?
+                .to_string();
+            let space = new_id("s");
+            c.accept(&a, &a.ev(&space, space_op(SpaceKind::Closed)), "a community's space")?;
+            c.accept(&a, &a.ev(&space, member_op(&bot, Role::Admin)), "adding the server's bot")?;
+            let com = c
+                .http
+                .post(&format!("/v1/community/{space}/enable"), Some(&a.token), &json!({}))?
+                .ok()?;
+            if com["state"] != "active" {
+                return Err(skip("new communities wait for a server admin's approval here"));
+            }
+            c.accept(&a, &a.ev(&space, post_op(&new_id("p"), "Before the fork", None)), "a post")?;
+            let bundle = c
+                .http
+                .post(&format!("/v1/community/{space}/export"), Some(&a.token), &json!({}))?
+                .ok()?;
+            let imp = f.peer.post("/v1/community/import", Some(&f.b.token), &bundle)?.ok()?;
+            let fork = imp["space"].as_str().context("the import names the fork")?.to_string();
+            ensure!(
+                imp["forked_from"]["space"] == space.as_str(),
+                "the fork is marked forked_from the original: {imp}"
+            );
+            let link = f
+                .peer
+                .post(
+                    &format!("/v1/community/{fork}/forks"),
+                    Some(&f.b.token),
+                    &json!({"domain": f.domain}),
+                )?
+                .ok()?;
+            let id = link["id"].as_str().context("the request answers the link")?.to_string();
+            ensure!(link["state"] == "requested", "the fork's side is requested: {link}");
+            let here = c
+                .http
+                .get(&format!("/v1/community/{space}/forks"), Some(&a.token))?
+                .ok()?;
+            ensure!(
+                here["links"]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|x| x["id"] == id.as_str() && x["state"] == "pending")),
+                "the original's side waits for its owner: {here}"
+            );
+            // Only the original's owner answers.
+            f.peer
+                .post(&format!("/v1/community/forks/{id}"), Some(&f.b.token), &json!({"do": "accept"}))?
+                .error(&[400, 403])?;
+            c.http
+                .post(&format!("/v1/community/forks/{id}"), Some(&a.token), &json!({"do": "accept"}))?
+                .ok()?;
+            c.accept(&a, &a.ev(&space, post_op(&new_id("p"), "After the link", None)), "a post")?;
+            wait_for("the original's post at the fork", || {
+                if c.a_admin {
+                    let _ = c.http.post("/v1/admin/federation/sync", Some(&a.token), &json!({}));
+                }
+                sees(&f.peer, &f.b, &fork, "After the link")
+            })?;
+            c.http
+                .post(&format!("/v1/community/forks/{id}"), Some(&a.token), &json!({"do": "stop"}))?
+                .ok()?;
+            pass()
+        },
+    );
 }

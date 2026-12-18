@@ -104,13 +104,43 @@ A connector runs inside the server, so nothing it is sent may name a path
 on the server's machine. Its client is marked as server-side, and the
 client's dispatch refuses, with a `forbidden` error, every action that
 works on local files (`skills_sync`, `skill_pull`, `tool_install`,
-`memory_folder`, `jj_changes`, `jj_publish`, the device log actions) and
+`memory_folder`, `jj_changes`, `jj_publish`, the device log actions,
+`agent_transcript_read`, `agent_transcripts`, `code_workspace_read`) and
 every local path parameter (`skill_propose dir`/`folder`, `tool_submit
 dir` or its working-folder default, `share file`, `spend_import file`, and
 `local_file`, `local_path`, `download_to` or `save_to` on any action).
 Whole actions of that kind aren't listed in `tools/list` either. Send
 contents instead (`files`, `text`, `csv`); paths work only in the app or
 CLI on the person's own computer.
+
+## Coding-agent conversations
+
+`agent_transcript_read`, `agent_transcripts` and `code_workspace_read`
+read the person's own Claude Code and Codex conversations and workspace
+files on their computer, so their app can index and search them there.
+Those conversations are private and often hold code, paths, and secrets
+pasted into a prompt, so:
+
+- They are never uploaded: the actions only answer the app that asked,
+  which keeps its index on the device. Nothing reaches a server or a
+  space unless the person posts it.
+- They are fenced like every local-file action: in `LOCAL_ONLY` (a
+  connector's client, inside a server, refuses them with `forbidden:`)
+  and in `PERSON_ONLY` (MCP never offers them to any agent, not even a
+  local `blastfurnace mcp`, so an agent can't read the person's other
+  agents' conversations). The web client has no such request. Tests
+  prove each refusal.
+- They read only what they're for: a transcript must be a regular
+  `.jsonl` or `.jsonl.zst` file and a workspace a `.code-workspace` or
+  `t3.json` (checked after links are resolved), so they don't work as a
+  general file reader; a transcript is capped at 512 MiB decompressed
+  (stream-decoded, never loaded whole) and a line at 32 MiB, and a
+  workspace at 4 MiB. Listing never follows links out of its roots.
+  There's no home-folder limit on `path`: only the person's own app can
+  call these, and it may index transcripts kept elsewhere.
+- They drop what an index doesn't need: thinking, images and base64,
+  harness instructions and `<system-reminder>` blocks; tool output is cut
+  to 500 characters; workspace settings come back as names only.
 
 ## Integration tokens and space hooks
 
@@ -1071,7 +1101,60 @@ domain and the query, not the person), and a listing is public by
 design: anyone can read it. Joining or installing goes to the listed
 server, never through the hub.
 
+## Outbound requests
 
+Requests to addresses that people or apps give the server (app webhooks,
+community and Counter `notify_url`s, workflow `call_url` steps) go
+through one guard (`outbound.rs`). The address is checked when it is
+saved: `https://` only, no user name or password, no name that is never
+on the internet (`localhost`, a name without a dot, `*.local`,
+`*.localhost`, `*.internal`, `*.home.arpa`, `*.lan`) and no private,
+loopback, link-local, carrier-grade NAT, multicast or reserved address
+written as a number (IPv4 inside IPv6 included). When a request goes, the
+name is looked up once and refused if any of its addresses isn't public;
+the connection goes to that checked address only, so a name can't
+answer differently a moment later; redirects aren't followed, no proxy
+is used, and it gives up after 10 seconds. Debug builds also reach this
+machine's loopback addresses, for tests and local development. Answers
+read from peers, hubs and partner servers are capped in size while they
+are read (1 MiB for directory listings, 256 KiB for well-known and hub
+documents, 8 MiB for hub answers, 64 MiB for partner servers).
+
+Addresses only server admins set (messaging channels' `send_url` and
+Matrix `homeserver`, the LiveKit URL, the hub's address) may be on a
+private network: an admin running their own relay or SFU there is the
+point. Link previews have their own, stricter check (ports 80 and 443
+only); see "Link previews".
+
+## Known limitations
+
+Severities as in the review (docs/security/REVIEW-2026-12-18.md).
+
+- **Federation and hub discovery reach any `https://` host** (medium).
+  Finding a partner by domain and a fork link without a domain fetch
+  addresses a person names, without the private-network
+  check above (partners on a company's own network are a real use), and
+  a failed fork link names the connection error. To do: the same check
+  unless the admin lists the host in federation `hosts`.
+- **Project mail's webhook has no replay window** (low). `/v1/mail/inbound`
+  and `/v1/mail/status` are signed over the body, without a timestamp, so
+  a captured request can be sent again; mail is de-duplicated by
+  `Message-ID` and delivery reports are idempotent.
+- **The Counter's ticket tokens are stored as they are** (low), not
+  hashed like session, app and integration tokens; anyone who reads the
+  database can read those tickets.
+- **Discord data packages make DMs with the people they name** (low).
+  The direct messages in a person's own package become DM spaces with the
+  accounts its people match, holding posts marked as imported and signed
+  by @furnace. Anyone may already add anyone to a space; the import adds
+  only history that looks imported.
+- **The public directory asks every peer** (low): varied queries miss
+  the cache, so at most 300 public requests a minute each fan out to all
+  peer directories.
+- **Forwarded addresses** (low): rate limits on public pages use the
+  last `X-Forwarded-For` address when the request comes from a proxy on
+  this machine. Behind more than one proxy (a CDN, then a local proxy)
+  that is the CDN's address, shared by many people.
 - **The server can read content** of ordinary spaces. It must, to enforce
   rules and search. Use an end-to-end encrypted space (below) when it
   mustn't.

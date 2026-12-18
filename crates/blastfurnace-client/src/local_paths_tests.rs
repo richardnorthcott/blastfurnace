@@ -185,6 +185,17 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
     let tries: Vec<(&str, Value)> = vec![
         // A node's ACP config is the machine's own.
         ("acp_agents", json!({"local": true})),
+        // The person's private coding-agent conversations and workspaces.
+        (
+            "agent_transcript_read",
+            json!({"path": p(&disk.join("t.jsonl"))}),
+        ),
+        ("agent_transcripts", json!({})),
+        ("agent_transcripts", json!({"roots": [p(&disk)]})),
+        (
+            "code_workspace_read",
+            json!({"path": p(&disk.join("k.code-workspace"))}),
+        ),
         ("jj_changes", json!({"path": p(&disk)})),
         ("jj_publish", json!({"path": p(&disk), "repo": "x"})),
         ("log_escrow", json!({"cert": p(&secret)})),
@@ -196,6 +207,8 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
             "desk_report_csv",
             json!({"space": studio, "to_file": p(&landing)}),
         ),
+        // Saving a file you may read to a path on the server's disk.
+        ("file_download", json!({"file": "f_x", "to": p(&landing)})),
         ("memory_folder", json!({"folder": p(&vault)})),
         ("share", json!({"file": p(&secret), "space": studio})),
         ("skill_propose", json!({"dir": p(&skill)})),
@@ -272,6 +285,9 @@ fn a_server_side_client_refuses_local_paths_on_every_dispatch() {
         json!({"action": "tool_submit", "id": "t"}),
         json!({"action": "memory_folder", "folder": null}),
         json!({"action": "status", "local_file": "/etc/passwd"}),
+        json!({"action": "agent_transcripts"}),
+        json!({"action": "agent_transcript_read", "path": skill.display().to_string()}),
+        json!({"action": "code_workspace_read", "path": skill.display().to_string()}),
     ] {
         let e = c.call(&req).unwrap_err().to_string();
         assert!(e.starts_with("forbidden:"), "{req}: {e}");

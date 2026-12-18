@@ -26,7 +26,9 @@ Usage:
   --peer <url>          A second server, for the federation checks. They run
                         when both advertise federation; the suite shares a
                         space between them (it turns federation on with .test
-                        domains when it is off and it is the admin of both).
+                        domains when it is off and it is the admin of both),
+                        and with federation version 2 sends files both ways
+                        and links a community with its fork.
   --json                Print the report as JSON.
   --timeout <seconds>   How long one request may take; at least 30, the
                         default, for the long-poll checks.

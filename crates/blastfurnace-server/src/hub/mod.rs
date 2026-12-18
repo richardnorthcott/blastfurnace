@@ -305,7 +305,7 @@ pub async fn call(
         .await
         .map_err(|e| anyhow!("offline: the hub can't be reached: {e}"))?;
     let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v: Value = crate::outbound::json_capped(r, 8 * 1024 * 1024).await;
     if !status.is_success() {
         let msg = v["error"].as_str().unwrap_or("refused").to_string();
         if status.as_u16() == 429 {
@@ -330,7 +330,7 @@ pub async fn call(
 async fn info(url: &str) -> Result<Value> {
     ensure!(fed::url_ok(url), "invalid: the hub's address must be https");
     let nonce = hex::encode(rand::random::<[u8; 16]>());
-    let v: Value = http(Duration::from_secs(10))
+    let r = http(Duration::from_secs(10))
         .get(format!(
             "{}{}?nonce={nonce}",
             url.trim_end_matches('/'),
@@ -340,10 +340,12 @@ async fn info(url: &str) -> Result<Value> {
         .await
         .map_err(|e| anyhow!("offline: the hub can't be reached: {e}"))?
         .error_for_status()
-        .map_err(|e| anyhow!("not found: no hub answers at {url} ({e})"))?
-        .json()
+        .map_err(|e| anyhow!("not found: no hub answers at {url} ({e})"))?;
+    let v: Value = crate::outbound::read_capped(r, 256 * 1024)
         .await
-        .map_err(|_| anyhow!("not found: no hub answers at {url}"))?;
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or_else(|| anyhow!("not found: no hub answers at {url}"))?;
     let key = PublicDeviceKey::from_b64(v["body"]["key"].as_str().unwrap_or(""))
         .context("invalid: the hub's key is malformed")?;
     wire::open_answer(&key, &nonce, &v, now_ms())

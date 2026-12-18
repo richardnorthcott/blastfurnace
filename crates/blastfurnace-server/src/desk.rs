@@ -658,13 +658,10 @@ pub fn configure(
         (8..=24).contains(&cfg.pow_bits),
         "difficulty is 8 to 24 bits"
     );
-    ensure!(
-        cfg.notify_url.is_empty()
-            || cfg.notify_url.starts_with("https://")
-            || cfg.notify_url.starts_with("http://127.0.0.1")
-            || cfg.notify_url.starts_with("http://localhost"),
-        "the notify address must be https"
-    );
+    if !cfg.notify_url.is_empty() {
+        crate::apps::check_outbound_url(&cfg.notify_url)
+            .map_err(|_| anyhow::anyhow!("the notify address must be https on the internet"))?;
+    }
     let secret: Option<String> = s
         .conn()
         .query_row(
@@ -1041,12 +1038,13 @@ fn notify(cfg: &DeskConfig, event: Value) {
     tokio::spawn(async move {
         let mut e = event;
         e["desk"] = json!(desk);
-        let _ = reqwest::Client::new()
-            .post(url)
-            .json(&e)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await;
+        let _ = crate::outbound::post(
+            &url,
+            &[("content-type", "application/json".into())],
+            e.to_string().into_bytes(),
+            std::time::Duration::from_secs(10),
+        )
+        .await;
     });
 }
 
@@ -1293,12 +1291,17 @@ async fn post_link(State(srv): State<Shared>, h: HeaderMap, Json(r): Json<LinkRe
 }
 
 pub(crate) fn ip_key(addr: &SocketAddr, h: &HeaderMap) -> IpAddr {
-    // Behind a proxy on this machine, trust its forwarded address.
+    // Behind a proxy on this machine, trust its forwarded address: the
+    // last one, which the proxy added. Those before it are whatever the
+    // client sent, so taking the first let anyone pick a new address (and
+    // so a fresh rate limit) for every request.
     if addr.ip().is_loopback() {
         if let Some(ip) = h
-            .get("x-forwarded-for")
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
+            .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse().ok())
         {
             return ip;
@@ -1501,6 +1504,21 @@ async fn pub_email(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limits_key_on_the_address_the_proxy_saw() {
+        let proxy: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let mut h = HeaderMap::new();
+        // The client made up the first; the proxy appended the second.
+        h.insert(
+            "x-forwarded-for",
+            "198.51.100.7, 203.0.113.9".parse().unwrap(),
+        );
+        assert_eq!(ip_key(&proxy, &h).to_string(), "203.0.113.9");
+        // Only a proxy on this machine is believed.
+        let direct: SocketAddr = "192.0.2.1:5000".parse().unwrap();
+        assert_eq!(ip_key(&direct, &h).to_string(), "192.0.2.1");
+    }
 
     #[test]
     fn stamps() {

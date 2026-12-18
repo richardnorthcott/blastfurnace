@@ -1521,6 +1521,32 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     }
 }
 
+#[test]
+fn a_store_from_the_old_migration_numbering_continues_from_nine() {
+    let host = Store::memory().unwrap();
+    let schema = |h: &Store| -> String {
+        h.conn
+            .query_row("SELECT v FROM meta WHERE k = 'schema'", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(schema(&host), "9");
+    // As a build of main with placeholders 9 to 11 left it: roles at 12.
+    host.conn
+        .execute_batch(
+            "UPDATE meta SET v = '12' WHERE k = 'schema';
+             DELETE FROM meta WHERE k = 'schema_numbering';",
+        )
+        .unwrap();
+    crate::schema::migrate(&host.conn).unwrap();
+    assert_eq!(schema(&host), "9");
+    // Once marked, a 12 is a real 12 and is left alone.
+    host.conn
+        .execute_batch("UPDATE meta SET v = '12' WHERE k = 'schema';")
+        .unwrap();
+    crate::schema::migrate(&host.conn).unwrap();
+    assert_eq!(schema(&host), "12");
+}
+
 fn sealed(u: &User, space: &str, op: Op, epoch: u64) -> Signed {
     let mut e = Event::new(space, &u.id, &u.key.public().id(), op.seal_view());
     e.e2ee = Some(blastfurnace_proto::e2ee::Sealed {

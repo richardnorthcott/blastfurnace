@@ -25,6 +25,15 @@ All notable changes are recorded here. The format follows
   (`ai_usage`, `ai_borrow_requests`), audit entries for grants, uses and
   withdrawals, and a new permission `ai.borrow` (members and up). No
   engine migration: the server keeps offers in its own tables.
+- **Coding-agent conversations and code workspaces** (features
+  `agent_transcripts`, `code_workspace`; client core only). Apps on the
+  person's own computer can read their Claude Code and Codex transcripts
+  (`agent_transcript_read`, including Codex's `.jsonl.zst`, incrementally
+  with `after_line`), list them (`agent_transcripts`), and read VS Code /
+  T3 Code `.code-workspace` files and T3 Code's `t3.json`
+  (`code_workspace_read`), so Smithy can index and search them and link
+  them to the code. Local only: refused inside a server, never offered
+  over MCP, absent from the web client.
 - **Federation as a platform** (features `federation` 2, `voice` 2,
   `hub` 2, `community.directory` 2). Files can be attached in shared
   spaces (up to 20 MiB): a partner pushes its people's files to the host
@@ -82,8 +91,8 @@ All notable changes are recorded here. The format follows
 - **Custom roles, moderation, auto-mod, custom emoji, polls and
   community events** (features `roles`, `moderation`, `automod`, `emoji`,
   `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
-  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema 12;
-  9 to 11 are placeholders). Permissions are dotted names (`post.create`,
+  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema
+  9). Permissions are dotted names (`post.create`,
   `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
   built-in role (its defaults keep the old rules, voice's and
   communities' included), the space's override of it and custom roles by
@@ -727,10 +736,37 @@ All notable changes are recorded here. The format follows
   `javascript:` card links refused, integration tokens kept to their
   spaces and scopes and dead once revoked, space hook signatures
   (bad, stale and replayed deliveries refused) and the mail webhook's
-  refusals.
+  refusals. It also checks a voice room's signalling between two members
+  and its ICE answer, guests kept out of rooms, interaction tokens kept
+  to their own interaction, joining a community by link, a custom role
+  that denies posting, an auto-mod keyword block, one vote per person in
+  signed and anonymous polls, pins, status, cancelling a scheduled
+  message, link previews refused for private addresses, read receipts
+  off by default and space export jobs; with `--peer`, files in a
+  shared space both ways and a fork link with its original. Its checks
+  of apps and communities cite §9.5 and §8.8 (they cited sections that
+  don't exist).
+- The engine's migration for custom roles, moderation, emoji and polls
+  is schema 9, with no empty placeholders before it. A store a build of
+  `main` from 2026-12-18 left at schema 12 (the same tables) carries on
+  from 9.
 
 ### Security
 
+- **Admin keys stay on `/v1/admin/`.** A `bfadm_` key with two spaces
+  (or a tab) after `Bearer` passed the fence and signed in as its admin
+  everywhere. Every token fence now reads the header the way sign-in does.
+- **`file_download to` is refused through `/mcp`**; it wrote files on the
+  server's machine.
+- **Webhooks, `notify_url`s and workflow `call_url`s can't reach the
+  server's own network.** Addresses are checked when saved and again when
+  looked up, connections go to the checked address, and redirects aren't
+  followed.
+- Rate limits behind a proxy use the address the proxy added, not one
+  the client made up; space hook replays are caught however the
+  signature is written; SFU webhook tokens must expire; answers from
+  peers, hubs and partner servers are capped while they are read. See
+  docs/security/REVIEW-2026-12-18.md.
 - **Connector files and card links.** A connector's `post`, `comment`
   or `attach` given a string that wasn't an `f_` id would have read it as
   a path on the server's machine and uploaded that file; it is now
@@ -758,9 +794,10 @@ All notable changes are recorded here. The format follows
   only its title and body. Existing redacted entries lose their cards when
   the server upgrades (schema 6).
 - **Card buttons can only run safe actions.** New cards may name only
-  `basecamp_action`, `forge_action`, `form_submissions`, `meeting_tasks`,
-  `react`, `resolve`, `run_permission`, `skill_review`, `t3_action` and
-  `tool_action`; the app refuses others before signing and the server
+  `app_action`, `automod_review`, `basecamp_action`, `event_rsvp`,
+  `forge_action`, `form_submissions`, `meeting_tasks`, `poll_vote`,
+  `react`, `resolve`, `run_permission`, `skill_review`, `t3_action`,
+  `tool_action` and `voice_join`; the app refuses others before signing and the server
   refuses them in new events. Events signed before still verify. The new
   `card_action {target, id}` presses a button: it runs only those
   actions, only on the card's own post, and needs `confirmed: true` for

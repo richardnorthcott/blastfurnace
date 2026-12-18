@@ -61,7 +61,7 @@ fn reference_server_passes_the_suite() {
             c.detail
         );
     }
-    assert!(report.checks.len() >= 40, "{text}");
+    assert!(report.checks.len() >= 100, "{text}");
     for id in [
         "errors.json-body",
         "sync.malformed-in-batch",
@@ -84,6 +84,21 @@ fn reference_server_passes_the_suite() {
         "integrations.rest-writes",
         "space_hooks.signature",
         "mail.inbound",
+        "apps.interaction",
+        "community.join",
+        "voice.signal",
+        "voice.ice",
+        "roles.deny-enforced",
+        "automod.keyword",
+        "polls.vote-once",
+        "pins.members",
+        "status.set",
+        "scheduled.cancel",
+        "unfurl.private",
+        "receipts.default-off",
+        "space_export.job",
+        "federation.files",
+        "federation.fork-link",
     ] {
         assert!(report.checks.iter().any(|c| c.id == id), "{id} ran");
     }

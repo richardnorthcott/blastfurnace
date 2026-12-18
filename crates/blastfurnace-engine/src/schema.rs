@@ -342,13 +342,7 @@ CREATE TABLE mls_roster(
     PRIMARY KEY(space, device)
 );
 "#,
-    // 9 to 11: numbers kept for other work (9: the Counter, unused; 10:
-    // community spaces; 11: voice). Whoever lands one of them replaces its
-    // placeholder here; a placeholder changes nothing.
-    "-- 9: reserved",
-    "-- 10: reserved",
-    "-- 11: reserved",
-    // 12: custom roles and permissions, moderation, custom emoji and
+    // 9: custom roles and permissions, moderation, custom emoji and
     // polls (features `roles`, `moderation`, `emoji`, `polls`).
     r#"
 ALTER TABLE spaces ADD COLUMN slow_mode INTEGER NOT NULL DEFAULT 0;
@@ -445,6 +439,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
+    let current = legacy_numbering(conn, current)?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
@@ -455,4 +450,35 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+/// Builds of `main` from 2026-12-18 numbered the roles migration 12, after
+/// three empty placeholders (9 to 11), and no release carried that
+/// numbering. A database such a build left at 12 has run what is 9 here,
+/// so it continues from 9. The `schema_numbering` mark, set on every
+/// database this code opens, tells a later real 12 from that one.
+fn legacy_numbering(conn: &Connection, current: usize) -> Result<usize> {
+    let marked: bool = conn
+        .query_row(
+            "SELECT 1 FROM meta WHERE k = 'schema_numbering'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok();
+    if marked {
+        return Ok(current);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let current = if current == 12 {
+        tx.execute("UPDATE meta SET v = '9' WHERE k = 'schema'", [])?;
+        9
+    } else {
+        current
+    };
+    tx.execute(
+        "INSERT INTO meta(k, v) VALUES ('schema_numbering', '2')",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(current)
 }
