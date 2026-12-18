@@ -1563,12 +1563,21 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     crate::schema::migrate(&host.conn).unwrap();
     // Continued from 9 and ran what came after it.
     assert_eq!(schema(&host), latest);
-    // Once marked, a 12 is a real 12 and is left alone.
+    // Once marked, a 12 is a real 12: it goes on from there (to 9 it
+    // would fail, adding columns it has).
     host.conn
-        .execute_batch("UPDATE meta SET v = '12' WHERE k = 'schema';")
+        .execute_batch(
+            "UPDATE meta SET v = '12' WHERE k = 'schema';
+             ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
+             ALTER TABLE tasks DROP COLUMN occurrence;
+             DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
+             ALTER TABLE tasks DROP COLUMN kind;
+             DROP INDEX tasks_status_id; ALTER TABLE tasks DROP COLUMN status_id;
+             ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;",
+        )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
-    assert_eq!(schema(&host), "12");
+    assert_eq!(schema(&host), latest);
 }
 
 fn sealed(u: &User, space: &str, op: Op, epoch: u64) -> Signed {

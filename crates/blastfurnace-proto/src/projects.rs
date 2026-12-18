@@ -384,6 +384,38 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Longest sprint: a year and a day.
+pub const MAX_SPRINT_MS: i64 = 367 * 86_400_000;
+
+/// Checks a `sprint_set`'s words and dates.
+pub fn check_sprint(
+    sprint: &str,
+    name: &str,
+    start: i64,
+    end: i64,
+    goal: &str,
+    move_open_to: Option<&str>,
+    closed: bool,
+) -> Result<()> {
+    crate::check_id(sprint)?;
+    ensure!(
+        !name.trim().is_empty() && name.len() <= 120,
+        "a sprint's name is 1 to 120 bytes"
+    );
+    ensure!(goal.len() <= 2000, "a sprint's goal is at most 2000 bytes");
+    ensure!(start > 0 && end > start, "a sprint ends after it starts");
+    ensure!(
+        end - start <= MAX_SPRINT_MS,
+        "a sprint is at most a year long"
+    );
+    if let Some(m) = move_open_to {
+        crate::check_id(m)?;
+        ensure!(closed, "move_open_to goes with closing the sprint");
+        ensure!(m != sprint, "a sprint can't hand its tasks to itself");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,36 +452,4 @@ mod tests {
         assert_eq!(occurrence_id("t_a", 1).len(), 26);
         assert!(is_day("2028-02-29") && !is_day("2027-02-29"));
     }
-}
-
-/// Longest sprint: a year and a day.
-pub const MAX_SPRINT_MS: i64 = 367 * 86_400_000;
-
-/// Checks a `sprint_set`'s words and dates.
-pub fn check_sprint(
-    sprint: &str,
-    name: &str,
-    start: i64,
-    end: i64,
-    goal: &str,
-    move_open_to: Option<&str>,
-    closed: bool,
-) -> Result<()> {
-    crate::check_id(sprint)?;
-    ensure!(
-        !name.trim().is_empty() && name.len() <= 120,
-        "a sprint's name is 1 to 120 bytes"
-    );
-    ensure!(goal.len() <= 2000, "a sprint's goal is at most 2000 bytes");
-    ensure!(start > 0 && end > start, "a sprint ends after it starts");
-    ensure!(
-        end - start <= MAX_SPRINT_MS,
-        "a sprint is at most a year long"
-    );
-    if let Some(m) = move_open_to {
-        crate::check_id(m)?;
-        ensure!(closed, "move_open_to goes with closing the sprint");
-        ensure!(m != sprint, "a sprint can't hand its tasks to itself");
-    }
-    Ok(())
 }
