@@ -47,6 +47,11 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "space_hook_create",
     "app_create",
     "app_rotate",
+    // They read the person's private coding-agent conversations and
+    // workspace files on this computer: for the person's own app only.
+    "agent_transcript_read",
+    "agent_transcripts",
+    "code_workspace_read",
     // It can make an account.
     "community_join",
 ];

@@ -104,13 +104,43 @@ A connector runs inside the server, so nothing it is sent may name a path
 on the server's machine. Its client is marked as server-side, and the
 client's dispatch refuses, with a `forbidden` error, every action that
 works on local files (`skills_sync`, `skill_pull`, `tool_install`,
-`memory_folder`, `jj_changes`, `jj_publish`, the device log actions) and
+`memory_folder`, `jj_changes`, `jj_publish`, the device log actions,
+`agent_transcript_read`, `agent_transcripts`, `code_workspace_read`) and
 every local path parameter (`skill_propose dir`/`folder`, `tool_submit
 dir` or its working-folder default, `share file`, `spend_import file`, and
 `local_file`, `local_path`, `download_to` or `save_to` on any action).
 Whole actions of that kind aren't listed in `tools/list` either. Send
 contents instead (`files`, `text`, `csv`); paths work only in the app or
 CLI on the person's own computer.
+
+## Coding-agent conversations
+
+`agent_transcript_read`, `agent_transcripts` and `code_workspace_read`
+read the person's own Claude Code and Codex conversations and workspace
+files on their computer, so their app can index and search them there.
+Those conversations are private and often hold code, paths, and secrets
+pasted into a prompt, so:
+
+- They are never uploaded: the actions only answer the app that asked,
+  which keeps its index on the device. Nothing reaches a server or a
+  space unless the person posts it.
+- They are fenced like every local-file action: in `LOCAL_ONLY` (a
+  connector's client, inside a server, refuses them with `forbidden:`)
+  and in `PERSON_ONLY` (MCP never offers them to any agent, not even a
+  local `blastfurnace mcp`, so an agent can't read the person's other
+  agents' conversations). The web client has no such request. Tests
+  prove each refusal.
+- They read only what they're for: a transcript must be a regular
+  `.jsonl` or `.jsonl.zst` file and a workspace a `.code-workspace` or
+  `t3.json` (checked after links are resolved), so they don't work as a
+  general file reader; a transcript is capped at 512 MiB decompressed
+  (stream-decoded, never loaded whole) and a line at 32 MiB, and a
+  workspace at 4 MiB. Listing never follows links out of its roots.
+  There's no home-folder limit on `path`: only the person's own app can
+  call these, and it may index transcripts kept elsewhere.
+- They drop what an index doesn't need: thinking, images and base64,
+  harness instructions and `<system-reminder>` blocks; tool output is cut
+  to 500 characters; workspace settings come back as names only.
 
 ## Integration tokens and space hooks
 

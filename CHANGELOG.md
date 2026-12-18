@@ -9,6 +9,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Coding-agent conversations and code workspaces** (features
+  `agent_transcripts`, `code_workspace`; client core only). Apps on the
+  person's own computer can read their Claude Code and Codex transcripts
+  (`agent_transcript_read`, including Codex's `.jsonl.zst`, incrementally
+  with `after_line`), list them (`agent_transcripts`), and read VS Code /
+  T3 Code `.code-workspace` files and T3 Code's `t3.json`
+  (`code_workspace_read`), so Smithy can index and search them and link
+  them to the code. Local only: refused inside a server, never offered
+  over MCP, absent from the web client.
 - **Federation as a platform** (features `federation` 2, `voice` 2,
   `hub` 2, `community.directory` 2). Files can be attached in shared
   spaces (up to 20 MiB): a partner pushes its people's files to the host

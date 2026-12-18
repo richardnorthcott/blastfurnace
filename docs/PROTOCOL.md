@@ -3624,6 +3624,131 @@ subscription so the next sync makes a new one. Handling is idempotent:
 everything goes through `srv_forge_links` (kinds `t3_thread`, `t3_item`,
 `t3_msg`, `t3_change`), so a retried delivery changes nothing.
 
+## Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)
+
+Client-core actions, local only: they read files on the person's own
+computer so an app (Smithy on the Mac) can index their own Claude Code
+and Codex conversations, search them, and link them to the code they work
+on. Nothing is sent to a server. They are in `LOCAL_ONLY` and
+`PERSON_ONLY`: a connector's client (inside a server) refuses them with
+`forbidden:`, MCP never offers them to agents (`no tool called …`, also
+over a local `blastfurnace mcp`), and the web client has no such request.
+No op or route; the features only tell apps the client core has them.
+
+`agent_transcript_read {path, after_line?, max_messages?}` reads one
+transcript, an absolute path to a regular `.jsonl` or `.jsonl.zst` file
+(links are resolved first and the target must be one too):
+
+```json
+{"action": "agent_transcript_read",
+ "path": "/Users/aiko/.claude/projects/-Users-aiko-kiln/1b2c….jsonl",
+ "after_line": 120, "max_messages": 500}
+```
+
+```json
+{
+  "source": "claude_code",
+  "session": "1b2c…",
+  "cwd": "/Users/aiko/kiln",
+  "branch": "main",
+  "started_at": 1796119200000,
+  "title": "Speed up the kiln tests",
+  "messages": [
+    {"role": "user", "text": "Why are the tests slow?", "at": 1796119200000, "line": 121},
+    {"role": "assistant", "text": "Let me look.", "at": 1796119205000, "line": 122},
+    {"role": "tool", "text": "tool: Bash", "at": 1796119205000, "line": 122},
+    {"role": "tool", "text": "running 214 tests…", "at": 1796119209000, "line": 123}
+  ],
+  "lines": 140,
+  "skipped": 0,
+  "done": true
+}
+```
+
+- **Formats.** Claude Code: `~/.claude/projects/<folder>/<session>.jsonl`,
+  one event a line (`type` `user`, `assistant`, `summary`, `system`, …,
+  with `sessionId`, `cwd`, `gitBranch`, `timestamp`; `message.content` a
+  string or blocks). Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+  or `.jsonl.zst`, lines `{timestamp, type, payload}` (`session_meta` with
+  `id`, `cwd`, `git.branch`, `timestamp`; `response_item` messages with
+  `input_text`/`output_text`, `function_call`, `function_call_output`,
+  `custom_tool_call`, `reasoning`; `event_msg` `user_message`). The source
+  is told from the content, the path only a hint.
+- **What is kept.** The person's text and the agent's text; a tool call as
+  one line `tool: <name>`; a tool's output as at most 500 characters
+  (role `tool`). Thinking and reasoning, images, base64 blobs, developer
+  and system instructions, `isMeta` events, and `<system-reminder>`,
+  `<local-command-caveat>`, `<environment_context>` and
+  `<user_instructions>` blocks in the person's text are dropped. A Codex
+  turn written both as a `response_item` and an `event_msg` comes once.
+  Other text is cut at 64 KiB. `at` and `started_at` are milliseconds
+  (null when a line has no time); `title` is Claude Code's summary.
+- **Incremental reads.** `line` is the 1-based line a message came from.
+  Only messages after `after_line` are answered (the header is still read
+  for `session`, `cwd`, `branch`). `max_messages` defaults to 2000; when
+  it cuts the read short, `done` is false and `lines` is the last line
+  whose messages all came back, so the next call passes `after_line:
+  lines` and loses nothing. Otherwise `lines` is every line read.
+- **Tolerance and limits.** Unknown line types are passed over; lines that
+  aren't JSON objects, or are over 32 MiB, are skipped and counted in
+  `skipped`. A file is refused (`invalid:`) when it is over 512 MiB
+  (decompressed: `.zst` is stream-decoded and stopped at the cap), isn't a
+  regular file, or has no line either format recognises.
+
+`agent_transcripts {roots?, since?}` lists transcript files so the app
+needn't walk folders itself. Roots default to `~/.claude/projects` and
+`~/.codex/sessions`; given ones must be absolute. Links are not followed,
+folders are walked at most six deep, `since` (milliseconds) keeps files
+modified then or later, and at most 5000 come back, newest first
+(`truncated` says some were left out):
+
+```json
+{"action": "agent_transcripts", "since": 1796000000000}
+```
+
+```json
+{"transcripts": [
+  {"path": "/Users/aiko/.codex/sessions/2026/12/02/rollout-2026-12-02T09-00-00-0199….jsonl.zst",
+   "source": "codex", "size": 48211, "modified": 1796202000000},
+  {"path": "/Users/aiko/.claude/projects/-Users-aiko-kiln/1b2c….jsonl",
+   "source": "claude_code", "size": 912334, "modified": 1796119900000}
+ ],
+ "truncated": false}
+```
+
+`code_workspace_read {path}` reads a `.code-workspace` file, the format
+VS Code writes and T3 Code reads (it suggests a workspace's folders for a
+project). It is JSONC: `//` and `/* */` comments and trailing commas are
+allowed. Folders with `path` are resolved against the workspace file's
+folder (lexically: they needn't exist here); `file://` URIs become paths;
+remote ones (`vscode-remote://…`) come back with `path: null` and `uri`.
+Only the names of `settings` are answered, never their values:
+
+```json
+{"action": "code_workspace_read", "path": "/Users/aiko/kiln/kiln.code-workspace"}
+```
+
+```json
+{"kind": "vscode",
+ "folders": [
+   {"path": "/Users/aiko/kiln"},
+   {"path": "/Users/aiko/bellows", "name": "Bellows"},
+   {"path": null, "uri": "vscode-remote://ssh-remote+box/srv/app", "name": "Box"}
+ ],
+ "settings_keys": ["editor.tabSize", "files.exclude"]}
+```
+
+T3 Code has no workspace file of its own: a project is a folder it keeps
+in its own database, with optional checked-in settings in `t3.json` at
+the project's root. Given a `t3.json`, the answer is `kind: "t3code"`,
+the folder it sits in, its top-level keys (without `$schema`) and its
+scripts' names:
+
+```json
+{"kind": "t3code", "folders": [{"path": "/Users/aiko/kiln"}],
+ "settings_keys": ["defaultThreadEnvMode", "scripts"], "scripts": ["Test"]}
+```
+
 ## Team skills (`skills`)
 
 A company's skill library: skills in the Agent Skills format that Claude
