@@ -24,6 +24,7 @@ Where each section of this file went:
   - [Operations (`op.kind`)](protocol/basics.md#operations-opkind)
   - [Versions and capabilities](protocol/basics.md#versions-and-capabilities)
   - [HTTP API](protocol/basics.md#http-api)
+  - [Profile pictures (`avatars`)](protocol/basics.md#profile-pictures-avatars)
   - [Discovery](protocol/basics.md#discovery)
   - [Anchoring](protocol/basics.md#anchoring)
 - [Chat and posts](protocol/chat.md)

@@ -32,7 +32,11 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("members", "{space}"),
     ("add_member", "{space, handle, role?: member|admin|guest|agent}"),
     ("remove_member", "{space, handle}"),
-    ("people", "Everyone on the server"),
+    ("people", "Everyone on the server, each with avatar {url, hash} when they have a picture"),
+    ("avatar", "{account?}: someone's picture (yours without account): {account, handle, name, avatar: {url, hash} | null}"),
+    ("avatar_set", "{file | data, account?}: set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent"),
+    ("avatar_clear", "{account?}: take your picture down, or an agent's you manage (server admins: anyone's)"),
+    ("avatar_fetch", "{account? | hash?, size?, save_to?}: download a picture and check it against its hash: {hash, mime, size, verified, data (base64) | path}"),
     ("feed", "{space?, before?, limit?, unread_only?}"),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks"),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree"),
@@ -1230,7 +1234,11 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let account = c.account_id(s(r, "handle")?)?;
             c.submit_now(s(r, "space")?, Op::MemberRemove { account })
         }
-        "people" => c.with_store(|st| Ok(serde_json::to_value(st.accounts()?)?)),
+        "people" => c.with_store(|st| {
+            let people: Vec<_> = st.accounts()?.iter().map(|a| st.person(&a.id)).collect::<Result<_>>()?;
+            Ok(serde_json::to_value(people)?)
+        }),
+        "avatar" | "avatar_set" | "avatar_clear" | "avatar_fetch" => crate::avatars::run(c, action, r),
         "feed" => {
             let sess = c.require_session()?;
             let q: FeedQuery = serde_json::from_value(r.clone()).unwrap_or_default();
@@ -2046,7 +2054,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 }
             }
             if b.get("tz_offset").is_none() {
-                b["tz_offset"] = json!(chrono::Local::now().offset().local_minus_utc() / 60);
+                b["tz_offset"] = json!(blastfurnace_proto::time::local_offset_secs() / 60);
             }
             c.put(&sess, "/v1/bellows/me", &b)
         }
@@ -2056,7 +2064,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let at = match (r.get("at").and_then(Value::as_i64), os(r, "at"), r.get("in_minutes").and_then(Value::as_i64)) {
                 _ if kind == "when_build" => 0,
                 (Some(ms), _, _) => ms,
-                (None, Some(t), _) => chrono::DateTime::parse_from_rfc3339(&t).map_err(|_| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?.timestamp_millis(),
+                (None, Some(t), _) => blastfurnace_proto::time::parse_rfc3339(&t).ok_or_else(|| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?,
                 (None, None, Some(m)) => blastfurnace_proto::now_ms() + m * 60_000,
                 _ => bail!("invalid: give at (a time) or in_minutes"),
             };

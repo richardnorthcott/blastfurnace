@@ -13,11 +13,7 @@ use serde_json::{json, Value};
 
 fn day_of_ms(v: &Value) -> Option<String> {
     let ms: i64 = sid(v).parse().ok()?;
-    Some(
-        chrono::DateTime::from_timestamp_millis(ms)?
-            .format("%Y-%m-%d")
-            .to_string(),
-    )
+    blastfurnace_proto::time::day(ms)
 }
 
 pub fn map_item(v: &Value) -> Item {

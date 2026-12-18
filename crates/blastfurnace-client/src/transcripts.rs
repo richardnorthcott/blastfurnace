@@ -158,9 +158,7 @@ fn next_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<Option<
 }
 
 fn ms(ts: Option<&str>) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(ts?)
-        .ok()
-        .map(|d| d.timestamp_millis())
+    blastfurnace_proto::time::parse_rfc3339(ts?)
 }
 
 /// Cuts `s` to at most `max` characters, marking the cut.

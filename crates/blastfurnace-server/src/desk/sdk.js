@@ -80,6 +80,13 @@
       customer ? { "x-counter-customer": customer } : {});
   };
 
+  /* The customer's picture: {use: "none"|"upload"|"gravatar", avatar}. */
+  P.picture = function (token) { return this._call("GET", "/picture", undefined, { "x-counter-token": token }); };
+  /* use "none", "gravatar" (fetched by the desk's server), or "upload" with base64 data. */
+  P.setPicture = async function (token, use, data) {
+    return this._call("POST", "/picture", Object.assign({ use: use, data: data }, await this.stamp()), { "x-counter-token": token });
+  };
+
   if (typeof module === "object" && module.exports) module.exports = BlastfurnaceCounter;
   else root.BlastfurnaceCounter = BlastfurnaceCounter;
 })(typeof self !== "undefined" ? self : this);

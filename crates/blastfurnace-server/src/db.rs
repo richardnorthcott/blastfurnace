@@ -158,6 +158,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::t3code::SCHEMA)?;
     s.conn().execute_batch(crate::weld::SCHEMA)?;
     s.conn().execute_batch(crate::attachments::SCHEMA)?;
+    s.conn().execute_batch(crate::avatars::SCHEMA)?;
     s.conn().execute_batch(crate::roles::SCHEMA)?;
     s.conn().execute_batch(crate::automod::SCHEMA)?;
     s.conn().execute_batch(crate::calendar::RSVP_SCHEMA)?;
@@ -265,6 +266,7 @@ pub fn create_account(
         handle,
         name,
         agent,
+        avatar: None,
     };
     s.upsert_account(&a)?;
     s.conn().execute(

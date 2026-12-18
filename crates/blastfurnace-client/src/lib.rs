@@ -17,6 +17,7 @@ pub mod acp;
 pub mod actions;
 mod ai_lend;
 mod attach;
+mod avatars;
 mod cards;
 mod chat;
 mod communities;
@@ -80,6 +81,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("apps.queue", 1),
     ("audit", 1),
     ("automod", 1),
+    ("avatars", 1),
     ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
@@ -629,6 +631,8 @@ mod tests;
 mod tests_acp;
 #[cfg(test)]
 mod tests_ai_lend;
+#[cfg(test)]
+mod tests_avatars;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

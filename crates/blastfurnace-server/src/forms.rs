@@ -317,7 +317,7 @@ impl FormDef {
 // MARK: Answers
 
 fn valid_date(d: &str) -> bool {
-    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
+    blastfurnace_proto::time::parse_ymd(d).is_some()
 }
 
 fn valid_link(u: &str) -> bool {

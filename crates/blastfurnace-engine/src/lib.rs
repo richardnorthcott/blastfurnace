@@ -125,10 +125,16 @@ impl Store {
             valid_handle(&a.handle) || valid_remote_handle(&a.handle),
             "bad handle"
         );
+        // A picture's name that isn't one is dropped, not stored.
+        let avatar = a
+            .avatar
+            .as_deref()
+            .filter(|h| blastfurnace_proto::avatar::valid_hash(h));
         self.conn.execute(
-            "INSERT INTO accounts(id, handle, name, agent) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET handle = excluded.handle, name = excluded.name, agent = excluded.agent",
-            params![a.id, a.handle.to_lowercase(), a.name, a.agent],
+            "INSERT INTO accounts(id, handle, name, agent, avatar) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET handle = excluded.handle, name = excluded.name, agent = excluded.agent,
+                                           avatar = excluded.avatar",
+            params![a.id, a.handle.to_lowercase(), a.name, a.agent, avatar],
         )?;
         Ok(())
     }
@@ -137,7 +143,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, handle, name, agent FROM accounts WHERE id = ?1",
+                "SELECT id, handle, name, agent, avatar FROM accounts WHERE id = ?1",
                 [id],
                 |r| {
                     Ok(AccountInfo {
@@ -145,6 +151,7 @@ impl Store {
                         handle: r.get(1)?,
                         name: r.get(2)?,
                         agent: r.get(3)?,
+                        avatar: r.get(4)?,
                     })
                 },
             )
@@ -155,7 +162,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, handle, name, agent FROM accounts WHERE handle = ?1",
+                "SELECT id, handle, name, agent, avatar FROM accounts WHERE handle = ?1",
                 [handle.trim_start_matches('@').to_lowercase()],
                 |r| {
                     Ok(AccountInfo {
@@ -163,6 +170,7 @@ impl Store {
                         handle: r.get(1)?,
                         name: r.get(2)?,
                         agent: r.get(3)?,
+                        avatar: r.get(4)?,
                     })
                 },
             )
@@ -172,13 +180,14 @@ impl Store {
     pub fn accounts(&self) -> Result<Vec<AccountInfo>> {
         let mut st = self
             .conn
-            .prepare("SELECT id, handle, name, agent FROM accounts ORDER BY handle")?;
+            .prepare("SELECT id, handle, name, agent, avatar FROM accounts ORDER BY handle")?;
         let rows = st.query_map([], |r| {
             Ok(AccountInfo {
                 id: r.get(0)?,
                 handle: r.get(1)?,
                 name: r.get(2)?,
                 agent: r.get(3)?,
+                avatar: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

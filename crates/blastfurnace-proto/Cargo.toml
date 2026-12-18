@@ -21,7 +21,7 @@ zeroize.workspace = true
 ed25519-dalek.workspace = true
 ml-dsa.workspace = true
 aes-gcm = "0.10"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "1"
 hpke = { version = "0.15.2", default-features = false, features = ["alloc", "getrandom", "mlkem", "x25519", "aes", "hkdfsha2"] }
 
 [dev-dependencies]

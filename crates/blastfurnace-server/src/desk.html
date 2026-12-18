@@ -12,7 +12,7 @@ nav button{background:none;border:0;color:var(--dim);font:inherit;padding:6px 10
 label{display:block;margin:10px 0 4px;font-weight:600;font-size:14px}input,select,textarea{width:100%;font:inherit;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 textarea{min-height:150px;resize:vertical}.go{margin-top:14px;background:var(--ember);color:#fff;border:0;border-radius:9px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}.go[disabled]{opacity:.5}
 .hp{position:absolute;left:-9999px;height:0;overflow:hidden}.msg{border-left:3px solid var(--line);padding:4px 12px;margin:10px 0;white-space:pre-wrap}.msg.team{border-color:var(--ember)}
-.topic{cursor:pointer}body.embed main{padding:16px 14px 24px}#close{float:right;background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer}.chk{display:flex;gap:8px;align-items:center;font-weight:400}.chk input{width:auto}.vote{cursor:pointer;background:none;color:var(--ink);font:inherit}#fq{margin:8px 0}.err{color:#d9534f}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
+.topic{cursor:pointer}body.embed main{padding:16px 14px 24px}#close{float:right;background:none;border:0;color:var(--dim);font-size:22px;cursor:pointer}.chk{display:flex;gap:8px;align-items:center;font-weight:400}.chk input{width:auto}.vote{cursor:pointer;background:none;color:var(--ink);font:inherit}#fq{margin:8px 0}.err{color:#d9534f}.av{width:24px;height:24px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px}.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
 </style></head><body><main>
 <button id="close" hidden aria-label="Close">×</button><h1 id="name">The Counter</h1><p class="dim" id="welcome">Ask a question, report a bug, or suggest something.</p>
 <nav><button id="t-ask" class="on">Ask</button><button id="t-forum" hidden>The Forecourt</button><button id="t-mine">Your tickets</button></nav>
@@ -32,6 +32,7 @@ textarea{min-height:150px;resize:vertical}.go{margin-top:14px;background:var(--e
 const slug="{{SLUG}}",api="/v1/public/desk/"+slug,$=id=>document.getElementById(id),EMBED={{EMBED}},ORIGINS={{ORIGINS}};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const H=()=>new URLSearchParams(location.hash.slice(1));
+const av=m=>m.avatar&&/^\/v1\/avatars\/[0-9a-f]{64}$/.test(m.avatar.url)?`<img class="av" src="${m.avatar.url}" alt="">`:"";
 function setH(k,v){const h=H();if(v)h.set(k,v);else h.delete(k);location.hash=h.toString()}
 async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.statusText);return d}
 async function hex(b){return[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(b)))]}
@@ -61,13 +62,22 @@ if(!t){$("mine").innerHTML=`<div class="card"><h2>Find your tickets</h2><p class
 $("ls").onclick=async()=>{$("ls").disabled=true;try{await post("/link",{email:$("le").value,...await stamp()});$("lst").textContent="If we know that address, a link is on its way."}catch(e){$("lst").textContent=e.message;$("ls").disabled=false}};return}
 try{const d=await j(api+"/ticket",{headers:{"x-counter-token":t}});
 $("mine").innerHTML=`<div class="card"><h2>#${d.number} ${esc(d.subject)}<span class="pill">${esc(d.status)}</span></h2>${n?'<p class="dim">Thanks. Bookmark this page to follow your ticket; it is the only way back to it.</p>':""}
-${d.messages.map(m=>`<div class="msg ${m.customer?"":"team"}"><b>${esc(m.author)}</b> <span class="dim">${new Date(m.at).toLocaleString()}</span>\n${esc(m.body)}</div>`).join("")}
+${d.messages.map(m=>`<div class="msg ${m.customer?"":"team"}">${av(m)}<b>${esc(m.author)}</b> <span class="dim">${new Date(m.at).toLocaleString()}</span>\n${esc(m.body)}</div>`).join("")}
+<label for="pu">Your picture</label><select id="pu"><option value="none">None</option><option value="gravatar">My Gravatar (we fetch it; Gravatar never sees your browser)</option><option value="upload">Upload one…</option></select><input type="file" id="pf" accept="image/png,image/jpeg,image/gif,image/webp" hidden> <button class="go" id="ps">Save picture</button> <span id="pst" class="dim"></span>
 ${d.status==="closed"?"":`<label for="rp">Add to your ticket</label><textarea id="rp" maxlength="20000"></textarea><button class="go" id="rps">Send</button> <span id="rst" class="dim"></span>`}</div>`;
+pictureForm({"x-counter-token":t});
 const b=$("rps");if(b)b.onclick=async()=>{b.disabled=true;try{await post("/ticket",{body:$("rp").value,...await stamp()},{"x-counter-token":t});mine()}catch(e){$("rst").textContent=e.message;b.disabled=false}}}
 catch(e){$("mine").innerHTML=`<p class="err">${esc(e.message)}</p>`}}
+async function pictureForm(hd){const u=$("pu"),f=$("pf"),b=$("ps"),st=$("pst");if(!u)return;
+try{const p=await j(api+"/picture",{headers:hd});u.value=p.use}catch(e){}
+u.onchange=()=>{f.hidden=u.value!=="upload"};
+b.onclick=async()=>{b.disabled=true;st.textContent="Saving…";try{let data;
+if(u.value==="upload"){const x=f.files[0];if(!x)throw new Error("Pick a picture first");if(x.size>2097152)throw new Error("A picture is at most 2 MB");
+data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=no;r.readAsDataURL(x)})}
+await post("/picture",{use:u.value,data,...await stamp()},hd);st.textContent="Saved.";mine()}catch(e){st.textContent=e.message;st.className="err"}finally{b.disabled=false}}}
 async function vote(n,el){el.disabled=true;try{const d=await post("/forum/vote",{number:Number(n),...await stamp()},H().get("c")?{"x-counter-customer":H().get("c")}:{});el.textContent="▲ "+d.votes}catch(e){el.title=e.message}}
 async function forum(n,q){try{const d=await j(api+"/forum?"+new URLSearchParams(n?{number:n}:(q?{q,sort:"votes"}:{sort:"votes"})));
-$("forum").innerHTML=n?d.topics.map(t=>`<div class="card"><p><a href="#" id="back">← The Forecourt</a></p><h2>#${t.number} ${esc(t.subject)}<span class="pill">${esc(t.status)}</span></h2><button class="vote pill" data-n="${t.number}">▲ ${t.votes}</button>${t.messages.map(m=>`<div class="msg ${m.customer?"":"team"}"><b>${esc(m.author)}</b>\n${esc(m.body)}</div>`).join("")}</div>`).join("")
+$("forum").innerHTML=n?d.topics.map(t=>`<div class="card"><p><a href="#" id="back">← The Forecourt</a></p><h2>#${t.number} ${esc(t.subject)}<span class="pill">${esc(t.status)}</span></h2><button class="vote pill" data-n="${t.number}">▲ ${t.votes}</button>${t.messages.map(m=>`<div class="msg ${m.customer?"":"team"}">${av(m)}<b>${esc(m.author)}</b>\n${esc(m.body)}</div>`).join("")}</div>`).join("")
 :`<input id="fq" type="search" placeholder="Search The Forecourt" maxlength="100" value="${esc(q||"")}">`+(d.topics.length?d.topics.map(t=>`<div class="card topic" data-n="${t.number}"><b>${esc(t.subject)}</b><span class="pill">${esc(t.kind)}</span><span class="pill">${esc(t.status)}</span><span class="pill">▲ ${t.votes}</span></div>`).join(""):'<p class="dim">Nothing here yet.</p>');
 document.querySelectorAll("#forum .topic").forEach(x=>x.onclick=()=>forum(x.dataset.n));document.querySelectorAll("#forum .vote").forEach(x=>x.onclick=()=>vote(x.dataset.n,x));
 const bk=$("back");if(bk)bk.onclick=e=>{e.preventDefault();forum()};const fq=$("fq");if(fq)fq.onkeydown=e=>{if(e.key==="Enter")forum(null,fq.value)}}

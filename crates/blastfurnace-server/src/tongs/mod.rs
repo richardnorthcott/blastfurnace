@@ -391,35 +391,29 @@ macro_rules! each {
 
 /// Milliseconds from an RFC 3339 time (or Jira's `+0000` form).
 pub fn ms_of(t: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(t)
-        .or_else(|_| chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f%z"))
-        .map(|d| d.timestamp_millis())
+    blastfurnace_proto::time::parse_rfc3339(t)
+        .or_else(|| blastfurnace_proto::time::parse_offset(t, "%Y-%m-%dT%H:%M:%S%.f%z"))
         .unwrap_or(0)
 }
 
 /// RFC 3339 for milliseconds.
 pub fn iso_of(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .unwrap_or_default()
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    blastfurnace_proto::time::rfc3339_millis(ms)
+        .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into())
 }
 
 /// The `YYYY-MM-DD` at the start of a date or time.
 pub fn day_of(t: &str) -> Option<String> {
     let d = t.get(..10)?;
-    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
+    blastfurnace_proto::time::parse_ymd(d)?;
     Some(d.to_string())
 }
 
 /// Milliseconds at noon UTC on a `YYYY-MM-DD` (so the day is right
 /// everywhere a tool shows it).
 pub fn noon_ms(day: &str) -> Result<i64> {
-    let d =
-        chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").context("invalid: due is YYYY-MM-DD")?;
-    Ok(d.and_hms_opt(12, 0, 0)
-        .context("invalid date")?
-        .and_utc()
-        .timestamp_millis())
+    let d = blastfurnace_proto::time::parse_ymd(day).context("invalid: due is YYYY-MM-DD")?;
+    blastfurnace_proto::time::date_ms(d, 12).context("invalid date")
 }
 
 /// A string from a JSON string or number.
@@ -1553,6 +1547,14 @@ mod tests {
     fn dates_and_tools() {
         assert_eq!(ms_of("2026-12-17T01:00:00.000+0000"), 1_797_469_200_000);
         assert_eq!(ms_of("2026-12-17T01:00:00Z"), 1_797_469_200_000);
+        assert_eq!(ms_of("2026-12-17T10:00:00.000+0900"), 1_797_469_200_000);
+        assert_eq!(ms_of("2026-12-16T20:00:00-05:00"), 1_797_469_200_000);
+        assert_eq!(ms_of("yesterday"), 0);
+        assert_eq!(iso_of(1_797_469_200_007), "2026-12-17T01:00:00.007Z");
+        assert_eq!(
+            noon_ms("2026-12-17").unwrap(),
+            1_797_469_200_000 + 11 * 3_600_000
+        );
         assert_eq!(
             day_of("2027-01-10T00:00:00.000Z").as_deref(),
             Some("2027-01-10")

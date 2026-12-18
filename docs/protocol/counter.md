@@ -20,7 +20,7 @@ admins):
 | `GET /v1/desks` | `[{space, slug, name, open, forum, waiting, overdue}]` |
 | `GET /v1/desk?space&status` | `{slug, config, tickets: [ticket]}`, most urgent first |
 | `PUT /v1/desk {space, slug, config}` | space admins; the keys of `config` given replace the desk's, the rest stay → `{slug, email_secret, config, mail_address, widget}` |
-| `GET /v1/desk/ticket?id` | one `ticket` with `messages: [{at, customer, author, body}]` (what the customer sees) |
+| `GET /v1/desk/ticket?id` | one `ticket` with `messages: [{at, customer, author, body, avatar}]` (what the customer sees; `avatar` with `avatars`) |
 | `PUT /v1/desk/ticket {ticket, status?, priority?, assignee?, kind?, public?, tags?}` | `{ok}` |
 | `POST /v1/desk/reply {ticket, comment}` | lets the member's comment out to the customer → `{ok, mailed}` (`mailed`: the outbox id when it went by project mail) |
 | `POST /v1/desk/link {ticket, kind: post\|list_item, target, title}` | notes an escalation or a list item |
@@ -197,3 +197,36 @@ private networks when it is saved and again when it sends (as for app
 webhooks and workflow `call_url` steps; docs/SECURITY.md, "Outbound
 requests").
 
+### Customers' pictures (`avatars`)
+
+Counter customers choose `none` (the default), `upload` or
+`gravatar`, with their ticket's token (`X-Counter-Token`) or their link's
+(`X-Counter-Customer`); the choice is kept per desk and address:
+
+| Route | |
+|---|---|
+| `GET /v1/public/desk/{slug}/picture` | `{use, chosen, avatar, gravatar_default}` |
+| `POST /v1/public/desk/{slug}/picture {use: none\|upload\|gravatar, data?, stamp, nonce}` | `data` is the picture in base64 (`upload`) → `{use, avatar}`. A proof-of-work stamp as for every public write; 10 an hour per address, 20 a day per customer |
+
+```json
+POST /v1/public/desk/help/picture  (X-Counter-Token: …)
+{"use": "gravatar", "stamp": "1797…", "nonce": "4411"}
+-> {"use": "gravatar", "avatar": {"url": "/v1/avatars/77ad…", "hash": "77ad…"}}
+```
+
+For `gravatar` the server itself fetches
+`https://gravatar.com/avatar/<SHA-256 of the trimmed, lower-cased address>?d=404&s=256`
+(through its outbound guard), cleans and caches the picture for 7 days
+(a missing one for a day, a failure for 10 minutes), and serves it at
+`/v1/avatars/<sha256 of the picture>`: browsers never contact Gravatar,
+and the address's hash is never shown. The admin setting
+`counter_gravatar_default` (off unless set; `set_admin_settings`) gives
+customers who haven't chosen their Gravatar, fetched in the background
+the first time they are shown. Messages a customer sees (their ticket,
+The Forecourt, and the staff views of a ticket) carry `avatar` for each
+writer: the team member's picture or the customer's, and nothing else
+about them. Tickets in `GET /v1/desk` and `GET /v1/desk/ticket` carry the
+customer's `avatar`. The Counter's page shows them (`img-src 'self'`) and
+lets a customer pick one on their ticket.
+
+Pictures themselves, their cleaning and serving: see [Profile pictures](basics.md#profile-pictures-avatars).

@@ -1459,8 +1459,7 @@ async fn subscribe(srv: &Shared, id: &str, c: &Conn, mcp: &mut Mcp) -> Result<()
             .await?;
         let until = r["refreshBefore"]
             .as_str()
-            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .map(|d| d.timestamp_millis())
+            .and_then(blastfurnace_proto::time::parse_rfc3339)
             .unwrap_or(now_ms() + 3_600_000);
         subs[name] = json!({"id": r["id"], "until": until});
     }

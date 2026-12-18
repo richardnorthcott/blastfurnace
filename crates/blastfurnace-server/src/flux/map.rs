@@ -682,10 +682,10 @@ fn card_of(s: &Store, l: &Link, url: &str, ev: &Event) -> Result<Card> {
 
 /// The day's post of a stream link, made when first needed.
 fn day_post(s: &mut Store, bot: &Bot, l: &Link, at: u64, applied: &mut bool) -> Result<String> {
-    let day = chrono::DateTime::from_timestamp(at as i64, 0)
-        .unwrap_or_default()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = (at as i64)
+        .checked_mul(1000)
+        .and_then(blastfurnace_proto::time::day)
+        .unwrap_or_else(|| "1970-01-01".into());
     if let Some(p) = s
         .conn()
         .query_row(

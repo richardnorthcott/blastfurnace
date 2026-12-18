@@ -19,6 +19,7 @@ impl User {
                 handle: handle.into(),
                 name: handle.to_uppercase(),
                 agent: false,
+                avatar: None,
             })
             .unwrap();
         let pk = key.public();
@@ -1561,7 +1562,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
-    // Continued from 9 and ran what came after it.
+    // Continued from 9 and ran what came after it (10 time, 11 pictures).
+    assert_eq!(latest, "11");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).

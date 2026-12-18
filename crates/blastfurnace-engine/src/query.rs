@@ -20,6 +20,28 @@ pub struct Person {
     pub handle: String,
     pub name: String,
     pub agent: bool,
+    /// `{url, hash}` of the account's picture (feature `avatars`); absent
+    /// without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
+}
+
+/// Where a person's picture is: `url` is relative to the server, and
+/// `hash` (the SHA-256 of the bytes) names it everywhere.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Avatar {
+    pub url: String,
+    pub hash: String,
+}
+
+impl Avatar {
+    pub fn of(hash: Option<String>) -> Option<Avatar> {
+        hash.filter(|h| blastfurnace_proto::avatar::valid_hash(h))
+            .map(|hash| Avatar {
+                url: blastfurnace_proto::avatar::url(&hash),
+                hash,
+            })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -509,17 +531,20 @@ impl Store {
                 handle,
                 name,
                 agent,
+                avatar,
             }) => Person {
                 id,
                 handle,
                 name,
                 agent,
+                avatar: Avatar::of(avatar),
             },
             None => Person {
                 id: id.to_string(),
                 handle: id.to_string(),
                 name: id.to_string(),
                 agent: false,
+                avatar: None,
             },
         })
     }

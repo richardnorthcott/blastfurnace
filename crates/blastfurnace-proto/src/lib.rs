@@ -16,6 +16,7 @@
 
 pub mod anchor;
 pub mod apps;
+pub mod avatar;
 pub mod canonical;
 pub mod capabilities;
 pub mod dht;
@@ -32,6 +33,7 @@ pub mod projects;
 pub mod seclog;
 pub mod skill;
 pub mod text;
+pub mod time;
 pub mod untrusted;
 pub mod weld;
 
@@ -1727,6 +1729,10 @@ pub struct AccountInfo {
     pub name: String,
     #[serde(default)]
     pub agent: bool,
+    /// The SHA-256 (hex) of the account's picture, served at
+    /// `/v1/avatars/<hash>` (feature `avatars`); none without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// A device key registered to an account.

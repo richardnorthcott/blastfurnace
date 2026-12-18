@@ -166,7 +166,7 @@ pub async fn page(
     };
     let nonce = hex::encode(&blastfurnace_proto::random_key()[..16]);
     let csp = format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors {ancestors}"
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors {ancestors}"
     );
     let html = include_str!("../desk.html")
         .replace("{{SLUG}}", &safe)
