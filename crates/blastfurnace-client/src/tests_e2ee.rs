@@ -407,10 +407,10 @@ fn last_warning(c: &Client) -> String {
 }
 
 /// A device that publishes a validly signed key package whose X-Wing init
-/// key is too short (libcrux-kem 0.0.9 panics decoding it,
+/// key is too short (libcrux-kem 0.0.9 panicked decoding it,
 /// RUSTSEC-2026-0331): the device adding it refuses it, and, with that
-/// check off, the panic inside OpenMLS is caught, the key package skipped
-/// and the group carries on.
+/// check off, the failure inside OpenMLS is caught, the key package
+/// skipped and the group carries on.
 #[test]
 fn a_key_package_with_a_short_init_key_is_skipped() {
     let (url, _sd) = start_server();
@@ -470,13 +470,13 @@ fn a_key_package_with_a_short_init_key_is_skipped() {
     );
     wait("Ken reads the first post", || sees(&ken, &space, "First"));
 
-    // Without the length check the commit panics inside OpenMLS.
+    // Without the length check the commit fails inside OpenMLS.
     let _evil2 = hostile("ken-evil-2");
     super::e2ee::SKIP_KEY_LENGTH_CHECK.with(|c| c.set(true));
     ok(&aiko, json!({"action": "sync"}));
     super::e2ee::SKIP_KEY_LENGTH_CHECK.with(|c| c.set(false));
     assert!(
-        last_warning(&aiko).contains("was refused") && last_warning(&aiko).contains("MLS library"),
+        last_warning(&aiko).contains("was refused"),
         "{}",
         last_warning(&aiko)
     );

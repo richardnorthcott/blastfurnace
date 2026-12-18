@@ -728,20 +728,20 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
-- **Dependency advisories.** OpenMLS moves from 0.8 to 0.9.2 (with
-  openmls_libcrux_crypto 0.4 and the 0.6 helper crates), which clears
-  eight advisories in the libcrux crates under end-to-end encryption.
-  The X-Wing cipher suite, wire format and stored group state are
-  unchanged; libraries written by the 0.8 build load and carry on. The
-  Nostr bridge's secp256k1 keys move to k256 0.14, off the crypto-bigint
-  0.5 line with timing variability (RUSTSEC-2026-0387). Three advisories
-  that OpenMLS 0.9 pins are ignored in `deny.toml` with the reason each
-  is unreachable (RUSTSEC-2026-0329, -0330, and -0387 through
-  openmls_basic_credential's unused ECDSA keys) until OpenMLS 0.10.
+- **Dependency advisories.** OpenMLS moves from 0.8 to the 0.10.0-rc.3
+  release candidate (openmls_libcrux_crypto 0.5.0-rc.3 and the
+  0.7.0-rc.3 helper crates), which clears the twelve advisories in the
+  libcrux crates and crypto-bigint 0.5 under end-to-end encryption,
+  including RUSTSEC-2026-0331 (a panic decoding a short X-Wing key); no
+  advisories are ignored for it. The X-Wing cipher suite, wire format and
+  stored group state are unchanged; libraries written by the 0.8 build
+  load and carry on. The Nostr bridge's secp256k1 keys move to k256
+  0.14, off the crypto-bigint 0.5 line with timing variability
+  (RUSTSEC-2026-0387).
 - **Hostile key packages can't stop encrypted spaces.** A device's key
   package whose X-Wing init or encryption key isn't 1,216 bytes is
-  refused before it is added (libcrux-kem 0.0.9 panics decoding a short
-  one, RUSTSEC-2026-0331). Every MLS call now runs under a guard: a panic
+  refused before it is added (libcrux-kem 0.0.9 panicked decoding a
+  short one, RUSTSEC-2026-0331; kept as a check with OpenMLS 0.10). Every MLS call now runs under a guard: a panic
   inside OpenMLS becomes an error and a security warning, what the call
   changed is dropped, and the lock can't be poisoned. When adding devices
   fails that way, each key package is tried alone and the bad ones are

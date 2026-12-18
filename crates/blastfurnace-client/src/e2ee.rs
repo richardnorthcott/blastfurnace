@@ -19,10 +19,11 @@ use blastfurnace_proto::e2ee::{self as pe, Content, Sealed};
 use blastfurnace_proto::{b64, unb64, DeviceInfo, Event, Op, PublicDeviceKey, Signed};
 use openmls::prelude::tls_codec::{self, Deserialize as _};
 use openmls::prelude::{
-    BasicCredential, Capabilities, Ciphersuite, Credential, CredentialWithKey, ExtensionType,
-    GroupId, KeyPackage, KeyPackageIn, LeafNodeIndex, MlsGroup, MlsGroupCreateConfig,
-    MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, ProcessedMessageContent, ProtocolMessage,
-    ProtocolVersion, StagedWelcome, MIXED_CIPHERTEXT_WIRE_FORMAT_POLICY,
+    BasicCredential, Capabilities, Ciphersuite, Credential, CredentialType, CredentialWithKey,
+    ExtensionType, GroupId, KeyPackage, KeyPackageIn, LeafNodeIndex, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
+    ProcessedMessageContent, ProtocolMessage, ProtocolVersion, StagedWelcome,
+    MIXED_CIPHERTEXT_WIRE_FORMAT_POLICY,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_memory_storage::MemoryStorage;
@@ -34,8 +35,9 @@ use std::time::Duration;
 
 const SUITE: Ciphersuite = Ciphersuite::MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519;
 /// An X-Wing public key: ML-KEM-768 (1184 bytes) and X25519 (32). Every
-/// HPKE key in a key package we add must be this long: libcrux-kem 0.0.9
-/// panics decoding a shorter one (RUSTSEC-2026-0331).
+/// HPKE key in a key package we add must be this long. libcrux-kem 0.0.9
+/// (OpenMLS 0.9) panicked decoding a shorter one (RUSTSEC-2026-0331);
+/// newer versions return an error, but such a package is never valid.
 const XWING_PUBLIC_KEY_LEN: usize = 1184 + 32;
 /// One-time key packages kept on the server.
 const KEY_PACKAGES: usize = 20;
@@ -82,13 +84,16 @@ pub(crate) struct Mls {
     saved: HashMap<Vec<u8>, Vec<u8>>,
 }
 
+/// Our leaves' capabilities. Every list is given: OpenMLS 0.10 reads a
+/// `None` as empty (0.9 filled in defaults, Basic for credentials), and a
+/// leaf without Basic can't carry its own credential.
 fn capabilities() -> Capabilities {
     Capabilities::new(
         None,
         Some(&[SUITE]),
         Some(&[ExtensionType::LastResort]),
         None,
-        None,
+        Some(&[CredentialType::Basic]),
     )
 }
 
@@ -662,7 +667,10 @@ impl Client {
             remove.clone(),
             remove_idx.clone(),
         ) {
-            Err(e) if e.is::<MlsPanic>() && !adds.is_empty() => {
+            Err(e)
+                if !adds.is_empty()
+                    && (e.is::<MlsPanic>() || e.to_string().starts_with("MLS commit:")) =>
+            {
                 // Some key package makes OpenMLS fail: try each alone,
                 // without keeping anything, and commit without those.
                 let mut good = vec![];

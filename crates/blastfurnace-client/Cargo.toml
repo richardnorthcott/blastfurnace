@@ -27,7 +27,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "blo
 mdns-sd = "0.23"
 # End-to-end encrypted spaces (MLS, RFC 9420). MIT; the libcrux crypto
 # provider (MIT, with libcrux itself Apache-2.0) gives the X-Wing
-# (ML-KEM-768 + X25519) cipher suite. OpenMLS 0.9 puts it behind the
+# (ML-KEM-768 + X25519) cipher suite. OpenMLS 0.9 and 0.10 put it behind the
 # draft-ietf-mls-pq-ciphersuites feature (same code point, 0x004D); it is
 # turned on through openmls_libcrux_crypto (which enables it in
 # openmls_traits, where the suite is defined), not on openmls itself:
@@ -36,11 +36,11 @@ mdns-sd = "0.23"
 # leaves and groups always list the suite in their capabilities, so
 # openmls's own feature (it only adds the suite to default capabilities)
 # isn't needed.
-openmls = { version = "0.9.2", default-features = false }
-openmls_libcrux_crypto = { version = "0.4.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_basic_credential = "0.6"
-openmls_memory_storage = "0.6"
-openmls_traits = "0.6"
+openmls = { version = "=0.10.0-rc.3", default-features = false }
+openmls_libcrux_crypto = { version = "=0.5.0-rc.3", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = "=0.7.0-rc.3"
+openmls_memory_storage = "=0.7.0-rc.3"
+openmls_traits = "=0.7.0-rc.3"
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }

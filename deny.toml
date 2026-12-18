@@ -16,29 +16,6 @@ ignore = [
     # with runtime AVX-512 selection. Releases are built with stable Rust.
     # Goes away when ed25519-dalek moves to curve25519-dalek 5.
     { id = "RUSTSEC-2026-0620", reason = "nightly-only AVX-512 backend; we build with stable" },
-    # The next three come with OpenMLS 0.9 (openmls_libcrux_crypto 0.4,
-    # openmls_basic_credential 0.6), which pin the affected versions; the
-    # fixed ones need OpenMLS 0.10 (a release candidate as of 2026-12-18).
-    # Revisit, and drop all three, when blastfurnace-client moves to
-    # OpenMLS 0.10.
-    #
-    # libcrux-hmac-drbg 0.0.1: `HmacDrbgRng::fill_bytes` panics for
-    # lengths that are a non-zero multiple of 65,536. Nothing in our tree
-    # uses `HmacDrbgRng`: openmls_libcrux_crypto calls `HmacDrbg::generate`
-    # itself on non-empty chunks of at most 65,536 bytes and returns its
-    # errors.
-    { id = "RUSTSEC-2026-0329", reason = "HmacDrbgRng::fill_bytes is never called; openmls_libcrux_crypto uses HmacDrbg::generate on non-empty chunks. Revisit with OpenMLS 0.10" },
-    # libcrux-kem 0.0.9: `PublicKey::encapsulate_derand` panics on a short
-    # seed. Neither hpke-rs-libcrux nor OpenMLS calls it (HPKE uses
-    # `encapsulate` with its own RNG).
-    { id = "RUSTSEC-2026-0330", reason = "encapsulate_derand is never called in our tree. Revisit with OpenMLS 0.10" },
-    # crypto-bigint 0.5 timing variability: only reached through p256 and
-    # p384 0.13 inside openmls_basic_credential, which it uses for ECDSA
-    # signature keys. Our MLS keys are always Ed25519 (the cipher suite's
-    # signature scheme), made and read with that scheme, and other
-    # members' signatures are checked by libcrux, not RustCrypto. Nostr
-    # signing (k256) is on elliptic-curve 0.14 / crypto-bigint 0.7.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 only via openmls_basic_credential's ECDSA keys, which we never create or use (Ed25519 only). Revisit with OpenMLS 0.10" },
 ]
 
 [licenses]
