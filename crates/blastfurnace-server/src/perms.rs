@@ -10,7 +10,7 @@
 //! (the built-in role's defaults, the space's override of that role, then
 //! custom roles by position, and moderation timeouts), so every replica
 //! agrees; this function adds what only the host decides (auto-mod
-//! timeouts). PROTOCOL.md, "Roles, moderation, auto-mod…", has the model.
+//! timeouts). docs/protocol/roles.md, has the model.
 //!
 //! Permission strings are `area.verb`, listed with what each allows in
 //! [`blastfurnace_proto::perms::PERMS`]. Unknown strings are refused, so a
