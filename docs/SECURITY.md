@@ -1016,7 +1016,60 @@ domain and the query, not the person), and a listing is public by
 design: anyone can read it. Joining or installing goes to the listed
 server, never through the hub.
 
+## Outbound requests
 
+Requests to addresses that people or apps give the server (app webhooks,
+community and Counter `notify_url`s, workflow `call_url` steps) go
+through one guard (`outbound.rs`). The address is checked when it is
+saved: `https://` only, no user name or password, no name that is never
+on the internet (`localhost`, a name without a dot, `*.local`,
+`*.localhost`, `*.internal`, `*.home.arpa`, `*.lan`) and no private,
+loopback, link-local, carrier-grade NAT, multicast or reserved address
+written as a number (IPv4 inside IPv6 included). When a request goes, the
+name is looked up once and refused if any of its addresses isn't public;
+the connection goes to that checked address only, so a name can't
+answer differently a moment later; redirects aren't followed, no proxy
+is used, and it gives up after 10 seconds. Debug builds also reach this
+machine's loopback addresses, for tests and local development. Answers
+read from peers, hubs and partner servers are capped in size while they
+are read (1 MiB for directory listings, 256 KiB for well-known and hub
+documents, 8 MiB for hub answers, 64 MiB for partner servers).
+
+Addresses only server admins set (messaging channels' `send_url` and
+Matrix `homeserver`, the LiveKit URL, the hub's address) may be on a
+private network: an admin running their own relay or SFU there is the
+point. Link previews have their own, stricter check (ports 80 and 443
+only); see "Link previews".
+
+## Known limitations
+
+Severities as in the review (docs/security/REVIEW-2026-12-18.md).
+
+- **Federation and hub discovery reach any `https://` host** (medium).
+  Finding a partner by domain and a fork link without a domain fetch
+  addresses a person names, without the private-network
+  check above (partners on a company's own network are a real use), and
+  a failed fork link names the connection error. To do: the same check
+  unless the admin lists the host in federation `hosts`.
+- **Project mail's webhook has no replay window** (low). `/v1/mail/inbound`
+  and `/v1/mail/status` are signed over the body, without a timestamp, so
+  a captured request can be sent again; mail is de-duplicated by
+  `Message-ID` and delivery reports are idempotent.
+- **The Counter's ticket tokens are stored as they are** (low), not
+  hashed like session, app and integration tokens; anyone who reads the
+  database can read those tickets.
+- **Discord data packages make DMs with the people they name** (low).
+  The direct messages in a person's own package become DM spaces with the
+  accounts its people match, holding posts marked as imported and signed
+  by @furnace. Anyone may already add anyone to a space; the import adds
+  only history that looks imported.
+- **The public directory asks every peer** (low): varied queries miss
+  the cache, so at most 300 public requests a minute each fan out to all
+  peer directories.
+- **Forwarded addresses** (low): rate limits on public pages use the
+  last `X-Forwarded-For` address when the request comes from a proxy on
+  this machine. Behind more than one proxy (a CDN, then a local proxy)
+  that is the CDN's address, shared by many people.
 - **The server can read content** of ordinary spaces. It must, to enforce
   rules and search. Use an end-to-end encrypted space (below) when it
   mustn't.

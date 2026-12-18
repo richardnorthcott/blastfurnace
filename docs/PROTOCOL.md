@@ -2412,7 +2412,11 @@ reply goes out through the email channel's relay to the customer, from
 customer's first mail, with the reply address above and the ticket's
 link. When the desk has a `notify_url`, that address gets the events
 instead (`reply`, `ticket_solved`, `ticket_waiting`, and
-`customer_link {to, link}`) and sends the mail.
+`customer_link {to, link}`) and sends the mail. `notify_url` is an
+`https://` address on the internet; the server refuses addresses on
+private networks when it is saved and again when it sends (as for app
+webhooks and workflow `call_url` steps; docs/SECURITY.md, "Outbound
+requests").
 
 ## Intake forms (`forms`)
 
