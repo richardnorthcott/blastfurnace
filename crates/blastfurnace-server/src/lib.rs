@@ -75,6 +75,7 @@ pub mod voice;
 pub mod web;
 pub mod weld;
 pub mod workflow;
+pub mod workload;
 
 use anyhow::{Context, Result};
 use axum::body::Bytes;
@@ -376,6 +377,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(admin::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
+        .merge(workload::routes())
         .merge(floor::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
@@ -501,6 +503,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("time", 1),
     ("tongs", 1),
     ("tools", 1),
     ("translate", 1),
@@ -515,6 +518,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
     ("workflows.simulate", 1),
+    ("workload", 1),
 ];
 
 /// This server's capabilities: the fixed features, plus those its host

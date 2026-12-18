@@ -1572,6 +1572,7 @@ impl W<'_> {
                     milestone: None,
                     depends_on: None,
                     clear: vec![],
+                    estimate_minutes: None,
                 },
             )?;
             self.n.tasks += 1;

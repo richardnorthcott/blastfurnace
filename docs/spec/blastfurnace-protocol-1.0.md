@@ -1421,11 +1421,13 @@ and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
 `meetings`, `memory`, `mute`, `pins`, `portfolios`, `receipts`,
 `reminders`, `saved`, `scheduled`, `search`, `slack`, `smelter`,
-`space_export`, `spend`, `status`, `t3code`, `tongs`, `tools`,
+`space_export`, `spend`, `status`, `t3code`, `time`, `tongs`, `tools`,
 `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate`.
+`workflows.forms`, `workflows.simulate`, `workload`.
 
-None of these changes the event format. Two touch end-to-end encrypted
+None of these changes the event format, except `time` (the `time_set`
+and `time_delete` ops) and `workload` (`task_set.estimate_minutes`,
+kept when absent like the task plan members). Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other
 implementations: a server MUST NOT translate, export or hold a scheduled
 event for an encrypted space (clients schedule there by keeping the

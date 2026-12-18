@@ -9,6 +9,19 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Time tracking** (feature `time`). Timers and hand-logged time on
+  tasks and posts, as signed `time_set` / `time_delete` events in the
+  task's space, so they sync to every member and work offline:
+  `time_start` (one running timer per person; starting another stops it),
+  `time_stop`, `time_log` (1 to 1440 minutes), `time_entries`,
+  `time_delete` (your own, or anyone's with `manage.posts`) and
+  `time_report` by person, task, space or day.
+- **Workload** (feature `workload`). Tasks gain `estimate_minutes` (kept
+  when an older app re-saves a task) and task rows list `assignees`.
+  `workload` shows, per person over a range, each open task's estimate
+  spread from its start to its due date, the time logged, and their
+  weekly capacity scaled to the range (`workload_capacity_set`; kept by
+  the server, set by yourself or a server admin).
 - **Lending AI** (feature `ai.lend`). A member offers the AI on one of
   their nodes (Claude Code, Codex, an ACP agent or a provider key on their
   machine) to people, user groups or spaces, with limits (runs a day, at

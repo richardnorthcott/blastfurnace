@@ -27,6 +27,8 @@ pub struct TaskPlan {
     pub milestone: bool,
     pub depends_on: Vec<DepRow>,
     pub goals: Vec<String>,
+    /// How long the work should take (feature `workload`).
+    pub estimate_minutes: Option<i64>,
 }
 
 /// One bar (or diamond) of a Gantt chart.
@@ -151,16 +153,17 @@ fn heat_of(last: Option<i64>, now: i64) -> &'static str {
 impl Store {
     /// A task's start, milestone flag, dependencies and goals.
     pub fn task_plan(&self, task: &str) -> Result<TaskPlan> {
-        let Some((start, milestone, post)) = self
+        let Some((start, milestone, post, estimate_minutes)) = self
             .conn
             .query_row(
-                "SELECT start, milestone, post FROM tasks WHERE id = ?1",
+                "SELECT start, milestone, post, estimate_minutes FROM tasks WHERE id = ?1",
                 [task],
                 |r| {
                     Ok((
                         r.get::<_, Option<i64>>(0)?,
                         r.get::<_, bool>(1)?,
                         r.get::<_, String>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
                     ))
                 },
             )
@@ -190,6 +193,7 @@ impl Store {
             milestone,
             depends_on,
             goals,
+            estimate_minutes,
         })
     }
 

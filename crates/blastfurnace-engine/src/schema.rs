@@ -428,6 +428,29 @@ CREATE TABLE poll_votes(
     PRIMARY KEY(poll, account)
 );
 "#,
+    // 10: time tracking and workload (features `time`, `workload`): task
+    // estimates and the signed time entries.
+    r#"
+ALTER TABLE tasks ADD COLUMN estimate_minutes INTEGER;
+CREATE TABLE time_entries(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    person TEXT NOT NULL,
+    task TEXT,
+    post TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    -- NULL while the timer runs
+    minutes INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    -- a tombstone: deleted entries keep their row
+    deleted INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX time_entries_space ON time_entries(space, started_at);
+CREATE INDEX time_entries_person ON time_entries(person, started_at);
+CREATE INDEX time_entries_task ON time_entries(task);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {
