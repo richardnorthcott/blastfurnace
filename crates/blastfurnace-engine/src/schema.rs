@@ -451,6 +451,11 @@ CREATE INDEX time_entries_space ON time_entries(space, started_at);
 CREATE INDEX time_entries_person ON time_entries(person, started_at);
 CREATE INDEX time_entries_task ON time_entries(task);
 "#,
+    // 11: profile pictures (feature `avatars`): the SHA-256 of the
+    // account's picture, from the directory.
+    r#"
+ALTER TABLE accounts ADD COLUMN avatar TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

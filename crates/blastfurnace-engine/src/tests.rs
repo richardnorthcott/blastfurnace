@@ -19,6 +19,7 @@ impl User {
                 handle: handle.into(),
                 name: handle.to_uppercase(),
                 agent: false,
+                avatar: None,
             })
             .unwrap();
         let pk = key.public();
@@ -1504,6 +1505,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              ALTER TABLE runs DROP COLUMN artifacts;
              DROP INDEX events_redacted_by;
              ALTER TABLE events DROP COLUMN redacted_by;
+             ALTER TABLE accounts DROP COLUMN avatar;
              UPDATE events SET json = json_set(json, '$.event.op.card', json('{\"kind\":\"x\",\"title\":\"old card words\"}'))
                WHERE redacted = 1 AND kind IN ('post_create', 'comment_create');
              UPDATE meta SET v = '5' WHERE k = 'schema';",
@@ -1539,11 +1541,13 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
         .execute_batch(
             "UPDATE meta SET v = '12' WHERE k = 'schema';
              DELETE FROM meta WHERE k = 'schema_numbering';
-             DROP TABLE time_entries; ALTER TABLE tasks DROP COLUMN estimate_minutes;",
+             DROP TABLE time_entries; ALTER TABLE tasks DROP COLUMN estimate_minutes;
+             ALTER TABLE accounts DROP COLUMN avatar;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
-    // Continued from 9 and ran what came after it.
+    // Continued from 9 and ran what came after it (10 time, 11 pictures).
+    assert_eq!(latest, "11");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12 and is left alone.
     host.conn

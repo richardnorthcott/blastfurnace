@@ -683,6 +683,7 @@ const FIELDS: &[Field] = &[
     Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
     Field { key: "unfurls_per_hour", label: "Link previews per person per hour", group: "Limits", kind: "number", restart: false, help: "Pages the server fetches for one person's link previews in an hour; previews already cached don't count.", options: &[] },
     Field { key: "digest_hour", label: "Digest hour", group: "Bellows", kind: "number", restart: false, help: "When the daily digest goes out (0 to 23, each person's own time) for people who haven't picked an hour.", options: &[] },
+    Field { key: "counter_gravatar_default", label: "Counter customers use Gravatar unless they choose", group: "Counter", kind: "bool", restart: false, help: "Off: a customer has no picture until they pick one. On: customers who haven't chosen show their Gravatar, which this server fetches (sending Gravatar a hash of their address) and serves itself.", options: &[] },
     Field { key: "link_schemes", label: "App links in cards", group: "Integrations", kind: "text", restart: false, help: "Schemes besides http and https that apps open from a card without asking, separated by commas. javascript, data, file and vbscript are never allowed.", options: &[] },
     Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
@@ -731,6 +732,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "dht_peers" => pick(key, json!(srv.config.dht_peers.join(", "))),
         "signpost" => pick(key, json!(srv.config.signpost)),
         "link_schemes" => json!(crate::integrations::link_schemes(s).join(", ")),
+        "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
         "sign_in_attempts" => json!(sign_in_attempts()),
@@ -878,6 +880,9 @@ pub fn set_settings(
                 ensure!((lo..=hi).contains(&n), "invalid: {k} is {lo} to {hi}");
                 cell.store(n, Ordering::Relaxed);
                 saved.insert(k.clone(), json!(n));
+            }
+            "counter_gravatar_default" => {
+                saved.insert(k.clone(), clean.clone());
             }
             "anchor_chain" => {
                 anchor.chain = clean.as_str().unwrap_or("bch").to_string();

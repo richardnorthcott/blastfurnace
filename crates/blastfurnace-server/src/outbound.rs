@@ -135,6 +135,25 @@ pub async fn post(
     Ok(r.status().as_u16())
 }
 
+/// GETs an address the server chose (a picture from Gravatar), with the
+/// same checks as [`post`]; answers the status and at most `max` bytes of
+/// the body (more is an error).
+pub async fn get(url: &str, timeout: Duration, max: usize) -> Result<(u16, Vec<u8>)> {
+    let dev = cfg!(debug_assertions);
+    let parsed = check_url(url, dev)?;
+    let mut b = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(timeout);
+    if let Some(addr) = resolve(&parsed, dev).await? {
+        b = b.resolve(parsed.host_str().unwrap_or(""), addr);
+    }
+    let r = b.build()?.get(parsed).send().await?;
+    let status = r.status().as_u16();
+    Ok((status, read_capped(r, max).await?))
+}
+
 /// Reads an answer's body, refusing one longer than `max` bytes before it
 /// is all in memory (a peer, hub or directory could send gigabytes).
 pub async fn read_capped(mut r: reqwest::Response, max: usize) -> Result<Vec<u8>> {

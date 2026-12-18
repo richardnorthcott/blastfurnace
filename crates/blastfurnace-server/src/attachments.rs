@@ -818,6 +818,11 @@ pub(crate) fn store_remote(
     })
 }
 
+/// Who uploaded a file this server keeps.
+pub(crate) fn uploader_of(s: &Store, id: &str) -> Result<Option<String>> {
+    Ok(file_row(s, id)?.map(|f| f.uploader))
+}
+
 /// Whether this server keeps the file's bytes.
 pub(crate) fn have(s: &Store, id: &str) -> Result<bool> {
     Ok(file_row(s, id)?.is_some())
@@ -1108,6 +1113,7 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
                 || !lib.is_empty()
                 || crate::mail::holds_file(s, &id)?
                 || crate::roles::emoji_holds_file(s, &id)?
+                || crate::avatars::holds_file(s, &id)?
             {
                 continue;
             }

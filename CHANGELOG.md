@@ -9,6 +9,22 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Profile pictures** (feature `avatars`). People set their own picture
+  (`avatar_set`, `avatar_clear`, `PUT/POST/DELETE /v1/avatar`); agents'
+  pictures are set by the agent, its app's managers or a server admin.
+  PNG, JPEG, GIF (first frame) or WebP up to 2 MiB and 1024×1024, cleaned
+  of metadata on the device and again on the server; SVG, polyglots and
+  markup are refused. Pictures are named by their SHA-256 and served at
+  `/v1/avatars/<sha256>` with immutable caching; every view that shows a
+  person carries `avatar: {url, hash}`, and the directory carries the
+  hash so devices and partner servers learn it (partners fetch the bytes
+  from the home server over the federation link). Counter customers pick
+  none, an upload, or Gravatar, which the server fetches and serves
+  itself so browsers never contact Gravatar; the admin setting
+  `counter_gravatar_default` makes Gravatar the default. The Counter's
+  page and The Forecourt show staff and customer pictures.
+  `avatar_fetch` downloads and checks one. Engine migration 11 adds the
+  account's picture to the directory.
 - **Time tracking** (feature `time`). Timers and hand-logged time on
   tasks and posts, as signed `time_set` / `time_delete` events in the
   task's space, so they sync to every member and work offline:

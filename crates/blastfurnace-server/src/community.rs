@@ -1613,7 +1613,8 @@ pub fn export(srv: &crate::Server, s: &Store, actor: &str, space: &str) -> Resul
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (a, r) in rows {
         if let Some(acc) = s.account(&a)? {
-            members.push(json!({"account": a, "handle": acc.handle, "name": acc.name, "agent": acc.agent, "role": r}));
+            members.push(json!({"account": a, "handle": acc.handle, "name": acc.name, "agent": acc.agent, "role": r,
+                "avatar": acc.avatar.as_deref().map(blastfurnace_proto::avatar::json)}));
         }
     }
     let mut device_ids: Vec<String> = entries

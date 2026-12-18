@@ -253,6 +253,16 @@ pub fn is_app_account(s: &Store, account: &str) -> Result<bool> {
     Ok(app_where(s, "account = ?1", account)?.is_some())
 }
 
+/// Whether `actor` manages the app whose bot is `account` (its owner, a
+/// server admin, or an admin of the app's team): who may set the bot's
+/// picture (feature `avatars`).
+pub fn manages_bot(s: &Store, actor: &str, account: &str) -> Result<bool> {
+    match app_where(s, "account = ?1", account)? {
+        Some(a) => is_manager(s, &a, actor),
+        None => Ok(false),
+    }
+}
+
 /// Adds `via: {kind: "app", name}` for every app's device.
 pub fn add_via(s: &Store, via: &mut HashMap<String, Value>) -> Result<()> {
     let mut q = s.conn().prepare("SELECT device, name FROM srv_apps")?;

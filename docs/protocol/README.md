@@ -30,6 +30,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Operations (`op.kind`)](basics.md#operations-opkind)
   - [Versions and capabilities](basics.md#versions-and-capabilities)
   - [HTTP API](basics.md#http-api)
+  - [Profile pictures (`avatars`)](basics.md#profile-pictures-avatars)
   - [Discovery](basics.md#discovery)
   - [Anchoring](basics.md#anchoring)
 - [Chat and posts](chat.md)

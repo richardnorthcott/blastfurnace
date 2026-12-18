@@ -930,7 +930,8 @@ pub fn directory_for(
         let home = home_of(s, &id)?.unwrap_or_else(|| me.to_string());
         let handle = a.handle.split('@').next().unwrap_or(&a.handle).to_string();
         accounts.push(
-            json!({"id": a.id, "handle": handle, "name": a.name, "agent": a.agent, "home": home}),
+            json!({"id": a.id, "handle": handle, "name": a.name, "agent": a.agent, "home": home,
+                   "avatar": a.avatar}),
         );
         devices.extend(s.devices_of(&id)?);
     }
@@ -977,6 +978,12 @@ pub fn import_directory(
             handle: remote_handle(a["handle"].as_str().unwrap_or(""), &home),
             name: a["name"].as_str().unwrap_or("").chars().take(80).collect(),
             agent: a["agent"].as_bool().unwrap_or(false),
+            // The picture's name; its bytes come from the home server
+            // when someone here first shows it (feature `avatars`).
+            avatar: a["avatar"]
+                .as_str()
+                .filter(|h| blastfurnace_proto::avatar::valid_hash(h))
+                .map(str::to_string),
         };
         if let Some(other) = s.account_by_handle(&info.handle)? {
             ensure!(other.id == info.id, "forbidden: {} is taken", info.handle);

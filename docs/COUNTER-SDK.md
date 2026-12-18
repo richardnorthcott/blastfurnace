@@ -199,11 +199,33 @@ public; with `open` it is public at once; with `off` the desk takes no
 topics. A vote counts once per customer token, or without one once per
 network address.
 
+### Your picture
+
+A customer may show a picture next to their messages: none (the
+default), one they upload, or their Gravatar. With Gravatar the server
+fetches the picture itself (it sends Gravatar only a hash of the
+address) and serves it, so no browser contacts Gravatar. Pictures are
+PNG, JPEG, GIF or WebP up to 2 MB and 1024×1024; their metadata is
+removed.
+
+```bash
+curl -s https://furnace.example.com/v1/public/desk/help/picture -H "X-Counter-Token: $TOKEN"
+# {"use":"none","chosen":false,"avatar":null,"gravatar_default":false}
+curl -s -X POST https://furnace.example.com/v1/public/desk/help/picture -H "X-Counter-Token: $TOKEN" \
+  -H 'content-type: application/json' -d '{"use":"gravatar","stamp":"…","nonce":"…"}'
+# {"use":"gravatar","avatar":{"url":"/v1/avatars/77ad…","hash":"77ad…"}}
+```
+
+`use` is `none`, `gravatar` or `upload` (with `data`, the picture in
+base64). Messages carry each writer's `avatar` (`{url, hash}` or null);
+`url` is on the desk's server.
+
 ### Limits
 
 Writes: 10 new tickets an hour per network address, 20 a day per email
 address, 30 writes an hour per address, 5 customer links an hour per
-email address. Reads: 120 a minute. Text: subjects up to 200 characters,
+email address, 10 picture changes an hour per address and 20 a day per
+customer. Reads: 120 a minute. Text: subjects up to 200 characters,
 messages up to 20,000. Over a limit the API answers 429. Anything that
 looks like a password or key is removed before anyone sees it.
 
@@ -223,6 +245,8 @@ const mine = await desk.myTickets(customerToken);
 const top = await desk.forum({ sort: "votes" });
 await desk.startTopic({ email, kind: "suggestion", subject: "Dark mode", body: "Please." });
 await desk.vote(1007, true, customerToken);
+await desk.setPicture(token, "gravatar");          // or "none", or "upload" with base64 data
+const { use, avatar } = await desk.picture(token);
 ```
 
 Each write does its own stamp. Errors are thrown as `Error` with
