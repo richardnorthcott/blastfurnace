@@ -15,10 +15,10 @@ where to start and which tests cover it.
 | --- | --- |
 | `blastfurnace-proto` | Wire format: ops, signed events, keys, canonical JSON, card rules |
 | `blastfurnace-engine` | Applies events to SQLCipher; permissions (`apply.rs`); queries |
-| `blastfurnace-search` | Full-text search (FTS5 trigram) |
+| `blastfurnace-search` | Encrypted Tantivy search index on devices (CJK aware) |
 | `blastfurnace-client` | Client core: sync, outbox, the JSON action API (`actions.rs`) |
 | `blastfurnace-ffi` | C interface (`blastfurnace.h`) for apps |
-| `blastfurnace-wasm` | The client core for the browser client in `web/` |
+| `blastfurnace-wasm` | Device keys and event signing for the browser client in `web/` |
 | `blastfurnace-cli` | The `blastfurnace` command line client and `worker` |
 | `blastfurnace-server` | Reference server (AGPL): HTTP API, host log, every feature's routes |
 | `blastfurnace-flux` | Buzz and Nostr bridge (Flux) |
