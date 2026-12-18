@@ -114,7 +114,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
-    ("forge.merge", 1),
+    ("forge.merge", 2),
     ("forge.queue", 1),
     ("forge.radicle", 1),
     ("forge.releases", 1),
@@ -632,6 +632,8 @@ mod tests_mail;
 mod tests_parity;
 #[cfg(test)]
 mod tests_parity2;
+#[cfg(test)]
+mod tests_prheat;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]

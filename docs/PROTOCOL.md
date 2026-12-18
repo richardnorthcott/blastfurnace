@@ -770,7 +770,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
 | `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests; `merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`, `swarm_queue` (with `confirmed`): see Stacks, the merge queue, swarms and releases |
-| `GET /v1/forge/pulls?space=&state=&limit=` | Pull requests in your spaces (`forge.merge`): see Settling pull requests |
+| `GET /v1/forge/pulls?space=&state=&sort=&limit=` | Pull requests in your spaces, with heat; `sort=heat` ranks them (`forge.merge`): see Settling pull requests |
 | `GET /v1/forge/stacks?space=&repo=`, `GET /v1/forge/swarms?space=` | Stacked changes (`forge.stacks`) and agent change swarms (`forge.swarms`): see Stacks, the merge queue, swarms and releases |
 | `GET /v1/forge/queue?space=&repo=` | The merge queues (`forge.queue`); `forge_action` `queue_add`/`queue_remove` change them |
 | `GET/POST /v1/forge/releases` | Releases in your spaces; POST `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` makes one on the forge (`forge.releases`) |
@@ -3336,10 +3336,13 @@ running it; `card_action` refuses any `forge_action` other than a comment
 without `confirmed: true`. Input (method, delete_branch, body) comes from
 the press; the button's params win.
 
-**The list.** `GET /v1/forge/pulls?space=&state=open|merged|closed&limit=`
+**The list.** `GET /v1/forge/pulls?space=&state=open|merged|closed&sort=updated|heat&limit=`
 (limit 1 to 200, default 50; client action `pull_requests`) answers the
 pull requests and Radicle patches in the caller's spaces, most recently
-active first:
+active first (`sort=updated`, the default), or hottest first with
+`sort=heat`: by heat score, an open one before a merged or closed one of
+the same score, then most recently active; the limit applies after
+ranking. Any other `sort` is refused (`invalid: sort is updated or heat`).
 
 ```json
 [{
@@ -3347,7 +3350,8 @@ active first:
   "repo": "enfour/butter", "number": 12, "title": "Faster search",
   "author": "ken", "state": "open", "checks": "passed", "mergeable": true,
   "review": "changes_requested", "updated_at": 1797000000000,
-  "url": "https://git.example/enfour/butter/pulls/12"
+  "url": "https://git.example/enfour/butter/pulls/12",
+  "heat": {"score": 22, "level": "wildfire", "label": "Wildfire"}
 }]
 ```
 
@@ -3359,6 +3363,36 @@ statuses, check runs and suites, GitLab pipelines; `mergeable` and GitLab's
 `detailed_merge_status`; reviews and GitLab approvals) and from reviews
 made here; each is `null` until known, and checks go back to `null` when
 new commits arrive.
+
+`heat` (`forge.merge` 2) has the shape a post's heat has, on the scale of
+ideas: `spark`, `flame` or `wildfire` (labels `Spark`, `Flame`,
+`Wildfire`). A merged or closed pull request has no heat, `{score: 0,
+level: "none", label: ""}`, as a quiet post shows it. For an open one the
+server reads the post's activity over the last 14 days:
+
+| Activity | Weight |
+| --- | --- |
+| Comment, here or on the forge | 2 |
+| Reaction on the post or one of its comments | 1 |
+| Approve, request changes (on the forge or here) | 3 |
+| Review comment | 2 |
+| Push (new commits, head moved; opening counts as one) | 2 |
+
+Each weight halves every 3 days of age, `w × 0.5^(age / 3 days)`, and a
+bot's or agent's counts half (forge senders of type `Bot` or logins ending
+`[bot]` or `-bot`; accounts marked agent). A reaction has no time of its
+own: it takes its comment's time, or the post's last activity. People are
+the distinct people active in the last 7 days, matched by handle (a
+forge login and an account handle that are the same are one person); the
+author always counts, and all bots and agents together count as one.
+Then `score = round(Σ weights) + 2 × (people − 1)` and the level is
+`wildfire` from 15 with at least 3 people, `flame` from 6, else `spark`
+(an open pull request is at least a spark). Forge comments, reviews and
+pushes are counted as their webhooks arrive, so a pull request's activity
+from before the server knew it, or before this version, is not; a review
+made from Blastfurnace counts for the account that made it, and the
+forge's echo of it is not counted again. Heat is worked out for a whole
+page in one query.
 
 ## Stacks, the merge queue, swarms and releases (`forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`)
 
