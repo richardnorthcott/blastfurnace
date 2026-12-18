@@ -83,6 +83,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`review_inbox`) until you accept it or send it back with a note, which
   queues it again (`run_review`). Agents report artifacts with their step
   updates (`run` with `artifacts`). Feature `floor`.
+- **Lend your AI.** Offer the Claude Code, Codex, ACP agent or provider
+  key on one of your machines to teammates: named people, user groups or a
+  space's members, with limits (runs a day, at a time, minutes a run, a
+  daily spend cap where the runner can measure, spaces, repositories), an
+  expiry, and approval each time or automatic (`ai_offer_set`,
+  `ai_offers`). A teammate asks for an agent run on it
+  (`ai_borrow_request`, or `agent_start` with `on`); you get a card and a
+  Bellows nudge to approve or decline (`ai_borrow_answer`). The run is an
+  ordinary Forge Floor run on your node, marked "Agent of @them, on
+  @you's AI", reviewable by them and stoppable by you; pause or withdraw
+  the offer any time (`ai_offer_revoke`), and both see usage
+  (`ai_usage`, `ai_borrow_requests`). An ACP agent's requests to use
+  tools on a borrowed run come to you, never the borrower, unless the
+  offer answers them (`limits.tools`: read only, or file edits too); the
+  borrower hears when you approve, decline or stop. Keys and sign-ins
+  never leave your machine. Feature `ai.lend`.
 - **ACP Apprentices.** Coding agents that speak the Agent Client Protocol
   (Claude Code and Codex through their ACP adapters, Goose, Gemini CLI,
   OpenCode and anything in the ACP registry) run a node's runs:

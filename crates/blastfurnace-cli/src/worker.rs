@@ -30,6 +30,15 @@
 //! `blastfurnace_client::acp`.
 //!
 //!     blastfurnace worker name="Build Mac" acp=all
+//!
+//! Lent AI (feature `ai.lend`): before it starts a run, the worker asks
+//! the server (`ai_borrow_check`) whether it may. Runs its own account
+//! asked for always may; a teammate's run may when it came through an
+//! approved request on an offer of this node that still has room (once a
+//! node is lent, others reach it only that way). A borrowed run is cut
+//! off at the offer's `max_minutes`, its reply starts with "Agent of
+//! @borrower, on @lender's AI", and the worker reports it finished
+//! (`ai_borrow_done`). Keys and sign-ins never leave this machine.
 
 use anyhow::{bail, Context, Result};
 use blastfurnace_client::Client;
@@ -94,6 +103,8 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         me["spaces"].as_array().map_or(0, |a| a.len())
     );
     let mut last_wipe = 0i64;
+    // Borrowed runs waiting to start (feature ai.lend): when to ask again.
+    let mut waiting: std::collections::HashMap<String, i64> = Default::default();
     loop {
         // Shred logs past their retention, at most hourly.
         if blastfurnace_proto::now_ms() - last_wipe > 3_600_000 {
@@ -109,6 +120,35 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             if r["state"] != "queued" {
                 continue;
             }
+            let id = r["id"].as_str().unwrap_or("").to_string();
+            let now = blastfurnace_proto::now_ms();
+            if waiting.get(&id).is_some_and(|t| *t > now) {
+                continue;
+            }
+            // Someone else's run on this node: only through an offer of
+            // this AI that the server says has room (feature ai.lend).
+            let gate = match call(c, json!({"action": "ai_borrow_check", "run": id})) {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("blastfurnace worker: run {id}: couldn't check it: {e:#}");
+                    waiting.insert(id, now + 15_000);
+                    continue;
+                }
+            };
+            if gate["allowed"] != true {
+                if gate["wait"] == true {
+                    waiting.insert(id, now + 15_000);
+                } else {
+                    let why = gate["reason"]
+                        .as_str()
+                        .unwrap_or("not allowed on this node");
+                    eprintln!("blastfurnace worker: run {id} refused: {why}");
+                    let _ = set(c, &r, "failed", Some(&format!("Refused: {why}")), None);
+                }
+                continue;
+            }
+            waiting.remove(&id);
+            let lent = (gate["borrowed"] == true).then_some(&gate);
             let handle = r["agent"]["handle"].as_str().unwrap_or("");
             let agent = acp.as_ref().and_then(|a| {
                 a.agent_for(handle)
@@ -117,11 +157,18 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             let done = match (agent, &command) {
                 (Some(agent), _) => {
                     let cfg = acp.as_ref().expect("an ACP agent comes from the config");
-                    blastfurnace_client::acp::run::work(c, &r, agent, cfg).map(|_| ())
+                    blastfurnace_client::acp::run::work_lent(c, &r, agent, cfg, lent).map(|_| ())
                 }
-                (None, Some(command)) => work(c, &r, command),
+                (None, Some(command)) => work(c, &r, command, lent),
                 (None, None) => Ok(()),
             };
+            if let Some(g) = lent {
+                // What the borrower's run took, for both to see.
+                let _ = call(
+                    c,
+                    json!({"action": "ai_borrow_done", "run": id, "ok": done.is_ok(), "request": g["request"]}),
+                );
+            }
             if let Err(e) = done {
                 eprintln!("blastfurnace worker: run {}: {e:#}", r["id"]);
             }
@@ -183,7 +230,9 @@ pub fn react(c: &Client, r: &Value, emoji: &str, on: bool) {
     );
 }
 
-fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
+/// Runs `command` for run `r`. `lent` is the server's answer for a run
+/// borrowed through an offer of this AI: its time limit and who it's for.
+fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()> {
     let post = r["post"].as_str().context("run without post")?;
     react(c, r, "👀", true);
     let detail = call(c, json!({"action": "tree", "post": post, "max_depth": 64}))?;
@@ -263,7 +312,10 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
         let _ = stdin.write_all(p.as_bytes());
         sent_prompt = p;
     }
-    let Some(out) = watch(c, r, child)? else {
+    let limit = lent
+        .and_then(|g| g["max_minutes"].as_u64())
+        .map(|m| Duration::from_secs(m * 60));
+    let Some(out) = watch(c, r, child, limit)? else {
         // Stopped (or handed on) while it ran: say nothing more.
         react(c, r, "👀", false);
         eprintln!("blastfurnace worker: run {run_id} was stopped");
@@ -301,6 +353,16 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
     if text.trim().is_empty() {
         text = "(no output)".into();
     }
+    if out.timed_out {
+        text = format!(
+            "{text}\n\n(Stopped after {} minutes, the limit for this borrowed run.)",
+            limit.map_or(0, |l| l.as_secs() / 60)
+        );
+    }
+    // Whose agent this was, and on whose AI (feature ai.lend).
+    if let Some(a) = lent.and_then(|g| g["attribution"].as_str()) {
+        text = format!("_{a}_\n\n{text}");
+    }
     // …and none it prints goes back into the thread.
     let text = blastfurnace_proto::firewall::redact(&text).0;
     let mut reply = json!({"action": "comment", "post": post, "body": text});
@@ -319,16 +381,31 @@ fn work(c: &Client, r: &Value, command: &str) -> Result<()> {
         }
     }
     let posted = call(c, reply)?;
-    let ok = out.status.success();
+    let ok = out.status.success() && !out.timed_out;
     react(c, r, "👀", false);
     react(c, r, if ok { "✅" } else { "❌" }, true);
     set(
         c,
         r,
         if ok { "done" } else { "failed" },
-        Some(if ok { "Done" } else { "The command failed" }),
+        Some(if out.timed_out {
+            "Ran past its time limit"
+        } else if ok {
+            "Done"
+        } else {
+            "The command failed"
+        }),
         posted["comment"].as_str(),
     )
+}
+
+/// What a command left: its output, and whether it was cut off at its
+/// time limit.
+struct Finished {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    timed_out: bool,
 }
 
 /// What the run's owner wants now (feature `floor`): a node sees pause and
@@ -381,7 +458,8 @@ fn watch(
     c: &Client,
     r: &Value,
     mut child: std::process::Child,
-) -> Result<Option<std::process::Output>> {
+    limit: Option<Duration>,
+) -> Result<Option<Finished>> {
     use std::io::Read;
     let run = r["id"].as_str().unwrap_or("").to_string();
     let read = |p: Option<Box<dyn Read + Send>>| {
@@ -407,9 +485,19 @@ fn watch(
     );
     let mut held = false;
     let mut checked = std::time::Instant::now();
+    let began = std::time::Instant::now();
+    let mut timed_out = false;
     let status = loop {
         if let Some(st) = child.try_wait()? {
             break st;
+        }
+        // A borrowed run's time limit (paused time counts too).
+        if limit.is_some_and(|l| began.elapsed() >= l) {
+            signal(&child, "CONT");
+            signal(&child, "KILL");
+            let _ = child.kill();
+            timed_out = true;
+            break child.wait()?;
         }
         if checked.elapsed() >= Duration::from_secs(2) {
             checked = std::time::Instant::now();
@@ -435,9 +523,10 @@ fn watch(
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    Ok(Some(std::process::Output {
+    Ok(Some(Finished {
         status,
         stdout: out.join().unwrap_or_default(),
         stderr: err.join().unwrap_or_default(),
+        timed_out,
     }))
 }

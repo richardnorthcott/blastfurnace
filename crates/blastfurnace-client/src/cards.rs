@@ -129,6 +129,9 @@ fn needs_confirming(req: &Value) -> bool {
         // Allowing an ACP agent's tool lets it edit files or run commands
         // on someone's machine; denying needs no asking.
         "run_permission" => !req["kind"].as_str().unwrap_or("").starts_with("reject"),
+        // Approving lets a teammate run an agent on your machine and your
+        // AI plan or key; declining needs no asking.
+        "ai_borrow_answer" => req["approve"] != false,
         _ => false,
     }
 }

@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 /// Every permission, in alphabetical order. `*` in a role's `allow` means
 /// all of them.
 pub const PERMS: &[(&str, &str)] = &[
+    ("ai.borrow", "Ask for agent runs on AI a teammate lent (feature ai.lend)"),
     ("apps.manage", "Add, change and remove bot apps and slash commands"),
     ("apps.use", "Use bot apps and slash commands"),
     ("attach", "Attach files to your posts and comments"),
@@ -79,6 +80,7 @@ pub fn defaults(role: Role) -> Vec<&'static str> {
     const GUEST: &[&str] = &["apps.use", "comment.create", "polls.vote", "react"];
     const WRITER: &[&str] = &["attach", "mention.everyone", "polls.create", "post.create"];
     const MEMBER: &[&str] = &[
+        "ai.borrow",
         "events.create",
         "voice.connect",
         "voice.screen",

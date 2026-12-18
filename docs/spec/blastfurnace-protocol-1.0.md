@@ -750,6 +750,7 @@ first (below):
 
 | Action | What a press does | Asks first |
 | --- | --- | --- |
+| `ai_borrow_answer` | approve or decline the request to run an agent on the caller's lent AI that the card is for; servers MUST refuse it unless the card's post is that request's card and the caller is its lender (*feature `ai.lend`*) | every press whose `approve` isn't `false` |
 | `app_action` | send the press back to the app that wrote the card, as a new interaction carrying the button's `custom_id` (*feature `apps`*, [§9.5](#95-app-webhooks-and-interaction-tokens)) | every press whose params carry `"confirm": true` |
 | `automod_review` | approve or reject a post or comment auto-mod holds (moderators; *feature `automod`*) | no |
 | `basecamp_action` | comment on, complete or reopen the Basecamp item the post came from | every press whose `do` isn't `comment` |
@@ -856,7 +857,7 @@ otherwise it refuses the event (`not found:` or `invalid:`).
 *Feature: `roles`.*
 
 A **permission** is one of these names (a host MUST refuse any other in an
-op): `apps.manage`, `apps.use`, `attach`, `comment.create`,
+op): `ai.borrow`, `apps.manage`, `apps.use`, `attach`, `comment.create`,
 `community.manage`, `emoji.manage`, `events.create`, `invite.create`,
 `manage.members`, `manage.posts`, `manage.roles`, `manage.space`,
 `members.moderate`, `mention.everyone`, `moderate.automod`,
@@ -1196,7 +1197,7 @@ else, start from the defaults of their built-in role:
 | --- | --- | --- |
 | `guest` | `apps.use`, `comment.create`, `polls.vote`, `react` | 0 |
 | `agent` | the guest's, and `attach`, `mention.everyone`, `polls.create`, `post.create` | 0 |
-| `member` | the agent's, and `events.create`, `voice.connect`, `voice.screen`, `voice.speak`, `voice.video` | 0 |
+| `member` | the agent's, and `ai.borrow`, `events.create`, `voice.connect`, `voice.screen`, `voice.speak`, `voice.video` | 0 |
 | `reviewer` | the member's, and `members.moderate` | 0 |
 | `admin` | all | 1000 |
 | `owner` | all, always | 1001 |
@@ -1409,7 +1410,7 @@ the core ops whether or not it does.
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `agent_transcripts`, `ai.complete`,
-`ai.providers`, `apps.queue`, `automod`, `basecamp`,
+`ai.lend`, `ai.providers`, `apps.queue`, `automod`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
 `changes`, `channels`, `channels.inbound`, `code_workspace`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`,

@@ -15,6 +15,7 @@
 
 pub mod acp;
 pub mod actions;
+mod ai_lend;
 mod attach;
 mod cards;
 mod chat;
@@ -69,6 +70,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("admin.settings", 1),
     ("agent_transcripts", 1),
     ("ai.complete", 1),
+    ("ai.lend", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
     ("apps", 1),
@@ -614,6 +616,8 @@ mod smelter_tests;
 mod tests;
 #[cfg(test)]
 mod tests_acp;
+#[cfg(test)]
+mod tests_ai_lend;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

@@ -11,6 +11,7 @@
 
 pub mod admin;
 pub mod ai;
+pub mod ai_lend;
 pub mod anchor;
 pub mod apps;
 pub mod attachments;
@@ -341,6 +342,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/hooks/{id}", post(webhook))
         .merge(desk::routes(srv.clone()))
         .merge(spend::routes())
+        .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(forms::routes())
         .merge(files::routes())
@@ -407,6 +409,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("admin.settings", 1),
     ("agent_transcripts", 1),
     ("ai.complete", 1),
+    ("ai.lend", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
     ("apps", 1),
@@ -864,10 +867,16 @@ async fn post_events(
                         }
                     };
                     match s.host_apply(ev) {
-                        Ok(applied) => match warning {
+                        Ok(applied) => {
+                            // A lender stopping a borrowed run tells the borrower.
+                            if let Err(e) = ai_lend::after_event(&s2, s, ev) {
+                                crate::report!("ai.lend: {e:#}");
+                            }
+                            match warning {
                             Some(w) => json!({ "id": ev.id, "seq": applied.seq, "warning": w }),
                             None => json!({ "id": ev.id, "seq": applied.seq }),
-                        },
+                            }
+                        }
                         Err(e) => {
                             let msg = e.to_string();
                             match msg.strip_prefix("duplicate:").and_then(|n| n.parse::<i64>().ok()) {

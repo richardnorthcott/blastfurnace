@@ -471,6 +471,25 @@ pub(crate) fn run_info(c: &Client, run: &str) -> Result<RunInfo> {
 
 /// Who may answer a run's permission request: who asked for the run, or a
 /// reviewer (or above) of its space; never an agent account.
+/// Whether a run was borrowed through a lent AI: its ask carries the
+/// `ai_borrow` card the server's plan puts there (feature `ai.lend`).
+pub(crate) fn borrowed(c: &Client, run: &str) -> Result<bool> {
+    c.with_store(|st| {
+        let card: Option<String> = st
+            .conn()
+            .query_row(
+                "SELECT c.card FROM runs r JOIN comments c ON c.id = r.request_comment WHERE r.id = ?1",
+                [run],
+                |x| x.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(card
+            .and_then(|j| serde_json::from_str::<blastfurnace_proto::Card>(&j).ok())
+            .is_some_and(|k| k.kind == "ai_borrow"))
+    })
+}
+
 pub(crate) fn may_answer(c: &Client, info: &RunInfo, account: &str) -> Result<bool> {
     let agent: bool = c.with_store(|st| {
         Ok(st
@@ -581,10 +600,19 @@ pub(crate) fn permission_action(c: &Client, r: &Value) -> Result<Value> {
         !is_agent,
         "forbidden: an agent can't answer a permission request; a person decides"
     );
-    ensure!(
-        may_answer(c, &info, &sess.account)?,
-        "forbidden: only who asked for the run, or a reviewer, can answer its permission request"
-    );
+    if borrowed(c, run)? {
+        // A run on a teammate's lent AI (feature ai.lend): the lender
+        // answers, never the borrower; the node checks this too.
+        ensure!(
+            info.node_account.as_deref() == Some(sess.account.as_str()),
+            "forbidden: this run is on a lent AI; only the lender answers its agent's permission requests"
+        );
+    } else {
+        ensure!(
+            may_answer(c, &info, &sess.account)?,
+            "forbidden: only who asked for the run, or a reviewer, can answer its permission request"
+        );
+    }
     ensure!(
         info.state == "needs_approval",
         "conflict: the run isn't waiting for permission (it is {})",

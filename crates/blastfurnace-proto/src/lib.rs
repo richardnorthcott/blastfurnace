@@ -766,6 +766,7 @@ pub struct CardAction {
 /// New events only ([`Card::check_actions`]); events signed before this rule
 /// still verify and apply.
 pub const CARD_ACTIONS: &[&str] = &[
+    "ai_borrow_answer",
     "app_action",
     "automod_review",
     "basecamp_action",

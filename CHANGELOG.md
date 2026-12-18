@@ -9,6 +9,27 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Lending AI** (feature `ai.lend`). A member offers the AI on one of
+  their nodes (Claude Code, Codex, an ACP agent or a provider key on their
+  machine) to people, user groups or spaces, with limits (runs a day, at
+  a time, minutes a run, a daily spend cap, spaces, repositories), an
+  expiry and auto or ask approval (`ai_offer_set`, `ai_offers`,
+  `ai_offer_revoke`). Teammates ask for a run on it (`ai_borrow_request`,
+  or `agent_start {on}`); the lender approves or declines from a card in
+  their @furnace messages, with a Bellows nudge (new card action
+  `ai_borrow_answer`). Runs are ordinary Forge Floor runs asked for by the
+  borrower and placed on the lender's node, marked "Agent of @borrower,
+  on @lender's AI"; `blastfurnace worker` checks each run with the server
+  before it starts (`ai_borrow_check`), cuts borrowed runs off at their
+  time limit (ACP agents too) and reports them (`ai_borrow_done`). An ACP
+  agent's permission requests on a borrowed run go by the offer's
+  `limits.tools` (`ask_lender`, the default, `read_only` or
+  `allow_edits`); only the lender answers them (nudged through
+  `ai_borrow_tool_ask`), never the borrower. Borrowers get a Bellows nudge
+  when the lender approves, declines or stops their run. Usage for both sides
+  (`ai_usage`, `ai_borrow_requests`), audit entries for grants, uses and
+  withdrawals, and a new permission `ai.borrow` (members and up). No
+  engine migration: the server keeps offers in its own tables.
 - **Coding-agent conversations and code workspaces** (features
   `agent_transcripts`, `code_workspace`; client core only). Apps on the
   person's own computer can read their Claude Code and Codex transcripts

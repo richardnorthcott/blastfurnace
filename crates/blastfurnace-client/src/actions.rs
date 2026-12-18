@@ -55,13 +55,23 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals"),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it"),
     ("react", "{target, emoji, on?}"),
-    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, or approves a skill, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
+    ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only ai_borrow_answer, app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, approves a skill, or approves a run on your lent AI, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
-    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}"),
+    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request)"),
     ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
     ("review_inbox", "Finished runs you asked for that wait for your review"),
+    ("ai_offer_set", "{offer?, node?: device id|\"here\", runner?, label?, to?: {people: [@handle|id], groups: [@group], spaces: [space id]}, limits?: {runs_per_day?, max_concurrent?, max_minutes?, spend_cap_usd?, spaces?, repos?, tools?: ask_lender|read_only|allow_edits}, approve?: auto|ask, agent?, expires_at?, paused?, exclusive?}: lend the AI on one of your nodes (feature ai.lend); fields left out keep (new: ask, 10 a day, 1 at a time, 30 minutes); secrets stay on the node -> the offer"),
+    ("ai_offers", "Offers of AI: {mine: your offers with who they're for and today's usage, available: live offers you may borrow, each with the spaces you can use it in}"),
+    ("ai_offer_revoke", "{offer, pause?, running?: stop|finish}: withdraw an offer (or pause it: resume with ai_offer_set paused: false); waiting requests are cancelled; runs under way stop or finish (default finish) -> {offer, status, cancelled, events}"),
+    ("ai_borrow_request", "{lender, space, prompt, offer?, post?, agent?, repo?, branch?, title?}: ask for an agent run on a teammate's lent AI: a Request post (unless post), your ask with a card \"Agent of @you, on @lender's AI\", and a run placed on their node, queued (auto) or waiting for their approval (they get a card and a nudge) -> {request, status: approved|pending, run, post, comment, attribution}"),
+    ("ai_borrow_requests", "{dir?: incoming|outgoing, status?: pending|approved|declined|cancelled}: requests to use your AI (incoming) and yours to others' (outgoing), with run state, minutes and cost"),
+    ("ai_borrow_answer", "{request, approve: true|false, limits?: {max_minutes?}}: the lender approves (queues the run on their node) or declines (stops it) a waiting request; also the card's buttons"),
+    ("ai_usage", "{as?: lender|borrower, with?: @handle}: usage of lent AI: lent (what others ran on yours, per borrower and offer) and borrowed (what you ran on others'): runs today, minutes, cost"),
+    ("ai_borrow_check", "{run}: (a lender's worker) may this run placed on this device start? -> {allowed, borrowed, wait?, reason?, max_minutes?, attribution?}; records the start of a borrowed run"),
+    ("ai_borrow_tool_ask", "{run, tool?}: (a lender's worker) an ACP agent on a borrowed run asks to use a tool: nudge the lender, who answers on the run's post"),
+    ("ai_borrow_done", "{run, ok, outcome?: done|failed|stopped|timed_out, cost_usd?, tokens_in?, tokens_out?}: (a lender's worker) a borrowed run finished, with its cost when the runner can tell"),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
     ("memory_write", "{path, body, scope?}: add or replace a note (Markdown)"),
@@ -1727,6 +1737,21 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let plan = c.with_store(|st| st.plan_run_control(&sess.account, s(r, "run")?, s(r, "do")?, node.as_deref()))?;
             c.submit_plan(plan)
         }
+        "agent_start" if r.get("on").is_some_and(|v| !v.is_null()) => {
+            // An agent on a teammate's lent AI (feature ai.lend).
+            let agent = match &r["agents"] {
+                Value::Array(a) => a.first().and_then(|x| x.as_str()).map(str::to_string),
+                Value::String(t) => t.split([',', ' ']).find(|x| !x.is_empty()).map(str::to_string),
+                _ => None,
+            };
+            let req = json!({"action": "ai_borrow_request", "lender": s(r, "on")?, "space": s(r, "space")?, "prompt": s(r, "ask")?,
+                "agent": agent, "post": r["post"], "title": r["title"], "repo": r["repo"], "branch": r["branch"], "offer": r["offer"]});
+            let mut out = crate::ai_lend::run(c, "ai_borrow_request", &req)?;
+            out["runs"] = json!([out["run"].clone()]);
+            Ok(out)
+        }
+        "ai_offer_set" | "ai_offers" | "ai_offer_revoke" | "ai_borrow_request" | "ai_borrow_requests" | "ai_borrow_answer" | "ai_usage"
+        | "ai_borrow_check" | "ai_borrow_done" | "ai_borrow_tool_ask" => crate::ai_lend::run(c, action, r),
         "agent_start" => {
             let sess = c.require_session()?;
             let agents: Vec<String> = match &r["agents"] {

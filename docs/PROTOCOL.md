@@ -95,7 +95,7 @@ show something it has no special screen for, and offer the right buttons:
 fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
 for missing input (a comment's text, say) before running it. A new card's
-actions may only be `app_action`, `automod_review`, `basecamp_action`,
+actions may only be `ai_borrow_answer`, `app_action`, `automod_review`, `basecamp_action`,
 `event_rsvp`, `forge_action`, `form_submissions`, `meeting_tasks`,
 `poll_vote`, `react`, `resolve`, `run_permission`, `skill_review`,
 `t3_action`, `tool_action` or `voice_join` (cards signed before this rule
@@ -319,6 +319,203 @@ ops to sign with your own device in order and send to `POST /v1/events`):
 | `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
 | `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
 | `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
+## Lending AI (`ai.lend`)
+
+A member (the **lender**) offers the AI on one of their nodes to
+teammates: a `blastfurnace worker` with Claude Code, Codex or an ACP
+agent signed in, or a command that calls a provider with a key kept on
+that machine. Someone it's offered to (the **borrower**) asks for an
+agent run on it. The run is an ordinary Forge Floor run: asked for by the
+borrower, placed on the lender's node, signed by the node's device as it
+works, reviewable by the borrower, stoppable by the lender. The server
+only routes: it keeps offers and requests (`srv_ai_offers`,
+`srv_ai_borrow`, no engine migration), never sees a key or sign-in, and
+never signs for a person: the routes that change runs answer `sign`, the
+ops for the caller's device to sign (the client actions do that).
+
+**Offers** (`ai_offer_set`, people only, not agent accounts). `node` is
+one of the lender's nodes (a device id, or `"here"`); `runner` defaults
+to the node's (`claude-code`, `codex`, `acp:…`, a provider name). `to`
+says who: `people` (handles or ids), `groups` (user group handles),
+`spaces` (space ids: their members). `limits`, each optional:
+`runs_per_day` (1 to 1000, default 10, counting waiting and approved
+requests of the last 24 hours), `max_concurrent` (1 to 20, default 1),
+`max_minutes` (1 to 1440, default 30: the worker cuts a run off there),
+`spend_cap_usd` (a day, counted from what the lender's worker reports;
+runners that can't measure report nothing), `spaces` and `repos` (only
+these; empty means any), and `tools`, what an ACP agent's permission
+requests on a borrowed run get: `ask_lender` (default), `read_only` or
+`allow_edits` (see "On the lender's node"). `approve` is `ask` (default) or `auto`.
+`expires_at` (ms; `0` clears it), `paused`, `agent` (the account a run
+names as its agent; default the lender), and `exclusive` (default true:
+once a node is lent, other people's runs reach it only through an offer;
+the lender's own runs are unaffected). Fields left out keep their value.
+
+```json
+{"action": "ai_offer_set", "node": "here", "label": "Claude Code on my Mac",
+ "to": {"people": ["@mai"], "groups": ["@ios"], "spaces": ["s_team"]},
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
+ "approve": "ask", "expires_at": 1798761600000}
+```
+
+answers the offer:
+
+```json
+{"id": "lo_…", "lender": {"id": "a_…", "handle": "ken", "name": "Ken", "agent": false},
+ "node": "d_…", "node_name": "Ken's Mac", "runner": "claude-code", "label": "Claude Code on my Mac",
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3.0, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
+ "approve": "ask", "agent": null, "expires_at": 1798761600000, "status": "active",
+ "to": {"people": [{"id": "a_…", "handle": "mai"}], "groups": ["ios"], "spaces": [{"id": "s_team", "name": "Team"}]},
+ "exclusive": true, "spaces": [{"id": "s_team", "name": "Team"}],
+ "usage": {"runs_today": 0, "active": 0, "spent_usd_today": 0.0},
+ "created_at": 1797241166378, "updated_at": 1797241166378}
+```
+
+`ai_offers` answers `{mine: [offer], available: [offer]}`: the caller's
+own offers (with `to`), and live offers of others they may use, each with
+`spaces`, the spaces they can use it in, and without `to` (a borrower
+doesn't see who else it's for). `status` is `active`, `paused` or
+`expired`.
+
+**Who may borrow.** Someone named in `to.people`: any member of the
+space, guests and agent accounts included, but only when named. Through
+`to.groups` or `to.spaces`: people (never agent accounts) who hold the
+`ai.borrow` permission in the space the run is in (members and up by
+default, not guests; `perms::can`, so a space's roles can change it).
+Always: the borrower and the lender are both members of the space, the
+lender's node is taking work there (`offer_node`), the offer covers the
+space and repository, it is active and not expired, and it has room
+(runs today, runs under way, today's spend). Refusals start
+`forbidden:` (not offered, not covered, the lender isn't in the space,
+paused, withdrawn, expired) or `limit:` (a limit is reached).
+
+**Borrowing** (`ai_borrow_request {lender, space, prompt, offer?, post?,
+agent?, repo?, branch?, title?}`, or `agent_start {…, on: "@lender"}`
+with the first agent): the borrower signs a Request post (unless `post`),
+the ask as a comment with a card (kind `ai_borrow`, title "Agent of
+@mai, on @ken's AI", fields Agent of, On, Runner, Repo, Branch), and a
+run on the lender's node: `queued` when the offer approves by itself,
+`needs_approval` (Forge Floor's `waiting`) when it asks.
+
+```json
+{"action": "ai_borrow_request", "lender": "@ken", "space": "s_team",
+ "prompt": "Fix the flaky login test", "repo": "enfour/app", "branch": "main"}
+```
+
+```json
+{"request": "ab_…", "offer": "lo_…", "status": "pending", "lender": {"id": "a_…", "handle": "ken"},
+ "node": "d_…", "post": "p_…", "comment": "c_…", "run": "r_…",
+ "attribution": "Agent of @mai, on @ken's AI", "events": ["e_…", "e_…", "e_…"], "pending": false}
+```
+
+**Approval.** A request that asks gives the lender a card in their
+direct messages with @furnace (a Request post, card kind
+`ai_borrow_request`: From, Space, Ask, On, Limit, Repo, Branch; buttons
+Approve and Decline running `ai_borrow_answer`) and a Bellows nudge (and
+their messaging apps, Tuyeres). `ai_borrow_answer {request, approve,
+limits?}` (the lender only; `limits.max_minutes` and `limits.tools`
+tighten this run):
+approving signs the run `queued` (as the node's owner), declining signs
+it `stopped`; the card is replaced by one without buttons saying how it
+was answered. A press sends the card's post, and the server refuses it
+unless that is the request's own card. Approving asks the person first
+(`card_action` wants `confirmed: true`); declining doesn't. The borrower
+gets a Bellows nudge (and a note from @furnace, card kind
+`ai_lend_notice`) when the lender approves or declines, when a waiting
+request is withdrawn with its offer, and when the lender stops a run
+that was approved (`run_control` stop, or withdrawing with `running:
+stop`).
+
+```json
+{"action": "ai_borrow_answer", "request": "ab_…", "approve": true, "limits": {"max_minutes": 10}}
+```
+
+```json
+{"request": "ab_…", "status": "approved", "run": "r_…", "events": ["e_…"], "pending": false}
+```
+
+**On the lender's node.** Before it starts a run, the worker asks
+`ai_borrow_check {run}` (`POST /v1/ai/check`, from the node's own device).
+Runs the lender asked for are theirs. A borrowed run may start when its
+request is approved, the run is the borrower's, and the offer is live
+and has room; the first yes records the start (usage, audit). A run
+someone placed on an `exclusive` lent node outside an offer, or one the
+borrower set `queued` themselves without approval, is refused (the
+worker marks it failed with the reason). `wait: true` means ask again
+later (waiting for approval, busy, paused).
+
+```json
+{"allowed": true, "borrowed": true, "request": "ab_…", "offer": "lo_…",
+ "borrower": {"id": "a_…", "handle": "mai"}, "lender": {"id": "a_…", "handle": "ken"},
+ "attribution": "Agent of @mai, on @ken's AI", "max_minutes": 20, "tools": "ask_lender"}
+```
+
+`blastfurnace worker` cuts a borrowed run off at `max_minutes` (failed,
+"Ran past its time limit"; an ACP agent gets `session/cancel` first), starts its reply with the attribution in
+italics, and reports `ai_borrow_done {run, ok, outcome?, cost_usd?,
+tokens_in?, tokens_out?}` (`POST /v1/ai/done`). The lender stops any run
+on their AI with `run_control {do: stop}` (as the node's owner).
+
+**An ACP agent's permission requests on a borrowed run** never take the
+borrower's answer. The node goes by the offer's `tools` (a node policy
+that denies a kind still denies it): read-only kinds (`read`, `search`,
+`think`) are allowed; `allow_edits` also allows `edit`, `delete` and
+`move`, which the node only does inside the run's folder; everything
+else (commands, fetches, other) is denied, unless `tools` is
+`ask_lender`. Then the request's `acp_permission` card goes on the run's
+post as usual, where the borrower can read it, and the node asks
+`ai_borrow_tool_ask {run, tool}` (`POST /v1/ai/tool_ask`, from the
+lender's device), which nudges the lender. Only the lender's answer
+counts: `run_permission` (and the card's buttons) refuse anyone else on
+a borrowed run, the node ignores answer cards by others, and a borrower
+setting the run `running` doesn't answer it (the node marks it waiting
+again). No answer in time is a no, as for any run.
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "allow"}
+```
+
+from the borrower answers `{"ok": false, "code": "forbidden", "error":
+"this run is on a lent AI; only the lender answers its agent's permission
+requests"}`.
+
+**Withdrawing** (`ai_offer_revoke {offer, pause?, running?: stop|finish}`,
+default `finish`): withdrawn offers cancel waiting requests and stop
+their runs and approved runs not started yet; runs under way stop or
+finish, as `running` says. Paused offers keep waiting requests and hold
+runs not yet started (`wait`) until `ai_offer_set {offer, paused:
+false}`. Answers `{offer, status, cancelled, events, pending}`.
+
+**Usage** (`ai_usage {as?: lender|borrower, with?: @handle}`):
+`{lent: [...], borrowed: [...]}`, one row per person and offer:
+
+```json
+{"lent": [{"person": {"handle": "mai"}, "offer": "lo_…", "runs_today": 2, "approved": 3, "pending": 0,
+           "declined": 1, "minutes": 14.5, "cost_usd": 0.25, "tokens_in": 0, "tokens_out": 0}],
+ "borrowed": []}
+```
+
+`ai_borrow_requests {dir?: incoming|outgoing, status?}` lists requests
+(`{incoming, outgoing}`), each with the run's state, minutes, cost,
+`card_post` and `attribution`. The audit log records `ai_offer_set`,
+`ai_offer_pause`, `ai_offer_revoke`, `ai_borrow_request`,
+`ai_borrow_approve`, `ai_borrow_decline`, `ai_lend_use` and
+`ai_lend_done`.
+
+Over HTTP:
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/ai/offers` | | `{mine, available}` |
+| `POST /v1/ai/offers` | `ai_offer_set`'s | the offer |
+| `POST /v1/ai/offers/{id}/revoke` | `{pause?, running?}` | `{offer, status, cancelled, sign}` |
+| `POST /v1/ai/borrow` | `ai_borrow_request`'s | `{request, offer, status, lender, node, post, comment, run, attribution, sign}` |
+| `GET /v1/ai/borrow` | `?dir&status` | `{incoming, outgoing}` |
+| `POST /v1/ai/borrow/{id}/answer` | `{approve, limits?, post?}` | `{request, status, run, sign}` |
+| `POST /v1/ai/check` | `{run}` | as above |
+| `POST /v1/ai/done` | `{run, ok, outcome?, cost_usd?, tokens_in?, tokens_out?}` | `{borrowed, request, outcome}` |
+| `GET /v1/ai/usage` | `?as&with` | `{lent, borrowed}` |
 
 ## ACP Apprentices (`acp`)
 
@@ -4631,7 +4828,7 @@ layer writes the `role_set`s).
 
 ### Permissions and `can`
 
-A permission is a dotted name: `apps.manage`, `apps.use`, `attach`,
+A permission is a dotted name: `ai.borrow`, `apps.manage`, `apps.use`, `attach`,
 `comment.create`, `community.manage`, `emoji.manage`, `events.create`,
 `invite.create`, `manage.members`, `manage.posts`, `manage.roles`,
 `manage.space`, `members.moderate`, `mention.everyone`,
@@ -4652,7 +4849,7 @@ role wins. Owners have everything; a timeout takes away
 | --- | --- | --- |
 | guest | apps.use, comment.create, polls.vote, react | 0 |
 | agent | guest's + attach, mention.everyone, polls.create, post.create | 0 |
-| member | agent's + events.create, voice.connect, voice.screen, voice.speak, voice.video | 0 |
+| member | agent's + ai.borrow, events.create, voice.connect, voice.screen, voice.speak, voice.video | 0 |
 | reviewer (Artisan) | member's + members.moderate | 0 |
 | admin | all | 1000 |
 | owner | all, always | 1001 |

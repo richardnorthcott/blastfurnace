@@ -597,3 +597,208 @@ fn acp_runs_plan_tools_permissions_and_stop() {
     assert_eq!(run["state"], "cancelled");
     assert!(run["result_comment"].is_null());
 }
+
+/// A run on a teammate's lent AI (feature `ai.lend`): the lender answers
+/// the agent's permission requests, never the borrower; the offer's tool
+/// policy can answer instead; and the node cuts the run off at its limit.
+#[test]
+fn acp_borrowed_run_permissions_go_to_the_lender() {
+    use crate::acp::run::work_lent;
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    let mai = client(&dir, "mai");
+    register(&aiko, &url, "aiko", false);
+    register(&ken, &url, "ken", false);
+    register(&mai, &url, "mai", false);
+    // Ken's Mac, his second device, runs the agent.
+    let mac = client(&dir, "ken-mac");
+    ok(
+        &mac,
+        json!({"action": "sign_in", "server": url, "handle": "ken", "password": "a long enough password"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Team", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for h in ["ken", "mai"] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h, "role": "member"}),
+        );
+    }
+    let repo = dir.path().join("checkout");
+    std::fs::create_dir_all(&repo).unwrap();
+    let mut cfg = AcpConfig {
+        agents: vec![AgentConfig {
+            name: "stand-in".into(),
+            command: Some(std::env::current_exe().unwrap().display().to_string()),
+            args: vec![
+                "--exact".into(),
+                "tests_acp::acp_stand_in_agent".into(),
+                "--nocapture".into(),
+                "--test-threads=1".into(),
+                "-q".into(),
+            ],
+            vars: [("ACP_STAND_IN".to_string(), "1".to_string())]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    cfg.repos.insert(space.clone(), repo.clone());
+    cfg.resolve().unwrap();
+    let agent = cfg.agents[0].clone();
+    ok(&mac, json!({"action": "sync"}));
+    ok(
+        &mac,
+        json!({"action": "offer_node", "name": "Ken's Mac", "runners": cfg.runners()}),
+    );
+    // Lent to Mai, approved by itself; tool requests go to Ken.
+    let offer = ok(
+        &mac,
+        json!({"action": "ai_offer_set", "node": "here", "to": {"people": ["mai"]},
+               "limits": {"runs_per_day": 10, "max_concurrent": 1, "tools": "ask_lender"}, "approve": "auto"}),
+    );
+    assert_eq!(offer["limits"]["tools"], "ask_lender");
+    err(
+        &mac,
+        json!({"action": "ai_offer_set", "offer": offer["id"], "limits": {"tools": "anything"}}),
+    );
+    let borrow = |prompt: &str| -> String {
+        ok(
+            &mai,
+            json!({"action": "ai_borrow_request", "lender": "ken", "space": space, "prompt": prompt}),
+        )["run"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    // 1. ask_lender: the card goes on the run's post, Ken is nudged, Mai
+    //    can see it but not answer it; Ken's answer counts.
+    let r1 = borrow("SCENARIO:permission Fix the notes");
+    let row = node_run(&mac, &r1);
+    let gate = ok(&mac, json!({"action": "ai_borrow_check", "run": r1}));
+    assert_eq!(gate["allowed"], true, "{gate}");
+    assert_eq!(gate["tools"], "ask_lender");
+    let worker = {
+        let (agent, cfg, gate) = (agent.clone(), cfg.clone(), gate.clone());
+        let dir = dir.path().join("ken-mac");
+        std::thread::spawn(move || {
+            let node = Client::open(&dir, &[3u8; 32]).unwrap();
+            work_lent(&node, &row, &agent, &cfg, Some(&gate)).unwrap()
+        })
+    };
+    until("the run to wait", || {
+        floor_run(&mai, &r1)["state"] == "waiting"
+    });
+    let post = floor_run(&mai, &r1)["post"].as_str().unwrap().to_string();
+    let card = comments(&mai, &post)
+        .into_iter()
+        .find(|cm| cm["card"]["kind"] == "acp_permission")
+        .expect("a permission card Mai can see");
+    let e = err(
+        &mai,
+        json!({"action": "card_action", "target": card["id"], "id": "opt0", "confirmed": true}),
+    );
+    assert_eq!(e["code"], "forbidden", "{e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("only the lender"),
+        "{e}"
+    );
+    // Setting the run going herself doesn't answer it either.
+    ok(
+        &mai,
+        json!({"action": "run", "run": r1, "post": post, "agent": "ken", "state": "running"}),
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!worker.is_finished());
+    until("the node to wait again", || {
+        floor_run(&mai, &r1)["state"] == "waiting"
+    });
+    assert!(!repo.join("notes.txt").exists());
+    let bell = ok(&ken, json!({"action": "bellows"}));
+    assert!(
+        bell.to_string()
+            .contains("@mai's agent on your AI asks to use a tool"),
+        "{bell}"
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let answered = ok(
+        &ken,
+        json!({"action": "card_action", "target": card["id"], "id": "opt0", "confirmed": true}),
+    );
+    assert_eq!(answered["outcome"], "allowed", "{answered}");
+    assert_eq!(worker.join().unwrap(), Outcome::Done);
+    assert_eq!(
+        std::fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "edited"
+    );
+    assert_eq!(floor_run(&mai, &r1)["state"], "review");
+    std::fs::remove_file(repo.join("notes.txt")).unwrap();
+    ok(
+        &mac,
+        json!({"action": "ai_borrow_done", "run": r1, "ok": true}),
+    );
+
+    // 2. read_only: an edit is denied at once, no card, nobody asked.
+    let r2 = borrow("SCENARIO:permission Fix the notes again");
+    let row = node_run(&mac, &r2);
+    let mut gate = ok(&mac, json!({"action": "ai_borrow_check", "run": r2}));
+    gate["tools"] = json!("read_only");
+    assert_eq!(
+        work_lent(&mac, &row, &agent, &cfg, Some(&gate)).unwrap(),
+        Outcome::Done
+    );
+    let run = floor_run(&mai, &r2);
+    assert!(result_body(&mai, &run).contains("Edit denied (reject)"));
+    assert!(!comments(&mai, run["post"].as_str().unwrap())
+        .iter()
+        .any(|cm| cm["card"]["kind"] == "acp_permission"));
+    ok(
+        &mac,
+        json!({"action": "ai_borrow_done", "run": r2, "ok": true}),
+    );
+
+    // 3. allow_edits: an edit inside the checkout goes ahead.
+    let r3 = borrow("SCENARIO:permission Fix the notes once more");
+    let row = node_run(&mac, &r3);
+    let mut gate = ok(&mac, json!({"action": "ai_borrow_check", "run": r3}));
+    gate["tools"] = json!("allow_edits");
+    assert_eq!(
+        work_lent(&mac, &row, &agent, &cfg, Some(&gate)).unwrap(),
+        Outcome::Done
+    );
+    let body = result_body(&mai, &floor_run(&mai, &r3));
+    assert!(body.contains("Edit allowed and made"), "{body}");
+    assert!(body.starts_with("_Agent of @mai, on @ken's AI_"), "{body}");
+    std::fs::remove_file(repo.join("notes.txt")).unwrap();
+    ok(
+        &mac,
+        json!({"action": "ai_borrow_done", "run": r3, "ok": true}),
+    );
+
+    // 4. The time limit: cut off (seconds here, so the test is quick).
+    let r4 = borrow("SCENARIO:wait Take your time");
+    let row = node_run(&mac, &r4);
+    let mut gate = ok(&mac, json!({"action": "ai_borrow_check", "run": r4}));
+    gate["max_seconds"] = json!(3);
+    assert_eq!(
+        work_lent(&mac, &row, &agent, &cfg, Some(&gate)).unwrap(),
+        Outcome::Failed
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("cancelled.txt")).unwrap(),
+        "session/cancel"
+    );
+    let run = floor_run(&mai, &r4);
+    assert_eq!(run["state"], "failed", "{run}");
+    assert_eq!(run["summary"], "Ran past its time limit");
+    assert!(result_body(&mai, &run).contains("the limit for this borrowed run"));
+}

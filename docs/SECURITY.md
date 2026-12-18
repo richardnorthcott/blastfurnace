@@ -520,6 +520,69 @@ the node keeps it to the run:
   what it's allowed: use a checkout and an account you're happy for it to
   use, and prefer the private folder for runs that don't need one.
 
+## Lent AI
+
+A member can lend the AI on one of their nodes to teammates (feature
+`ai.lend`, PROTOCOL.md "Lending AI"). What each party sees and holds:
+
+- **Secrets stay on the lender's machine.** The worker runs Claude Code,
+  Codex, an ACP agent or a provider call with the sign-in or key already
+  on that machine. The server stores only the offer (node, runner name,
+  label, who it's for, limits, approval mode, expiry) and the requests;
+  no key, token or sign-in is ever sent to it or to the borrower.
+- **The server only routes, and never signs for a person.** The
+  borrower signs the ask and the run; the lender's device signs approval
+  (the run queued) or a stop; the node's device signs progress and the
+  result. Engine rules (who may update a run on a node) are unchanged.
+- **The node decides.** A worker asks the server before it starts any
+  run placed on it (`ai_borrow_check`). Someone else's run starts only
+  through an approved request on a live offer of that node with room; a
+  run placed on a lent node outside an offer (the engine lets any member
+  place work on an accepting node) or set `queued` by the borrower
+  without approval is refused. The limits on time a run takes are
+  enforced on the node (the worker kills it); run counts, concurrency,
+  spend, spaces, repositories and expiry are checked by the server at
+  the request and again when the node starts the run.
+- **Who may borrow.** People named in the offer (also guests or agent
+  accounts, only when named); through a group or space, people with
+  `ai.borrow` in the run's space (members and up by default). Borrower
+  and lender must both be members of that space, and the lender's node
+  must be taking work there, so a run never lands in, or reads from, a
+  space the lender can't see. Lending (`ai_offer_set`) and approving
+  (`ai_borrow_answer`) are a person's: agent accounts can't, and they
+  aren't MCP tools. Approving from a card asks first; the server refuses
+  a press whose card isn't the request's own, or from anyone but the
+  lender.
+- **What each sees.** The borrower sees offers made to them (lender,
+  label, runner, limits, approval mode, expiry, the spaces they can use)
+  but not who else an offer is for; their requests and usage. The lender
+  sees their offers in full, every request to them (with the ask, which
+  is in a space they're in anyway) and usage per borrower. The run, its
+  ask and its result are ordinary posts in the space, visible to its
+  members. The lender's approval card is in their own direct messages
+  with @furnace, with the ask through the secret firewall.
+- **What the agent can reach.** A borrowed run runs as the lender's
+  operating-system user on the lender's machine, with what that worker
+  can reach (an ACP agent's checkout from `acp.json`, the Blastfurnace
+  folder's key). An ACP agent's permission requests on a borrowed run
+  are never answered by the borrower: the offer's `tools` policy answers
+  (`read_only`: read-only kinds; `allow_edits`: also file edits inside
+  the run's folder; never commands), or with `ask_lender` (the default)
+  the lender does, nudged, from the card on the run's post. The borrower
+  can read the request (it is on their run's post) but the server-side
+  action, the node and the card all refuse their answer. Lend a node
+  whose checkouts and runner you're happy for the borrowers to use;
+  `limits.repos` and `limits.spaces` narrow it; `approve: ask` lets you
+  read each ask first.
+- **Stopping.** The lender stops any run on their AI (`run_control`
+  stop, as the node's owner), pauses or withdraws an offer at any time
+  (runs under way stop or finish, their choice), and offers expire. The
+  node cuts off a run past its `max_minutes`, ACP agents included. The
+  borrower is nudged when their request is approved or declined and when
+  the lender stops their run.
+- **Audit.** Offers set, paused and withdrawn, requests, approvals,
+  declines, each start and each finish are in the server's audit log.
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)
