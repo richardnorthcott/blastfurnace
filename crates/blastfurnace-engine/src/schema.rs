@@ -453,6 +453,37 @@ CREATE INDEX sprints_space ON sprints(space, start);
 ALTER TABLE tasks ADD COLUMN sprint TEXT;
 CREATE INDEX tasks_sprint ON tasks(sprint);
 "#,
+    // 11: custom task fields and statuses per space (`fields`). A task's
+    // `status` stays its category, so done-ness reads the same everywhere.
+    r#"
+CREATE TABLE field_defs(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    options TEXT NOT NULL DEFAULT '[]',
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX field_defs_space ON field_defs(space);
+CREATE TABLE status_defs(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX status_defs_space ON status_defs(space);
+ALTER TABLE tasks ADD COLUMN status_id TEXT;
+ALTER TABLE tasks ADD COLUMN fields TEXT NOT NULL DEFAULT '{}';
+CREATE INDEX tasks_status_id ON tasks(status_id);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

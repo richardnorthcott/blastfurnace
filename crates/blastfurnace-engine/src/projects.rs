@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Project management on tasks: sprints (`sprints`). Applying the ops
+//! Project management on tasks: sprints (`sprints`), custom fields and
+//! statuses (`fields`). Applying the ops
 //! (every replica runs the same rules) and the queries apps draw from.
 
 use crate::{Person, Store};
 use anyhow::{anyhow, ensure, Result};
-use blastfurnace_proto::projects::TaskWork;
+use blastfurnace_proto::projects::{FieldType, TaskWork, BUILTIN_STATUSES};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -32,8 +33,71 @@ pub(crate) fn apply_task_work(
     space: &str,
     work: &TaskWork,
     clear: &[String],
+    e2ee: bool,
 ) -> Result<()> {
     let cleared = |f: &str| clear.iter().any(|c| c == f);
+    // Custom statuses: the task's status follows the status's category.
+    if let Some(sid) = &work.status_id {
+        let d: Option<(String, String)> = c
+            .query_row(
+                "SELECT space, category FROM status_defs WHERE id = ?1",
+                [sid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (ds, cat) = d.ok_or_else(|| anyhow!("no such status"))?;
+        ensure!(ds == space, "the status is in another space");
+        c.execute(
+            "UPDATE tasks SET status_id = ?2, status = ?3 WHERE id = ?1",
+            params![task, sid, cat],
+        )?;
+    } else if cleared("status_id") {
+        c.execute("UPDATE tasks SET status_id = NULL WHERE id = ?1", [task])?;
+    } else {
+        // Kept only while it agrees with the status (an app that knows
+        // only the built-in statuses moved the task).
+        c.execute(
+            "UPDATE tasks SET status_id = NULL WHERE id = ?1 AND status_id IS NOT NULL
+               AND status IS NOT (SELECT category FROM status_defs WHERE id = tasks.status_id)",
+            [task],
+        )?;
+    }
+    if let Some(values) = &work.fields {
+        ensure!(
+            values.is_empty() || !e2ee,
+            "e2ee: custom fields aren't available in end-to-end encrypted spaces yet"
+        );
+        for (k, v) in values {
+            let d: Option<(String, String, String)> = c
+                .query_row(
+                    "SELECT space, type, options FROM field_defs WHERE id = ?1",
+                    [k],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let (ds, ty, opts) = d.ok_or_else(|| anyhow!("invalid: no such field {k}"))?;
+            ensure!(ds == space, "invalid: the field {k} is in another space");
+            let ty: FieldType = serde_json::from_value(serde_json::Value::String(ty))?;
+            let opts: Vec<String> = serde_json::from_str(&opts).unwrap_or_default();
+            ty.check(v, &opts)?;
+            if ty == FieldType::Person {
+                let member: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM members WHERE space = ?1 AND account = ?2)",
+                    params![space, v.as_str()],
+                    |r| r.get(0),
+                )?;
+                ensure!(
+                    member,
+                    "invalid: a person field names a member of the space"
+                );
+            }
+        }
+        c.execute(
+            "UPDATE tasks SET fields = ?2 WHERE id = ?1",
+            params![task, serde_json::to_string(values)?],
+        )?;
+    }
+
     if let Some(sp) = &work.sprint {
         let ss: Option<(String, bool)> = c
             .query_row(
@@ -133,6 +197,143 @@ pub(crate) fn apply_sprint(
         )?;
     }
     Ok(())
+}
+
+/// Applies a `field_def_set`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_field_def(
+    c: &Connection,
+    seq: i64,
+    space: &str,
+    ts: i64,
+    field: &str,
+    name: &str,
+    ty: FieldType,
+    options: &[String],
+    archived: bool,
+    removed: bool,
+) -> Result<()> {
+    let old: Option<(String, String)> = c
+        .query_row(
+            "SELECT space, type FROM field_defs WHERE id = ?1",
+            [field],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((s, t)) = &old {
+        ensure!(s == space, "the field belongs to another space");
+        ensure!(
+            t == ty.name() || removed,
+            "invalid: a field's type can't change; make a new field"
+        );
+    }
+    if removed {
+        c.execute("DELETE FROM field_defs WHERE id = ?1", [field])?;
+        c.execute(
+            "UPDATE tasks SET fields = json_remove(fields, '$.\"' || ?2 || '\"')
+             WHERE space = ?1 AND fields != '{}'",
+            params![space, field],
+        )?;
+        return Ok(());
+    }
+    c.execute(
+        "INSERT INTO field_defs(id, space, name, type, options, archived, created_at, updated_at, seq)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, options = excluded.options,
+           archived = excluded.archived, updated_at = excluded.updated_at, seq = excluded.seq",
+        params![
+            field,
+            space,
+            name,
+            ty.name(),
+            serde_json::to_string(options)?,
+            archived,
+            ts,
+            seq
+        ],
+    )?;
+    Ok(())
+}
+
+/// Applies a `status_def_set`; tasks in the status take its category.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_status_def(
+    c: &Connection,
+    seq: i64,
+    space: &str,
+    ts: i64,
+    status: &str,
+    name: &str,
+    category: &str,
+    color: &str,
+    position: i64,
+    archived: bool,
+) -> Result<()> {
+    let old: Option<String> = c
+        .query_row(
+            "SELECT space FROM status_defs WHERE id = ?1",
+            [status],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(s) = &old {
+        ensure!(s == space, "the status belongs to another space");
+    }
+    c.execute(
+        "INSERT INTO status_defs(id, space, name, category, color, position, archived, updated_at, seq)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, category = excluded.category,
+           color = excluded.color, position = excluded.position, archived = excluded.archived,
+           updated_at = excluded.updated_at, seq = excluded.seq",
+        params![status, space, name, category, color, position, archived, ts, seq],
+    )?;
+    c.execute(
+        "UPDATE tasks SET status = ?2 WHERE status_id = ?1 AND status != ?2",
+        params![status, category],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldDefRow {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub field_type: String,
+    pub options: Vec<String>,
+    pub archived: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusDefRow {
+    pub id: String,
+    pub name: String,
+    /// todo, doing, done or cancelled: what done-ness goes by.
+    pub category: String,
+    pub color: String,
+    pub position: i64,
+    pub archived: bool,
+    /// One of the four built-in statuses (its id is its category).
+    pub builtin: bool,
+}
+
+fn builtin_status(cat: &str) -> StatusDefRow {
+    let (name, color) = match cat {
+        "todo" => ("To do", "#8E8E93"),
+        "doing" => ("In progress", "#0A84FF"),
+        "done" => ("Done", "#30D158"),
+        _ => ("Cancelled", "#636366"),
+    };
+    StatusDefRow {
+        id: cat.into(),
+        name: name.into(),
+        category: cat.into(),
+        color: color.into(),
+        position: 0,
+        archived: false,
+        builtin: true,
+    }
 }
 
 /// What a sprint got through: tasks planned (cancelled ones left out,
@@ -260,14 +461,94 @@ impl Store {
         Ok(out)
     }
 
+    /// A space's custom fields (archived ones only when asked).
+    pub fn field_defs(
+        &self,
+        viewer: &str,
+        space: &str,
+        archived: bool,
+    ) -> Result<Vec<FieldDefRow>> {
+        ensure!(
+            self.role(space, viewer)?.is_some(),
+            "not found: no such space"
+        );
+        let rows = self
+            .conn()
+            .prepare(
+                "SELECT id, name, type, options, archived, updated_at FROM field_defs
+                 WHERE space = ?1 AND (?2 OR archived = 0) ORDER BY created_at, id",
+            )?
+            .query_map(params![space, archived], |r| {
+                Ok(FieldDefRow {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    field_type: r.get(2)?,
+                    options: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default(),
+                    archived: r.get(4)?,
+                    updated_at: r.get(5)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// A space's statuses: for each category (todo, doing, done,
+    /// cancelled) its custom statuses by position, or the built-in one when
+    /// it has none.
+    pub fn status_defs(
+        &self,
+        viewer: &str,
+        space: &str,
+        archived: bool,
+    ) -> Result<Vec<StatusDefRow>> {
+        ensure!(
+            self.role(space, viewer)?.is_some(),
+            "not found: no such space"
+        );
+        let custom: Vec<StatusDefRow> = self
+            .conn()
+            .prepare(
+                "SELECT id, name, category, color, position, archived FROM status_defs
+                 WHERE space = ?1 AND (?2 OR archived = 0) ORDER BY position, name",
+            )?
+            .query_map(params![space, archived], |r| {
+                Ok(StatusDefRow {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    category: r.get(2)?,
+                    color: r.get(3)?,
+                    position: r.get(4)?,
+                    archived: r.get(5)?,
+                    builtin: false,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut out = vec![];
+        for cat in BUILTIN_STATUSES {
+            let mine: Vec<&StatusDefRow> = custom.iter().filter(|s| s.category == cat).collect();
+            if mine.iter().all(|s| s.archived) {
+                out.push(builtin_status(cat));
+            }
+            out.extend(mine.into_iter().cloned());
+        }
+        Ok(out)
+    }
+
     /// The project half of a task, for its row.
     pub fn task_work(&self, task: &str) -> Result<TaskWorkRow> {
-        let sprint: Option<String> =
-            self.conn()
-                .query_row("SELECT sprint FROM tasks WHERE id = ?1", [task], |r| {
-                    r.get(0)
-                })?;
-        Ok(TaskWorkRow { sprint })
+        type R = (Option<String>, Option<String>, Option<String>, String);
+        let (sprint, status_id, status_name, fields): R = self.conn().query_row(
+            "SELECT t.sprint, t.status_id, d.name, t.fields FROM tasks t
+             LEFT JOIN status_defs d ON d.id = t.status_id WHERE t.id = ?1",
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        Ok(TaskWorkRow {
+            sprint,
+            status_id,
+            status_name,
+            fields: serde_json::from_str(&fields).unwrap_or_default(),
+        })
     }
 }
 
@@ -276,4 +557,9 @@ impl Store {
 pub struct TaskWorkRow {
     /// The sprint it's planned in, if any (`sprints`).
     pub sprint: Option<String>,
+    /// Its custom status, if any (`fields`); `status` is its category.
+    pub status_id: Option<String>,
+    pub status_name: Option<String>,
+    /// Custom field values by field id (`fields`).
+    pub fields: serde_json::Map<String, serde_json::Value>,
 }

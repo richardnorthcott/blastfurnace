@@ -9,6 +9,17 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Custom fields and statuses** (feature `fields`). New ops
+  `field_def_set {field, name, type, options?, archived?, removed?}`
+  (text, number, date, select, multi, person, url) and `status_def_set
+  {status, name, category, color?, position?, archived?}`, for space
+  admins; `task_set` gains `fields` (all values by field id, checked by
+  every replica against the space's fields) and `status_id` (a custom
+  status, whose category every replica stores as the task's `status`, so
+  done-ness reads the same everywhere). Actions `field_defs`,
+  `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
+  `status_def_save`; `task_status` takes a custom status's id. Engine
+  migration 11.
 - **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
   start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
   admins (and agents, for integrations); `task_set` gains `sprint`

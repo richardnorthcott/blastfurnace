@@ -163,3 +163,221 @@ fn sprints_plan_close_and_sync() {
     );
     assert!(task_row(&ken, &space, &c)["sprint"].is_null());
 }
+
+#[test]
+fn custom_fields_are_checked_and_synced() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let fid = |v: &Value| v["field"].as_str().unwrap().to_string();
+    let points = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Points", "type": "number"}),
+    ));
+    let area = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Area", "type": "select",
+               "options": ["Web", "iOS"]}),
+    ));
+    let tags = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Platforms", "type": "multi",
+               "options": ["mac", "linux", "windows"]}),
+    ));
+    let who = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Reviewer", "type": "person"}),
+    ));
+    let link = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Spec", "type": "url"}),
+    ));
+    let due = fid(&ok(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Freeze", "type": "date"}),
+    ));
+    // Members don't define fields; options only on select and multi.
+    ok(&ken, json!({"action": "sync"}));
+    let e = err(
+        &ken,
+        json!({"action": "field_def_save", "space": space, "name": "Mine", "type": "text"}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("space admins"), "{e}");
+    err(
+        &aiko,
+        json!({"action": "field_def_save", "space": space, "name": "Bad", "type": "text", "options": ["a"]}),
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "field_def_save", "id": points, "type": "text"}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("type can't change"),
+        "{e}"
+    );
+
+    let t = task(&ken, &space, "Checkout", json!({}));
+    let reviewer = task_row(&aiko, &space, &t)["created_by"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &ken,
+        json!({"action": "task_fields_set", "task": t, "values": {points: 5, area: "Web",
+               tags: ["mac", "linux"], who: reviewer, link: "https://example.com/spec",
+               due: "2027-02-28"}}),
+    );
+    // Wrong types, unknown options and fields, refused links and strangers.
+    for (k, v) in [
+        (&points, json!("five")),
+        (&area, json!("Android")),
+        (&tags, json!(["mac", "mac"])),
+        (&who, json!("a_nobody")),
+        (&link, json!("javascript:alert(1)")),
+        (&due, json!("2027-02-30")),
+    ] {
+        let e = err(
+            &ken,
+            json!({"action": "task_fields_set", "task": t, "values": {k.as_str(): v}}),
+        );
+        assert!(e["error"].as_str().unwrap().contains("invalid"), "{k} {e}");
+    }
+    let e = err(
+        &ken,
+        json!({"action": "task_fields_set", "task": t, "values": {"fd_nosuchfield": 1}}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("no such field"),
+        "{e}"
+    );
+    // Null removes one value; the rest stay.
+    ok(
+        &ken,
+        json!({"action": "task_fields_set", "task": t, "values": {due: null}}),
+    );
+
+    ok(&aiko, json!({"action": "sync"}));
+    let row = task_row(&aiko, &space, &t);
+    assert_eq!(row["fields"][&points], 5, "{row}");
+    assert_eq!(row["fields"][&area], "Web");
+    assert_eq!(row["fields"][&tags], json!(["mac", "linux"]));
+    assert!(row["fields"].get(&due).is_none());
+    // An older app re-saving the task (status only) keeps its values.
+    ok(
+        &aiko,
+        json!({"action": "task_status", "task": t, "status": "doing"}),
+    );
+    assert_eq!(task_row(&aiko, &space, &t)["fields"][&points], 5);
+    let defs = ok(&ken, json!({"action": "field_defs", "space": space}));
+    assert_eq!(defs.as_array().unwrap().len(), 6, "{defs}");
+    assert_eq!(defs[1]["options"], json!(["Web", "iOS"]));
+
+    // Removing a field drops its values everywhere.
+    ok(&aiko, json!({"action": "field_def_delete", "id": points}));
+    ok(&ken, json!({"action": "sync"}));
+    let row = task_row(&ken, &space, &t);
+    assert!(row["fields"].get(&points).is_none(), "{row}");
+    assert_eq!(row["fields"][&area], "Web");
+}
+
+#[test]
+fn custom_statuses_drive_doneness() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let sid = |v: &Value| v["status"].as_str().unwrap().to_string();
+    let review = sid(&ok(
+        &aiko,
+        json!({"action": "status_def_save", "space": space, "name": "In review",
+               "category": "doing", "color": "#FF9F0A"}),
+    ));
+    let shipped = sid(&ok(
+        &aiko,
+        json!({"action": "status_def_save", "space": space, "name": "Shipped", "category": "done"}),
+    ));
+    let e = err(
+        &aiko,
+        json!({"action": "status_def_save", "space": space, "name": "Bad", "category": "done", "color": "red"}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("#rrggbb"), "{e}");
+    ok(&ken, json!({"action": "sync"}));
+    let e = err(
+        &ken,
+        json!({"action": "status_def_save", "space": space, "name": "Mine", "category": "todo"}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("space admins"), "{e}");
+    let defs = ok(&ken, json!({"action": "status_defs", "space": space}));
+    let names: Vec<&str> = defs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["To do", "In review", "Shipped", "Cancelled"],
+        "{defs}"
+    );
+
+    // An overdue task, linked to a goal.
+    let now = blastfurnace_proto::now_ms();
+    let t = task(&ken, &space, "Release", json!({"due": now - DAY}));
+    let goal = ok(
+        &aiko,
+        json!({"action": "goal", "space": space, "title": "Launch"}),
+    )["goal"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "goal_link", "goal": goal, "target": t}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": t, "status": review}),
+    );
+    let row = task_row(&ken, &space, &t);
+    assert_eq!(row["status"], "doing");
+    assert_eq!(row["status_name"], "In review");
+    let g = ok(&ken, json!({"action": "gantt", "space": space}));
+    assert_eq!(g["tasks"][0]["late"], true, "{g}");
+
+    // Shipped counts as done: off the open list, not late, the goal full.
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": t, "status": shipped}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let row = task_row(&aiko, &space, &t);
+    assert_eq!(row["status"], "done");
+    assert_eq!(row["status_id"], shipped.as_str());
+    let open = ok(&aiko, json!({"action": "tasks", "space": space}));
+    assert!(open.as_array().unwrap().is_empty(), "{open}");
+    let g = ok(&aiko, json!({"action": "gantt", "space": space}));
+    assert_eq!(g["tasks"][0]["late"], false, "{g}");
+    let goals = ok(&aiko, json!({"action": "goals", "space": space}));
+    assert_eq!(goals[0]["progress"], 100, "{goals}");
+
+    // Moving the status to another category moves its tasks with it.
+    ok(
+        &aiko,
+        json!({"action": "status_def_save", "id": shipped, "category": "doing"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    assert_eq!(task_row(&ken, &space, &t)["status"], "doing");
+    // A built-in status drops the custom one.
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": t, "status": "todo"}),
+    );
+    let row = task_row(&ken, &space, &t);
+    assert_eq!(row["status"], "todo");
+    assert!(row["status_id"].is_null(), "{row}");
+    let e = err(
+        &ken,
+        json!({"action": "task_status", "task": t, "status": "st_nosuchstatus"}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("no such status"),
+        "{e}"
+    );
+}

@@ -154,6 +154,13 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   each sprint's velocity counts what was planned, done and carried, with
   their estimates. Space admins manage them; members plan their tasks.
   `sprints`, `sprint_save`, `sprint_close`, `task_update` (`sprints`).
+- **Custom fields and statuses.** Each space defines its own task fields
+  (text, number, date, select, multi-select, person, link), checked on
+  every replica, and its own statuses, each in a category (to do, in
+  progress, done, cancelled) that decides whether a task counts as done
+  everywhere: Gantt charts, goals, portfolios and digests. `field_defs`,
+  `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
+  `status_def_save` (`fields`).
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

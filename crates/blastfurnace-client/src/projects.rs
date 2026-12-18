@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! Project management actions: sprints (`sprints`). Everything here is a
+//! Project management actions: sprints (`sprints`), custom fields and
+//! statuses (`fields`). Everything here is a
 //! signed op the engine checks on every replica; see
 //! `docs/protocol/projects.md`.
 
 use crate::Client;
 use anyhow::{anyhow, bail, Context, Result};
-use blastfurnace_proto::projects::TaskWork;
-use blastfurnace_proto::{new_id, now_ms, Op};
+use blastfurnace_proto::projects::{FieldType, TaskWork, BUILTIN_STATUSES};
+use blastfurnace_proto::{new_id, now_ms, Op, TaskStatus};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
@@ -44,7 +46,92 @@ pub(crate) fn work_of(r: &Value, clear: &mut Vec<String>) -> Result<TaskWork> {
         Some(Value::String(x)) => w.sprint = Some(x.clone()),
         Some(x) => bail!("invalid: sprint is a sprint id or null, not {x}"),
     }
+    match r.get("fields") {
+        None => {}
+        Some(Value::Null) => w.fields = Some(BTreeMap::new()),
+        Some(Value::Object(m)) => {
+            w.fields = Some(
+                m.iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
+        }
+        Some(x) => bail!("invalid: fields is an object of field id to value, not {x}"),
+    }
     Ok(w)
+}
+
+/// A status as an app gives it: a built-in one (todo, doing, done,
+/// cancelled) or a custom status's id, which brings its category.
+pub(crate) fn status_of(c: &Client, st: &str) -> Result<(TaskStatus, Option<String>)> {
+    if BUILTIN_STATUSES.contains(&st) {
+        return Ok((serde_json::from_value(json!(st))?, None));
+    }
+    let cat: String = c.with_store(|s| {
+        s.conn()
+            .query_row(
+                "SELECT category FROM status_defs WHERE id = ?1",
+                [st],
+                |r| r.get(0),
+            )
+            .map_err(|_| anyhow!("invalid: no such status {st:?}"))
+    })?;
+    Ok((serde_json::from_value(json!(cat))?, Some(st.to_string())))
+}
+
+/// Sets a task op's status: built-in clears the custom one.
+pub(crate) fn set_status(c: &Client, op: &mut Op, st: &str) -> Result<()> {
+    let (cat, sid) = status_of(c, st)?;
+    if let Op::TaskSet {
+        status,
+        work,
+        clear,
+        ..
+    } = op
+    {
+        *status = cat;
+        if sid.is_none() {
+            clear.push("status_id".into());
+        }
+        work.status_id = sid;
+    }
+    Ok(())
+}
+
+fn field_row(c: &Client, id: &str) -> Result<(String, Value)> {
+    c.with_store(|st| {
+        st.conn()
+            .query_row(
+                "SELECT space, name, type, options, archived FROM field_defs WHERE id = ?1",
+                [id],
+                |x| {
+                    Ok((
+                        x.get::<_, String>(0)?,
+                        json!({"name": x.get::<_, String>(1)?, "type": x.get::<_, String>(2)?,
+                               "options": serde_json::from_str::<Value>(&x.get::<_, String>(3)?).unwrap_or(json!([])),
+                               "archived": x.get::<_, bool>(4)?}),
+                    ))
+                },
+            )
+            .map_err(|_| anyhow!("not found: no such field"))
+    })
+}
+
+fn strings(v: &Value, k: &str) -> Result<Option<Vec<String>>> {
+    match v.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => Ok(Some(
+            a.iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(|t| t.trim().to_string())
+                        .with_context(|| format!("invalid: {k} is a list of strings"))
+                })
+                .collect::<Result<_>>()?,
+        )),
+        Some(x) => bail!("invalid: {k} is a list of strings, not {x}"),
+    }
 }
 
 /// A sprint as the replica has it.
@@ -144,11 +231,170 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             out["sprint"] = json!(id);
             Ok(out)
         }
+        "field_defs" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let archived = r["archived"].as_bool().unwrap_or(false);
+            c.with_store(|st| {
+                Ok(serde_json::to_value(st.field_defs(
+                    &sess.account,
+                    space,
+                    archived,
+                )?)?)
+            })
+        }
+        "field_def_save" | "field_def_delete" => {
+            let delete = action == "field_def_delete";
+            let old = match os(r, "id") {
+                Some(id) => Some((id.clone(), field_row(c, &id)?)),
+                None if delete => bail!("id is required"),
+                None => None,
+            };
+            let (id, space) = match &old {
+                Some((id, (sp, _))) => (id.clone(), sp.clone()),
+                None => (new_id("fd"), s(r, "space")?.to_string()),
+            };
+            let prev = old.as_ref().map(|o| o.1 .1.clone()).unwrap_or(Value::Null);
+            let ty = match os(r, "type") {
+                Some(t) => t,
+                None => prev["type"].as_str().map(str::to_string).context(
+                    "invalid: a new field needs a type: text|number|date|select|multi|person|url",
+                )?,
+            };
+            let field_type: FieldType = serde_json::from_value(json!(ty)).map_err(|_| {
+                anyhow!("invalid: type is text, number, date, select, multi, person or url")
+            })?;
+            let op = Op::FieldDefSet {
+                field: id.clone(),
+                name: match os(r, "name") {
+                    Some(n) => n.trim().to_string(),
+                    None => prev["name"]
+                        .as_str()
+                        .map(str::to_string)
+                        .context("invalid: a new field needs a name")?,
+                },
+                field_type,
+                options: match strings(r, "options")? {
+                    Some(o) => o,
+                    None => serde_json::from_value(prev["options"].clone()).unwrap_or_default(),
+                },
+                archived: r["archived"]
+                    .as_bool()
+                    .or(prev["archived"].as_bool())
+                    .unwrap_or(false),
+                removed: delete,
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["field"] = json!(id);
+            Ok(out)
+        }
+        "task_fields_set" => {
+            let task = s(r, "task")?;
+            let Some(Value::Object(values)) = r.get("values") else {
+                bail!("invalid: values is an object of field id to value (null removes one)");
+            };
+            let (space, mut op) = crate::actions::current_task(c, task)?;
+            let current: String = c.with_store(|st| {
+                Ok(st
+                    .conn()
+                    .query_row("SELECT fields FROM tasks WHERE id = ?1", [task], |x| {
+                        x.get(0)
+                    })?)
+            })?;
+            let mut all: BTreeMap<String, Value> =
+                serde_json::from_str(&current).unwrap_or_default();
+            for (k, v) in values {
+                if v.is_null() {
+                    all.remove(k);
+                } else {
+                    all.insert(k.clone(), v.clone());
+                }
+            }
+            if let Op::TaskSet { work, .. } = &mut op {
+                work.fields = Some(all);
+            }
+            let mut out = c.submit_now(&space, op)?;
+            out["task"] = json!(task);
+            Ok(out)
+        }
+        "status_defs" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let archived = r["archived"].as_bool().unwrap_or(false);
+            c.with_store(|st| {
+                Ok(serde_json::to_value(st.status_defs(
+                    &sess.account,
+                    space,
+                    archived,
+                )?)?)
+            })
+        }
+        "status_def_save" => {
+            let old: Option<(String, String, Value)> = match os(r, "id") {
+                Some(id) => {
+                    let row = c.with_store(|st| {
+                        st.conn()
+                            .query_row(
+                                "SELECT space, name, category, color, position, archived FROM status_defs WHERE id = ?1",
+                                [&id],
+                                |x| {
+                                    Ok((
+                                        x.get::<_, String>(0)?,
+                                        json!({"name": x.get::<_, String>(1)?, "category": x.get::<_, String>(2)?,
+                                               "color": x.get::<_, String>(3)?, "position": x.get::<_, i64>(4)?,
+                                               "archived": x.get::<_, bool>(5)?}),
+                                    ))
+                                },
+                            )
+                            .map_err(|_| anyhow!("not found: no such status"))
+                    })?;
+                    Some((id, row.0, row.1))
+                }
+                None => None,
+            };
+            let (id, space, prev) = match old {
+                Some((id, sp, p)) => (id, sp, p),
+                None => (new_id("st"), s(r, "space")?.to_string(), Value::Null),
+            };
+            let cat = os(r, "category")
+                .or_else(|| prev["category"].as_str().map(str::to_string))
+                .context("invalid: a new status needs a category: todo|doing|done|cancelled")?;
+            let op = Op::StatusDefSet {
+                status: id.clone(),
+                name: match os(r, "name") {
+                    Some(n) => n.trim().to_string(),
+                    None => prev["name"]
+                        .as_str()
+                        .map(str::to_string)
+                        .context("invalid: a new status needs a name")?,
+                },
+                category: serde_json::from_value(json!(cat))
+                    .map_err(|_| anyhow!("invalid: category is todo, doing, done or cancelled"))?,
+                color: match r.get("color") {
+                    None => prev["color"].as_str().unwrap_or("").to_string(),
+                    Some(v) => v.as_str().unwrap_or("").trim().to_string(),
+                },
+                position: r["position"]
+                    .as_i64()
+                    .or(prev["position"].as_i64())
+                    .unwrap_or(0),
+                archived: r["archived"]
+                    .as_bool()
+                    .or(prev["archived"].as_bool())
+                    .unwrap_or(false),
+            };
+            let mut out = c.submit_now(&space, op)?;
+            out["status"] = json!(id);
+            Ok(out)
+        }
         "task_update" => {
             let task = s(r, "task")?;
             let (space, mut op) = crate::actions::current_task(c, task)?;
             if let Op::TaskSet { work, clear, .. } = &mut op {
                 *work = work_of(r, clear)?;
+            }
+            if let Some(st) = os(r, "status") {
+                set_status(c, &mut op, &st)?;
             }
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);

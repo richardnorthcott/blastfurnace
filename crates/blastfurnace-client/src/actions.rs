@@ -43,9 +43,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
-    ("task_status", "{task, status}"),
-    ("task_update", "{task, sprint?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog)"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?, fields?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
+    ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes"),
+    ("task_update", "{task, sprint?, status?, fields?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values"),
+    ("task_fields_set", "{task, values}: set some of a task's custom field values ({field id: value}; null removes one), checked against the space's fields"),
+    ("field_defs", "{space, archived?}: the space's custom task fields: [{id, name, type, options, archived}]"),
+    ("field_def_save", "{space, id?, name, type: text|number|date|select|multi|person|url, options?, archived?}: make or change a custom field (its type can't change); space admins"),
+    ("field_def_delete", "{id}: remove a custom field and its values from every task; space admins"),
+    ("status_defs", "{space, archived?}: the space's statuses: [{id, name, category: todo|doing|done|cancelled, color, position, archived, builtin}]; a built-in one stands in for each category with no custom status"),
+    ("status_def_save", "{space, id?, name, category, color?, position?, archived?}: make or change a custom status; its category is what done-ness goes by; space admins"),
     ("sprints", "{space, archived?}: the space's sprints, earliest first: [{id, name, start, end, goal, state: planned|active|closed, closed_at, velocity: {planned, done, planned_minutes, done_minutes, carried}}]"),
     ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins"),
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again"),
@@ -1374,14 +1380,14 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 Some(v) => (Some(ms_of(v).context("bad start: give ms since 1970")?), vec![]),
             };
             let work = crate::projects::work_of(r, &mut clear)?;
-            let op = Op::TaskSet {
+            let mut op = Op::TaskSet {
                 task: task.clone(),
                 post: post.into(),
                 comment: os(r, "comment"),
                 title: s(r, "title")?.into(),
                 owner,
                 due: r["due"].as_i64(),
-                status: enum_from(r, "status")?.unwrap_or_default(),
+                status: TaskStatus::default(),
                 priority: r["priority"].as_u64().unwrap_or(0).min(3) as u8,
                 labels: enum_from(r, "labels")?.unwrap_or_default(),
                 start,
@@ -1390,6 +1396,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 clear,
                 work,
             };
+            if let Some(st) = os(r, "status") {
+                crate::projects::set_status(c, &mut op, &st)?;
+            }
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
             if made_post.is_some() {
@@ -1398,11 +1407,8 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(out)
         }
         "task_status" => {
-            let status: TaskStatus = enum_from(r, "status")?.context("status is required")?;
             let (space, mut op) = current_task(c, s(r, "task")?)?;
-            if let Op::TaskSet { status: st, .. } = &mut op {
-                *st = status;
-            }
+            crate::projects::set_status(c, &mut op, s(r, "status")?)?;
             c.submit_now(&space, op)
         }
         "tasks" => {
@@ -3647,7 +3653,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             crate::voice::action(c, action, r)
         }
         "communities" | "community" | "community_enable" | "community_update" | "community_approve" | "community_link_create" | "community_links" | "community_link_revoke" | "community_join" | "community_verify" | "community_waiting" | "community_admit" | "community_moderate" | "community_moderation" | "community_report" | "community_reports" | "community_report_resolve" | "community_post_open" | "community_export" | "community_import" | "community_moved" | "community_forks" | "community_fork_link" | "community_fork_accept" | "community_fork_decline" | "community_fork_stop" | "self_serve_policy" | "apps" | "app" | "app_create" | "app_update" | "app_rotate" | "app_approve" | "app_delete" | "app_manifest_check" | "app_install" | "app_uninstall" | "space_apps" | "commands" | "command_run" | "command_cancel" | "command_invocations" | "app_action" | "credits" | "credits_grant" | "community_directory" | "app_directory" | "app_list" | "community_templates" | "community_template" | "community_from_template" | "directory_settings" => crate::communities::action(c, action, r),
-        a @ ("sprint_save" | "sprints" | "sprint_close" | "task_update") => crate::projects::action(c, a, r),
+        a @ ("sprint_save" | "sprints" | "sprint_close" | "task_update" | "task_fields_set" | "field_defs"
+        | "field_def_save" | "field_def_delete" | "status_defs" | "status_def_save") => crate::projects::action(c, a, r),
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),

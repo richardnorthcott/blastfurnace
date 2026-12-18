@@ -1219,7 +1219,7 @@ fn apply(
                 depends_on.as_deref(),
                 clear,
             )?;
-            crate::projects::apply_task_work(c, task, space, work, clear)?;
+            crate::projects::apply_task_work(c, task, space, work, clear, e2ee)?;
             if let Some(cid) = comment {
                 c.execute(
                     "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -1262,6 +1262,64 @@ fn apply(
                 goal,
                 *closed,
                 move_open_to.as_deref(),
+                *archived,
+            )?;
+        }
+        Op::FieldDefSet {
+            field,
+            name,
+            field_type,
+            options,
+            archived,
+            removed,
+        } => {
+            chk(
+                may("manage.space") || my_role == Some(Role::Agent),
+                "only space admins manage custom fields",
+            )?;
+            ensure!(
+                !e2ee,
+                "e2ee: custom fields aren't available in end-to-end encrypted spaces yet"
+            );
+            crate::projects::apply_field_def(
+                c,
+                seq,
+                space,
+                ts,
+                field,
+                name,
+                *field_type,
+                options,
+                *archived,
+                *removed,
+            )?;
+        }
+        Op::StatusDefSet {
+            status,
+            name,
+            category,
+            color,
+            position,
+            archived,
+        } => {
+            chk(
+                may("manage.space") || my_role == Some(Role::Agent),
+                "only space admins manage statuses",
+            )?;
+            ensure!(
+                !e2ee,
+                "e2ee: custom statuses aren't available in end-to-end encrypted spaces yet"
+            );
+            crate::projects::apply_status_def(
+                c,
+                seq,
+                space,
+                ts,
+                status,
+                name,
+                &enum_str(category),
+                color,
+                *position,
                 *archived,
             )?;
         }

@@ -256,6 +256,10 @@ fn is_zero(n: &i32) -> bool {
     *n == 0
 }
 
+fn is_zero64(n: &i64) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
@@ -527,6 +531,34 @@ pub enum Op {
         closed: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         move_open_to: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+    },
+    /// Create, change, archive or remove a custom task field of the space
+    /// (feature `fields`). Removing one drops its values from every task.
+    FieldDefSet {
+        field: String,
+        name: String,
+        #[serde(rename = "type")]
+        field_type: projects::FieldType,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Create or change a custom task status of the space (feature
+    /// `fields`). Its category is what done-ness goes by: tasks in it take
+    /// the category as their `status`, also when the category changes.
+    StatusDefSet {
+        status: String,
+        name: String,
+        category: TaskStatus,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        color: String,
+        #[serde(default, skip_serializing_if = "is_zero64")]
+        position: i64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         archived: bool,
     },
@@ -934,8 +966,15 @@ impl Op {
                 v
             }
             Op::CommentEdit { body, .. } => vec![body],
-            Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
+            Op::Branch { title, .. } => vec![title],
+            Op::TaskSet { title, work, .. } => {
+                std::iter::once(title).chain(work.texts_mut()).collect()
+            }
             Op::SprintSet { name, goal, .. } => vec![name, goal],
+            Op::FieldDefSet { name, options, .. } => {
+                std::iter::once(name).chain(options.iter_mut()).collect()
+            }
+            Op::StatusDefSet { name, .. } => vec![name],
             Op::GoalSet {
                 title, description, ..
             } => vec![title, description],
@@ -1000,6 +1039,8 @@ impl Op {
             Op::Branch { .. } => "branch",
             Op::TaskSet { .. } => "task_set",
             Op::SprintSet { .. } => "sprint_set",
+            Op::FieldDefSet { .. } => "field_def_set",
+            Op::StatusDefSet { .. } => "status_def_set",
             Op::GoalSet { .. } => "goal_set",
             Op::GoalLink { .. } => "goal_link",
             Op::React { .. } => "react",
@@ -1256,6 +1297,19 @@ impl Op {
                 move_open_to.as_deref(),
                 *closed,
             ),
+            Op::FieldDefSet {
+                field,
+                name,
+                field_type,
+                options,
+                ..
+            } => projects::check_field_def(field, name, *field_type, options),
+            Op::StatusDefSet {
+                status,
+                name,
+                color,
+                ..
+            } => projects::check_status_def(status, name, color),
             Op::GoalSet {
                 goal,
                 title: t,

@@ -51,3 +51,57 @@ it carried on when it closed as **planned**, and its done tasks as
 | `sprint_close {id, move_open_to?, reopen?}` | `{sprint}` |
 | `task {…, sprint?}`, `task_update {task, sprint}` | null clears |
 | `tasks`, `tree` | Each task also has `sprint` |
+
+## Custom fields and statuses (`fields`)
+
+Each space defines its own task fields and statuses.
+
+```json
+{ "kind": "field_def_set", "field": "fd_…", "name": "Points", "type": "number" }
+{ "kind": "field_def_set", "field": "fd_…", "name": "Area", "type": "select", "options": ["Web", "iOS"] }
+{ "kind": "status_def_set", "status": "st_…", "name": "In review", "category": "doing", "color": "#FF9F0A" }
+{ "kind": "task_set", "task": "t_…", "…": "…", "status": "doing", "status_id": "st_…",
+  "fields": { "fd_…": 5, "fd_…": "Web" } }
+```
+
+**Fields.** `type` is `text`, `number`, `date` (`YYYY-MM-DD`), `select`
+(one of `options`), `multi` (a list of distinct `options`), `person` (the
+account id of a member of the space) or `url` (a link: a scheme, and not
+one cards refuse, such as `javascript:`). Names are 1 to 60 bytes; only
+select and multi have options (up to 100, 1 to 120 bytes each, no
+repeats). A field's type never changes. `archived` hides it from pickers
+and keeps its values; `removed` deletes it and drops its values from
+every task. `options`, `archived` and `removed` are omitted when empty or
+false.
+
+A task's `fields` holds **all** its values (at most 50), by field id:
+absent keeps them, `{}` clears them. Every replica checks each value
+against its field, which must be in the task's space; a value doesn't
+fit, or the field doesn't exist, and the event is refused.
+
+**Statuses.** A custom status has a `category`, one of the built-in
+statuses `todo`, `doing`, `done` and `cancelled`, and that is what
+done-ness goes by. A `task_set` with `status_id` names a custom status of
+its space; every replica then stores the task's `status` as the status's
+category (whatever the op's `status` says), and when a status's category
+changes every task in it moves too. So Gantt charts, goals, portfolios,
+workload, digests and everything else that asks whether a task is done
+need nothing new, and an app that knows only the built-in statuses still
+reads them right. When such an app re-saves the task with another status,
+the custom status is dropped (it's kept only while it agrees with the
+task's status); `clear: ["status_id"]` drops it too. Ids of custom
+statuses may not be `todo`, `doing`, `done` or `cancelled`; names are 1 to
+40 bytes, `color` is `#rrggbb` (omitted when empty), `position` orders
+them within their category (omitted when 0).
+
+| Action | Answer |
+| --- | --- |
+| `field_defs {space, archived?}` | `[{id, name, type, options, archived, updated_at}]` |
+| `field_def_save {space, id?, name, type, options?, archived?}` | `{field}`. Changing one, fields left out keep |
+| `field_def_delete {id}` | Removes it and its values |
+| `task_fields_set {task, values}` | Sets some values (`{field id: value}`, null removes one); the others keep |
+| `task {…, fields?}`, `task_update {task, fields?, status?}` | `fields` replaces all the values |
+| `status_defs {space, archived?}` | `[{id, name, category, color, position, archived, builtin}]`: for each category in order, its custom statuses, or the built-in one (`builtin: true`, id = category: To do, In progress, Done, Cancelled) when it has none |
+| `status_def_save {space, id?, name, category, color?, position?, archived?}` | `{status}` |
+| `task_status {task, status}`, `task {…, status}` | A built-in status, or a custom status's id |
+| `tasks`, `tree` | Each task also has `status_id`, `status_name` and `fields` |
