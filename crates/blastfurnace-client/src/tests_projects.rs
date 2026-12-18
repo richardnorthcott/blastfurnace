@@ -221,9 +221,9 @@ fn custom_fields_are_checked_and_synced() {
         .to_string();
     ok(
         &ken,
-        json!({"action": "task_fields_set", "task": t, "values": {points: 5, area: "Web",
-               tags: ["mac", "linux"], who: reviewer, link: "https://example.com/spec",
-               due: "2027-02-28"}}),
+        json!({"action": "task_fields_set", "task": t, "values": {points.clone(): 5, area.clone(): "Web",
+               tags.clone(): ["mac", "linux"], who.clone(): reviewer, link.clone(): "https://example.com/spec",
+               due.clone(): "2027-02-28"}}),
     );
     // Wrong types, unknown options and fields, refused links and strangers.
     for (k, v) in [
@@ -251,7 +251,7 @@ fn custom_fields_are_checked_and_synced() {
     // Null removes one value; the rest stay.
     ok(
         &ken,
-        json!({"action": "task_fields_set", "task": t, "values": {due: null}}),
+        json!({"action": "task_fields_set", "task": t, "values": {due.clone(): null}}),
     );
 
     ok(&aiko, json!({"action": "sync"}));
@@ -581,4 +581,201 @@ fn repeating_tasks_come_back_once() {
         json!({"action": "task_status", "task": third, "status": "done"}),
     );
     assert!(out.get("next").is_none(), "{out}");
+}
+
+#[test]
+fn budgets_count_spend_and_forecast() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let none = ok(&ken, json!({"action": "budget", "space": space}));
+    assert!(none["amount"].is_null(), "{none}");
+    let e = err(
+        &ken,
+        json!({"action": "budget_set", "space": space, "amount": 500}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("space admins"), "{e}");
+    for bad in [
+        json!({"action": "budget_set", "space": space, "amount": -5}),
+        json!({"action": "budget_set", "space": space, "amount": 5, "currency": "dollars"}),
+        json!({"action": "budget_set", "space": space, "amount": 5, "period": "week"}),
+    ] {
+        let e = err(&aiko, bad);
+        assert!(e["error"].as_str().unwrap().contains("invalid"), "{e}");
+    }
+    let b = ok(
+        &aiko,
+        json!({"action": "budget_set", "space": space, "amount": 1000, "currency": "usd", "period": "month"}),
+    );
+    assert_eq!(b["currency"], "USD");
+    let start = b["period_start"].as_i64().unwrap();
+    let end = b["period_end"].as_i64().unwrap();
+    // Ken's spend this month counts; last month's and other currencies don't.
+    ok(
+        &ken,
+        json!({"action": "spend_add", "vendor": "Figma", "kind": "saas", "amount": 100, "currency": "USD", "space": space}),
+    );
+    ok(
+        &ken,
+        json!({"action": "spend_add", "vendor": "Old", "kind": "saas", "amount": 400, "currency": "USD",
+               "space": space, "at": start - 1}),
+    );
+    ok(
+        &ken,
+        json!({"action": "spend_add", "vendor": "Miro", "kind": "saas", "amount": 50, "currency": "EUR", "space": space}),
+    );
+    let b = ok(&ken, json!({"action": "budget", "space": space}));
+    let now = blastfurnace_proto::now_ms();
+    assert_eq!(b["amount"], 1000.0, "{b}");
+    assert_eq!(b["spent"], 100.0);
+    assert_eq!(b["remaining"], 900.0);
+    assert_eq!(b["other_currencies"]["EUR"], 50.0);
+    let want = 100.0 * (end - start) as f64 / (now - start).max(1) as f64;
+    let got = b["forecast"].as_f64().unwrap();
+    assert!(
+        got >= 100.0 && (got - want).abs() / want < 0.01,
+        "{got} vs {want}"
+    );
+    assert_eq!(b["forecast_over"], got > 1000.0);
+    // A total budget counts from when it was set, and forecasts what's spent.
+    let b = ok(
+        &aiko,
+        json!({"action": "budget_set", "space": space, "amount": 120, "period": "total"}),
+    );
+    assert!(b["period_end"].is_null());
+    assert_eq!(b["forecast"], b["spent"]);
+    ok(
+        &aiko,
+        json!({"action": "budget_set", "space": space, "amount": null}),
+    );
+    assert!(ok(&ken, json!({"action": "budget", "space": space}))["amount"].is_null());
+}
+
+/// Jira Cloud's API for a project with an epic, a story in a sprint under
+/// it, custom fields and a status of its own.
+fn mock_jira() -> String {
+    let handler: std::sync::Arc<crate::tests::Handler> = std::sync::Arc::new(
+        move |method, path, _h, _body| {
+            let (p, _q) = path.split_once('?').unwrap_or((path, ""));
+            let review = json!({"id": "10100", "name": "In Review",
+                "statusCategory": {"key": "indeterminate"}});
+            let sprint = json!([
+                {"id": 3, "name": "Sprint 3", "state": "closed", "startDate": "2026-11-23T09:00:00.000Z",
+                 "endDate": "2026-12-07T09:00:00.000Z"},
+                {"id": 4, "name": "Sprint 4", "state": "active", "goal": "Checkout",
+                 "startDate": "2026-12-07T09:00:00.000Z", "endDate": "2026-12-21T09:00:00.000Z"}]);
+            let epic = json!({"id": "20001", "key": "SHOP-1", "fields": {
+                "summary": "Checkout v2", "issuetype": {"name": "Epic", "hierarchyLevel": 1},
+                "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+                "labels": [], "updated": "2026-12-17T01:00:00.000+0000"}});
+            let story = json!({"id": "20002", "key": "SHOP-2", "fields": {
+                "summary": "Card form", "issuetype": {"name": "Story", "hierarchyLevel": 0},
+                "parent": {"id": "20001", "key": "SHOP-1"},
+                "status": review, "labels": ["web"], "duedate": "2026-12-20",
+                "customfield_10020": sprint, "customfield_10016": 5,
+                "customfield_10050": {"value": "Web"},
+                "customfield_10051": [{"value": "mac"}, {"value": "linux"}],
+                "updated": "2026-12-17T02:00:00.000+0000"}});
+            let out = match (method, p) {
+                ("GET", "/rest/api/3/project/search") => {
+                    json!({"values": [{"id": "10001", "key": "SHOP", "name": "Shop"}], "isLast": true})
+                }
+                ("GET", "/rest/api/3/project/10001/statuses") => {
+                    json!([{"name": "Story", "statuses": [
+                    {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}}, review,
+                    {"id": "5", "name": "Done", "statusCategory": {"key": "done"}}]}])
+                }
+                ("GET", "/rest/api/3/field") => json!([
+                    {"id": "summary", "name": "Summary", "custom": false},
+                    {"id": "customfield_10020", "name": "Sprint", "custom": true,
+                     "schema": {"type": "array", "items": "json", "custom": "com.pyxis.greenhopper.jira:gh-sprint"}},
+                    {"id": "customfield_10016", "name": "Story point estimate", "custom": true,
+                     "schema": {"type": "number", "custom": "com.pyxis.greenhopper.jira:jsw-story-points"}},
+                    {"id": "customfield_10050", "name": "Area", "custom": true,
+                     "schema": {"type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select"}},
+                    {"id": "customfield_10051", "name": "Platforms", "custom": true,
+                     "schema": {"type": "array", "items": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multiselect"}}]),
+                ("POST", "/rest/api/3/search/jql") => {
+                    json!({"issues": [story, epic], "isLast": true})
+                }
+                ("GET", p) if p.ends_with("/comment") => json!({"comments": []}),
+                _ => return (404, vec![], "{}".into()),
+            };
+            (200, vec![], out.to_string())
+        },
+    );
+    crate::tests::tiny_server(handler)
+}
+
+#[test]
+fn jira_sync_fills_sprints_epics_fields_and_statuses() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    let base = mock_jira();
+    let added = ok(
+        &aiko,
+        json!({"action": "connect_tool", "space": space, "tool": "jira", "token": "jt-1",
+               "email": "aiko@shop.test", "project": "SHOP", "base": base}),
+    );
+    // Twice: the second sync changes nothing.
+    for _ in 0..2 {
+        ok(
+            &aiko,
+            json!({"action": "tool_sync", "connection": added["id"]}),
+        );
+    }
+    ok(&ken, json!({"action": "sync"}));
+    let all = ok(
+        &ken,
+        json!({"action": "tasks", "space": space, "include_closed": true}),
+    );
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), 2, "{all:?}");
+    let by = |t: &str| all.iter().find(|x| x["title"] == t).unwrap().clone();
+    let (epic, story) = (by("Checkout v2"), by("Card form"));
+    assert_eq!(epic["kind"], "epic");
+    assert_eq!(epic["rollup"]["total"], 1, "{epic}");
+    assert_eq!(story["parent"], epic["id"]);
+    assert_eq!(story["status"], "doing");
+    assert_eq!(story["status_name"], "In Review");
+    assert_eq!(story["labels"], json!(["web"]));
+
+    let sprints = ok(&ken, json!({"action": "sprints", "space": space}));
+    assert_eq!(sprints.as_array().unwrap().len(), 1, "{sprints}");
+    assert_eq!(sprints[0]["name"], "Sprint 4");
+    assert_eq!(sprints[0]["goal"], "Checkout");
+    assert_eq!(story["sprint"], sprints[0]["id"]);
+
+    let defs = ok(&ken, json!({"action": "field_defs", "space": space}));
+    let def = |n: &str| {
+        defs.as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == n)
+            .unwrap_or_else(|| panic!("no field {n} in {defs}"))
+            .clone()
+    };
+    let (points, area, plats) = (def("Story point estimate"), def("Area"), def("Platforms"));
+    assert_eq!(points["type"], "number");
+    assert_eq!(area["type"], "select");
+    assert_eq!(area["options"], json!(["Web"]));
+    assert_eq!(plats["type"], "multi");
+    assert_eq!(story["fields"][points["id"].as_str().unwrap()], 5);
+    assert_eq!(story["fields"][area["id"].as_str().unwrap()], "Web");
+    assert_eq!(
+        story["fields"][plats["id"].as_str().unwrap()],
+        json!(["mac", "linux"])
+    );
+    let statuses = ok(&ken, json!({"action": "status_defs", "space": space}));
+    let names: Vec<&str> = statuses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"In Review") && names.contains(&"To Do"),
+        "{statuses}"
+    );
 }

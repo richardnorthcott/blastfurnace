@@ -9,6 +9,18 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Jira fills sprints, epics, fields and statuses** (Tongs). A followed
+  Jira issue also becomes a task on its post: in the space's copy of its
+  sprint, under its epic, in a custom status named like Jira's (with its
+  category), with its custom fields (found from `GET /rest/api/3/field`).
+  Jira's ids are linked to ours, so later syncs update them; a post's
+  existing task is kept.
+- **Budgets** (feature `budgets`). `PUT /v1/budget {space, amount,
+  currency, period: month|quarter|year|total}` for space admins and `GET
+  /v1/budget?space` for members: `{amount, currency, period, spent (from
+  spend, in the budget's currency), forecast (straight-line by the share of
+  the period gone), remaining, …}`. Actions `budget_set`, `budget`. Server
+  table `srv_budgets`; no engine migration.
 - **Repeating tasks** (feature `recurring`). `task_set` gains `repeat
   {every: day|week|month|weekday, interval, until?}`, and on an occurrence
   `repeat_of` and `occurrence`. The device that marks a repeating task

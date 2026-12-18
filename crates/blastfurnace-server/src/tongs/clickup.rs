@@ -23,6 +23,7 @@ fn day_of_ms(v: &Value) -> Option<String> {
 pub fn map_item(v: &Value) -> Item {
     let ty = v["status"]["type"].as_str().unwrap_or("");
     Item {
+        pm: None,
         id: sid(&v["id"]),
         key: opt(&v["custom_id"]),
         title: v["name"].as_str().unwrap_or("").to_string(),
