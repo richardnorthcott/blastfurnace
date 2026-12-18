@@ -9,6 +9,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
+  `epic`) and `parent` (a task in the same space; every replica refuses
+  loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and
+  `parent`, and epics `rollup: {total, done, estimate_minutes,
+  done_minutes, progress}` over every task under them. Engine migration
+  12.
 - **Custom fields and statuses** (feature `fields`). New ops
   `field_def_set {field, name, type, options?, archived?, removed?}`
   (text, number, date, select, multi, person, url) and `status_def_set

@@ -32,6 +32,32 @@ pub struct TaskWork {
     /// `{}` clears them; absent keeps them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<BTreeMap<String, Value>>,
+    /// `epic` for a task that gathers others (feature `epics`). Absent
+    /// keeps it; a task is a plain `task` until one says otherwise. On the
+    /// wire `task_kind`: the op's own `kind` is `task_set`.
+    #[serde(default, rename = "task_kind", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TaskKind>,
+    /// The task (usually an epic) this one belongs to, in the same space
+    /// (feature `epics`). No loops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    #[default]
+    Task,
+    Epic,
+}
+
+impl TaskKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskKind::Task => "task",
+            TaskKind::Epic => "epic",
+        }
+    }
 }
 
 /// Most custom field values on one task.
@@ -44,6 +70,9 @@ impl TaskWork {
         }
         if let Some(s) = &self.status_id {
             crate::check_id(s)?;
+        }
+        if let Some(p) = &self.parent {
+            crate::check_id(p)?;
         }
         if let Some(f) = &self.fields {
             ensure!(
@@ -59,7 +88,7 @@ impl TaskWork {
     }
 
     /// The members of `clear` these features add.
-    pub const CLEARABLE: &'static [&'static str] = &["sprint", "status_id"];
+    pub const CLEARABLE: &'static [&'static str] = &["parent", "sprint", "status_id"];
 
     /// Every piece of free text, for the firewall.
     pub fn texts_mut(&mut self) -> Vec<&mut String> {

@@ -484,6 +484,12 @@ ALTER TABLE tasks ADD COLUMN status_id TEXT;
 ALTER TABLE tasks ADD COLUMN fields TEXT NOT NULL DEFAULT '{}';
 CREATE INDEX tasks_status_id ON tasks(status_id);
 "#,
+    // 12: epics (`epics`): a task's kind, and the task it belongs to.
+    r#"
+ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task';
+ALTER TABLE tasks ADD COLUMN parent TEXT;
+CREATE INDEX tasks_parent ON tasks(parent);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

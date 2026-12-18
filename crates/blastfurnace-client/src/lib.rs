@@ -106,6 +106,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("discovery.names", 1),
     ("e2ee", 1),
     ("emoji", 1),
+    ("epics", 1),
     ("events.rsvp", 1),
     ("federation", 2),
     ("fields", 1),

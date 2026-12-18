@@ -1270,6 +1270,9 @@ impl Op {
                         );
                     }
                 }
+                if let Some(p) = &work.parent {
+                    ensure!(p != task, "a task can't be its own parent");
+                }
                 ensure!(
                     clear.iter().all(
                         |c| c == "start" || projects::TaskWork::CLEARABLE.contains(&c.as_str())

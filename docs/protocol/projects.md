@@ -105,3 +105,30 @@ them within their category (omitted when 0).
 | `status_def_save {space, id?, name, category, color?, position?, archived?}` | `{status}` |
 | `task_status {task, status}`, `task {…, status}` | A built-in status, or a custom status's id |
 | `tasks`, `tree` | Each task also has `status_id`, `status_name` and `fields` |
+
+## Epics (`epics`)
+
+A task of kind `epic` gathers others: any task may name a `parent` in the
+same space (usually an epic, though a task may have subtasks too).
+
+```json
+{ "kind": "task_set", "task": "t_…", "…": "…", "task_kind": "epic" }
+{ "kind": "task_set", "task": "t_…", "…": "…", "parent": "t_…" }
+```
+
+- `task_kind` is `task` or `epic` (the op's own `kind` is `task_set`).
+  Absent keeps it; a task is a `task` until one says otherwise.
+- `parent` is a task in the same space, not the task itself, and may not
+  make a loop (every replica walks up from the parent);
+  `clear: ["parent"]` takes the task out.
+
+An epic's row carries `rollup: {total, done, estimate_minutes,
+done_minutes, progress}` over every task under it (children, their
+children and so on; cancelled ones left out). `progress` is done over
+total, 0 to 100, rounded down; estimates are `estimate_minutes`
+(feature `workload`; 0 without it).
+
+| Action | Answer |
+| --- | --- |
+| `task {…, kind?, parent?}`, `task_update {task, kind?, parent?}` | `kind` is `task` or `epic`; `parent: null` takes it out |
+| `tasks`, `tree` | Each task also has `kind` and `parent`; epics `rollup` |

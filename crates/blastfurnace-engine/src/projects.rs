@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! Project management on tasks: sprints (`sprints`), custom fields and
-//! statuses (`fields`). Applying the ops
+//! statuses (`fields`), epics (`epics`). Applying the ops
 //! (every replica runs the same rules) and the queries apps draw from.
 
 use crate::{Person, Store};
@@ -61,6 +61,37 @@ pub(crate) fn apply_task_work(
                AND status IS NOT (SELECT category FROM status_defs WHERE id = tasks.status_id)",
             [task],
         )?;
+    }
+    if let Some(k) = work.kind {
+        c.execute(
+            "UPDATE tasks SET kind = ?2 WHERE id = ?1",
+            params![task, k.name()],
+        )?;
+    }
+    if let Some(p) = &work.parent {
+        let ps: Option<String> = c
+            .query_row("SELECT space FROM tasks WHERE id = ?1", [p], |r| r.get(0))
+            .optional()?;
+        let ps = ps.ok_or_else(|| anyhow!("invalid: no such parent task"))?;
+        ensure!(ps == space, "invalid: the parent is in another space");
+        // Walk up from the parent: reaching this task would make a loop.
+        let loops: bool = c.query_row(
+            "WITH RECURSIVE up(t, n) AS (
+                 SELECT ?1, 0
+                 UNION SELECT x.parent, up.n + 1 FROM tasks x JOIN up ON x.id = up.t
+                 WHERE x.parent IS NOT NULL AND up.t != ?2 AND up.n < 1000
+             )
+             SELECT EXISTS(SELECT 1 FROM up WHERE t = ?2)",
+            params![p, task],
+            |r| r.get(0),
+        )?;
+        ensure!(!loops, "invalid: that parent would make a loop");
+        c.execute(
+            "UPDATE tasks SET parent = ?2 WHERE id = ?1",
+            params![task, p],
+        )?;
+    } else if cleared("parent") {
+        c.execute("UPDATE tasks SET parent = NULL WHERE id = ?1", [task])?;
     }
     if let Some(values) = &work.fields {
         ensure!(
@@ -536,18 +567,74 @@ impl Store {
 
     /// The project half of a task, for its row.
     pub fn task_work(&self, task: &str) -> Result<TaskWorkRow> {
-        type R = (Option<String>, Option<String>, Option<String>, String);
-        let (sprint, status_id, status_name, fields): R = self.conn().query_row(
-            "SELECT t.sprint, t.status_id, d.name, t.fields FROM tasks t
+        type R = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+        );
+        let (sprint, status_id, status_name, fields, kind, parent): R = self.conn().query_row(
+            "SELECT t.sprint, t.status_id, d.name, t.fields, t.kind, t.parent FROM tasks t
              LEFT JOIN status_defs d ON d.id = t.status_id WHERE t.id = ?1",
             [task],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )?;
+        let rollup = if kind == "epic" {
+            Some(self.rollup(task)?)
+        } else {
+            None
+        };
         Ok(TaskWorkRow {
             sprint,
             status_id,
             status_name,
             fields: serde_json::from_str(&fields).unwrap_or_default(),
+            kind,
+            parent,
+            rollup,
+        })
+    }
+
+    /// An epic's progress: every task under it (children, their children
+    /// and so on), cancelled ones left out.
+    pub fn rollup(&self, task: &str) -> Result<Rollup> {
+        let c = self.conn();
+        let est = estimate_sql(c)?;
+        let (total, done, minutes, done_minutes): (i64, i64, i64, i64) = c.query_row(
+            &format!(
+                "WITH RECURSIVE down(t, n) AS (
+                     SELECT id, 1 FROM tasks WHERE parent = ?1
+                     UNION SELECT x.id, down.n + 1 FROM tasks x JOIN down ON x.parent = down.t
+                     WHERE down.n < 1000
+                 )
+                 SELECT count(*), coalesce(sum(status = 'done'), 0), coalesce(sum({est}), 0),
+                        coalesce(sum(CASE WHEN status = 'done' THEN {est} ELSE 0 END), 0)
+                 FROM tasks WHERE id IN (SELECT t FROM down) AND status != 'cancelled'"
+            ),
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        Ok(Rollup {
+            total,
+            done,
+            estimate_minutes: minutes,
+            done_minutes,
+            progress: if total > 0 {
+                (done * 100 / total) as u8
+            } else {
+                0
+            },
         })
     }
 }
@@ -562,4 +649,22 @@ pub struct TaskWorkRow {
     pub status_name: Option<String>,
     /// Custom field values by field id (`fields`).
     pub fields: serde_json::Map<String, serde_json::Value>,
+    /// `task` or `epic` (`epics`).
+    pub kind: String,
+    /// The task it belongs to (`epics`).
+    pub parent: Option<String>,
+    /// On epics: how the work under it is going.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollup: Option<Rollup>,
+}
+
+/// The work under an epic.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Rollup {
+    pub total: i64,
+    pub done: i64,
+    pub estimate_minutes: i64,
+    pub done_minutes: i64,
+    /// Done over total, 0 to 100, rounded down.
+    pub progress: u8,
 }

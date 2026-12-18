@@ -381,3 +381,78 @@ fn custom_statuses_drive_doneness() {
         "{e}"
     );
 }
+
+#[test]
+fn epics_roll_up_and_refuse_loops() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let epic = task(&aiko, &space, "Checkout v2", json!({"kind": "epic"}));
+    ok(&ken, json!({"action": "sync"}));
+    let a = task(&ken, &space, "Cart", json!({"parent": epic}));
+    let b = task(&ken, &space, "Payment", json!({"parent": epic}));
+    let b1 = task(&ken, &space, "Card form", json!({"parent": b}));
+    let c = task(&ken, &space, "Receipts", json!({}));
+    ok(
+        &ken,
+        json!({"action": "task_update", "task": c, "parent": epic}),
+    );
+    let x = task(&ken, &space, "Dropped", json!({"parent": epic}));
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": a, "status": "done"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": b1, "status": "done"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": x, "status": "cancelled"}),
+    );
+
+    // Loops, itself, and tasks elsewhere are refused.
+    let e = err(
+        &ken,
+        json!({"action": "task_update", "task": epic, "parent": b1}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("loop"), "{e}");
+    let e = err(
+        &ken,
+        json!({"action": "task_update", "task": b, "parent": b}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("own parent"), "{e}");
+    let other = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Elsewhere", "project": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let far = task(&aiko, &other, "Far away", json!({}));
+    let e = err(
+        &aiko,
+        json!({"action": "task_update", "task": a, "parent": far}),
+    );
+    assert!(
+        e["error"].as_str().unwrap().contains("another space"),
+        "{e}"
+    );
+
+    // Aiko's replica rolls the epic up: Cart, Payment, Card form, Receipts.
+    ok(&aiko, json!({"action": "sync"}));
+    let row = task_row(&aiko, &space, &epic);
+    assert_eq!(row["kind"], "epic");
+    assert_eq!(row["rollup"]["total"], 4, "{row}");
+    assert_eq!(row["rollup"]["done"], 2);
+    assert_eq!(row["rollup"]["progress"], 50);
+    let child = task_row(&aiko, &space, &b1);
+    assert_eq!(child["parent"], b.as_str());
+    assert_eq!(child["kind"], "task");
+    assert!(child.get("rollup").is_none());
+    // Taking a task out of the epic.
+    ok(
+        &ken,
+        json!({"action": "task_update", "task": c, "parent": null}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(task_row(&aiko, &space, &epic)["rollup"]["total"], 3);
+}

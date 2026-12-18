@@ -46,6 +46,22 @@ pub(crate) fn work_of(r: &Value, clear: &mut Vec<String>) -> Result<TaskWork> {
         Some(Value::String(x)) => w.sprint = Some(x.clone()),
         Some(x) => bail!("invalid: sprint is a sprint id or null, not {x}"),
     }
+    match r.get("kind") {
+        None | Some(Value::Null) => {}
+        Some(k) => {
+            w.kind = Some(
+                serde_json::from_value(k.clone())
+                    .map_err(|_| anyhow!("invalid: kind is task or epic"))?,
+            )
+        }
+    }
+    match r.get("parent") {
+        None => {}
+        Some(Value::Null) => clear.push("parent".into()),
+        Some(Value::String(x)) if x.is_empty() => clear.push("parent".into()),
+        Some(Value::String(x)) => w.parent = Some(x.clone()),
+        Some(x) => bail!("invalid: parent is a task id or null, not {x}"),
+    }
     match r.get("fields") {
         None => {}
         Some(Value::Null) => w.fields = Some(BTreeMap::new()),
