@@ -12,7 +12,7 @@ The desk itself (tickets, The Forecourt, routes) is in `../desk.rs`.
 | `sdk.rs`, `sdk.js` | Public API for customers' apps, with customer tokens (`counter.sdk`) |
 | `widget.rs`, `widget.js` | The public page, the embeddable widget and its JS (`counter.widget`) |
 
-**Read first:** [PROTOCOL.md: The Counter and The Forecourt](../../../../docs/PROTOCOL.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget),
+**Read first:** [protocol reference: The Counter and The Forecourt](../../../../docs/protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget),
 then `docs/COUNTER-SDK.md` for the customer-facing API.
 
 **Don't load:** the `.js` files unless you change the widget or SDK

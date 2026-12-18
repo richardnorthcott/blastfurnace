@@ -10,7 +10,7 @@ outbox, long-poll sync, and one JSON action API
 ACP agents: `src/acp/README.md`.
 
 **Read first:** `docs/ARCHITECTURE.md` (Sync, The action API); for a
-feature, its spec section or [PROTOCOL.md](../../docs/PROTOCOL.md) section.
+feature, its spec section or [docs/protocol](../../docs/protocol/README.md) section.
 
 **Rules:** every action is in `ACTIONS` with a description (a test
 fails otherwise). `CLIENT_FEATURES` stays identical to the server's

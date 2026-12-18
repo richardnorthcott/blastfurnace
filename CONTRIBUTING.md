@@ -37,22 +37,20 @@ cargo test --workspace
 
 1. Fork the repository and make a branch from `main`.
 2. Keep each pull request to one change. Small ones are reviewed faster.
-3. Before you push, all of these must pass:
+3. Before you push, run every check locally (there is no hosted CI):
 
    ```bash
-   cargo fmt --all --check
+   scripts/check.sh
    ```
 
-   ```bash
-   cargo clippy --workspace --all-targets -- -D warnings
-   ```
-
-   ```bash
-   cargo test --workspace
-   ```
+   It runs `cargo fmt --all --check`, `cargo clippy --workspace
+   --all-targets -- -D warnings`, the generated-docs check, REUSE,
+   `cargo test --workspace`, `cargo deny` and the WebAssembly build, with
+   `-j2` (set `JOBS` and `THREADS` to change that). `scripts/check.sh
+   --quick` skips the tests, `cargo deny` and the WebAssembly build.
 
    Some sections of the docs are generated from the code (the spec's card
-   actions table and feature lists), between
+   actions table and feature lists, the protocol index), between
    `<!-- generated:NAME begin -->` and `<!-- generated:NAME end -->`
    comments. Don't edit them by hand; after changing `FEATURES`,
    `CARD_ACTIONS` or the protocol docs, regenerate them with
@@ -61,8 +59,8 @@ cargo test --workspace
    BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs
    ```
 
-   The same test without the variable, run by `cargo test --workspace`
-   and CI, fails when they are stale.
+   The same test without the variable, run by `scripts/check.sh` and
+   `cargo test --workspace`, fails when they are stale.
 
 4. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) if people
    using Blastfurnace would notice the change.
@@ -89,7 +87,7 @@ coding agents alike; each crate and big source folder also has a
 - Rules about who may do what belong in `blastfurnace-engine` (`apply.rs`), never
   only in an app or the server, so every replica enforces the same rules.
 - Any change to the event format or an operation is a protocol change:
-  update [docs/PROTOCOL.md](docs/PROTOCOL.md) and keep old events readable.
+  update the spec or [docs/protocol/](docs/protocol/README.md) and keep old events readable.
 - Security-sensitive changes (keys, signatures, storage, sign-in, TLS) need
   a second reviewer.
 - New dependencies must have a licence that `deny.toml` allows.

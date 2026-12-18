@@ -9,7 +9,7 @@ Discord, Matrix, SMS and email, both ways.
 | `mod.rs` | Channels, linking people, inbound webhooks, sending, the routes (start here) |
 | `telegram.rs`, `whatsapp.rs`, `line.rs`, `discord.rs`, `matrix.rs`, `twilio.rs`, `email.rs` | One provider each |
 
-**Read first:** [PROTOCOL.md: Messaging channels](../../../../docs/PROTOCOL.md#messaging-channels-channels-channelsinbound)
+**Read first:** [protocol reference: Messaging channels](../../../../docs/protocol/integrations.md#messaging-channels-channels-channelsinbound)
 and [SECURITY.md: Messaging channels](../../../../docs/SECURITY.md#messaging-channels) (webhook
 signatures per provider).
 

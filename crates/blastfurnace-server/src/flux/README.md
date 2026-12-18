@@ -13,7 +13,7 @@ attestations) is the separate crate `crates/blastfurnace-flux`.
 
 The WebSocket client is shared with Slack: `../slack/ws.rs`.
 
-**Read first:** [PROTOCOL.md: Flux](../../../../docs/PROTOCOL.md#flux-buzz-and-nostr-flux), spec
+**Read first:** [protocol reference: Flux](../../../../docs/protocol/flux.md#flux-buzz-and-nostr-flux), spec
 §10.7, and [SECURITY.md: Flux](../../../../docs/SECURITY.md#flux-buzz-and-nostr).
 
 **Tests:** unit tests in `mod.rs`; end to end against a stand-in relay in

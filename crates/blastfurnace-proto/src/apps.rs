@@ -7,7 +7,7 @@
 //! reaches it (a signed webhook, or the app polling), and the slash
 //! commands it offers, each with typed options. The manifest is plain JSON
 //! and has nothing server-specific in it, so the same manifest registers
-//! the app on any conforming server (PROTOCOL.md, "Bot apps"). Everything
+//! the app on any conforming server (docs/protocol/communities.md, "Apps"). Everything
 //! here is pure: servers use it to check manifests and invocations, clients
 //! to parse what a person typed and to autocomplete.
 

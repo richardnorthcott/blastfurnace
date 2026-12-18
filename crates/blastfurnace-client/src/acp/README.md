@@ -14,7 +14,7 @@ and serve its file and terminal requests inside the run's folder only.
 Permission requests become `run_permission` card buttons (spec §5.13);
 lent AI limits (`ai.lend`) apply through `../ai_lend.rs`.
 
-**Read first:** [PROTOCOL.md: ACP Apprentices](../../../../docs/PROTOCOL.md#acp-apprentices-acp)
+**Read first:** [protocol reference: ACP Apprentices](../../../../docs/protocol/agents.md#acp-apprentices-acp)
 and [SECURITY.md: ACP agents on nodes](../../../../docs/SECURITY.md#acp-agents-on-nodes).
 
 **Tests:** `../tests_acp.rs` (a stand-in ACP agent: the test binary

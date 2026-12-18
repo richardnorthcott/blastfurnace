@@ -11,7 +11,7 @@ imports: `../smelter/`).
 | `text.rs` | Slack mrkdwn to Markdown and back; titles, permalinks, reactions |
 | `ws.rs` | A small WebSocket client (also used by Flux relays) |
 
-**Read first:** [PROTOCOL.md: Slack](../../../../docs/PROTOCOL.md#slack-slack) and
+**Read first:** [protocol reference: Slack](../../../../docs/protocol/integrations.md#slack-slack) and
 [SECURITY.md: Slack](../../../../docs/SECURITY.md#slack).
 
 **Tests:** unit tests in each file; end to end

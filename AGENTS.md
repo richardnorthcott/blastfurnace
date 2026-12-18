@@ -29,17 +29,19 @@ where to start and which tests cover it.
 - How it fits together: `docs/ARCHITECTURE.md`. What it does: `docs/FEATURES.md`.
 - The normative spec: `docs/spec/blastfurnace-protocol-1.0.md` (look up the
   section in its Contents; don't read it whole).
-- Everything the spec doesn't cover yet: `docs/PROTOCOL.md` (by feature;
-  grep its `##` headings rather than reading it whole).
+- Everything the spec doesn't cover yet, one file per area:
+  `docs/protocol/` (index: `docs/protocol/README.md`; open only the file
+  you need).
 - Running and admin: `docs/RUNNING.md`. Threat model and controls:
   `docs/SECURITY.md`. Writing in from other apps: `docs/INTEGRATIONS.md`.
   Communities and bots: `docs/COMMUNITIES.md`. Releases: `docs/RELEASING.md`.
 
-## Rules (CI enforces most)
+## Rules (`scripts/check.sh` checks most)
 
-- `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`;
-  `cargo test --workspace`; `cargo deny check licenses advisories bans sources`;
-  `python3 scripts/reuse-check.py` (REUSE).
+- Before pushing, run `scripts/check.sh` (fmt, clippy `-D warnings`, the
+  generated-docs check, REUSE, workspace tests, `cargo deny`, the wasm
+  build; `-j2`; `--quick` skips tests, deny and wasm). There is no hosted
+  CI: don't rely on `.github/workflows`.
 - Every new source file starts with the SPDX header its crate uses
   (`blastfurnace-server`, `blastfurnace-flux` and the server's HTML pages:
   AGPL-3.0-or-later; other crates: GPL-3.0-or-later WITH
@@ -56,13 +58,13 @@ where to start and which tests cover it.
   (client `generated_docs.rs`), which writes spec §5.13's table.
 - Engine schema changes: append a new entry to `MIGRATIONS` in
   `crates/blastfurnace-engine/src/schema.rs`; never edit or reorder old ones.
-- Protocol changes: update the spec or `docs/PROTOCOL.md`, keep
+- Protocol changes: update the spec or the right `docs/protocol/` file, keep
   old events readable, and add a line under `[Unreleased]` in `CHANGELOG.md`.
 - Generated sections (between `<!-- generated:NAME begin -->` and
   `<!-- generated:NAME end -->`: spec §5.13 card actions, §7.4 feature
-  lists) are never edited by hand. Regenerate with
+  lists, the `docs/protocol/` index) are never edited by hand. Regenerate with
   `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs`;
-  without the variable the test (and CI) fails when they are stale.
+  without the variable the test fails when they are stale.
   `docs/spec/vectors.json` is regenerated with
   `cargo run -p blastfurnace-conformance -- --vectors > docs/spec/vectors.json`.
 

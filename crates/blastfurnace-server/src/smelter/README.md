@@ -15,7 +15,7 @@ Every source is read into one model, planned, then written:
 | `api.rs` | Importing over a tool's API, with the `../tongs/` clients |
 | `zip.rs` | A strict in-memory ZIP reader for uploads |
 
-**Read first:** [PROTOCOL.md: the Smelter](../../../../docs/PROTOCOL.md#importing-history-the-smelter-smelter)
+**Read first:** [protocol reference: the Smelter](../../../../docs/protocol/smelter.md#importing-history-the-smelter-smelter)
 and [SECURITY.md: Imports](../../../../docs/SECURITY.md#imports-the-smelter) (archive limits).
 
 **Tests:** unit tests in each reader; end to end in

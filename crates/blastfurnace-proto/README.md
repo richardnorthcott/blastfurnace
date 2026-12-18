@@ -17,7 +17,7 @@ permissions), `links.rs` (card link schemes), `files.rs`, `e2ee.rs`,
 spec section it implements.
 
 **Rules:** any change to an op or the event format is a protocol change:
-update the spec (or [PROTOCOL.md](../../docs/PROTOCOL.md)) and keep old events readable. A
+update the spec (or [docs/protocol](../../docs/protocol/README.md)) and keep old events readable. A
 new signature context string goes in spec §3.5. A new card button action
 goes in `CARD_ACTIONS` and spec §5.13.
 

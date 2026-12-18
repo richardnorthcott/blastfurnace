@@ -16,7 +16,7 @@ Two ends, which may be the same server:
 Wire records and the card rule: `crates/blastfurnace-proto/src/weld.rs`.
 The Slack app manifest: `docs/weld-slack-manifest.json`.
 
-**Read first:** spec §15, [PROTOCOL.md: Weld](../../../../docs/PROTOCOL.md#weld-weld),
+**Read first:** spec §15, [protocol reference: Weld](../../../../docs/protocol/federation.md#weld-weld),
 [SECURITY.md: Weld](../../../../docs/SECURITY.md#weld).
 
 **Tests:** unit tests in `company.rs`;

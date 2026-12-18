@@ -28,6 +28,6 @@ Flat files, by area:
 button's confirm rule goes in `cards.rs`.
 
 **Read first:** `docs/ARCHITECTURE.md` (the action API), then the spec
-or [PROTOCOL.md](../../../docs/PROTOCOL.md) section for the feature.
+or [docs/protocol](../../../docs/protocol/README.md) section for the feature.
 
 **Don't load:** `tests.rs` whole (about 6,000 lines); grep for the test.

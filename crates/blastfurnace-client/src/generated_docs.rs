@@ -21,6 +21,10 @@
 //!   entry of `blastfurnace_proto::CARD_ACTIONS`, from [`CARD_ACTION_DOCS`]
 //!   below; each row's "Asks first" is checked against the client's
 //!   confirm rule (`cards::needs_confirming`).
+//! - The protocol reference's index (`docs/protocol/README.md`,
+//!   `protocol-index`) and the old `docs/PROTOCOL.md`'s list of where each
+//!   section went (`protocol-moved`): every file in `docs/protocol/`, its
+//!   title (`#`) and its sections (`##`) with their anchors.
 //!
 //! Checked but not generated: `FEATURES` and `CLIENT_FEATURES` are
 //! identical and sorted; every name in the §7.4 table is a feature; every
@@ -34,6 +38,8 @@ use std::path::{Path, PathBuf};
 const REGENERATE: &str =
     "BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs";
 const SPEC: &str = "docs/spec/blastfurnace-protocol-1.0.md";
+const PROTOCOL_INDEX: &str = "docs/protocol/README.md";
+const PROTOCOL_MOVED: &str = "docs/PROTOCOL.md";
 
 /// One row of spec §5.13's card actions table.
 struct CardActionDoc {
@@ -216,8 +222,8 @@ fn features_informative(spec: &str) -> String {
         .filter(|n| !specified.contains(*n))
         .collect();
     wrap(&format!(
-        "These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md) \
-         and are informative in this draft: {}.",
+        "These features are specified, for now, only in the protocol reference \
+         ([docs/protocol/](../protocol/README.md)) and are informative in this draft: {}.",
         and_list(&rest)
     ))
 }
@@ -237,6 +243,81 @@ fn card_actions() -> String {
     out
 }
 
+/// A protocol file: its name, its title, and its `##` sections with anchors.
+type ProtocolFile = (String, String, Vec<(String, String)>);
+
+/// The protocol reference's files (`docs/protocol/*.md` but the index),
+/// each with its title and its `##` sections and their anchors.
+fn protocol_files() -> Vec<ProtocolFile> {
+    let dir = root().join("docs/protocol");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md") && n != "README.md")
+        .collect();
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        let text = read(&format!("docs/protocol/{name}"));
+        let mut title = String::new();
+        let mut sections = Vec::new();
+        for (level, heading, anchor) in headings(&text) {
+            match level {
+                1 if title.is_empty() => title = heading,
+                2 => sections.push((heading, anchor)),
+                _ => {}
+            }
+        }
+        out.push((name, title, sections));
+    }
+    out
+}
+
+/// The index of the protocol reference, with links relative to `base`.
+fn protocol_index(base: &str) -> String {
+    let mut out = String::new();
+    for (name, title, sections) in protocol_files() {
+        out.push_str(&format!("- [{title}]({base}{name})\n"));
+        for (h, a) in sections {
+            out.push_str(&format!("  - [{h}]({base}{name}#{a})\n"));
+        }
+    }
+    out
+}
+
+/// Every heading outside code blocks: its level, text and GitHub anchor
+/// (`-1`, `-2` … on repeats).
+fn headings(text: &str) -> Vec<(usize, String, String)> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut fence = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("```") {
+            fence = !fence;
+        }
+        if fence {
+            continue;
+        }
+        let level = line.bytes().take_while(|b| *b == b'#').count();
+        if level == 0 || !line[level..].starts_with(' ') {
+            continue;
+        }
+        let heading = line[level + 1..].trim().to_string();
+        let slug: String = heading
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect();
+        let n = seen.entry(slug.clone()).or_default();
+        let anchor = if *n == 0 { slug } else { format!("{slug}-{n}") };
+        *n += 1;
+        out.push((level, heading, anchor));
+    }
+    out
+}
+
 /// Every file with generated sections, and what each section holds.
 fn expected() -> Vec<(&'static str, String)> {
     let spec = read(SPEC);
@@ -248,7 +329,25 @@ fn expected() -> Vec<(&'static str, String)> {
         &features_informative(&spec),
     );
     let spec = put(&spec, SPEC, "card-actions", &card_actions());
-    vec![(SPEC, spec)]
+    let index = read(PROTOCOL_INDEX);
+    let index = put(
+        &index,
+        PROTOCOL_INDEX,
+        "protocol-index",
+        &protocol_index(""),
+    );
+    let moved = read(PROTOCOL_MOVED);
+    let moved = put(
+        &moved,
+        PROTOCOL_MOVED,
+        "protocol-moved",
+        &protocol_index("protocol/"),
+    );
+    vec![
+        (SPEC, spec),
+        (PROTOCOL_INDEX, index),
+        (PROTOCOL_MOVED, moved),
+    ]
 }
 
 #[test]

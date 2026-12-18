@@ -10,7 +10,7 @@ feature's HTTP API.
 commands). Big feature folders have their own README.
 
 **Read first:** `docs/ARCHITECTURE.md`, spec §8 (HTTP API) in the
-[spec](../../docs/spec/blastfurnace-protocol-1.0.md), and the [PROTOCOL.md](../../docs/PROTOCOL.md) section of the feature you
+[spec](../../docs/spec/blastfurnace-protocol-1.0.md), and the [docs/protocol](../../docs/protocol/README.md) section of the feature you
 touch. Running it: `docs/RUNNING.md`; threats: `docs/SECURITY.md`.
 
 **Rules:** new features get a name in `FEATURES` here and in the

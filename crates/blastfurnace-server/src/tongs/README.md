@@ -12,7 +12,7 @@ with actions back on the tool from the post's card (`tool_action`).
 Basecamp is separate (`../basecamp.rs`); the Smelter reuses these
 clients for whole-history imports (`../smelter/api.rs`).
 
-**Read first:** [PROTOCOL.md: Project tools](../../../../docs/PROTOCOL.md#project-tools-tongs).
+**Read first:** [protocol reference: Project tools](../../../../docs/protocol/integrations.md#project-tools-tongs).
 
 **Adding a tool:** a `Tool` variant in `mod.rs` and one file here that
 reads items into `Item`, with unit tests against canned API answers.

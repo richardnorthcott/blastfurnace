@@ -14,7 +14,7 @@ scheduled messages are `../scheduled.rs`.
 | `translate.rs` | `translate`: through the server's AI (`../ai.rs`) and the prompt firewall |
 | `export.rs` | `space_export`: a space as a signed ZIP |
 
-**Read first:** [PROTOCOL.md: More everyday chat](../../../../docs/PROTOCOL.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2);
+**Read first:** [protocol reference: More everyday chat](../../../../docs/protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2);
 privacy rules in [SECURITY.md](../../../../docs/SECURITY.md#read-receipts) (read receipts,
 translation, space exports).
 

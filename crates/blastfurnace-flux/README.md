@@ -12,7 +12,7 @@ messages, NIP-42), `thread.rs` (where a reply sits), `bech32.rs`.
 **Used by:** `crates/blastfurnace-server/src/flux/` (links, relays,
 mapping); read its README for the server side.
 
-**Read first:** spec §10.7 and [PROTOCOL.md: Flux](../../docs/PROTOCOL.md#flux-buzz-and-nostr-flux).
+**Read first:** spec §10.7 and [protocol reference: Flux](../../docs/protocol/flux.md#flux-buzz-and-nostr-flux).
 
 **Tests:** unit tests in each file; end to end in
 `crates/blastfurnace-client/src/tests_flux.rs`.

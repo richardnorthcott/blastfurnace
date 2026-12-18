@@ -16,7 +16,7 @@ The wire records (invites, rotations) and RFC 9421 signing live in
 `crates/blastfurnace-proto/src/federation.rs` and `httpsig.rs`.
 
 **Read first:** spec §14 (`docs/spec/blastfurnace-protocol-1.0.md`), then
-[PROTOCOL.md: Federation](../../../../docs/PROTOCOL.md#federation-federation) and
+[protocol reference: Federation](../../../../docs/protocol/federation.md#federation-federation) and
 [SECURITY.md: Federation](../../../../docs/SECURITY.md#federation).
 
 **Tests:** `crates/blastfurnace-client/tests/federation.rs` (two servers)

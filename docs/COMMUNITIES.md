@@ -8,7 +8,7 @@ product a bot with its own slash commands. If you outgrow the server, or
 disagree with how it is run, take the community with you. It stays on
 the same protocol, so the same apps and clients keep working.
 
-The wire details are in [PROTOCOL.md](PROTOCOL.md#communities-and-bot-apps-community-apps)
+The wire details are in [protocol/communities.md](protocol/communities.md)
 and, for webhooks and interaction tokens, in the spec
 ([§9.5](spec/blastfurnace-protocol-1.0.md#95-app-webhooks-and-interaction-tokens)).
 

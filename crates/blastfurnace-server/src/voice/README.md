@@ -13,7 +13,7 @@ stages use an SFU the admin runs.
 Rooms in shared spaces are relayed to their home: `../federation/voice.rs`.
 The client's side is `crates/blastfurnace-client/src/voice.rs`.
 
-**Read first:** [PROTOCOL.md: Voice, video and stages](../../../../docs/PROTOCOL.md#voice-video-and-stages-voice-voicesfu-voicestage),
+**Read first:** [protocol reference: Voice, video and stages](../../../../docs/protocol/voice.md#voice-video-and-stages-voice-voicesfu-voicestage),
 spec §8.8 and §14.10, [SECURITY.md: Voice and video calls](../../../../docs/SECURITY.md#voice-and-video-calls).
 
 **Tests:** unit tests in both files;

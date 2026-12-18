@@ -13,7 +13,7 @@ required and never an authority.
 
 Wire records: `crates/blastfurnace-proto/src/hub.rs`.
 
-**Read first:** spec §16, then [PROTOCOL.md: Hub](../../../../docs/PROTOCOL.md#hub-hub) and
+**Read first:** spec §16, then [protocol reference: Hub](../../../../docs/protocol/federation.md#hub-hub) and
 [SECURITY.md: Hub](../../../../docs/SECURITY.md#hub).
 
 **Don't load:** `crates/blastfurnace-client/tests/reference_hub/` unless

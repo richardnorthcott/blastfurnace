@@ -31,7 +31,7 @@ Flat files, by area (folders have their own README):
   `mail/`, `slack/`, `smelter/`, `tongs/`, `tuyeres/`.
 
 **Read first:** `docs/ARCHITECTURE.md`, then the spec section or
-[PROTOCOL.md](../../../docs/PROTOCOL.md) section for the feature you touch.
+[docs/protocol](../../../docs/protocol/README.md) section for the feature you touch.
 
 **Don't load:** `desk.html`, `form.html`, `forms.html` (served pages).
 
