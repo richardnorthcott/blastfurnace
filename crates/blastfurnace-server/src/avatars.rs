@@ -130,6 +130,12 @@ pub fn store(srv: &crate::Server, s: &Store, p: &Picture) -> Result<String> {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![hash, f.id, p.mime, p.width, p.height, now_ms()],
         )?;
+    } else {
+        // Stored again: [`sweep`] leaves it be until it is put to use.
+        s.conn().execute(
+            "UPDATE srv_avatars SET created_at = ?2 WHERE sha256 = ?1",
+            params![hash, now_ms()],
+        )?;
     }
     Ok(hash)
 }
@@ -182,10 +188,12 @@ fn in_use(s: &Store, hash: &str) -> Result<bool> {
 
 /// Forgets pictures nothing uses (their files go at the attachment sweep).
 pub fn sweep(s: &Store) -> Result<usize> {
+    // A picture stored in the last hour may not be in use yet (a Gravatar
+    // is kept, then recorded), so only older ones go.
     let all: Vec<String> = s
         .conn()
-        .prepare("SELECT sha256 FROM srv_avatars")?
-        .query_map([], |r| r.get(0))?
+        .prepare("SELECT sha256 FROM srv_avatars WHERE created_at < ?1")?
+        .query_map([now_ms() - 3_600_000], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     let mut gone = 0;
     for h in all {

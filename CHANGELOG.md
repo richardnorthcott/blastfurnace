@@ -23,8 +23,21 @@ All notable changes are recorded here. The format follows
   itself so browsers never contact Gravatar; the admin setting
   `counter_gravatar_default` makes Gravatar the default. The Counter's
   page and The Forecourt show staff and customer pictures.
-  `avatar_fetch` downloads and checks one. Engine migration 10 adds the
+  `avatar_fetch` downloads and checks one. Engine migration 11 adds the
   account's picture to the directory.
+- **Time tracking** (feature `time`). Timers and hand-logged time on
+  tasks and posts, as signed `time_set` / `time_delete` events in the
+  task's space, so they sync to every member and work offline:
+  `time_start` (one running timer per person; starting another stops it),
+  `time_stop`, `time_log` (1 to 1440 minutes), `time_entries`,
+  `time_delete` (your own, or anyone's with `manage.posts`) and
+  `time_report` by person, task, space or day.
+- **Workload** (feature `workload`). Tasks gain `estimate_minutes` (kept
+  when an older app re-saves a task) and task rows list `assignees`.
+  `workload` shows, per person over a range, each open task's estimate
+  spread from its start to its due date, the time logged, and their
+  weekly capacity scaled to the range (`workload_capacity_set`; kept by
+  the server, set by yourself or a server admin).
 - **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
   of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
   label}`, shaped as a post's, on the idea scale (Spark, Flame,

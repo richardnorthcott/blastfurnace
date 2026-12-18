@@ -217,6 +217,10 @@ pub struct TaskRow {
     pub depends_on: Vec<crate::plan::DepRow>,
     /// Goals it counts toward, directly or through its post (`goals`).
     pub goals: Vec<String>,
+    /// How long the work should take, in minutes (`workload`).
+    pub estimate_minutes: Option<i64>,
+    /// Who the task is assigned to: its owner, as a list (`workload`).
+    pub assignees: Vec<Person>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1331,7 +1335,10 @@ impl Store {
                     updated_at,
                 )| {
                     let plan = self.task_plan(&id)?;
+                    let owner = owner.map(|o| self.person(&o)).transpose()?;
                     Ok(TaskRow {
+                        estimate_minutes: plan.estimate_minutes,
+                        assignees: owner.iter().cloned().collect(),
                         start: plan.start,
                         milestone: plan.milestone,
                         depends_on: plan.depends_on,
@@ -1343,7 +1350,7 @@ impl Store {
                         post_title,
                         comment,
                         title,
-                        owner: owner.map(|o| self.person(&o)).transpose()?,
+                        owner,
                         due,
                         status,
                         priority,

@@ -52,7 +52,7 @@ Part of the [protocol reference](README.md).
 | `comment_create` | comment, post, parent?, body, comment_kind (comment, decision, task, question, run_result, moved, system), anchor?, card? |
 | `comment_edit` | comment, body |
 | `branch` | new_post, from_post, from_comment, title, mode (copy, move) |
-| `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels, start?, milestone?, depends_on?, clear? (see [Plans](#plans-dependencies-goals-and-portfolios)) |
+| `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels, start?, milestone?, depends_on?, clear?, estimate_minutes? (see [Plans](#plans-dependencies-goals-and-portfolios) and [Time tracking](#time-tracking-and-workload-time-workload)) |
 | `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
 | `goal_link` | goal, target (a task or post), on |
 | `react` | target, emoji, on |
@@ -71,6 +71,8 @@ Part of the [protocol reference](README.md).
 | `emoji_set` | name, file?, sticker?, removed? |
 | `poll_set` | poll, post, question, options, multi?, anonymous?, closes_at?, results, closed? |
 | `poll_vote` | poll, choices |
+| `time_set` | entry, task?, post?, started_at, minutes?, note? (see [Time tracking](#time-tracking-and-workload-time-workload)) |
+| `time_delete` | entry |
 
 ### Cards (feature `cards`)
 
@@ -179,6 +181,89 @@ tasks are overdue; `at_risk` when a goal is at risk, a task is overdue, a
 task due within a week waits for unfinished work, or nothing has happened
 for a week with tasks open; else `on_track`. `reasons` says which, worst
 first.
+
+### Time tracking and workload (`time`, `workload`)
+
+Time people spend on tasks and posts, and what that leaves for each
+person over a stretch of days. Times are milliseconds since 1970.
+
+**Time entries are signed events**, like tasks: a `time_set` in the space
+of the task or post the time is on. So they reach every member's
+replica, can be logged offline, and every replica checks the same
+rules. Ids start `te_`.
+
+```json
+{"kind": "time_set", "entry": "te_…", "task": "t_…", "started_at": 1797240000000}
+{"kind": "time_set", "entry": "te_…", "task": "t_…", "post": "p_…", "started_at": 1797240000000, "minutes": 42, "note": "Reviewed the layout"}
+{"kind": "time_delete", "entry": "te_…"}
+```
+
+- An entry is on a task (`post`, when given, must be the task's post) or
+  on a post. There are no entries outside a space: for time of your own,
+  use a post in a space only you are in.
+- `minutes` is 1 to 1440 (a day); left out, the entry is a running timer.
+  `note` is at most 1000 bytes and is sealed in encrypted spaces.
+- `started_at` must be within a year before the event's `ts` and not
+  more than five minutes after it.
+- Only the entry's author sets it, and only members of the space track
+  time there. A stopped entry can't run again. A `time_set` for a new
+  running timer is refused by the host while its author has another one
+  running in any space they are still in: one timer per person.
+- `time_delete` is for the entry's author, or anyone with `manage.posts`
+  in the space (admins and owners by default).
+- Whoever is in a space sees its entries; nobody else does.
+
+**Estimates.** `task_set` gains `estimate_minutes` (1 to 100000). Like
+`start`, left out it keeps the task's estimate, so older apps that re-save
+a task don't wipe it; `clear: ["estimate_minutes"]` removes it. Task rows
+(`tasks`) carry `estimate_minutes` and `assignees` (the owner, as a list;
+empty when there is none).
+
+**Capacity** is about a person, not a space, so the server keeps it:
+`GET /v1/workload/capacity` answers `{capacity: [{person, minutes_per_week, updated_at}]}`
+for the caller and everyone who shares a space with them;
+`PUT /v1/workload/capacity {person?, minutes_per_week}` sets it (0 to
+10080; `null` clears). Anyone sets their own; a server admin may set
+anyone's, which goes in the audit log.
+
+| Action | Answer |
+| --- | --- |
+| `time_start {task or post, note?}` | `{entry, event, pending, stopped}`: stops the running timer first, if any (`stopped` is what `time_stop` answers) |
+| `time_stop` | `{entry, minutes, event, pending}`: minutes are rounded to the nearest, 1 to 1440 |
+| `time_log {task or post, minutes, at?, note?}` | `{entry, event, pending}`; `at` is when the time began, by default `minutes` ago |
+| `time_entries {space?, person?, since?, until?}` | `[{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]`, newest first; `since` and `until` (not included) bound `started_at`; a running timer counts the minutes so far |
+| `time_delete {id}` | `{event, pending}` |
+| `time_report {space?, by, since, until, utc_offset?}` | `[{key, label, minutes}]`. `by`: `person` (key an account id, label the name), `task` (a task id and title; time on a post without a task is keyed by the post's id and title), `space`, or `day` (`YYYY-MM-DD`, `utc_offset` minutes east of UTC, in date order). The others come most minutes first |
+| `workload {space?, since, until}` | `[{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]` |
+| `workload_capacity_set {person?, minutes_per_week}` | `{person, minutes_per_week}` |
+
+```json
+{"action": "time_log", "task": "t_…", "minutes": 90, "note": "Pairing"}
+{"action": "time_report", "space": "s_…", "by": "day", "since": 1797206400000, "until": 1797811200000, "utc_offset": 540}
+[{"key": "2026-12-14", "label": "2026-12-14", "minutes": 150}, {"key": "2026-12-15", "label": "2026-12-15", "minutes": 42}]
+{"action": "workload", "space": "s_…", "since": 1797206400000, "until": 1797811200000}
+[{"person": {"id": "a_…", "handle": "ken", "name": "Ken", "agent": false},
+  "tasks": [{"task": "t_…", "title": "Build", "space": "s_…", "status": "doing", "due": 1798416000000,
+             "start": 1796601600000, "estimate_minutes": 1200, "planned_minutes": 400, "logged_minutes": 90}],
+  "planned_minutes": 400, "logged_minutes": 90, "capacity_minutes": 2400}]
+```
+
+**How workload counts.** For each person, over `[since, until)` in the
+spaces the caller is in (or the one `space`):
+
+- **Planned**: every open (`todo` or `doing`) task they own whose window
+  touches the range. Its estimate is spread evenly over the window, from
+  `start` to `due`, and the part inside the range counts, rounded to the
+  nearest minute. A task with only a due date (milestones too) puts all
+  of it on the due date; one with only a start, on the start. Tasks with
+  neither are unscheduled and left out. Tasks without an estimate are
+  listed with 0. Time already logged doesn't lower it.
+- **Logged**: the minutes of their time entries that started in the
+  range (a running timer counts the minutes so far), on any task or post;
+  each task in the list shows its own share. Tasks they logged time on
+  are listed even when done or someone else's.
+- **Capacity**: their weekly capacity times the range's length in weeks,
+  rounded; `null` when they have none or the server can't be reached.
 
 ## Versions and capabilities
 
