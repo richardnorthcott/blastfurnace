@@ -428,6 +428,11 @@ CREATE TABLE poll_votes(
     PRIMARY KEY(poll, account)
 );
 "#,
+    // 10: profile pictures (feature `avatars`): the SHA-256 of the
+    // account's picture, from the directory.
+    r#"
+ALTER TABLE accounts ADD COLUMN avatar TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

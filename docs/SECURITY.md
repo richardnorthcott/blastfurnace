@@ -431,6 +431,66 @@ never opens a file beyond reading an image's size from its header; the
 text an agent reads (`file_download` with `text`) is the first 256 KiB of
 a UTF-8 file, with secrets redacted by the firewall, marked untrusted.
 
+## Profile pictures
+
+Pictures (feature `avatars`) are untrusted images that browsers show
+inline, so they are held to more than attachments are:
+
+- **Cleaned, not just checked.** A picture must be a PNG, JPEG, GIF or
+  WebP of at most 2 MiB and 1024×1024 pixels. The server walks the
+  file's structure and writes it again with only what draws the image:
+  text chunks, EXIF, XMP, IPTC, comments, application blocks, a GIF's
+  later frames and an APNG's animation are dropped (PNG checksums are
+  checked). Anything after the image's end other than zero padding (a
+  file that is also a zip or a page), a structure it doesn't know, an
+  animated WebP, SVG, or markup or `javascript:` anywhere in what is left
+  is refused. Cleaning is idempotent, and the app cleans a picture on the
+  device before it is sent, so a phone's location never reaches the
+  server. Nothing is decoded: no image library runs on the server.
+- **Served so it can't run.** `GET /v1/avatars/<sha256>` sends only the
+  four image types, with `nosniff`, `Content-Security-Policy: default-src
+  'none'; sandbox`, `Content-Disposition: inline` and no referrer. The
+  name is the SHA-256 of the cleaned bytes, so caches, apps and partner
+  servers check what they get, and the URL says nothing about whose
+  picture it is. Anyone who knows the name may fetch it (public pages
+  need that); a name is only learned from the directory, a view, or a
+  public Counter page that shows that picture. A picture nothing uses any
+  more stops being served at once and is deleted within a day. The
+  bytes are kept like attachments (encrypted blobs).
+- **Who sets what.** People set their own; an agent's picture is set by
+  the agent, by whoever manages its app, or by a server admin; server
+  admins may take anyone's down. Pictures of another server's people are
+  set only on their home server. Changes are audited and limited to 30
+  an hour per person.
+- **Partners** learn a picture's name with the directory, inside the
+  signed server-to-server batches, as they learn names and device keys
+  (the home server's word, as the rest of the directory is). They fetch
+  the bytes with a signed request (`GET /v1/federation/avatars/<sha256>`)
+  that the home server answers only for a peer with an active link and a
+  picture of someone in a space it shares with that peer; the partner
+  checks the hash and that the picture is already clean, then serves it
+  itself. A failed fetch isn't retried for 10 minutes.
+- **Counter customers** choose none (the default), an upload (with a
+  proof-of-work stamp; 10 changes an hour per address, 20 a day per
+  customer), or Gravatar. Their picture is shown on their own ticket, and
+  on The Forecourt next to their first name if the ticket is public;
+  never their address. Team members' pictures appear on replies they let
+  out to customers.
+- **Gravatar.** When a customer chooses Gravatar, or an admin turns on
+  `counter_gravatar_default` (off unless set) for customers who haven't
+  chosen, **this server sends Gravatar the SHA-256 of the customer's
+  trimmed, lower-cased email address** (`https://gravatar.com/avatar/<hash>?d=404&s=256`).
+  Gravatar learns that someone with that address wrote to a desk on this
+  server, from this server's address; it never sees the customer's or
+  readers' browsers, because the server fetches the picture itself
+  (through the outbound guard: public addresses only, no redirects, 8
+  seconds, 2 MiB), cleans it, caches it for 7 days (a missing one for a
+  day, a failure for 10 minutes) and serves it from its own address. At
+  most 600 Gravatar fetches an hour leave the server. The Gravatar
+  address can be changed only in debug builds (for tests). An address's
+  hash is kept with the cached picture. Customers who choose none or an
+  upload cause no Gravatar request.
+
 ## Flux (Buzz and Nostr)
 
 Nostr signatures are BIP-340 Schnorr over secp256k1: classical, with no
@@ -1125,8 +1185,8 @@ server, never through the hub.
 ## Outbound requests
 
 Requests to addresses that people or apps give the server (app webhooks,
-community and Counter `notify_url`s, workflow `call_url` steps) go
-through one guard (`outbound.rs`). The address is checked when it is
+community and Counter `notify_url`s, workflow `call_url` steps), and the
+server's own Gravatar fetches, go through one guard (`outbound.rs`). The address is checked when it is
 saved: `https://` only, no user name or password, no name that is never
 on the internet (`localhost`, a name without a dot, `*.local`,
 `*.localhost`, `*.internal`, `*.home.arpa`, `*.lan`) and no private,

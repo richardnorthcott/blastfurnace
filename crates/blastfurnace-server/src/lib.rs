@@ -16,6 +16,7 @@ pub mod anchor;
 pub mod apps;
 pub mod attachments;
 pub mod automod;
+pub mod avatars;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
@@ -347,6 +348,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(forms::routes())
         .merge(files::routes())
         .merge(attachments::routes())
+        .merge(avatars::routes())
         .merge(roles::routes())
         .merge(automod::routes())
         .merge(calendar::community_routes())
@@ -417,6 +419,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("apps.queue", 1),
     ("audit", 1),
     ("automod", 1),
+    ("avatars", 1),
     ("basecamp", 1),
     ("bellows", 1),
     ("bellows.digest", 1),
@@ -1735,6 +1738,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     workflow::spawn(srv.clone());
     files::spawn(srv.clone());
     attachments::spawn(srv.clone());
+    avatars::spawn(srv.clone());
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
     forge_queue::spawn(srv.clone());

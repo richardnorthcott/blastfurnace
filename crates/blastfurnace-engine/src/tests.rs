@@ -19,6 +19,7 @@ impl User {
                 handle: handle.into(),
                 name: handle.to_uppercase(),
                 agent: false,
+                avatar: None,
             })
             .unwrap();
         let pk = key.public();
@@ -1501,6 +1502,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              ALTER TABLE runs DROP COLUMN artifacts;
              DROP INDEX events_redacted_by;
              ALTER TABLE events DROP COLUMN redacted_by;
+             ALTER TABLE accounts DROP COLUMN avatar;
              UPDATE events SET json = json_set(json, '$.event.op.card', json('{\"kind\":\"x\",\"title\":\"old card words\"}'))
                WHERE redacted = 1 AND kind IN ('post_create', 'comment_create');
              UPDATE meta SET v = '5' WHERE k = 'schema';",
@@ -1529,16 +1531,19 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
             .query_row("SELECT v FROM meta WHERE k = 'schema'", [], |r| r.get(0))
             .unwrap()
     };
-    assert_eq!(schema(&host), "9");
+    // The newest migration (10: accounts' pictures).
+    assert_eq!(schema(&host), "10");
     // As a build of main with placeholders 9 to 11 left it: roles at 12.
     host.conn
         .execute_batch(
             "UPDATE meta SET v = '12' WHERE k = 'schema';
+             ALTER TABLE accounts DROP COLUMN avatar;
              DELETE FROM meta WHERE k = 'schema_numbering';",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
-    assert_eq!(schema(&host), "9");
+    // Taken back to 9 (roles), then on through 10.
+    assert_eq!(schema(&host), "10");
     // Once marked, a 12 is a real 12 and is left alone.
     host.conn
         .execute_batch("UPDATE meta SET v = '12' WHERE k = 'schema';")

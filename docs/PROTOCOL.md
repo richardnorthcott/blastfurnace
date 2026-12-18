@@ -798,6 +798,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /v1/workflow-hook/{id}` | Start a webhook workflow (HMAC-SHA256 of the body in `X-Blastfurnace-Signature`) |
 | `GET/POST /v1/forms`, `PUT/DELETE /v1/forms/{id}`, `GET /v1/forms/{id}/submissions`, `POST /v1/forms/{id}/submit`, `POST /v1/forms/grant` | Intake forms (`forms`); see below |
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |
+| `GET /v1/avatars/{sha256 \| account}`, `PUT/POST/DELETE /v1/avatar`, `GET/POST /v1/public/desk/{slug}/picture` | Profile pictures (`avatars`); see below |
 | `GET/POST /v1/files`, `DELETE /v1/files/{id}`, `POST /v1/files/{id}/sync`, `GET /v1/files/{id}/sign-in`, `GET /v1/files/oauth` | File stores (ids `fs_…`) |
 | `POST /v1/files/uploads`, `POST/DELETE /v1/files/uploads/{id}`, `POST /v1/files/uploads/{id}/finish`, `GET /v1/files/{id}` (ids `f_…`), `GET /v1/files/{id}/info`, `GET /v1/files/{id}/text`, `GET /v1/files/attached`, `POST /v1/files/{id}/library` | File attachments (`files.attachments`); see below |
 | `GET/POST /v1/integrations`, `DELETE /v1/integrations/{id}`, `GET/PUT /v1/spaces/{id}/integrations`, `GET/DELETE /v1/admin/integrations[/{id}]` | Integration tokens (`integrations`); see below |
@@ -1348,6 +1349,111 @@ plan: the host records which server holds the file and fetches it on
 demand with a signed server-to-server request, checking the hash in the
 event; partners do the same for their readers. Bridges (Slack, Flux,
 the Tuyeres) carry a link to the post, not the bytes.
+
+## Profile pictures (`avatars`)
+
+People and agents may have a picture; Counter customers too. A picture
+is a PNG, JPEG, GIF (its first frame) or WebP of at most 2 MiB and
+1024×1024 pixels. Before it is kept, it is **cleaned**: written again
+with only what draws the image (no text chunks, EXIF, XMP, comments,
+application blocks, later frames or animation), and refused if anything
+follows the image's end, if it holds markup, if it is SVG or an animated
+WebP, or if its structure is unknown or damaged
+(`blastfurnace_proto::avatar::clean`, the same code on every device and
+server; cleaning twice changes nothing). The client core cleans on the
+device, so metadata never leaves it; the server cleans again.
+
+A picture is named by the SHA-256 of its cleaned bytes, in hex, and
+served at `/v1/avatars/<sha256>`. Wherever a view shows a person
+(`Person`: feed and post authors, comments, bumps, members, `people`,
+the web client's `/v1/view/*`), it carries
+
+```json
+{"id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false,
+ "avatar": {"url": "/v1/avatars/9c1f…e2", "hash": "9c1f…e2"}}
+```
+
+`url` is relative to the server. `avatar` is left out when there is no
+picture, so older apps see nothing new. In the directory
+(`GET /v1/directory`, and the accounts that travel between servers) an
+account's `avatar` is just the hash, and the directory's version changes
+when a picture does, so devices learn it with their next sync.
+
+| Route | |
+|---|---|
+| `GET /v1/avatars/{sha256}?s=` | the picture, to anyone who knows its name; `404` once nothing uses it. `s` (64, 128, 256…) is the size the app will draw: a hint, the picture sent may be larger. `Content-Type` the image's, `ETag: "<sha256>"` (`If-None-Match` → `304`), `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer` |
+| `GET /v1/avatars/{account}?s=` | signed in: that account's current picture (`Cache-Control: private, max-age=60`) |
+| `PUT /v1/avatar[?account=]` (the image as the body) | set yours, or an agent's you manage → `{account, avatar: {url, hash, mime, width, height}}` |
+| `POST /v1/avatar {account?, file?, clear?}` | the same from a file you uploaded and haven't attached (`f_…`, see File attachments; the upload is let go), or `clear: true` |
+| `DELETE /v1/avatar[?account=]` | take it down → `{account, avatar: null}` |
+
+`account` is an id or a handle. You may set your own picture. An agent's
+is set by the agent, by whoever manages the app it belongs to (its
+owner, its team's admins) or by a server admin; a server admin may take
+anyone's down. Another server's people set theirs on their own server
+(`forbidden` here). At most 30 changes an hour per person (`429`).
+
+```json
+{"action": "avatar_set", "file": "/Users/aiko/Pictures/me.jpg"}
+-> {"account": "a_…", "avatar": {"url": "/v1/avatars/4b2e…", "hash": "4b2e…",
+    "mime": "image/jpeg", "width": 512, "height": 512}}
+{"action": "avatar_set", "account": "kiln", "data": "iVBORw0KGgo…"}
+{"action": "avatar_clear"}
+-> {"account": "a_…", "avatar": null}
+{"action": "avatar", "account": "ken"}
+-> {"account": "a_…", "handle": "ken", "name": "Ken", "avatar": {"url": "/v1/avatars/…", "hash": "…"}}
+{"action": "avatar_fetch", "account": "ken", "size": 128, "save_to": "/tmp/ken.png"}
+-> {"hash": "…", "mime": "image/png", "size": 18233, "verified": true, "path": "/tmp/ken.png"}
+```
+
+`avatar_set` takes `file` (a path on the device, an `f_` id or a file
+object) or `data` (base64; what agents over `/mcp` send, where paths are
+refused). `avatar_fetch {account? | hash?, size?, save_to?}` downloads a
+picture and checks it against its hash; without `save_to` it answers
+`data` in base64. `save_to` names a file on the device, so it is refused
+in a client running inside a server.
+
+**Federation.** An account's `avatar` hash travels with the rest of its
+directory entry in the signed batches between servers. The first time a
+partner shows a picture it doesn't hold, it fetches it with a signed
+`GET /v1/federation/avatars/{sha256}` from the person's home server (or
+another server it shares a space with them on) → `{sha256, mime, data}`
+(base64). The answering server requires an active link with the asker
+and the picture to be someone's in a space they share. The partner
+checks the hash and that cleaning the bytes changes nothing, keeps them,
+and serves them at its own `/v1/avatars/{sha256}`. A new picture reaches
+partners with that person's next event in the shared space. A failed
+fetch is not tried again for 10 minutes.
+
+**Counter customers** choose `none` (the default), `upload` or
+`gravatar`, with their ticket's token (`X-Counter-Token`) or their link's
+(`X-Counter-Customer`); the choice is kept per desk and address:
+
+| Route | |
+|---|---|
+| `GET /v1/public/desk/{slug}/picture` | `{use, chosen, avatar, gravatar_default}` |
+| `POST /v1/public/desk/{slug}/picture {use: none\|upload\|gravatar, data?, stamp, nonce}` | `data` is the picture in base64 (`upload`) → `{use, avatar}`. A proof-of-work stamp as for every public write; 10 an hour per address, 20 a day per customer |
+
+```json
+POST /v1/public/desk/help/picture  (X-Counter-Token: …)
+{"use": "gravatar", "stamp": "1797…", "nonce": "4411"}
+-> {"use": "gravatar", "avatar": {"url": "/v1/avatars/77ad…", "hash": "77ad…"}}
+```
+
+For `gravatar` the server itself fetches
+`https://gravatar.com/avatar/<SHA-256 of the trimmed, lower-cased address>?d=404&s=256`
+(through its outbound guard), cleans and caches the picture for 7 days
+(a missing one for a day, a failure for 10 minutes), and serves it at
+`/v1/avatars/<sha256 of the picture>`: browsers never contact Gravatar,
+and the address's hash is never shown. The admin setting
+`counter_gravatar_default` (off unless set; `set_admin_settings`) gives
+customers who haven't chosen their Gravatar, fetched in the background
+the first time they are shown. Messages a customer sees (their ticket,
+The Forecourt, and the staff views of a ticket) carry `avatar` for each
+writer: the team member's picture or the customer's, and nothing else
+about them. Tickets in `GET /v1/desk` and `GET /v1/desk/ticket` carry the
+customer's `avatar`. The Counter's page shows them (`img-src 'self'`) and
+lets a customer pick one on their ticket.
 
 ## Importing history: the Smelter (`smelter`)
 
@@ -2439,7 +2545,7 @@ admins):
 | `GET /v1/desks` | `[{space, slug, name, open, forum, waiting, overdue}]` |
 | `GET /v1/desk?space&status` | `{slug, config, tickets: [ticket]}`, most urgent first |
 | `PUT /v1/desk {space, slug, config}` | space admins; the keys of `config` given replace the desk's, the rest stay → `{slug, email_secret, config, mail_address, widget}` |
-| `GET /v1/desk/ticket?id` | one `ticket` with `messages: [{at, customer, author, body}]` (what the customer sees) |
+| `GET /v1/desk/ticket?id` | one `ticket` with `messages: [{at, customer, author, body, avatar}]` (what the customer sees; `avatar` with `avatars`) |
 | `PUT /v1/desk/ticket {ticket, status?, priority?, assignee?, kind?, public?, tags?}` | `{ok}` |
 | `POST /v1/desk/reply {ticket, comment}` | lets the member's comment out to the customer → `{ok, mailed}` (`mailed`: the outbox id when it went by project mail) |
 | `POST /v1/desk/link {ticket, kind: post\|list_item, target, title}` | notes an escalation or a list item |

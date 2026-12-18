@@ -733,6 +733,7 @@ pub fn tickets(s: &Store, account: &str, space: &str, status: Option<&str>) -> R
         let sla = sla::of(s, &cfg, &id, now)?;
         r["overdue"] = json!(sla["state"] == "breached");
         r["sla"] = sla;
+        r["avatar"] = crate::avatars::customer(s, space, r["email"].as_str().unwrap_or(""));
         extras(s, &id, r)?;
     }
     Ok(json!({ "slug": slug, "config": cfg, "tickets": rows }))
@@ -974,7 +975,8 @@ pub fn ticket_detail(s: &Store, account: &str, id: &str) -> Result<Value> {
     let mut v = json!({ "id": id, "space": space, "number": number, "post": post, "email": email, "name": name, "subject": subject,
         "kind": kind, "status": status, "priority": priority, "assignee": assignee, "public": public, "sla_due": sla_due,
         "first_reply_at": first, "created_at": created, "links": serde_json::from_str::<Value>(&links).unwrap_or(json!([])),
-        "messages": messages(s, id)?, "sla": sla::of(s, &cfg, id, sla::now(s))? });
+        "messages": messages(s, id)?, "sla": sla::of(s, &cfg, id, sla::now(s))?,
+        "avatar": crate::avatars::customer(s, &space, &email) });
     extras(s, id, &mut v)?;
     Ok(v)
 }
@@ -1063,12 +1065,42 @@ pub fn public_ticket(s: &Store, slug: &str, token: &str) -> Result<Value> {
     )
 }
 
+/// The conversation the customer sees. Each message carries its writer's
+/// picture (`avatar`, feature `avatars`): the team member's, or the
+/// customer's as they chose it; nothing else about them.
 fn messages(s: &Store, ticket: &str) -> Result<Vec<Value>> {
-    let mut q = s.conn().prepare("SELECT at, from_customer, author, body FROM srv_ticket_messages WHERE ticket = ?1 ORDER BY at")?;
-    let v = q
-        .query_map([ticket], |r| Ok(json!({ "at": r.get::<_, i64>(0)?, "customer": r.get::<_, bool>(1)?, "author": r.get::<_, String>(2)?, "body": r.get::<_, String>(3)? })))?
+    let mut q = s.conn().prepare(
+        "SELECT m.at, m.from_customer, m.author, m.body, c.author, t.space, t.email
+         FROM srv_ticket_messages m JOIN srv_tickets t ON t.id = m.ticket
+         LEFT JOIN comments c ON c.id = m.comment WHERE m.ticket = ?1 ORDER BY m.at",
+    )?;
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(i64, bool, String, String, Option<String>, String, String)> = q
+        .query_map([ticket], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
         .collect::<Result<_, _>>()?;
-    Ok(v)
+    let mut out = Vec::with_capacity(rows.len());
+    for (at, customer, author, body, staff, space, email) in rows {
+        let avatar = if customer {
+            crate::avatars::customer(s, &space, &email)
+        } else {
+            match staff {
+                Some(a) => json!(s.person(&a)?.avatar),
+                None => Value::Null,
+            }
+        };
+        out.push(json!({ "at": at, "customer": customer, "author": author, "body": body, "avatar": avatar }));
+    }
+    Ok(out)
 }
 
 /// How to list The Forecourt.
@@ -1175,6 +1207,10 @@ pub fn routes(srv: Shared) -> Router<Shared> {
         .route("/v1/public/desk/{slug}/forum/vote", post(sdk::pub_vote))
         .route("/v1/public/desk/{slug}/link", post(sdk::pub_link))
         .route("/v1/public/desk/{slug}/mine", get(sdk::pub_mine))
+        .route(
+            "/v1/public/desk/{slug}/picture",
+            get(crate::avatars::pub_get_picture).post(crate::avatars::pub_set_picture),
+        )
         .layer(axum::middleware::from_fn_with_state(srv, widget::cors));
     Router::new()
         .route("/v1/desk", get(get_desk).put(put_desk))

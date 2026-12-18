@@ -1410,7 +1410,7 @@ the core ops whether or not it does.
 These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
 and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `agent_transcripts`, `ai.complete`,
-`ai.lend`, `ai.providers`, `apps.queue`, `automod`, `basecamp`,
+`ai.lend`, `ai.providers`, `apps.queue`, `automod`, `avatars`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
 `changes`, `channels`, `channels.inbound`, `code_workspace`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`,
