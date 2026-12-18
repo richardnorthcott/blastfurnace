@@ -178,3 +178,28 @@ does when it next marks one done.
 | `task {…, repeat?}`, `task_update {task, repeat?}` | `repeat: {every, interval?, until?}`; null stops it |
 | `task_status {task, status}` (and `task`, `task_update` with a status) | Marking a repeating task done also answers `next`, the occurrence's id |
 | `tasks`, `tree` | Each task also has `repeat`, `repeat_of` and `occurrence` |
+
+## Budgets (`budgets`)
+
+A space's budget is kept by the server, not signed: spend lives there
+too. Space admins (`manage.space`) set it; its members read it.
+
+| Route | |
+| --- | --- |
+| `PUT /v1/budget {space, amount, currency?, period?}` | Space admins. `amount` above 0 (null removes the budget), `currency` a three-letter code (USD unless given), `period` `month` (the default), `quarter`, `year` or `total`. Answers as `GET` |
+| `GET /v1/budget?space` | Members. `{space, amount, currency, period, period_start, period_end, spent, forecast, remaining, over, forecast_over, other_currencies, set_by, set_at}`, or `{space, amount: null}` with no budget |
+
+Periods are calendar months, quarters and years in UTC, the one holding
+now; a `total` budget runs from when it was set (or its period last
+changed) with no end (`period_end` null). `spent` sums the space's spend
+lines in the budget's currency from the period's start to now; lines in
+other currencies are totalled in `other_currencies`, not converted.
+`forecast` is straight-line: `spent` divided by the share of the period
+gone, `(now - period_start) / (period_end - period_start)`; with no end,
+or none of it gone, it is `spent`. `remaining` is `amount - spent`.
+Amounts are rounded to cents.
+
+| Action | Answer |
+| --- | --- |
+| `budget_set {space, amount, currency?, period?}` | As `GET /v1/budget` |
+| `budget {space}` | As `GET /v1/budget` |

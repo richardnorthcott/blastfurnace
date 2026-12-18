@@ -168,6 +168,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Repeating tasks.** A task can come back every day, week, month or
   working day, until a date; marking it done makes the next one, once,
   however many devices mark it done (`recurring`).
+- **Budgets.** A space admin gives a project a budget for the month,
+  quarter, year or in all; `budget` sets it against the space's recorded
+  spend with a straight-line forecast to the period's end. `budget`,
+  `budget_set` (`budgets`).
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

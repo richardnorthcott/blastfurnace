@@ -19,6 +19,7 @@ pub mod automod;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
+pub mod budgets;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
@@ -343,6 +344,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/hooks/{id}", post(webhook))
         .merge(desk::routes(srv.clone()))
         .merge(spend::routes())
+        .merge(budgets::routes())
         .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(forms::routes())
@@ -423,6 +425,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("bellows.digest", 1),
     ("bellows.when_build", 1),
     ("branching", 1),
+    ("budgets", 1),
     ("calendar", 1),
     ("cards", 1),
     ("cards.links", 1),

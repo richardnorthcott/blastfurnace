@@ -208,6 +208,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("form_open", "{form}: a link to fill in a form as yourself, for a web panel; good for 12 hours"),
     ("spend", "{by?: person|space|vendor|kind|item|month, days?}: AI and SaaS spend you can see, with what's missing"),
     ("spend_lines", "{limit?}: the latest spend lines"),
+    ("budget", "{space}: the space's budget against its spend: {amount, currency, period, period_start, period_end, spent, forecast, remaining, over, forecast_over, other_currencies}; amount null when it has none"),
+    ("budget_set", "{space, amount, currency?, period?: month|quarter|year|total}: set the space's budget (space admins); amount null removes it"),
     ("spend_add", "{vendor, item?, kind?: ai|saas|seat|infra|other, amount?, currency?, tokens_in?, tokens_out?, person?, space?, note?}: record spend; AI usage is priced from the model"),
     ("spend_import", "{file or csv, source?}: CSV of date,person,space,vendor,item,kind,amount,currency,note (invoices, seats, KeyRotate or FrontierStack exports)"),
     ("spend_prices", "Prices per million tokens for each model"),
@@ -1959,6 +1961,19 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let to = blastfurnace_proto::now_ms() + 1;
             let from = to - days * 86_400_000;
             c.get(&sess, &format!("/v1/spend?by={}&from={from}&to={to}", pct(&os(r, "by").unwrap_or_else(|| "person".into()))), std::time::Duration::from_secs(20))
+        }
+        "budget" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/budget?space={}", pct(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "budget_set" => {
+            let sess = c.require_session()?;
+            let amount = match r.get("amount") {
+                None | Some(Value::Null) => Value::Null,
+                Some(v) => json!(v.as_f64().or_else(|| v.as_str().and_then(|x| x.trim().parse().ok())).context("invalid: amount is a number (null removes the budget)")?),
+            };
+            c.put(&sess, "/v1/budget", &json!({"space": s(r, "space")?, "amount": amount,
+                "currency": os(r, "currency").unwrap_or_else(|| "USD".into()), "period": os(r, "period").unwrap_or_else(|| "month".into())}))
         }
         "spend_lines" => {
             let sess = c.require_session()?;

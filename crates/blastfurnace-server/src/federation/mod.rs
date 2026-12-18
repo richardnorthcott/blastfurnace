@@ -1160,6 +1160,9 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::MemberRemove { .. }
         | Op::NodeSet { .. }
         | Op::GoalSet { .. }
+        | Op::SprintSet { .. }
+        | Op::FieldDefSet { .. }
+        | Op::StatusDefSet { .. }
         | Op::ListSet { .. }
         | Op::ListItemSet { .. }
         | Op::RoleSet { .. }
