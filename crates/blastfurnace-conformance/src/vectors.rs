@@ -180,6 +180,7 @@ pub fn generate() -> Value {
                 lag_days: 1,
             }]),
             clear: vec![],
+            work: Default::default(),
             estimate_minutes: None,
         },
     )

@@ -114,6 +114,7 @@ pub fn map_item(cols: &Cols, v: &Value) -> Item {
         .map(|l| l.done)
         .unwrap_or_else(|| done_name(&status));
     Item {
+        pm: None,
         id: sid(&v["id"]),
         key: None,
         title: v["name"].as_str().unwrap_or("").to_string(),

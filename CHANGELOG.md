@@ -9,6 +9,52 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Jira fills sprints, epics, fields and statuses** (Tongs). A followed
+  Jira issue also becomes a task on its post: in the space's copy of its
+  sprint, under its epic, in a custom status named like Jira's (with its
+  category), with its custom fields (found from `GET /rest/api/3/field`).
+  Jira's ids are linked to ours, so later syncs update them; a post's
+  existing task is kept.
+- **Budgets** (feature `budgets`). `PUT /v1/budget {space, amount,
+  currency, period: month|quarter|year|total}` for space admins and `GET
+  /v1/budget?space` for members: `{amount, currency, period, spent (from
+  spend, in the budget's currency), forecast (straight-line by the share of
+  the period gone), remaining, …}`. Actions `budget_set`, `budget`. Server
+  table `srv_budgets`; no engine migration.
+- **Repeating tasks** (feature `recurring`). `task_set` gains `repeat
+  {every: day|week|month|weekday, interval, until?}`, and on an occurrence
+  `repeat_of` and `occurrence`. The device that marks a repeating task
+  done signs the next occurrence with the id
+  `occurrence_id(first, n)` (SHA-256 of the series and number), and every
+  replica applies such a `task_set` only if the task doesn't exist yet, so
+  two devices marking it done make one. `task_status` answers `next`.
+  Engine migration 15.
+- **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
+  `epic`) and `parent` (a task in the same space; every replica refuses
+  loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and
+  `parent`, and epics `rollup: {total, done, estimate_minutes,
+  done_minutes, progress}` over every task under them. Engine migration
+  14.
+- **Custom fields and statuses** (feature `fields`). New ops
+  `field_def_set {field, name, type, options?, archived?, removed?}`
+  (text, number, date, select, multi, person, url) and `status_def_set
+  {status, name, category, color?, position?, archived?}`, for space
+  admins; `task_set` gains `fields` (all values by field id, checked by
+  every replica against the space's fields) and `status_id` (a custom
+  status, whose category every replica stores as the task's `status`, so
+  done-ness reads the same everywhere). Actions `field_defs`,
+  `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
+  `status_def_save`; `task_status` takes a custom status's id. Engine
+  migration 13.
+- **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
+  start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
+  admins (and agents, for integrations); `task_set` gains `sprint`
+  (absent keeps, `clear: ["sprint"]` empties). Closing a sprint hands its
+  open tasks to `move_open_to` or the backlog and remembers how many it
+  carried. Actions `sprints {space}` (with velocity: planned and done
+  tasks and estimate minutes), `sprint_save`, `sprint_close`, and
+  `task_update {task, sprint}`; task rows carry `sprint`. Engine migration
+  12. See [docs/protocol/projects.md](docs/protocol/projects.md).
 - **Profile pictures** (feature `avatars`). People set their own picture
   (`avatar_set`, `avatar_clear`, `PUT/POST/DELETE /v1/avatar`); agents'
   pictures are set by the agent, its app's managers or a server admin.

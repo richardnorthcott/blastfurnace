@@ -49,6 +49,23 @@ To Do / Todo / Open first); `assignee` is an id, email or name from
 After a change the server reads the item again and updates the card
 without a note of its own beyond "Aiko moved it to Done in Linear".
 
+**Jira's project data** (with features `sprints`, `epics`, `fields`).
+A Jira issue also becomes a task on its post, signed by @furnace, which
+must be an agent of the space (agents may manage sprints, fields and
+statuses, like admins): its sprint (the active one, else a future one,
+else its last; the sprint field is found from `GET /rest/api/3/field`)
+becomes one of the space's sprints with Jira's name, dates, goal and
+state; an Epic issue becomes an `epic` and its children (`parent`, or
+the older Epic Link) its children here; its status becomes a custom
+status of the space with Jira's name and its category (To Do → `todo`,
+In Progress → `doing`, Done → `done`); and its custom fields of a type
+that fits (number, date, select, multi-select, text, URL; people are kept
+as their names, as text) become the space's fields, select options
+gathered as they're seen. Jira's ids are linked to ours, so later syncs
+change the same sprint, field, status and task; a post that already has a
+task (from the Smelter) keeps it, and its owner and priority. See
+[Projects](projects.md).
+
 The first sync reads up to 200 recently updated items and leaves out
 those already finished; later syncs read what changed since the last one
 (with three minutes' overlap). Webhooks are not used yet. A connection's

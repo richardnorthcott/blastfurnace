@@ -1,0 +1,205 @@
+# Projects: sprints, fields, statuses, epics, repeats and budgets
+
+What an app needs to run a project the way Jira or Linear do: cycles,
+custom fields and statuses per space, epics, recurring tasks and a budget.
+Everything but the budget is signed team data, applied by every replica
+with the same rules (the engine's `projects.rs`); the budget is kept by the
+server, beside [spend](../FEATURES.md#money).
+
+The task members below go on `task_set` itself (see
+[Plans](basics.md#plans-dependencies-goals-and-portfolios)). Like `start`,
+each one left out **keeps** the task's value, so an app from before them
+that re-saves a task (to change its status, say) doesn't wipe them, and
+events signed before them keep their bytes; `clear` empties one. A signer
+uses a member only when the server advertises its feature.
+
+Who may do what: space admins (`manage.space`) and agents (integrations
+such as [Tongs](integrations.md#project-tools-tongs) bringing a tool's
+sprints, fields and statuses, as with system comments) manage sprints,
+field and status definitions; members who may write in the space set a
+task's sprint, fields, status, parent and repeat. Budgets are set by space
+admins. None of this is available in end-to-end encrypted spaces yet (the
+names would travel in the clear), and replicas refuse it there.
+
+## Sprints (`sprints`)
+
+A sprint (a cycle) is a time box in a space that tasks are planned in.
+
+```json
+{ "kind": "sprint_set", "sprint": "sp_…", "name": "Sprint 12", "start": 1797540000000,
+  "end": 1798750000000, "goal": "Ship the beta", "closed": true, "move_open_to": "sp_…" }
+```
+
+- `start` < `end`, at most a year apart; `name` 1 to 120 bytes, `goal` up
+  to 2000 (omit when empty). `closed` and `archived` are omitted when false.
+- Closing an open sprint hands its open tasks (`todo`, `doing`) to
+  `move_open_to` (an open sprint in the same space) or, without it, to the
+  backlog (no sprint), and counts them as **carried**. Sending it again with
+  `closed` false reopens it. An archived sprint takes no more tasks.
+- `task_set` carries `sprint` (an id in the same space, not archived);
+  `clear: ["sprint"]` puts the task back in the backlog.
+
+Velocity counts the sprint's tasks (cancelled ones left out) plus those
+it carried on when it closed as **planned**, and its done tasks as
+**done**; `planned_minutes` and `done_minutes` sum their estimates
+(`estimate_minutes`, feature `workload`; a task without one counts 0).
+
+| Action | Answer |
+| --- | --- |
+| `sprint_save {id?, space, name, start, end, goal?, archived?}` | `{sprint}`. A new one needs space, name, start and end; changing one, fields left out keep |
+| `sprints {space, archived?}` | `[{id, space, name, start, end, goal, state, closed_at, archived, velocity: {planned, done, planned_minutes, done_minutes, carried}, created_by, updated_at}]`, earliest first. `state` is `planned` (not started), `active` or `closed` |
+| `sprint_close {id, move_open_to?, reopen?}` | `{sprint}` |
+| `task {…, sprint?}`, `task_update {task, sprint}` | null clears |
+| `tasks`, `tree` | Each task also has `sprint` |
+
+## Custom fields and statuses (`fields`)
+
+Each space defines its own task fields and statuses.
+
+```json
+{ "kind": "field_def_set", "field": "fd_…", "name": "Points", "type": "number" }
+{ "kind": "field_def_set", "field": "fd_…", "name": "Area", "type": "select", "options": ["Web", "iOS"] }
+{ "kind": "status_def_set", "status": "st_…", "name": "In review", "category": "doing", "color": "#FF9F0A" }
+{ "kind": "task_set", "task": "t_…", "…": "…", "status": "doing", "status_id": "st_…",
+  "fields": { "fd_…": 5, "fd_…": "Web" } }
+```
+
+**Fields.** `type` is `text`, `number`, `date` (`YYYY-MM-DD`), `select`
+(one of `options`), `multi` (a list of distinct `options`), `person` (the
+account id of a member of the space) or `url` (a link: a scheme, and not
+one cards refuse, such as `javascript:`). Names are 1 to 60 bytes; only
+select and multi have options (up to 100, 1 to 120 bytes each, no
+repeats). A field's type never changes. `archived` hides it from pickers
+and keeps its values; `removed` deletes it and drops its values from
+every task. `options`, `archived` and `removed` are omitted when empty or
+false.
+
+A task's `fields` holds **all** its values (at most 50), by field id:
+absent keeps them, `{}` clears them. Every replica checks each value
+against its field, which must be in the task's space; a value doesn't
+fit, or the field doesn't exist, and the event is refused.
+
+**Statuses.** A custom status has a `category`, one of the built-in
+statuses `todo`, `doing`, `done` and `cancelled`, and that is what
+done-ness goes by. A `task_set` with `status_id` names a custom status of
+its space; every replica then stores the task's `status` as the status's
+category (whatever the op's `status` says), and when a status's category
+changes every task in it moves too. So Gantt charts, goals, portfolios,
+workload, digests and everything else that asks whether a task is done
+need nothing new, and an app that knows only the built-in statuses still
+reads them right. When such an app re-saves the task with another status,
+the custom status is dropped (it's kept only while it agrees with the
+task's status); `clear: ["status_id"]` drops it too. Ids of custom
+statuses may not be `todo`, `doing`, `done` or `cancelled`; names are 1 to
+40 bytes, `color` is `#rrggbb` (omitted when empty), `position` orders
+them within their category (omitted when 0).
+
+| Action | Answer |
+| --- | --- |
+| `field_defs {space, archived?}` | `[{id, name, type, options, archived, updated_at}]` |
+| `field_def_save {space, id?, name, type, options?, archived?}` | `{field}`. Changing one, fields left out keep |
+| `field_def_delete {id}` | Removes it and its values |
+| `task_fields_set {task, values}` | Sets some values (`{field id: value}`, null removes one); the others keep |
+| `task {…, fields?}`, `task_update {task, fields?, status?}` | `fields` replaces all the values |
+| `status_defs {space, archived?}` | `[{id, name, category, color, position, archived, builtin}]`: for each category in order, its custom statuses, or the built-in one (`builtin: true`, id = category: To do, In progress, Done, Cancelled) when it has none |
+| `status_def_save {space, id?, name, category, color?, position?, archived?}` | `{status}` |
+| `task_status {task, status}`, `task {…, status}` | A built-in status, or a custom status's id |
+| `tasks`, `tree` | Each task also has `status_id`, `status_name` and `fields` |
+
+## Epics (`epics`)
+
+A task of kind `epic` gathers others: any task may name a `parent` in the
+same space (usually an epic, though a task may have subtasks too).
+
+```json
+{ "kind": "task_set", "task": "t_…", "…": "…", "task_kind": "epic" }
+{ "kind": "task_set", "task": "t_…", "…": "…", "parent": "t_…" }
+```
+
+- `task_kind` is `task` or `epic` (the op's own `kind` is `task_set`).
+  Absent keeps it; a task is a `task` until one says otherwise.
+- `parent` is a task in the same space, not the task itself, and may not
+  make a loop (every replica walks up from the parent);
+  `clear: ["parent"]` takes the task out.
+
+An epic's row carries `rollup: {total, done, estimate_minutes,
+done_minutes, progress}` over every task under it (children, their
+children and so on; cancelled ones left out). `progress` is done over
+total, 0 to 100, rounded down; estimates are `estimate_minutes`
+(feature `workload`; a task without one counts 0).
+
+| Action | Answer |
+| --- | --- |
+| `task {…, kind?, parent?}`, `task_update {task, kind?, parent?}` | `kind` is `task` or `epic`; `parent: null` takes it out |
+| `tasks`, `tree` | Each task also has `kind` and `parent`; epics `rollup` |
+
+## Repeating tasks (`recurring`)
+
+```json
+{ "kind": "task_set", "task": "t_…", "…": "…",
+  "repeat": { "every": "weekday", "interval": 1, "until": 1800000000000 } }
+{ "kind": "task_set", "task": "t_<occurrence_id>", "…": "…", "repeat": { "…": "…" },
+  "repeat_of": "t_first", "occurrence": 1 }
+```
+
+`repeat.every` is `day`, `week`, `month` or `weekday` (Monday to Friday),
+`interval` 1 to 365 (always written), `until` the last moment an
+occurrence may be due (omitted when absent). `clear: ["repeat"]` stops it.
+
+When a repeating task is done, the next occurrence is due `interval`
+units after its due date (or after the moment it was done, if it had
+none), in UTC, at the same time of day; a month on from the 31st lands on
+the month's last day. It copies the post, title, owner, priority, labels,
+fields, kind, parent and repeat, moves `start` by as much as the due date,
+and starts in `todo` with no sprint. None is made past `until`.
+
+**Who makes it.** The device that marks the task done signs the next
+occurrence, right after the `task_set` that marks it done. Its id is
+fixed by the series, not random:
+
+```text
+occurrence_id(first, n) = "t_" + hex(SHA-256("blastfurnace-occurrence:" + first + ":" + n)[0..12])
+```
+
+where `first` is the series' first task (`repeat_of` of the task done, or
+the task itself) and `n` is one more than its `occurrence` (0 on the first
+task). Every replica checks that a `task_set` with `repeat_of` and
+`occurrence` has that id, that `repeat_of` is a task in the same space,
+and **applies it only when the task doesn't exist yet**; otherwise it
+changes nothing. So two devices that mark the same task done, even
+offline, make one occurrence between them, and an occurrence someone has
+already edited isn't overwritten. Marking it done again after reopening
+makes nothing new (its occurrence exists). Integrations that set statuses
+on the server (workflows, mail, Tongs) don't make occurrences; an app
+does when it next marks one done.
+
+| Action | Answer |
+| --- | --- |
+| `task {…, repeat?}`, `task_update {task, repeat?}` | `repeat: {every, interval?, until?}`; null stops it |
+| `task_status {task, status}` (and `task`, `task_update` with a status) | Marking a repeating task done also answers `next`, the occurrence's id |
+| `tasks`, `tree` | Each task also has `repeat`, `repeat_of` and `occurrence` |
+
+## Budgets (`budgets`)
+
+A space's budget is kept by the server, not signed: spend lives there
+too. Space admins (`manage.space`) set it; its members read it.
+
+| Route | |
+| --- | --- |
+| `PUT /v1/budget {space, amount, currency?, period?}` | Space admins. `amount` above 0 (null removes the budget), `currency` a three-letter code (USD unless given), `period` `month` (the default), `quarter`, `year` or `total`. Answers as `GET` |
+| `GET /v1/budget?space` | Members. `{space, amount, currency, period, period_start, period_end, spent, forecast, remaining, over, forecast_over, other_currencies, set_by, set_at}`, or `{space, amount: null}` with no budget |
+
+Periods are calendar months, quarters and years in UTC, the one holding
+now; a `total` budget runs from when it was set (or its period last
+changed) with no end (`period_end` null). `spent` sums the space's spend
+lines in the budget's currency from the period's start to now; lines in
+other currencies are totalled in `other_currencies`, not converted.
+`forecast` is straight-line: `spent` divided by the share of the period
+gone, `(now - period_start) / (period_end - period_start)`; with no end,
+or none of it gone, it is `spent`. `remaining` is `amount - spent`.
+Amounts are rounded to cents.
+
+| Action | Answer |
+| --- | --- |
+| `budget_set {space, amount, currency?, period?}` | As `GET /v1/budget` |
+| `budget {space}` | As `GET /v1/budget` |

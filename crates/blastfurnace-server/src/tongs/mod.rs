@@ -49,6 +49,7 @@ pub mod clickup;
 pub mod jira;
 pub mod linear;
 pub mod monday;
+mod pm;
 pub mod trello;
 
 pub const SCHEMA: &str = r#"
@@ -168,6 +169,44 @@ pub struct Item {
     pub updated: i64,
     /// Comments, when the tool gave them with the item.
     pub comments: Option<Vec<Comment>>,
+    /// Sprint, epic, custom fields and status, for tools that have them
+    /// (Jira today): the item then also becomes a task.
+    pub pm: Option<Box<Pm>>,
+}
+
+/// What a project tool says about an item's place in the project.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pm {
+    /// The item is an epic.
+    pub epic: bool,
+    /// The item it belongs to (an epic or a parent issue): its id.
+    pub parent: Option<String>,
+    pub sprint: Option<PmSprint>,
+    /// The tool's status id and name, and its category: todo, doing, done.
+    pub status_id: String,
+    pub status_name: String,
+    pub category: String,
+    pub fields: Vec<PmField>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PmSprint {
+    pub id: String,
+    pub name: String,
+    /// active, closed or future.
+    pub state: String,
+    pub start: Option<i64>,
+    pub end: Option<i64>,
+    pub goal: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PmField {
+    /// The tool's field id.
+    pub id: String,
+    pub name: String,
+    pub ty: blastfurnace_proto::projects::FieldType,
+    pub value: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -909,6 +948,9 @@ fn apply_items(
         woke: 0,
     };
     let tn = tool.name();
+    // Epics first, so their children find them.
+    let mut items: Vec<&Item> = items.iter().collect();
+    items.sort_by_key(|i| !i.pm.as_ref().is_some_and(|p| p.epic));
     for it in items {
         let card = card_for(tool, it, statuses);
         let mut found = cx.link("tg_item", &it.id)?;
@@ -986,6 +1028,9 @@ fn apply_items(
                 post
             }
         };
+        if let Some(pm) = &it.pm {
+            pm::apply(&mut cx, &post, it, pm)?;
+        }
         for c in it.comments.iter().flatten() {
             if cx.link("tg_comment", &c.id)?.is_some() {
                 continue;

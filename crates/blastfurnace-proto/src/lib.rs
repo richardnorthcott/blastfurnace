@@ -29,6 +29,7 @@ pub mod hub;
 pub mod keys;
 pub mod links;
 pub mod perms;
+pub mod projects;
 pub mod seclog;
 pub mod skill;
 pub mod text;
@@ -254,6 +255,10 @@ pub struct TaskDep {
 }
 
 fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
+fn is_zero64(n: &i64) -> bool {
     *n == 0
 }
 
@@ -504,13 +509,64 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depends_on: Option<Vec<TaskDep>>,
         /// Fields to clear that have no empty value: "start",
-        /// "estimate_minutes".
+        /// "estimate_minutes", and those of [`projects::TaskWork::CLEARABLE`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear: Vec<String>,
         /// How long the work should take, in minutes (feature `workload`).
         /// Absent keeps the task's estimate, like `start`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         estimate_minutes: Option<u32>,
+        /// Sprint, custom fields, epic, repeat (see [`projects`]): members of
+        /// the `task_set` itself on the wire, each left out when absent.
+        #[serde(flatten)]
+        work: projects::TaskWork,
+    },
+    /// Create, change or close a sprint (a cycle): a time box tasks are
+    /// planned in (feature `sprints`).
+    SprintSet {
+        sprint: String,
+        name: String,
+        /// When it starts and ends (ms).
+        start: i64,
+        end: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        goal: String,
+        /// Closing it hands its open tasks to `move_open_to`, or to the
+        /// backlog.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        move_open_to: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+    },
+    /// Create, change, archive or remove a custom task field of the space
+    /// (feature `fields`). Removing one drops its values from every task.
+    FieldDefSet {
+        field: String,
+        name: String,
+        #[serde(rename = "type")]
+        field_type: projects::FieldType,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Create or change a custom task status of the space (feature
+    /// `fields`). Its category is what done-ness goes by: tasks in it take
+    /// the category as their `status`, also when the category changes.
+    StatusDefSet {
+        status: String,
+        name: String,
+        category: TaskStatus,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        color: String,
+        #[serde(default, skip_serializing_if = "is_zero64")]
+        position: i64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
     },
     /// Create or change a goal: an outcome the space works toward, with
     /// tasks and posts linked to it (feature `goals`).
@@ -941,7 +997,15 @@ impl Op {
                 v
             }
             Op::CommentEdit { body, .. } => vec![body],
-            Op::Branch { title, .. } | Op::TaskSet { title, .. } => vec![title],
+            Op::Branch { title, .. } => vec![title],
+            Op::TaskSet { title, work, .. } => {
+                std::iter::once(title).chain(work.texts_mut()).collect()
+            }
+            Op::SprintSet { name, goal, .. } => vec![name, goal],
+            Op::FieldDefSet { name, options, .. } => {
+                std::iter::once(name).chain(options.iter_mut()).collect()
+            }
+            Op::StatusDefSet { name, .. } => vec![name],
             Op::GoalSet {
                 title, description, ..
             } => vec![title, description],
@@ -1006,6 +1070,9 @@ impl Op {
             Op::CommentEdit { .. } => "comment_edit",
             Op::Branch { .. } => "branch",
             Op::TaskSet { .. } => "task_set",
+            Op::SprintSet { .. } => "sprint_set",
+            Op::FieldDefSet { .. } => "field_def_set",
+            Op::StatusDefSet { .. } => "status_def_set",
             Op::GoalSet { .. } => "goal_set",
             Op::GoalLink { .. } => "goal_link",
             Op::React { .. } => "react",
@@ -1209,6 +1276,7 @@ impl Op {
                 depends_on,
                 clear,
                 estimate_minutes,
+                work,
                 ..
             } => {
                 check_id(task)?;
@@ -1238,18 +1306,59 @@ impl Op {
                         );
                     }
                 }
+                if let Some(p) = &work.parent {
+                    ensure!(p != task, "a task can't be its own parent");
+                }
+                if let (Some(of), Some(n)) = (&work.repeat_of, work.occurrence) {
+                    ensure!(
+                        *task == projects::occurrence_id(of, n),
+                        "an occurrence's id is occurrence_id(repeat_of, occurrence)"
+                    );
+                }
                 ensure!(
-                    clear
-                        .iter()
-                        .all(|c| c == "start" || c == "estimate_minutes"),
-                    "only start and estimate_minutes can be cleared"
+                    clear.iter().all(|c| c == "start"
+                        || c == "estimate_minutes"
+                        || projects::TaskWork::CLEARABLE.contains(&c.as_str())),
+                    "only start, estimate_minutes, {} can be cleared",
+                    projects::TaskWork::CLEARABLE.join(", ")
                 );
                 ensure!(
                     estimate_minutes.is_none_or(|m| (1..=100_000).contains(&m)),
                     "an estimate is 1 to 100000 minutes"
                 );
-                Ok(())
+                work.validate()
             }
+            Op::SprintSet {
+                sprint,
+                name,
+                start,
+                end,
+                goal,
+                closed,
+                move_open_to,
+                ..
+            } => projects::check_sprint(
+                sprint,
+                name,
+                *start,
+                *end,
+                goal,
+                move_open_to.as_deref(),
+                *closed,
+            ),
+            Op::FieldDefSet {
+                field,
+                name,
+                field_type,
+                options,
+                ..
+            } => projects::check_field_def(field, name, *field_type, options),
+            Op::StatusDefSet {
+                status,
+                name,
+                color,
+                ..
+            } => projects::check_status_def(status, name, color),
             Op::GoalSet {
                 goal,
                 title: t,

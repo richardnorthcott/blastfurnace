@@ -1572,6 +1572,7 @@ impl W<'_> {
                     milestone: None,
                     depends_on: None,
                     clear: vec![],
+                    work: Default::default(),
                     estimate_minutes: None,
                 },
             )?;

@@ -26,6 +26,7 @@ pub fn map_item(lists: &[Choice], v: &Value) -> Item {
         .or_else(|| opt(&v["list"]["name"]))
         .unwrap_or_default();
     Item {
+        pm: None,
         id: sid(&v["id"]),
         key: None,
         title: v["name"].as_str().unwrap_or("").to_string(),
