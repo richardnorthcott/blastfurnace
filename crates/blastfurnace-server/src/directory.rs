@@ -276,13 +276,12 @@ async fn fetch(base: String, kind: &'static str, query: String) -> Vec<Value> {
     let mut out = vec![];
     if let Ok(r) = c.get(&url).send().await {
         if r.status().is_success() {
-            if let Ok(b) = r.bytes().await {
-                if b.len() <= MAX_REMOTE_BYTES {
-                    if let Ok(v) = serde_json::from_slice::<Value>(&b) {
-                        for e in v[kind].as_array().into_iter().flatten().take(200) {
-                            if let Some(e) = clean(kind, e, &base) {
-                                out.push(e);
-                            }
+            // Read no more than that, not all and then check.
+            if let Ok(b) = crate::outbound::read_capped(r, MAX_REMOTE_BYTES).await {
+                if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                    for e in v[kind].as_array().into_iter().flatten().take(200) {
+                        if let Some(e) = clean(kind, e, &base) {
+                            out.push(e);
                         }
                     }
                 }

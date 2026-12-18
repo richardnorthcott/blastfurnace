@@ -981,12 +981,7 @@ pub fn key_account(s: &Store, key: &str) -> Result<Option<String>> {
 
 /// Admin keys reach `/v1/admin/…` and nothing else.
 pub async fn keys_only_for_admin(req: Request, next: Next) -> Response {
-    let is_key = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim_start_matches("Bearer ").starts_with(KEY_PREFIX));
-    if is_key && !req.uri().path().starts_with("/v1/admin/") {
+    if bearer_is_key(req.headers()) && !req.uri().path().starts_with("/v1/admin/") {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error": "forbidden: admin keys reach /v1/admin/ only"})),
@@ -1128,9 +1123,7 @@ async fn revoke_key_route(
 }
 
 fn bearer_is_key(h: &HeaderMap) -> bool {
-    h.get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim_start_matches("Bearer ").starts_with(KEY_PREFIX))
+    crate::bearer(h).is_some_and(|t| t.starts_with(KEY_PREFIX))
 }
 
 pub fn routes() -> Router<Shared> {

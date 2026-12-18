@@ -728,6 +728,20 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Admin keys stay on `/v1/admin/`.** A `bfadm_` key with two spaces
+  (or a tab) after `Bearer` passed the fence and signed in as its admin
+  everywhere. Every token fence now reads the header the way sign-in does.
+- **`file_download to` is refused through `/mcp`**; it wrote files on the
+  server's machine.
+- **Webhooks, `notify_url`s and workflow `call_url`s can't reach the
+  server's own network.** Addresses are checked when saved and again when
+  looked up, connections go to the checked address, and redirects aren't
+  followed.
+- Rate limits behind a proxy use the address the proxy added, not one
+  the client made up; space hook replays are caught however the
+  signature is written; SFU webhook tokens must expire; answers from
+  peers, hubs and partner servers are capped while they are read. See
+  docs/security/REVIEW-2026-12-18.md.
 - **Connector files and card links.** A connector's `post`, `comment`
   or `attach` given a string that wasn't an `f_` id would have read it as
   a path on the server's machine and uploaded that file; it is now

@@ -196,6 +196,8 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
             "desk_report_csv",
             json!({"space": studio, "to_file": p(&landing)}),
         ),
+        // Saving a file you may read to a path on the server's disk.
+        ("file_download", json!({"file": "f_x", "to": p(&landing)})),
         ("memory_folder", json!({"folder": p(&vault)})),
         ("share", json!({"file": p(&secret), "space": studio})),
         ("skill_propose", json!({"dir": p(&skill)})),

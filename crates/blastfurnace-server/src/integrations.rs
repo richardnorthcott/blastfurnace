@@ -818,13 +818,7 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
     ))
 }
 
-fn bearer(h: &HeaderMap) -> Option<String> {
-    h.get("authorization")?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .map(|s| s.trim().to_string())
-}
+use crate::bearer;
 
 pub(crate) async fn writer(srv: &Shared, h: &HeaderMap) -> Result<Writer, ApiError> {
     let tok = bearer(h).ok_or_else(|| {
@@ -875,11 +869,7 @@ pub(crate) async fn upload_account(srv: &Shared, h: &HeaderMap) -> Result<String
 
 /// Integration tokens reach only the routes made for them.
 pub async fn tokens_only_where_allowed(req: Request, next: Next) -> Response {
-    let is_token = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim_start_matches("Bearer ").starts_with(TOKEN_PREFIX));
+    let is_token = crate::bearer(req.headers()).is_some_and(|t| t.starts_with(TOKEN_PREFIX));
     if is_token && !token_path(req.uri().path()) {
         return (
             StatusCode::FORBIDDEN,
@@ -1277,9 +1267,11 @@ fn verify_hook(
         "DELETE FROM srv_hook_seen WHERE at < ?1",
         [now - 2 * HOOK_WINDOW_SECS],
     )?;
+    // Keyed on the signature's bytes, not its text: the same signature in
+    // capitals, or without `sha256=`, is the same delivery.
     let fresh = s.conn().execute(
         "INSERT OR IGNORE INTO srv_hook_seen(hook, sig, at) VALUES (?1, ?2, ?3)",
-        params![id, sha(sig.trim()), now],
+        params![id, sha(&hex::encode(&given)), now],
     )?;
     if fresh == 0 {
         return Ok(Err(ApiError(

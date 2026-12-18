@@ -501,6 +501,10 @@ fn repin(s: &Store, domain: &str, k: &PublicDeviceKey) -> Result<()> {
     Ok(())
 }
 
+/// The largest answer read from a partner server (a file, as base64 in
+/// JSON, is the largest thing one sends).
+const MAX_ANSWER: usize = 64 * 1024 * 1024;
+
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -519,7 +523,7 @@ fn special_use(domain: &str) -> bool {
 /// Read a server's federation record from its well-known document.
 async fn probe(url: &str) -> Result<(Value, Value)> {
     ensure!(url_ok(url), "invalid: {url} isn't https");
-    let v: Value = http()
+    let r = http()
         .get(format!(
             "{}/.well-known/blastfurnace",
             url.trim_end_matches('/')
@@ -527,9 +531,8 @@ async fn probe(url: &str) -> Result<(Value, Value)> {
         .timeout(Duration::from_secs(8))
         .send()
         .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .error_for_status()?;
+    let v: Value = serde_json::from_slice(&crate::outbound::read_capped(r, 256 * 1024).await?)?;
     let f = v.get("federation").cloned().context("no federation")?;
     Ok((v, f))
 }
@@ -734,7 +737,7 @@ async fn send_direct(
         Err(e) => return Ok(Err(anyhow!("offline: {e}"))),
     };
     let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v: Value = crate::outbound::json_capped(r, MAX_ANSWER).await;
     if !status.is_success() {
         let msg = v["error"].as_str().unwrap_or("refused").to_string();
         if status.as_u16() == 429 {
