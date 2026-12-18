@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! Project management on tasks: sprints (`sprints`), custom fields and
-//! statuses (`fields`), epics (`epics`). Applying the ops
+//! statuses (`fields`), epics (`epics`), repeating tasks (`recurring`).
+//! Applying the ops
 //! (every replica runs the same rules) and the queries apps draw from.
 
 use crate::{Person, Store};
@@ -92,6 +93,20 @@ pub(crate) fn apply_task_work(
         )?;
     } else if cleared("parent") {
         c.execute("UPDATE tasks SET parent = NULL WHERE id = ?1", [task])?;
+    }
+    if let Some(rp) = &work.repeat {
+        c.execute(
+            "UPDATE tasks SET repeat = ?2 WHERE id = ?1",
+            params![task, serde_json::to_string(rp)?],
+        )?;
+    } else if cleared("repeat") {
+        c.execute("UPDATE tasks SET repeat = NULL WHERE id = ?1", [task])?;
+    }
+    if let (Some(of), Some(n)) = (&work.repeat_of, work.occurrence) {
+        c.execute(
+            "UPDATE tasks SET repeat_of = ?2, occurrence = ?3 WHERE id = ?1",
+            params![task, of, n],
+        )?;
     }
     if let Some(values) = &work.fields {
         ensure!(
@@ -595,6 +610,12 @@ impl Store {
         } else {
             None
         };
+        let (repeat, repeat_of, occurrence): (Option<String>, Option<String>, u32) =
+            self.conn().query_row(
+                "SELECT repeat, repeat_of, occurrence FROM tasks WHERE id = ?1",
+                [task],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
         Ok(TaskWorkRow {
             sprint,
             status_id,
@@ -603,6 +624,9 @@ impl Store {
             kind,
             parent,
             rollup,
+            repeat: repeat.and_then(|r| serde_json::from_str(&r).ok()),
+            repeat_of,
+            occurrence,
         })
     }
 
@@ -656,6 +680,12 @@ pub struct TaskWorkRow {
     /// On epics: how the work under it is going.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rollup: Option<Rollup>,
+    /// How it comes back once done (`recurring`).
+    pub repeat: Option<blastfurnace_proto::projects::Repeat>,
+    /// The series' first task, on an occurrence; and its number (0 on the
+    /// first task, 1 on the next, …).
+    pub repeat_of: Option<String>,
+    pub occurrence: u32,
 }
 
 /// The work under an epic.

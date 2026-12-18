@@ -456,3 +456,129 @@ fn epics_roll_up_and_refuse_loops() {
     ok(&aiko, json!({"action": "sync"}));
     assert_eq!(task_row(&aiko, &space, &epic)["rollup"]["total"], 3);
 }
+
+#[test]
+fn repeating_tasks_come_back_once() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    // Due Friday 2026-12-18 09:00 UTC, every weekday until mid-January.
+    let due = 1_797_584_400_000;
+    let t = task(
+        &ken,
+        &space,
+        "Stand-up notes",
+        json!({"due": due, "labels": ["ops"],
+               "repeat": {"every": "weekday", "interval": 1, "until": due + 30 * DAY}}),
+    );
+    let e = err(
+        &ken,
+        json!({"action": "task_update", "task": t, "repeat": {"every": "fortnight"}}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("invalid"), "{e}");
+    ok(&aiko, json!({"action": "sync"}));
+
+    // Ken marks it done: his device makes the next one, due Monday.
+    let out = ok(
+        &ken,
+        json!({"action": "task_status", "task": t, "status": "done"}),
+    );
+    let next = out["next"].as_str().unwrap().to_string();
+    assert_eq!(next, blastfurnace_proto::projects::occurrence_id(&t, 1));
+    // Aiko marks it done too, from a replica that hadn't heard: the same
+    // occurrence, not a second one.
+    let out = ok(
+        &aiko,
+        json!({"action": "task_status", "task": t, "status": "done"}),
+    );
+    assert_eq!(out["next"], next.as_str());
+    // A device that makes the occurrence again (offline, say) changes
+    // nothing: the engine keeps the first.
+    let space_id = space.clone();
+    let dup = blastfurnace_proto::Op::TaskSet {
+        task: next.clone(),
+        post: task_row(&aiko, &space, &t)["post"].as_str().unwrap().into(),
+        comment: None,
+        title: "A copy".into(),
+        owner: None,
+        due: Some(due),
+        status: blastfurnace_proto::TaskStatus::Todo,
+        priority: 0,
+        labels: vec![],
+        start: None,
+        milestone: None,
+        depends_on: None,
+        clear: vec![],
+        work: blastfurnace_proto::projects::TaskWork {
+            repeat_of: Some(t.clone()),
+            occurrence: Some(1),
+            ..Default::default()
+        },
+    };
+    aiko.submit_now(&space_id, dup).unwrap();
+    // And a made-up id for an occurrence is refused.
+    let bad = blastfurnace_proto::Op::TaskSet {
+        task: "t_000000000000000000000000".into(),
+        post: task_row(&aiko, &space, &t)["post"].as_str().unwrap().into(),
+        comment: None,
+        title: "Fake".into(),
+        owner: None,
+        due: None,
+        status: blastfurnace_proto::TaskStatus::Todo,
+        priority: 0,
+        labels: vec![],
+        start: None,
+        milestone: None,
+        depends_on: None,
+        clear: vec![],
+        work: blastfurnace_proto::projects::TaskWork {
+            repeat_of: Some(t.clone()),
+            occurrence: Some(2),
+            ..Default::default()
+        },
+    };
+    assert!(aiko.submit_now(&space_id, bad).is_err());
+
+    ok(&ken, json!({"action": "sync"}));
+    for c in [&aiko, &ken] {
+        let all = ok(
+            c,
+            json!({"action": "tasks", "space": space, "include_closed": true}),
+        );
+        assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+        let n = task_row(c, &space, &next);
+        assert_eq!(n["title"], "Stand-up notes");
+        assert_eq!(n["status"], "todo");
+        assert_eq!(n["due"], due + 3 * DAY, "Friday to Monday");
+        assert_eq!(n["labels"], json!(["ops"]));
+        assert_eq!(n["repeat_of"], t.as_str());
+        assert_eq!(n["occurrence"], 1);
+        assert_eq!(n["repeat"]["every"], "weekday");
+    }
+    // Done again, again once: the third is due Tuesday.
+    let out = ok(
+        &ken,
+        json!({"action": "task_status", "task": next, "status": "done"}),
+    );
+    let third = out["next"].as_str().unwrap().to_string();
+    assert_eq!(third, blastfurnace_proto::projects::occurrence_id(&t, 2));
+    assert_eq!(task_row(&ken, &space, &third)["due"], due + 4 * DAY);
+    // Reopening and finishing again makes nothing new.
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": next, "status": "todo"}),
+    );
+    let out = ok(
+        &ken,
+        json!({"action": "task_status", "task": next, "status": "done"}),
+    );
+    assert_eq!(out["next"], third.as_str());
+    // Stopping the repeat: done is just done.
+    ok(
+        &ken,
+        json!({"action": "task_update", "task": third, "repeat": null}),
+    );
+    let out = ok(
+        &ken,
+        json!({"action": "task_status", "task": third, "status": "done"}),
+    );
+    assert!(out.get("next").is_none(), "{out}");
+}

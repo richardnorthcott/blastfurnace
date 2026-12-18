@@ -9,6 +9,14 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Repeating tasks** (feature `recurring`). `task_set` gains `repeat
+  {every: day|week|month|weekday, interval, until?}`, and on an occurrence
+  `repeat_of` and `occurrence`. The device that marks a repeating task
+  done signs the next occurrence with the id
+  `occurrence_id(first, n)` (SHA-256 of the series and number), and every
+  replica applies such a `task_set` only if the task doesn't exist yet, so
+  two devices marking it done make one. `task_status` answers `next`.
+  Engine migration 13.
 - **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
   `epic`) and `parent` (a task in the same space; every replica refuses
   loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and

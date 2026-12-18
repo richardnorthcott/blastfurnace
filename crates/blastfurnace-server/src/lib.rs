@@ -487,6 +487,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("posts", 1),
     ("readstate", 1),
     ("receipts", 1),
+    ("recurring", 1),
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),

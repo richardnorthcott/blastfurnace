@@ -490,6 +490,13 @@ ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task';
 ALTER TABLE tasks ADD COLUMN parent TEXT;
 CREATE INDEX tasks_parent ON tasks(parent);
 "#,
+    // 13: repeating tasks (`recurring`): the rule, and for an occurrence
+    // the series' first task and its number.
+    r#"
+ALTER TABLE tasks ADD COLUMN repeat TEXT;
+ALTER TABLE tasks ADD COLUMN repeat_of TEXT;
+ALTER TABLE tasks ADD COLUMN occurrence INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

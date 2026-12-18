@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! Project management actions: sprints (`sprints`), custom fields and
-//! statuses (`fields`). Everything here is a
+//! statuses (`fields`), epics (`epics`) and repeating tasks
+//! (`recurring`). Everything here is a
 //! signed op the engine checks on every replica; see
 //! `docs/protocol/projects.md`.
 
 use crate::Client;
 use anyhow::{anyhow, bail, Context, Result};
-use blastfurnace_proto::projects::{FieldType, TaskWork, BUILTIN_STATUSES};
+use blastfurnace_proto::projects::{occurrence_id, FieldType, Repeat, TaskWork, BUILTIN_STATUSES};
 use blastfurnace_proto::{new_id, now_ms, Op, TaskStatus};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -62,6 +63,17 @@ pub(crate) fn work_of(r: &Value, clear: &mut Vec<String>) -> Result<TaskWork> {
         Some(Value::String(x)) => w.parent = Some(x.clone()),
         Some(x) => bail!("invalid: parent is a task id or null, not {x}"),
     }
+    match r.get("repeat") {
+        None => {}
+        Some(Value::Null) => clear.push("repeat".into()),
+        Some(x) => {
+            let rp: Repeat = serde_json::from_value(x.clone()).map_err(|_| {
+                anyhow!("invalid: repeat is {{every: day|week|month|weekday, interval?, until?}}")
+            })?;
+            rp.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            w.repeat = Some(rp);
+        }
+    }
     match r.get("fields") {
         None => {}
         Some(Value::Null) => w.fields = Some(BTreeMap::new()),
@@ -113,6 +125,137 @@ pub(crate) fn set_status(c: &Client, op: &mut Op, st: &str) -> Result<()> {
         work.status_id = sid;
     }
     Ok(())
+}
+
+/// Whether the replica has the task done (missing: no).
+pub(crate) fn is_done(c: &Client, task: &str) -> Result<bool> {
+    c.with_store(|st| {
+        Ok(st
+            .conn()
+            .query_row("SELECT status FROM tasks WHERE id = ?1", [task], |r| {
+                r.get::<_, String>(0)
+            })
+            .map(|s| s == "done")
+            .unwrap_or(false))
+    })
+}
+
+/// The device that marks a repeating task done makes its next occurrence,
+/// with the id every device would give it ([`occurrence_id`]), so two
+/// devices marking it done offline make one task between them: the engine
+/// turns the second one into nothing. Answers the new task's id.
+pub(crate) fn next_occurrence(c: &Client, task: &str, was_done: bool) -> Result<Option<String>> {
+    if was_done || !is_done(c, task)? {
+        return Ok(None);
+    }
+    type R = (
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        u32,
+    );
+    let row: R = c.with_store(|st| {
+        Ok(st.conn().query_row(
+            "SELECT space, post, title, owner, due, start, priority, labels, kind, parent, fields,
+                    repeat, repeat_of, occurrence FROM tasks WHERE id = ?1",
+            [task],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                ))
+            },
+        )?)
+    })?;
+    let (
+        space,
+        post,
+        title,
+        owner,
+        due,
+        start,
+        priority,
+        labels,
+        kind,
+        parent,
+        fields,
+        repeat,
+        of,
+        n,
+    ) = row;
+    let Some(rp) = repeat.and_then(|r| serde_json::from_str::<Repeat>(&r).ok()) else {
+        return Ok(None);
+    };
+    let first = of.unwrap_or_else(|| task.to_string());
+    let next = n + 1;
+    let id = occurrence_id(&first, next);
+    let base = due.unwrap_or_else(now_ms);
+    let next_due = rp.next(base);
+    if rp.until.is_some_and(|u| next_due > u) {
+        return Ok(None);
+    }
+    let exists = c.with_store(|st| {
+        Ok(st
+            .conn()
+            .query_row("SELECT 1 FROM tasks WHERE id = ?1", [&id], |_| Ok(()))
+            .is_ok())
+    })?;
+    if exists {
+        return Ok(Some(id));
+    }
+    let op = Op::TaskSet {
+        task: id.clone(),
+        post,
+        comment: None,
+        title,
+        owner,
+        due: Some(next_due),
+        status: TaskStatus::Todo,
+        priority: priority.clamp(0, 3) as u8,
+        labels: serde_json::from_str(&labels).unwrap_or_default(),
+        start: match (start, due) {
+            (Some(s), Some(d)) => Some(s + (next_due - d)),
+            _ => None,
+        },
+        milestone: None,
+        depends_on: None,
+        clear: vec![],
+        work: TaskWork {
+            fields: serde_json::from_str::<BTreeMap<String, Value>>(&fields)
+                .ok()
+                .filter(|f| !f.is_empty()),
+            kind: (kind == "epic").then_some(blastfurnace_proto::projects::TaskKind::Epic),
+            parent,
+            repeat: Some(rp),
+            repeat_of: Some(first),
+            occurrence: Some(next),
+            ..Default::default()
+        },
+    };
+    c.submit_now(&space, op)?;
+    Ok(Some(id))
 }
 
 fn field_row(c: &Client, id: &str) -> Result<(String, Value)> {
@@ -412,8 +555,12 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             if let Some(st) = os(r, "status") {
                 set_status(c, &mut op, &st)?;
             }
+            let was = is_done(c, task)?;
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
+            if let Some(n) = next_occurrence(c, task, was)? {
+                out["next"] = json!(n);
+            }
             Ok(out)
         }
         other => bail!("unknown action {other:?}"),

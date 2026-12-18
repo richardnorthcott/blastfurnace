@@ -165,6 +165,9 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   space (loops are refused); an epic's row rolls up the work under it:
   done and total tasks, estimates and progress. `task_update {task,
   parent}` (`epics`).
+- **Repeating tasks.** A task can come back every day, week, month or
+  working day, until a date; marking it done makes the next one, once,
+  however many devices mark it done (`recurring`).
 - **Make me a tool.** Ask for a CLI, an agent skill, an MCP server or a
   memory note. It becomes a Request thread; an Apprentice builds it and
   sends the files (`tool_submit`); an Artisan who isn't the builder

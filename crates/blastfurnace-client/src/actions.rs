@@ -43,9 +43,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("delete", "{target}: a post or comment"),
     ("resolve", "{post, answer?, reopen?}"),
     ("branch", "{post, comment, title, space?, move?}"),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?, fields?, kind?: task|epic, parent?}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
-    ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes"),
-    ("task_update", "{task, sprint?, status?, fields?, kind?: task|epic, parent?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values"),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, sprint?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date"),
+    ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes; marking a repeating task done makes its next occurrence (answered as next)"),
+    ("task_update", "{task, sprint?, status?, fields?, kind?: task|epic, parent?, repeat?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values"),
     ("task_fields_set", "{task, values}: set some of a task's custom field values ({field id: value}; null removes one), checked against the space's fields"),
     ("field_defs", "{space, archived?}: the space's custom task fields: [{id, name, type, options, archived}]"),
     ("field_def_save", "{space, id?, name, type: text|number|date|select|multi|person|url, options?, archived?}: make or change a custom field (its type can't change); space admins"),
@@ -1399,17 +1399,27 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             if let Some(st) = os(r, "status") {
                 crate::projects::set_status(c, &mut op, &st)?;
             }
+            let was = crate::projects::is_done(c, &task)?;
             let mut out = c.submit_now(&space, op)?;
             out["task"] = json!(task);
+            if let Some(n) = crate::projects::next_occurrence(c, &task, was)? {
+                out["next"] = json!(n);
+            }
             if made_post.is_some() {
                 out["post"] = json!(post);
             }
             Ok(out)
         }
         "task_status" => {
-            let (space, mut op) = current_task(c, s(r, "task")?)?;
+            let task = s(r, "task")?;
+            let (space, mut op) = current_task(c, task)?;
             crate::projects::set_status(c, &mut op, s(r, "status")?)?;
-            c.submit_now(&space, op)
+            let was = crate::projects::is_done(c, task)?;
+            let mut out = c.submit_now(&space, op)?;
+            if let Some(n) = crate::projects::next_occurrence(c, task, was)? {
+                out["next"] = json!(n);
+            }
+            Ok(out)
         }
         "tasks" => {
             let sess = c.require_session()?;

@@ -1196,7 +1196,20 @@ fn apply(
             if let Some(s) = &existing {
                 ensure!(s == space, "task belongs to another space");
             }
-            c.execute(
+            // The next occurrence of a repeating task is only ever made:
+            // when another device made it first, this one changes nothing.
+            let made = work.occurrence.is_some() && existing.is_some();
+            if let (Some(of), false) = (&work.repeat_of, made) {
+                let os: Option<String> = c
+                    .query_row("SELECT space FROM tasks WHERE id = ?1", [of], |r| r.get(0))
+                    .optional()?;
+                ensure!(
+                    os.as_deref() == Some(space),
+                    "invalid: repeat_of is a task in the same space"
+                );
+            }
+            if !made {
+                c.execute(
                 "INSERT INTO tasks(id, space, post, comment, title, owner, due, status, priority, labels,
                                    created_by, created_at, updated_at, seq)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)
@@ -1209,22 +1222,23 @@ fn apply(
                     serde_json::to_string(labels)?, me, ts, seq
                 ],
             )?;
-            set_task_plan(
-                c,
-                task,
-                space,
-                *due,
-                *start,
-                *milestone,
-                depends_on.as_deref(),
-                clear,
-            )?;
-            crate::projects::apply_task_work(c, task, space, work, clear, e2ee)?;
-            if let Some(cid) = comment {
-                c.execute(
-                    "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
-                    [cid],
+                set_task_plan(
+                    c,
+                    task,
+                    space,
+                    *due,
+                    *start,
+                    *milestone,
+                    depends_on.as_deref(),
+                    clear,
                 )?;
+                crate::projects::apply_task_work(c, task, space, work, clear, e2ee)?;
+                if let Some(cid) = comment {
+                    c.execute(
+                        "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
+                        [cid],
+                    )?;
+                }
             }
             out.post = Some(post.clone());
             out.reply_to = owner.clone().filter(|o| o != me);

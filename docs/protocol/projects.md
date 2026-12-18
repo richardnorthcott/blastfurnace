@@ -132,3 +132,49 @@ total, 0 to 100, rounded down; estimates are `estimate_minutes`
 | --- | --- |
 | `task {…, kind?, parent?}`, `task_update {task, kind?, parent?}` | `kind` is `task` or `epic`; `parent: null` takes it out |
 | `tasks`, `tree` | Each task also has `kind` and `parent`; epics `rollup` |
+
+## Repeating tasks (`recurring`)
+
+```json
+{ "kind": "task_set", "task": "t_…", "…": "…",
+  "repeat": { "every": "weekday", "interval": 1, "until": 1800000000000 } }
+{ "kind": "task_set", "task": "t_<occurrence_id>", "…": "…", "repeat": { "…": "…" },
+  "repeat_of": "t_first", "occurrence": 1 }
+```
+
+`repeat.every` is `day`, `week`, `month` or `weekday` (Monday to Friday),
+`interval` 1 to 365 (always written), `until` the last moment an
+occurrence may be due (omitted when absent). `clear: ["repeat"]` stops it.
+
+When a repeating task is done, the next occurrence is due `interval`
+units after its due date (or after the moment it was done, if it had
+none), in UTC, at the same time of day; a month on from the 31st lands on
+the month's last day. It copies the post, title, owner, priority, labels,
+fields, kind, parent and repeat, moves `start` by as much as the due date,
+and starts in `todo` with no sprint. None is made past `until`.
+
+**Who makes it.** The device that marks the task done signs the next
+occurrence, right after the `task_set` that marks it done. Its id is
+fixed by the series, not random:
+
+```text
+occurrence_id(first, n) = "t_" + hex(SHA-256("blastfurnace-occurrence:" + first + ":" + n)[0..12])
+```
+
+where `first` is the series' first task (`repeat_of` of the task done, or
+the task itself) and `n` is one more than its `occurrence` (0 on the first
+task). Every replica checks that a `task_set` with `repeat_of` and
+`occurrence` has that id, that `repeat_of` is a task in the same space,
+and **applies it only when the task doesn't exist yet**; otherwise it
+changes nothing. So two devices that mark the same task done, even
+offline, make one occurrence between them, and an occurrence someone has
+already edited isn't overwritten. Marking it done again after reopening
+makes nothing new (its occurrence exists). Integrations that set statuses
+on the server (workflows, mail, Tongs) don't make occurrences; an app
+does when it next marks one done.
+
+| Action | Answer |
+| --- | --- |
+| `task {…, repeat?}`, `task_update {task, repeat?}` | `repeat: {every, interval?, until?}`; null stops it |
+| `task_status {task, status}` (and `task`, `task_update` with a status) | Marking a repeating task done also answers `next`, the occurrence's id |
+| `tasks`, `tree` | Each task also has `repeat`, `repeat_of` and `occurrence` |
