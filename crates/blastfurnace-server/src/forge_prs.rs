@@ -611,6 +611,11 @@ async fn review(
                 "request_changes" => set_review(s, &p2, Some("changes_requested"))?,
                 _ => {}
             }
+            let kind = match ev.as_str() {
+                "approve" | "request_changes" => ev.as_str(),
+                _ => "review_comment",
+            };
+            crate::forge_heat::record_here(s, &p2, kind, &a2, now_ms())?;
             db::audit(
                 s,
                 &a2,
@@ -671,6 +676,8 @@ struct ListQ {
     state: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 fn field(card: &Option<Card>, label: &str) -> String {
@@ -681,14 +688,21 @@ fn field(card: &Option<Card>, label: &str) -> String {
 }
 
 /// Pull requests (and Radicle patches) in the spaces `account` is in,
-/// most recently active first.
+/// most recently active first, or hottest first with `sort: "heat"`; each
+/// with its heat (see `forge_heat`).
 pub fn list(
     s: &Store,
     account: &str,
     space: Option<&str>,
     state: Option<&str>,
+    sort: Option<&str>,
     limit: usize,
 ) -> Result<Value> {
+    let by_heat = match sort {
+        None | Some("updated") => false,
+        Some("heat") => true,
+        Some(_) => bail!("invalid: sort is updated or heat"),
+    };
     if let Some(st) = state {
         ensure!(
             matches!(st, "open" | "merged" | "closed"),
@@ -782,9 +796,33 @@ pub fn list(
             "updated_at": at,
             "url": field(&card, "Link"),
         }));
-        if out.len() >= limit {
+        if out.len() >= limit && !by_heat {
             break;
         }
+    }
+    // Heat for the open ones, in one query; merged and closed have none.
+    let open: Vec<(String, String)> = out
+        .iter()
+        .filter(|r| r["state"] == "open")
+        .map(|r| {
+            let p = r["post"].as_str().unwrap_or_default().to_string();
+            (p, r["author"].as_str().unwrap_or_default().to_string())
+        })
+        .collect();
+    let mut heats = crate::forge_heat::heats(s, &open, now_ms())?;
+    let none = crate::forge_heat::none();
+    for r in &mut out {
+        let h = heats
+            .remove(r["post"].as_str().unwrap_or_default())
+            .unwrap_or_else(|| none.clone());
+        r["heat"] = serde_json::to_value(h)?;
+    }
+    if by_heat {
+        // Hottest first; at the same score open before merged or closed,
+        // then the most recently active (the order they came in).
+        let key = |r: &Value| (r["heat"]["score"].as_i64(), r["heat"]["level"] != "none");
+        out.sort_by_key(|r| std::cmp::Reverse(key(r)));
+        out.truncate(limit);
     }
     Ok(json!(out))
 }
@@ -803,6 +841,7 @@ async fn list_route(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<Lis
                     &a.account,
                     space,
                     q.state.as_deref().filter(|x| !x.is_empty()),
+                    q.sort.as_deref().filter(|x| !x.is_empty()),
                     q.limit.unwrap_or(50).clamp(1, 200),
                 )
             })

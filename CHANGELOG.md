@@ -22,6 +22,17 @@ All notable changes are recorded here. The format follows
   spread from its start to its due date, the time logged, and their
   weekly capacity scaled to the range (`workload_capacity_set`; kept by
   the server, set by yourself or a server admin).
+- **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
+  of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
+  label}`, shaped as a post's, on the idea scale (Spark, Flame,
+  Wildfire): comments, reactions, reviews and pushes, here or on the
+  forge, weighted 1 to 3 and halving every 3 days, plus two for each
+  person beyond the author active in the last week (bots count half and
+  as one person). Merged and closed pull requests have none.
+  `sort=heat` ranks hottest first; the default order is unchanged and any
+  other sort is refused. The server keeps forge comments, reviews and
+  pushes per post as webhooks arrive (`srv_forge_pr_activity`); no engine
+  migration.
 - **Lending AI** (feature `ai.lend`). A member offers the AI on one of
   their nodes (Claude Code, Codex, an ACP agent or a provider key on their
   machine) to people, user groups or spaces, with limits (runs a day, at

@@ -21,8 +21,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   changes, from its card or `forge_action`; the card's Merge, Approve and
   Request changes buttons ask first. Already merged, closed or (by the
   forge's word) unmergeable pull requests are refused. `pull_requests`
-  lists them across your spaces, newest first, with state, CI checks,
-  whether they can be merged and the latest review. Gitea, Forgejo,
+  lists them across your spaces, newest first or hottest first
+  (`sort: "heat"`), with state, CI checks, whether they can be merged,
+  the latest review and heat: Spark, Flame or Wildfire from recent
+  comments, reactions, reviews and pushes and how many people are in on
+  it, cooling with a 3-day half-life; merged and closed ones have none
+  (`forge.merge` 2). Gitea, Forgejo,
   GitHub and GitLab (where "request changes" is a note, as GitLab has no
   such review); Radicle patches can be reviewed but not merged, since
   `rad` has no merge command. Features `forge.merge` and `forge.review`.

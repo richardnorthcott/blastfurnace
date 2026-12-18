@@ -251,7 +251,7 @@ fn every_action_is_documented() {
 }
 
 /// Send a Gitea-style delivery, signed (or not) with the hook's secret.
-fn deliver(
+pub(crate) fn deliver(
     base: &str,
     hook_url: &str,
     secret: Option<&str>,
@@ -5382,12 +5382,12 @@ fn deliver_github(
         .status()
 }
 
-type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
+pub(crate) type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
 
 /// A stand-in pull request API: Gitea under /api/v1, GitHub Enterprise
 /// under /api/v3. Pull requests are read from `prs` (by number); a merge
 /// of an open one marks it merged. Every request is logged.
-fn mock_pr_forge() -> (
+pub(crate) fn mock_pr_forge() -> (
     String,
     Shared<serde_json::Value>,
     Shared<Vec<serde_json::Value>>,
@@ -5451,7 +5451,12 @@ fn mock_pr_forge() -> (
     (tiny_server(handler), prs, seen)
 }
 
-fn pr_payload(forge: &str, n: i64, sha: &str, extra: serde_json::Value) -> serde_json::Value {
+pub(crate) fn pr_payload(
+    forge: &str,
+    n: i64,
+    sha: &str,
+    extra: serde_json::Value,
+) -> serde_json::Value {
     let mut pr = json!({"number": n, "title": format!("Change {n}"), "html_url": format!("https://git.example/pulls/{n}"),
         "user": {"login": "ken"}, "head": {"ref": format!("feature/{n}"), "sha": sha}, "base": {"ref": "main"}, "merged": false});
     for (k, v) in extra.as_object().unwrap() {
@@ -5460,13 +5465,18 @@ fn pr_payload(forge: &str, n: i64, sha: &str, extra: serde_json::Value) -> serde
     json!({"action": "opened", "number": n, "repository": {"full_name": forge}, "sender": {"login": "ken"}, "pull_request": pr})
 }
 
-fn forge_pr(state: &str, sha: &str, head_repo: &str, mergeable: bool) -> serde_json::Value {
+pub(crate) fn forge_pr(
+    state: &str,
+    sha: &str,
+    head_repo: &str,
+    mergeable: bool,
+) -> serde_json::Value {
     json!({"state": state, "merged": false, "mergeable": mergeable,
         "head": {"ref": "feature/x", "sha": sha, "repo": {"full_name": head_repo}},
         "base": {"ref": "main", "repo": {"full_name": "enfour/butter"}}})
 }
 
-fn post_titled(c: &Client, space: &str, title: &str) -> String {
+pub(crate) fn post_titled(c: &Client, space: &str, title: &str) -> String {
     ok(c, json!({"action": "feed", "space": space}))
         .as_array()
         .unwrap()

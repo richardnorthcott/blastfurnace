@@ -1361,8 +1361,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
-`federation`, `files.attachments`, `hub`, `mail`, `saved`, `scheduled`,
-`search`, `smelter` and `voice` (version 2).
+`federation`, `files.attachments`, `forge.merge`, `hub`, `mail`,
+`saved`, `scheduled`, `search`, `smelter` and `voice` (version 2).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
