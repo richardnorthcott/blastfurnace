@@ -392,11 +392,9 @@ impl Reader {
                 }
                 _ => {} // reasoning and anything new
             },
-            "event_msg" => {
-                if p["type"] == "user_message" {
-                    let text = p["message"].as_str().unwrap_or("").to_string();
-                    self.codex_user(line, &text, true, at);
-                }
+            "event_msg" if p["type"] == "user_message" => {
+                let text = p["message"].as_str().unwrap_or("").to_string();
+                self.codex_user(line, &text, true, at);
             }
             _ => {}
         }
