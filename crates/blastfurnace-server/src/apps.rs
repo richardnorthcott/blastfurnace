@@ -160,54 +160,33 @@ fn sha(t: &str) -> String {
 
 // MARK: outbound
 
-/// An address the server may send to: https (http to this machine only in
-/// debug builds, for tests and local development).
+/// An address the server may send to: https on the internet (debug
+/// builds also reach this machine, for tests and local development). See
+/// [`crate::outbound`].
 pub fn check_outbound_url(u: &str) -> Result<()> {
-    let url = reqwest::Url::parse(u).map_err(|_| anyhow!("invalid: {u:?} isn't an address"))?;
-    let host = url
-        .host_str()
-        .unwrap_or("")
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_ascii_lowercase();
-    let local = match host.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-        }
-        Ok(std::net::IpAddr::V6(ip)) => {
-            ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00
-        }
-        Err(_) => host == "localhost" || host.ends_with(".local") || !host.contains('.'),
-    };
-    match url.scheme() {
-        "https" if !local || cfg!(debug_assertions) => Ok(()),
-        "http" if cfg!(debug_assertions) && (host == "127.0.0.1" || host == "localhost") => Ok(()),
-        _ => bail!("invalid: {u:?} must be an https:// address on the internet"),
-    }
+    crate::outbound::check_url(u, cfg!(debug_assertions)).map(|_| ())
 }
 
 /// POSTs `body` signed like a space hook: `X-Blastfurnace-Timestamp` and
 /// `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256(secret, ts + "." + body)>`.
+/// The address is checked again when it is looked up ([`crate::outbound::post`]).
 pub async fn send_signed(url: &str, secret: &str, body: &Value) -> Result<u16> {
-    check_outbound_url(url)?;
     let text = body.to_string();
     let ts = (now_ms() / 1000).to_string();
     let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
     m.update(format!("{ts}.{text}").as_bytes());
     let sig = format!("sha256={}", hex::encode(m.finalize().into_bytes()));
-    let c = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    let r = c
-        .post(url)
-        .header("content-type", "application/json")
-        .header("x-blastfurnace-timestamp", ts)
-        .header("x-blastfurnace-signature", sig)
-        .body(text)
-        .send()
-        .await?;
-    Ok(r.status().as_u16())
+    crate::outbound::post(
+        url,
+        &[
+            ("content-type", "application/json".into()),
+            ("x-blastfurnace-timestamp", ts),
+            ("x-blastfurnace-signature", sig),
+        ],
+        text.into_bytes(),
+        Duration::from_secs(10),
+    )
+    .await
 }
 
 // MARK: apps
@@ -1936,13 +1915,7 @@ fn app_by_token(s: &Store, tok: &str) -> Result<Option<App>> {
     Ok(app_where(s, "token_hash = ?1", &sha(tok))?.filter(|a| a.state != "deleted"))
 }
 
-fn bearer(h: &HeaderMap) -> Option<String> {
-    h.get("authorization")?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-        .map(|s| s.trim().to_string())
-}
+use crate::bearer;
 
 async fn app_auth(srv: &Shared, h: &HeaderMap) -> Result<App, ApiError> {
     let tok = bearer(h).unwrap_or_default();
@@ -1975,12 +1948,7 @@ pub(crate) async fn upload_account(srv: &Shared, tok: &str) -> Result<String, Ap
 
 /// App and interaction tokens reach only the routes made for them.
 pub async fn tokens_only_where_allowed(req: Request, next: Next) -> Response {
-    let tok = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_start_matches("Bearer ").trim().to_string())
-        .unwrap_or_default();
+    let tok = crate::bearer(req.headers()).unwrap_or_default();
     let app = tok.starts_with(APP_TOKEN_PREFIX);
     let interaction = tok.starts_with(INTERACTION_PREFIX);
     if app || interaction {

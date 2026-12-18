@@ -50,6 +50,7 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod outbound;
 pub mod perms;
 pub mod portfolios;
 pub mod radicle;
@@ -237,7 +238,11 @@ pub(crate) struct Authed {
     pub(crate) device: String,
 }
 
-fn bearer(h: &HeaderMap) -> Option<String> {
+/// The bearer token of a request, exactly as [`auth`] and the token
+/// handlers read it. The middleware that fences each kind of token to its
+/// routes must read it the same way, or a token written a little
+/// differently (`Bearer  bfadm_…`) slips past the fence and still signs in.
+pub(crate) fn bearer(h: &HeaderMap) -> Option<String> {
     h.get("authorization")?
         .to_str()
         .ok()?

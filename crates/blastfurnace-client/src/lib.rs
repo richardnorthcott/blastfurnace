@@ -627,4 +627,6 @@ mod tests_parity2;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]
+mod tests_security;
+#[cfg(test)]
 mod tests_voice;
