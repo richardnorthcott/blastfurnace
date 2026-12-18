@@ -782,6 +782,24 @@ All notable changes are recorded here. The format follows
   signature is written; SFU webhook tokens must expire; answers from
   peers, hubs and partner servers are capped while they are read. See
   docs/security/REVIEW-2026-12-18.md.
+- **Dependency advisories.** OpenMLS moves from 0.8 to the 0.10.0-rc.3
+  release candidate (openmls_libcrux_crypto 0.5.0-rc.3 and the
+  0.7.0-rc.3 helper crates), which clears the twelve advisories in the
+  libcrux crates and crypto-bigint 0.5 under end-to-end encryption,
+  including RUSTSEC-2026-0331 (a panic decoding a short X-Wing key); no
+  advisories are ignored for it. The X-Wing cipher suite, wire format and
+  stored group state are unchanged; libraries written by the 0.8 build
+  load and carry on. The Nostr bridge's secp256k1 keys move to k256
+  0.14, off the crypto-bigint 0.5 line with timing variability
+  (RUSTSEC-2026-0387).
+- **Hostile key packages can't stop encrypted spaces.** A device's key
+  package whose X-Wing init or encryption key isn't 1,216 bytes is
+  refused before it is added (libcrux-kem 0.0.9 panicked decoding a
+  short one, RUSTSEC-2026-0331; kept as a check with OpenMLS 0.10). Every MLS call now runs under a guard: a panic
+  inside OpenMLS becomes an error and a security warning, what the call
+  changed is dropped, and the lock can't be poisoned. When adding devices
+  fails that way, each key package is tried alone and the bad ones are
+  skipped, so the others still get in.
 - **Connector files and card links.** A connector's `post`, `comment`
   or `attach` given a string that wasn't an `f_` id would have read it as
   a path on the server's machine and uploaded that file; it is now

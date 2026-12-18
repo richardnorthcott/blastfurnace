@@ -44,7 +44,7 @@ impl Keys {
     pub fn from_secret_bytes(b: &[u8]) -> Result<Self> {
         ensure!(b.len() == 32, "a Nostr secret key is 32 bytes");
         Ok(Self {
-            sk: SigningKey::from_bytes(b).map_err(|_| anyhow::anyhow!("not a valid secret key"))?,
+            sk: SigningKey::try_from(b).map_err(|_| anyhow::anyhow!("not a valid secret key"))?,
         })
     }
 
@@ -87,7 +87,7 @@ impl Keys {
 pub fn verify_hash(pubkey_hex: &str, msg: &[u8], sig: &[u8]) -> Result<()> {
     let pk = hex::decode(pubkey_hex).context("public key isn't hex")?;
     ensure!(pk.len() == 32, "public key must be 32 bytes");
-    let vk = VerifyingKey::from_bytes(&pk)
+    let vk = VerifyingKey::try_from(pk.as_slice())
         .map_err(|_| anyhow::anyhow!("public key is not on the curve"))?;
     let sig = Signature::try_from(sig).map_err(|_| anyhow::anyhow!("malformed signature"))?;
     vk.verify_raw(msg, &sig)

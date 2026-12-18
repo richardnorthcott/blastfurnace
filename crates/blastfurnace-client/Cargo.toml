@@ -27,12 +27,20 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "blo
 mdns-sd = "0.23"
 # End-to-end encrypted spaces (MLS, RFC 9420). MIT; the libcrux crypto
 # provider (MIT, with libcrux itself Apache-2.0) gives the X-Wing
-# (ML-KEM-768 + X25519) cipher suite.
-openmls = { version = "0.8.3", default-features = false }
-openmls_libcrux_crypto = "0.3.1"
-openmls_basic_credential = "0.5"
-openmls_memory_storage = "0.5"
-openmls_traits = "0.5"
+# (ML-KEM-768 + X25519) cipher suite. OpenMLS 0.9 and 0.10 put it behind the
+# draft-ietf-mls-pq-ciphersuites feature (same code point, 0x004D); it is
+# turned on through openmls_libcrux_crypto (which enables it in
+# openmls_traits, where the suite is defined), not on openmls itself:
+# openmls's feature names openmls_sqlite_storage as a weak dependency,
+# which puts a second libsqlite3-sys in the lock and can't resolve. Our
+# leaves and groups always list the suite in their capabilities, so
+# openmls's own feature (it only adds the suite to default capabilities)
+# isn't needed.
+openmls = { version = "=0.10.0-rc.3", default-features = false }
+openmls_libcrux_crypto = { version = "=0.5.0-rc.3", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = "=0.7.0-rc.3"
+openmls_memory_storage = "=0.7.0-rc.3"
+openmls_traits = "=0.7.0-rc.3"
 # Reading Codex's compressed rollouts (.jsonl.zst) for agent_transcript_read.
 # BSD-3-Clause (the bundled zstd library is BSD-3-Clause too).
 zstd = { version = "0.14", default-features = false }
