@@ -1,0 +1,361 @@
+# Chat and posts
+
+Everyday chat, more everyday chat, file attachments and meeting notes.
+Part of the [protocol reference](README.md).
+
+## Meeting notes (`meetings`)
+
+| Route | |
+|---|---|
+| `POST /v1/meetings {space, provider: granola\|fireflies, api_key, name?}` | space admins; reads at once, then every 10 minutes |
+| `GET /v1/meetings?space` | `[{id, space, provider, name, last_sync, error}]` |
+| `POST /v1/meetings/{id}/sync`, `DELETE /v1/meetings/{id}` | |
+| `POST /v1/meetings/import {space, title, minutes, source?, url?, when?, attendees?, id?}` | members; `{post, action_items}` |
+
+Each meeting is a Discussion post signed by @furnace, its body the
+summary, with a card of kind `meeting`: fields When, Attendees, Source,
+Link and Action items, and (when there are items) a button with action
+`meeting_tasks` and params `{post, items: [{text, who?}]}`. The client
+action `meeting_tasks {post, items?: [{text, who?, owner?, due?}]}` makes
+them tasks on the post: `owner` is a handle (a person or an Apprentice);
+otherwise `who` is matched to a member's handle, name or first name.
+
+## File attachments (`files.attachments`)
+
+Any file can go on a post, a comment or a Library document. The bytes go
+to the host server first, in pieces; a signed `attach` event then puts the
+file on a post or comment, naming it by id and pinning its content by
+SHA-256.
+
+**Uploading.** Each request stays under the server's request limit (the
+`upload_limit_mb` setting, 4 MB unless changed), and the whole file under
+the same limit. The client sends 900 KiB pieces.
+
+| Route | |
+|---|---|
+| `POST /v1/files/uploads` (raw bytes) | the first piece → `{upload: "fu_…", size}`. At most 20 open per person; deleted after a day if not finished |
+| `POST /v1/files/uploads/{id}?offset=N` (raw bytes) | the next piece; `N` is the bytes received so far (a piece sent twice is taken once) → `{upload, size}`. Past the limit the upload is refused and deleted (`too big:`) |
+| `POST /v1/files/uploads/{id}/finish {sha256, name, mime?}` | checks the hash (a mismatch is refused and the upload deleted) → `{file}` |
+| `DELETE /v1/files/uploads/{id}` | abandons it |
+
+```json
+{"file": {"id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "width": 1920, "height": 1080}}
+```
+
+`name` is cut to its last path part, without control characters or
+text-direction marks, at most 255 bytes (`file` if nothing is left).
+`mime` is what the sender said when well formed, else what the first bytes
+or the name say, else `application/octet-stream`; a file whose bytes are
+HTML, SVG or XML but that says it is an image, plain text, CSV, JSON or
+PDF is refused. `width` and `height` are read from PNG, GIF and JPEG
+headers. A finished file nobody attaches is deleted after a day.
+
+**In one request** (`files.attachments` 2): `POST
+/v1/files/uploads?name=report.pdf&mime=application/pdf&sha256=<hex>`
+with the whole file as the body (under the request limit) finishes it at
+once and answers `{file, url}`. `mime` may come from `Content-Type`
+instead; without `sha256` the server hashes what it got. The upload
+routes take a person's session token, an integration token with the
+`upload` scope, or a connector's access token (the OAuth bearer `/mcp`
+uses), so an app signed in as a connector uploads with the same token
+and then attaches with `post`/`comment` `files: ["f_…"]`, over `/mcp` or
+the REST writes. A connector's `files` are `f_` ids or file objects; a
+path is refused (it would name a file on the server's machine).
+
+**Attaching** is the `attach` op:
+
+```json
+{ "kind": "attach", "target": "p_…", "on": true,
+  "file": { "id": "f_4c1d…", "name": "render.png", "mime": "image/png", "size": 482113,
+            "sha256": "9f86…0a08", "width": 1920, "height": 1080 } }
+```
+
+`width` and `height` are left out when absent. The target's author
+attaches (an agent or up in the space); `on: false` takes a file off (the
+author or a space admin). The host refuses an `attach` whose file it
+doesn't hold, whose hash, size, type or dimensions differ from the
+upload's, or whose author neither uploaded the file nor can read it
+already. A file is on a target while the latest `attach` for that pair
+says `on` and hasn't been redacted. Deleting a post or comment redacts
+the `attach` events on it and its comments (the name becomes
+`[deleted]`), so access ends at once, and the server deletes the file
+(and its stored blob once no other file shares it) within seconds.
+
+**Reading.** A person may read a file that is on a post or comment in a
+space they belong to, on a Library document they may read, or that they
+uploaded and haven't attached yet. Anything else is `404 not found`.
+
+| Route | |
+|---|---|
+| `GET /v1/files/{id}` | the bytes. One `Range: bytes=a-b` (or `a-`, `-n`) gives `206` with `Content-Range`; outside the file `416`. Always `Content-Disposition: attachment; filename="…"; filename*=UTF-8''…`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, `ETag` and `X-Blastfurnace-Sha256` (the hash). HTML, SVG, XML and script types are sent as `application/octet-stream` |
+| `GET /v1/files/{id}/info` | `{file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}` (only where you can see) |
+| `GET /v1/files/{id}/text` | the first 256 KiB of a UTF-8 text file, secrets redacted by the firewall: `{file, text, truncated, untrusted: true}` |
+| `GET /v1/files/attached?space=&post=` | `{files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}`, newest first, in your spaces |
+| `POST /v1/files/{id}/library {path, note?}` | writes a Library document at `path` that links to the file (`blastfurnace-file:f_…`); whoever may read the document may read the file → `{file, path}`. Taking the document out lets the file go |
+
+Client actions: `file_upload {local_file, name?, mime?, post? | comment?}`
+→ `{file, attached?}`; `attach {target, file | files, off?}`; `post` and
+`comment` take `files: [file object | "f_…" | local path]` (paths are
+uploaded first; the post is signed only once every file is up);
+`file_download {file, to, range?}` → `{path, size, sha256, mime, range,
+verified}` (a whole file's hash is checked) or with `text: true` the text
+extract; `attachments {space?, post?}`; `file_info {file}`; `library_file {file
+| local_file, path, note?}`. `tree` answers `attachments: [{space, target,
+post, file, by, at, seq}]` from the device's copy. From a terminal:
+`blastfurnace upload ./plan.pdf --post p_…`.
+
+**Storage.** Uploads are encrypted piece by piece as they land; a
+finished file becomes a blob of 64 KiB AES-256-GCM chunks with its own
+random key, wrapped by the server's file key in the encrypted database,
+named by an HMAC of its hash (the same content is stored once). See
+[SECURITY.md](../SECURITY.md#attached-files).
+
+**Federation and bridges.** In a space another server hosts, `attach`
+is refused for now (the host can't check a file it doesn't hold). The
+plan: the host records which server holds the file and fetches it on
+demand with a signed server-to-server request, checking the hash in the
+event; partners do the same for their readers. Bridges (Slack, Flux,
+the Tuyeres) carry a link to the post, not the bytes.
+
+## Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)
+
+These are server-kept, outside the event log: none of them changes what a
+space says, so none is an op, and a federated partner or another server's
+replica doesn't see them. Each is its own feature. Errors follow the API's
+usual prefixes (`forbidden:`, `not found:`, `invalid:`).
+
+**Pins** (`pins`). A space's pinned posts and comments, at most 100.
+
+| Route | |
+|---|---|
+| `POST /v1/pins {target, on?}` | pin (default) or unpin a post or comment; members and above (not guests or agents) → `{space, target, pinned}` |
+| `GET /v1/spaces/{id}/pins` | members → `[{target, post, kind: post\|comment, title, snippet, author, pinned_by, pinned_at}]`, newest first; deleted ones drop out |
+
+**Saved items** (`saved`). Your own bookmarks of posts and comments you
+can see, at most 2,000, with a note and a done mark.
+
+| Route | |
+|---|---|
+| `POST /v1/saved {target, on?, note?, done?}` | save (default) or unsave; saving again keeps the note and done mark unless given |
+| `GET /v1/saved?done=true` | `[{target, post, space, kind, title, snippet, author, note, done, saved_at}]`, newest first; done ones only with `done=true`; things deleted or no longer yours to see drop out |
+
+**Status, presence and do not disturb** (`status`).
+
+| Route | |
+|---|---|
+| `PUT /v1/status {emoji?, text?, until?, clear?, dnd_minutes?, dnd_until?}` | your status (text up to 100 characters; `until` clears it then), and do not disturb for minutes (0 ends it) or until a time; answers your status |
+| `GET /v1/status?handles=ken,mia` | everyone's (or these people's) `{account, handle, emoji, text, until, dnd_until, presence, last_active}`; `presence` is `dnd`, `active` (used the server in the last ten minutes) or `away` |
+
+While do not disturb is on, the Bellows treat it as quiet hours: no
+nudges or off-app deliveries until it ends. The person's own quiet hours
+aren't changed.
+
+**User groups** (`usergroups`). A group has a handle (`@design`) taken
+from the same space as people's: no account may register a group's
+handle, and no group may take a person's, or `here`, `channel` or
+`everyone`, which mean every member of the space.
+
+| Route | |
+|---|---|
+| `GET /v1/usergroups` | `[{id, handle, name, description, created_by, members: [handles], mine}]` |
+| `POST /v1/usergroups {handle, name?, description?, members?, add?, remove?}` | make a group (not agents), or change one: its maker and server admins. `members` replaces the list; `add` and `remove` change it |
+| `DELETE /v1/usergroups/{handle}` | its maker and server admins |
+| `GET /v1/chat/mine` | `{mention_groups: [handles], keywords: [..]}`: what a replica needs for its lanes |
+
+Mentions are unchanged in the log (`@design` is recorded like any
+handle). A replica's lanes count a mention as yours when it is your
+handle, one of `here`, `channel` or `everyone` in a space you're in
+("mentioned @everyone"), or a group's handle listed in the replica's meta
+`mention_groups` (a JSON array the client keeps from `/v1/chat/mine`,
+refreshed on sync every five minutes and when you change groups).
+
+**Keywords** (`keywords`). Up to 50 words or phrases (2 to 60
+characters, lower-cased) per person.
+
+| Route | |
+|---|---|
+| `GET /v1/keywords`, `PUT /v1/keywords {keywords}` | `{keywords}` |
+
+The client keeps them in meta `keywords`; a post whose title or body, or a
+comment whose body, contains one (ignoring case), written by someone else
+since you last read the post, is in Needs you with the reason `mentions
+"word"`.
+
+**Scheduled messages** (`scheduled`). The author's device signs a
+`post_create` or `comment_create` event with `ts` set to when it should go
+out, and gives it to the server:
+
+| Route | |
+|---|---|
+| `POST /v1/scheduled {event: signed event}` | the event must be the caller's own device's, at least ten seconds and at most a year ahead, in a space the caller is in that isn't end-to-end encrypted or hosted by another server; a comment's post must be in that space. Checked now: the signature and the secret firewall → `{id, kind, space, post?, comment?, title?, body, at, state: "pending"}` (at most 200 waiting per person) |
+| `GET /v1/scheduled` | yours: waiting, and sent or failed in the last week, `{…, state: pending\|sent\|failed, error, seq}` |
+| `DELETE /v1/scheduled/{id}` | cancel one still waiting |
+
+At its time (checked every two seconds) the server applies the event
+exactly as if the device had sent it then: the firewall, the e2ee guard
+and every rule of the engine, with the author's role at that moment. A
+refused event is `failed` with the reason. The server never writes for the
+author; it only holds what they signed. To change one, cancel it and
+schedule again.
+
+**Link previews** (`unfurl`).
+
+| Route | |
+|---|---|
+| `POST /v1/unfurl {url, space?}` | → `{url, title, description, site_name, image, type, kind: page\|oembed, cached}`. With `space`, the caller must be in it and it must not be end-to-end encrypted |
+
+The server reads Open Graph (`og:title`, `og:description`, `og:image`,
+`og:site_name`), Twitter card tags, `<meta name=description>` and
+`<title>` from the page's head; for YouTube, Vimeo, SoundCloud, Spotify,
+Flickr and X it asks their oEmbed endpoint instead and keeps only title,
+author, provider and thumbnail (never the HTML). `image` is an https URL
+or null. Answers are cached a day and failures an hour, by URL without
+its fragment. How it fetches is in [SECURITY.md](../SECURITY.md#link-previews).
+The client action `unfurl` never asks the server about a link in an
+encrypted space (`{skipped: "e2ee"}`) and adds a ready `card` (`kind:
+"link"`: title, Site, Description, Link) to put on a post.
+
+**Client conventions.** These use existing ops only: `dm {handles}` finds
+the `dm` space whose members are exactly you and them, or makes one
+(`space_create kind: dm`, then `member_set` each). `forward {target,
+space | post, note?}` writes a new post (or a comment) with the original
+quoted and a `forwarded` card (`From`, `Space`, `Original date`,
+`Original`: the id), and refuses to forward out of an encrypted space into
+one that isn't. `create_from_template {template, name}` makes a space,
+its posts (pinning those marked `pin`) and lists from a template:
+`{topic, kind, project, posts: [{title, body, type, pin}], lists: [{name,
+view, columns}]}`; `templates` lists the built-in ones (`community`,
+`incident`, `project`, `support`, `team`) and `space_template {space}`
+makes one from a space.
+
+## More everyday chat (`mute`, `folders`, `categories`, `receipts`, `translate`, `space_export`, `saved` 2, `scheduled` 2, `search` 2)
+
+Server-kept like the features above, none an op. Routes need a session.
+
+**Personal state, kept in step** (`mute`, `folders`). Mutes, folders and
+settings are a person's own, the same on all their devices. Each change
+bumps a revision; a device asks `GET /v1/personal?since=<rev>` on every
+sync and gets `{rev, changed: false}` or `{rev, changed: true, mutes,
+folders, prefs}`, and keeps them in its library (meta `mutes`, `folders`,
+`personal_prefs`).
+
+| Route | |
+|---|---|
+| `PUT /v1/mutes {target, on?, until?, mentions?}` | mute (default) or unmute a space you're in, or a post or comment you can read (a comment mutes its post); `until` (ms) ends it; `mentions` (default true) lets direct mentions of you through → `{target, kind: space\|post, muted, until, mentions}` |
+| `GET /v1/mutes` | `[{target, kind, name, until, mentions, muted_at}]`, ended ones left out |
+| `GET /v1/folders`, `PUT /v1/folders {id?, name?, spaces?, position?}`, `DELETE /v1/folders/{id}` | your folders, `[{id, name, position, spaces: [space ids, in order]}]`; a space is in one folder at a time (putting it in one takes it out of another); at most 100 |
+| `PUT /v1/personal/prefs {read_receipts?, translate_to?, auto_translate?}` | `read_receipts` true, false or null (the default, on); `translate_to` a language tag (`en`, `pt-BR`) or null; `auto_translate` needs `translate_to` → `{read_receipts, read_receipts_set, translate_to, auto_translate}` |
+
+A muted space's or post's activity is left out of Needs you, agent
+reports, Following and the rest of the lanes, and off-app deliveries of
+mentions (the Tuyeres) skip it, except a direct mention of you ("…
+mentioned you") when `mentions` is true. `@everyone`, groups and keywords
+stay quiet. `spaces` marks `muted: true`.
+
+**Categories** (`categories`). The server's ordered categories of spaces,
+like Discord's.
+
+| Route | |
+|---|---|
+| `GET /v1/categories` | `[{id, name, position, spaces: [{space, name, kind, position}]}]`, each with only the spaces the caller is in or could join |
+| `POST /v1/categories {id?, name?, position?, delete?}` | server admins: make (no id), rename, move or delete one (its spaces are then in none); audited |
+| `PUT /v1/spaces/{id}/category {category: id \| null, position?}` | `manage.space` there (`perms::can`) or a server admin; `position` puts it at that place and numbers the rest again |
+
+**Read receipts** (`receipts`).
+
+| Route | |
+|---|---|
+| `PUT /v1/spaces/{id}/receipts {on}` | `manage.space`; in a `dm` space any member |
+| `GET /v1/spaces/{id}/receipts` | `{space, on, e2ee, shown, why}`: `why` says in words why they don't show (off here, you turned yours off, or not everyone in an encrypted space turned theirs on) |
+| `GET /v1/receipts?post=` | `{…status, post, readers: [{account, handle, name, upto, upto_kind: post\|comment, all, seen_at}], unread: [handles]}` |
+
+Off by default everywhere, direct messages included (Slack and Discord
+have none; a direct message turns them on with one switch). Readers come
+from `readstate` (`seen_seq`): `upto` is the last comment they had seen
+(or the post), `all` whether they had seen everything. People who set
+`read_receipts: false` are left out and see no one's. In an encrypted
+space they show only when every person in it has set `read_receipts:
+true` themselves.
+
+**Translation** (`translate`).
+
+| Route | |
+|---|---|
+| `POST /v1/translate {target, to?}` | a post's (title and body) or a comment's text in `to` (default: your `translate_to`) by the server's AI (`ai.complete`: its limits and spend apply) → `{target, kind, to, text, model, cached}`; kept per text (SHA-256) and language. Refused in encrypted spaces and where the space turned it off |
+| `PUT /v1/spaces/{id}/translate {on}` | `manage.space`; off deletes what was kept |
+
+`auto_translate` is a preference for apps: translate what isn't in
+`translate_to` as it's shown. In an encrypted space the client action
+answers `{skipped: "e2ee"}` without asking.
+
+**Space exports** (`space_export`).
+
+| Route | |
+|---|---|
+| `POST /v1/exports {space, scope: space \| mine}` | `space`: `manage.space` or `community.manage`; `mine`: any member. Not encrypted spaces; two at a time per person → `{export, state: queued}` |
+| `GET /v1/exports`, `GET /v1/exports/{id}` | yours: `{export, space, scope, state: queued\|running\|done\|failed\|expired, error, size, digest, created_at, expires_at, download}` |
+| `GET /v1/exports/{id}/download` | the ZIP (`application/zip`), only to whoever asked, for 7 days |
+
+The ZIP has `space.json` (`{format: "blastfurnace.space-export",
+version: 1, scope, space, members, pins, posts: [{id, title, body,
+author, comments, reactions, files}]}`; in `mine`, others' posts keep only
+their title, for context, with your comments), `space.md`, `index.html`,
+`files/<id>-<name>` (256 MiB in all; past that a file is `left_out`),
+`bundle.json` (`{bundle: {format, entries: signed events, devices:
+[{id, account, public}]}, digest, sig}`; in `mine` only your events) and
+`manifest.json` (`{manifest: {format, version, export, files: {path:
+sha256}, key}, digest, sig}`). `sig` is the @furnace key's signature
+(base64url) over the canonical JSON of `manifest` with context
+`blastfurnace-space-export-v1` (`bundle`: `blastfurnace-space-bundle-v1`).
+
+**Saved-item reminders** (`saved` 2). `POST /v1/saved` takes `remind_at`
+(ms): a Bellows reminder ("Saved: …") at that time; `null` takes it away,
+and unsaving does too. `GET /v1/saved` adds `remind_at` and `reminder`.
+
+**Scheduled messages in encrypted spaces** (`scheduled` 2). The server
+still refuses them. The client keeps the op (not signed or sealed yet) in
+its library (meta `held_scheduled`) and, at the first sync after its
+time, signs, seals and sends it; `schedule` answers `{id: hs_…, state:
+held, on_device: true}`, and `scheduled` and `schedule_cancel` cover
+them. Sealing when it goes, not when it's written, keeps it readable: an
+MLS message is bound to the group's epoch and the sender's ratchet when
+it's sealed, and members may join or leave in between.
+
+**Link previews** are limited to `unfurls_per_hour` fresh fetches per
+person (an admin setting, default 120); past it, 429 `slow down`.
+
+### Search (`search` 2)
+
+Search runs on the device, over its own encrypted index, so it works the
+same in encrypted spaces. `find {query}`:
+
+```
+query    = term *(" " term)
+term     = word | "-" word | phrase | "-" phrase | filter | "any:"
+phrase   = DQUOTE text DQUOTE
+filter   = "kind:" kind | "is:" kind | "from:" handle | "by:" handle
+         | "in:" space-id | "space:" space-id | "in:#" space-name | "in:@" handle
+         | "before:" day | "after:" day | "on:" day | "during:" (year | year "-" month)
+         | "has:" ("file" | "link" | "image" | "poll" | "task" | "pin")
+         | "is:" ("unread" | "saved" | "pinned" | "thread" | "mine")
+         | "mentions:" ["@"] (handle | "me")
+kind     = "post" | "comment" | "code" | "task" | "run" | "list" | "library" | "memory" | "event"
+day      = YYYY "-" MM "-" DD
+```
+
+All words and phrases must match (the last word as a prefix), except
+after `any:`; `-word` and `-"a phrase"` must not. Filters of one name
+narrow together (`in:#a in:#b` is spaces named both). `in:#name` matches
+a space's name (spaces as `-` too, any case); `in:@ken` is the direct
+message with Ken. `has:` and `is:` (other than kinds) and `mentions:`
+are answered from the replica after the index: attachments (`image` is an
+`image/*` one), links (`http://` or `https://` in the text), polls and
+tasks on the post, pins and saved items (asked of the server once per
+search), read marks (`unread`: newer than you last saw, not yours),
+comments (`thread`: a comment, or a post with any), authorship (`mine`)
+and mention records. Only posts, comments, tasks and runs pass these
+filters, and the Library, team memory and calendar aren't searched with
+them. An unknown `has:` or `is:` value is an ordinary word.
+

@@ -38,6 +38,7 @@ pub mod floor;
 pub mod flux;
 pub mod forge;
 pub mod forge_flow;
+pub mod forge_heat;
 pub mod forge_prs;
 pub mod forge_queue;
 pub mod forge_releases;
@@ -456,7 +457,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
-    ("forge.merge", 1),
+    ("forge.merge", 2),
     ("forge.queue", 1),
     ("forge.radicle", 1),
     ("forge.releases", 1),

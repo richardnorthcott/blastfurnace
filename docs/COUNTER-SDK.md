@@ -9,7 +9,7 @@ The Counter is a Blastfurnace space opened to the public as a support
 desk, with The Forecourt as its user forum. This page is for people who
 build a customer-facing app or site and want to put the desk in it: the
 widget (one script tag), the public JSON API, and a small JavaScript
-client. The protocol details are in [PROTOCOL.md](PROTOCOL.md) under
+client. The protocol details are in [protocol/counter.md](protocol/counter.md) under
 "The Counter and The Forecourt"; the security rules in
 [SECURITY.md](SECURITY.md).
 
@@ -257,4 +257,4 @@ Each write does its own stamp. Errors are thrown as `Error` with
 With project mail set up on the server, customers can also write to the
 desk's address, `help+desk@<the server's mail domain>`. New mail opens a
 ticket; replies to the desk's mail land on the customer's ticket; the
-team's answers go back by mail. See PROTOCOL.md for the rules.
+team's answers go back by mail. See [protocol/counter.md](protocol/counter.md) for the rules.

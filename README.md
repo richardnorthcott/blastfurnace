@@ -107,7 +107,7 @@ http://127.0.0.1:8640/web.
 
 - [docs/FEATURES.md](docs/FEATURES.md): a tour of what it does
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit, the data model, sync
-- [docs/PROTOCOL.md](docs/PROTOCOL.md): events, operations and the HTTP API
+- [docs/protocol/](docs/protocol/README.md): events, operations and the HTTP API
 - [docs/spec/](docs/spec/blastfurnace-protocol-1.0.md): the normative protocol specification (1.0 draft) and its test vectors
 - [docs/SECURITY.md](docs/SECURITY.md): keys, encryption, transport, threat model, known gaps
 - [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core

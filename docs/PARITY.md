@@ -74,7 +74,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 | `from:` | yes | `from:handle` (or `by:`) |
 | `in:` | yes | `in:space-id` (or `space:`) |
 | `before:`, `after:` | yes | `before:2026-12-01`, `after:2026-11-01` |
-| `has:`, `is:`, `mentions:`, `in:#name`, `during:` | **new** | `has:file|link|image|poll|task|pin`, `is:unread|saved|pinned|thread|mine`, `mentions:@x`, `in:#name`, `in:@handle`, `on:`/`during:`, `"phrases"`, `-word`. On the device, so encrypted spaces too (PROTOCOL.md, Search). Feature `search` 2 |
+| `has:`, `is:`, `mentions:`, `in:#name`, `during:` | **new** | `has:file|link|image|poll|task|pin`, `is:unread|saved|pinned|thread|mine`, `mentions:@x`, `in:#name`, `in:@handle`, `on:`/`during:`, `"phrases"`, `-word`. On the device, so encrypted spaces too ([protocol/chat.md](protocol/chat.md#search-search-2), Search). Feature `search` 2 |
 
 ## Calls
 
@@ -115,7 +115,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
 | Import from Slack | yes | The Smelter: a workspace export (`smelter_preview`, `smelter_import`) |
-| Import from Discord | **new** | The Smelter: DiscordChatExporter's JSON (`source: discord`), with its media attached; and anyone's own data package (their direct and group messages, as direct messages here); see PROTOCOL.md |
+| Import from Discord | **new** | The Smelter: DiscordChatExporter's JSON (`source: discord`), with its media attached; and anyone's own data package (their direct and group messages, as direct messages here); see [protocol/smelter.md](protocol/smelter.md) |
 | Export your data | **new** | `space_export {space, scope: space | mine}`: a ZIP of Markdown, HTML, JSON and the files, with a bundle of the signed events and a signed manifest; `space_exports`, `space_export_download`; kept 7 days. Admins export the space, anyone their own words. Not encrypted spaces (every device has the replica). Feature `space_export` |
 | End-to-end encryption | yes | `create_space e2ee: true` (Slack and Discord have none) |
 | Accessibility | partial | The apps use the platforms' own controls (VoiceOver, Dynamic Type); the actions are all text, so anything can drive them. No audit yet |

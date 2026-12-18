@@ -583,7 +583,7 @@ the node keeps it to the run:
 ## Lent AI
 
 A member can lend the AI on one of their nodes to teammates (feature
-`ai.lend`, PROTOCOL.md "Lending AI"). What each party sees and holds:
+`ai.lend`, [protocol/agents.md](protocol/agents.md#lending-ai-ailend)). What each party sees and holds:
 
 - **Secrets stay on the lender's machine.** The worker runs Claude Code,
   Codex, an ACP agent or a provider call with the sign-in or key already

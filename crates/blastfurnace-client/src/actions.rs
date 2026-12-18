@@ -455,7 +455,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("release_create", "{space, repo, tag, name?, notes?, draft?, target?, confirmed}: publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts \"confirm:\"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as}"),
     ("releases", "{space?, repo?}: releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}]"),
     ("forge_settings", "{space, fixer?, scribe?, anchor_releases?}: the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors}"),
-    ("pull_requests", "{space?, state?: open|merged|closed, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url}]"),
+    ("pull_requests", "{space?, state?: open|merged|closed, sort?: updated|heat, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first or hottest first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url, heat: {score, level: spark|flame|wildfire|none, label}}]"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
     ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
@@ -3507,7 +3507,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "pull_requests" => {
             let sess = c.require_session()?;
             let mut q = vec![];
-            for k in ["space", "state"] {
+            for k in ["space", "state", "sort"] {
                 if let Some(v) = os(r, k) {
                     q.push(format!("{k}={}", urlencoding(&v)));
                 }
