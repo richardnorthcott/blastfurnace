@@ -767,6 +767,13 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- Dates and times are handled with `jiff` instead of `chrono`, through one
+  module (`blastfurnace_proto::time`). Wire formats are unchanged: RFC 3339
+  is read as strictly (and as leniently) as before, `YYYY-MM-DD` dates too,
+  and times are written the same. Two-digit years in imports still read as
+  1970 to 2069. Times past the year 9999 are no longer formatted.
+- `ed25519-dalek` 3 (on `curve25519-dalek` 5) for Ed25519; signatures are
+  byte-for-byte the same.
 - The protocol reference moved from `docs/PROTOCOL.md` (now an index of
   where each section went) to one file per area in `docs/protocol/`. The
   spec's card actions table and feature lists, and the protocol index, are
@@ -814,6 +821,9 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- `cargo deny` passes with no accepted advisories: `chrono` (unmaintained,
+  RUSTSEC-2026-0543) is gone, and `curve25519-dalek` 4 (RUSTSEC-2026-0620)
+  with it, now that `ed25519-dalek` 3 is on `curve25519-dalek` 5.
 - **Admin keys stay on `/v1/admin/`.** A `bfadm_` key with two spaces
   (or a tab) after `Bearer` passed the fence and signed in as its admin
   everywhere. Every token fence now reads the header the way sign-in does.

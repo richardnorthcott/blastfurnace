@@ -165,9 +165,7 @@ fn reactions(s: &Store, target: &str) -> Result<Vec<Value>> {
 }
 
 fn when(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_default()
+    blastfurnace_proto::time::minute_utc(ms).unwrap_or_default()
 }
 
 fn esc(t: &str) -> String {

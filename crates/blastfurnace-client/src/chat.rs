@@ -214,9 +214,9 @@ fn when_of(r: &Value) -> Result<i64> {
     }
     match &r["at"] {
         Value::Number(n) => n.as_i64().context("invalid: at is ms since 1970"),
-        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
-            .map(|d| d.timestamp_millis())
-            .or_else(|_| s.trim().parse::<i64>())
+        Value::String(s) => blastfurnace_proto::time::parse_rfc3339(s)
+            .map(Ok)
+            .unwrap_or_else(|| s.trim().parse::<i64>())
             .map_err(|_| anyhow!("invalid: at is ms since 1970 or an RFC 3339 time")),
         _ => bail!("invalid: give at (a time) or in_minutes"),
     }
@@ -425,9 +425,7 @@ fn forward(c: &Client, r: &Value) -> Result<Value> {
         text.push('\n');
     }
     text.push_str(&format!("\n*— {who} in {space_name}*"));
-    let date = chrono::DateTime::from_timestamp_millis(at)
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_default();
+    let date = blastfurnace_proto::time::minute_utc(at).unwrap_or_default();
     let card = Card {
         kind: "forwarded".into(),
         title: format!("Forwarded from {space_name}")

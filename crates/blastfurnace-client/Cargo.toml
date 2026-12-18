@@ -19,7 +19,6 @@ hex.workspace = true
 argon2.workspace = true
 bip39 = "2.2"
 rand.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 blastfurnace-proto.workspace = true
 blastfurnace-engine.workspace = true
 blastfurnace-search.workspace = true

@@ -8,15 +8,9 @@ all-features = false
 version = 2
 yanked = "deny"
 # Each ignored advisory says why it doesn't apply, and when to revisit it.
-ignore = [
-    # chrono is unmaintained (no fix released). We use it for calendar and
-    # date parsing; moving to jiff is on the roadmap.
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no fix; replacing with jiff is planned" },
-    # curve25519-dalek 4.x AVX-512 bug: only reachable on a nightly compiler
-    # with runtime AVX-512 selection. Releases are built with stable Rust.
-    # Goes away when ed25519-dalek moves to curve25519-dalek 5.
-    { id = "RUSTSEC-2026-0620", reason = "nightly-only AVX-512 backend; we build with stable" },
-]
+# None are ignored now (chrono went for jiff, and ed25519-dalek 3 is on
+# curve25519-dalek 5).
+ignore = []
 
 [licenses]
 version = 2

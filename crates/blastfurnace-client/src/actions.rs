@@ -2016,7 +2016,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 }
             }
             if b.get("tz_offset").is_none() {
-                b["tz_offset"] = json!(chrono::Local::now().offset().local_minus_utc() / 60);
+                b["tz_offset"] = json!(blastfurnace_proto::time::local_offset_secs() / 60);
             }
             c.put(&sess, "/v1/bellows/me", &b)
         }
@@ -2026,7 +2026,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let at = match (r.get("at").and_then(Value::as_i64), os(r, "at"), r.get("in_minutes").and_then(Value::as_i64)) {
                 _ if kind == "when_build" => 0,
                 (Some(ms), _, _) => ms,
-                (None, Some(t), _) => chrono::DateTime::parse_from_rfc3339(&t).map_err(|_| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?.timestamp_millis(),
+                (None, Some(t), _) => blastfurnace_proto::time::parse_rfc3339(&t).ok_or_else(|| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?,
                 (None, None, Some(m)) => blastfurnace_proto::now_ms() + m * 60_000,
                 _ => bail!("invalid: give at (a time) or in_minutes"),
             };
