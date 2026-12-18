@@ -65,6 +65,11 @@ files in the same crate use, for example:
 
 ## Rules of the code base
 
+[AGENTS.md](AGENTS.md) is the short map of the repository (crates, where
+each topic is documented, the checks a change must pass) for people and
+coding agents alike; each crate and big source folder also has a
+`README.md`.
+
 - New client actions go in the `ACTIONS` list in
   `crates/blastfurnace-client/src/actions.rs` with a one-line description; a test
   checks that every action is documented.
