@@ -31,6 +31,7 @@ pub mod perms;
 pub mod seclog;
 pub mod skill;
 pub mod text;
+pub mod time;
 pub mod untrusted;
 pub mod weld;
 

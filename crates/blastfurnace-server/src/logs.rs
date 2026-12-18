@@ -53,9 +53,7 @@ pub fn retention_days(s: &Store) -> i64 {
 }
 
 fn day(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "1970-01-01".into())
+    blastfurnace_proto::time::day(ms).unwrap_or_else(|| "1970-01-01".into())
 }
 
 /// Writes one closed segment under `<data>/logs`.
@@ -91,11 +89,9 @@ pub fn write(
 }
 
 pub fn wipe(dir: &Path, keep_days: i64) -> Result<usize> {
-    let keep = chrono::NaiveDate::parse_from_str(
-        &day(blastfurnace_proto::now_ms() - keep_days.max(1) * 86_400_000),
-        "%Y-%m-%d",
-    )
-    .ok();
+    let keep = blastfurnace_proto::time::parse_ymd(&day(
+        blastfurnace_proto::now_ms() - keep_days.max(1) * 86_400_000
+    ));
     seclog::wipe(&dir.join("logs"), keep, &[])
 }
 

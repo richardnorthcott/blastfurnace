@@ -198,8 +198,7 @@ pub fn report(s: &Store, account: &str, space: &str, from: i64, to: i64) -> Resu
 }
 
 fn iso(t: Option<i64>) -> String {
-    t.and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    t.and_then(blastfurnace_proto::time::rfc3339_secs)
         .unwrap_or_default()
 }
 
@@ -270,12 +269,9 @@ pub fn when(v: &str) -> Result<i64> {
     if let Ok(n) = v.parse::<i64>() {
         return Ok(n);
     }
-    let d = chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+    let d = blastfurnace_proto::time::parse_ymd(v)
         .context("invalid: from and to are milliseconds or dates such as 2026-12-01")?;
-    Ok(d.and_hms_opt(0, 0, 0)
-        .context("invalid date")?
-        .and_utc()
-        .timestamp_millis())
+    blastfurnace_proto::time::date_ms(d, 0).context("invalid date")
 }
 
 fn period(s: &Store, q: &ReportQ) -> Result<(i64, i64)> {

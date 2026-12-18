@@ -362,7 +362,7 @@ impl SegmentWriter {
             source: source.into(),
             host: keys.host.clone(),
             seg: seg.clone(),
-            opened: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            opened: crate::time::now_rfc3339_secs(),
             salt: salt.clone(),
             signer: keys
                 .signer
@@ -624,8 +624,7 @@ pub fn segments(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     for d in days {
         let d = d?;
         let day = d.file_name().to_string_lossy().into_owned();
-        if !d.file_type()?.is_dir() || chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_err()
-        {
+        if !d.file_type()?.is_dir() || crate::time::parse_ymd(&day).is_none() {
             continue;
         }
         for f in fs::read_dir(d.path())? {
@@ -641,11 +640,11 @@ pub fn segments(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
 
 /// Shred segments from days before `keep_from` (all of them when `None`),
 /// skipping `except`. Returns how many went.
-pub fn wipe(dir: &Path, keep_from: Option<chrono::NaiveDate>, except: &[PathBuf]) -> Result<usize> {
+pub fn wipe(dir: &Path, keep_from: Option<crate::time::Date>, except: &[PathBuf]) -> Result<usize> {
     let mut n = 0;
     for (day, p) in segments(dir)? {
         let old = match keep_from {
-            Some(k) => chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_ok_and(|d| d < k),
+            Some(k) => crate::time::parse_ymd(&day).is_some_and(|d| d < k),
             None => true,
         };
         if old && !except.contains(&p) {
@@ -807,7 +806,7 @@ mod tests {
             w.append(&json!({"day": day})).unwrap();
             w.close().unwrap();
         }
-        let keep = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let keep = crate::time::Date::new(2026, 11, 29).unwrap();
         assert_eq!(wipe(dir.path(), Some(keep), &[]).unwrap(), 1);
         assert!(!dir.path().join("2026-11-20").exists());
         let left = segments(dir.path()).unwrap();

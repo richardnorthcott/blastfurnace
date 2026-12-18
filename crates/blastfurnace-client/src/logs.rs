@@ -125,11 +125,9 @@ impl Client {
         let keep = if keep_days <= 0 {
             None
         } else {
-            chrono::NaiveDate::parse_from_str(
-                &chrono_day(blastfurnace_proto::now_ms() - keep_days * 86_400_000),
-                "%Y-%m-%d",
-            )
-            .ok()
+            blastfurnace_proto::time::parse_ymd(&chrono_day(
+                blastfurnace_proto::now_ms() - keep_days * 86_400_000,
+            ))
         };
         seclog::wipe(&self.logs_dir(), keep, &[])
     }
@@ -209,7 +207,5 @@ pub fn seal_workdir(dir: &Path) -> Result<Vec<Value>> {
 
 /// YYYY-MM-DD (UTC) for a time in ms.
 pub fn chrono_day(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "1970-01-01".into())
+    blastfurnace_proto::time::day(ms).unwrap_or_else(|| "1970-01-01".into())
 }

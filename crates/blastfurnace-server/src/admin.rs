@@ -292,9 +292,7 @@ fn cert_expiry(path: &std::path::Path) -> Option<i64> {
         0x18 => t.to_string(),
         _ => return None,
     };
-    chrono::NaiveDateTime::parse_from_str(full.trim_end_matches('Z'), "%Y%m%d%H%M%S")
-        .ok()
-        .map(|d| d.and_utc().timestamp_millis())
+    blastfurnace_proto::time::parse_utc(full.trim_end_matches('Z'), "%Y%m%d%H%M%S")
 }
 
 fn count(s: &Store, sql: &str, p: impl rusqlite::Params) -> i64 {

@@ -258,40 +258,50 @@ fn parse_rule(s: &str) -> Option<Rule> {
 
 /// The UTC second a rule's day and local time fall on in a year.
 fn when(year: i32, d: Day, time: i64, utoff: i64) -> Option<i64> {
-    use chrono::{Datelike, NaiveDate};
-    let date = match d {
+    use blastfurnace_proto::time::Date;
+    let year = i16::try_from(year).ok()?;
+    let ymd = |m: u32, d: u32| Date::new(year, i8::try_from(m).ok()?, i8::try_from(d).ok()?).ok();
+    let midnight = |d: Date| Some(blastfurnace_proto::time::date_ms(d, 0)? / 1000);
+    // Midnight (UTC) of day `n` (1-based) of the year.
+    let yo = |n: u32| {
+        let first = ymd(1, 1)?;
+        if n == 0 || n > u32::try_from(first.days_in_year()).ok()? {
+            return None;
+        }
+        Some(midnight(first)? + (i64::from(n) - 1) * 86_400)
+    };
+    let secs = match d {
         Day::Month(m, w, wd) => {
-            let first = NaiveDate::from_ymd_opt(year, m, 1)?;
-            let shift = (wd + 7 - first.weekday().num_days_from_sunday()) % 7;
+            let first = ymd(m, 1)?;
+            let from_sunday = u32::try_from(first.weekday().to_sunday_zero_offset()).ok()?;
+            let shift = (wd + 7 - from_sunday) % 7;
             let mut dd = 1 + shift + (w - 1) * 7;
-            let days = if m == 12 {
-                31
-            } else {
-                NaiveDate::from_ymd_opt(year, m + 1, 1)?.pred_opt()?.day()
-            };
+            let days = u32::try_from(first.days_in_month()).ok()?;
             while dd > days {
                 dd -= 7;
             }
-            NaiveDate::from_ymd_opt(year, m, dd)?
+            midnight(ymd(m, dd)?)?
         }
         Day::Julian(n) => {
-            let leap = NaiveDate::from_ymd_opt(year, 2, 29).is_some();
+            let leap = ymd(2, 29).is_some();
             let n = if leap && n >= 60 { n + 1 } else { n };
-            NaiveDate::from_yo_opt(year, n)?
+            yo(n)?
         }
-        Day::Zero(n) => NaiveDate::from_yo_opt(year, n + 1)?,
+        Day::Zero(n) => yo(n + 1)?,
     };
-    let secs = date.and_hms_opt(0, 0, 0)?.and_utc().timestamp();
     Some(secs + time - utoff)
 }
 
 impl Rule {
     fn at(&self, t: i64) -> i64 {
-        use chrono::Datelike;
         let Some((dst, sd, st, ed, et)) = self.dst else {
             return self.std;
         };
-        let Some(year) = chrono::DateTime::from_timestamp(t + self.std, 0).map(|d| d.year()) else {
+        let Some(year) = (t + self.std)
+            .checked_mul(1000)
+            .and_then(blastfurnace_proto::time::utc)
+            .map(|d| i32::from(d.year()))
+        else {
             return self.std;
         };
         let (Some(start), Some(end)) = (when(year, sd, st, self.std), when(year, ed, et, dst))
@@ -350,9 +360,7 @@ pub fn offset_secs(tz: &str, at_ms: i64) -> Option<i64> {
 pub fn local(tz: &str, at_ms: i64) -> (String, i64) {
     let off = offset_secs(tz, at_ms).unwrap_or(0);
     let t = at_ms + off * 1000;
-    let d = chrono::DateTime::from_timestamp_millis(t)
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    let d = blastfurnace_proto::time::day(t).unwrap_or_default();
     (d, (t.div_euclid(3_600_000)).rem_euclid(24))
 }
 
@@ -391,6 +399,37 @@ mod tests {
             5 * 3600 + 45 * 60
         );
         assert!(parse_rule("nonsense").is_none());
+    }
+
+    #[test]
+    fn dst_edges_and_rule_days() {
+        // US autumn: 2026-11-01 06:00 UTC is 02:00 EDT, back to 01:00 EST.
+        let r = parse_rule("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        assert_eq!(r.at(1_793_512_799), -4 * 3600);
+        assert_eq!(r.at(1_793_512_800), -5 * 3600);
+        // EU, last Sundays: 2026-03-29 and 2026-10-25, 01:00 UTC both.
+        let eu = parse_rule("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        assert_eq!(eu.at(1_774_745_999), 3600);
+        assert_eq!(eu.at(1_774_746_000), 7200);
+        assert_eq!(eu.at(1_792_889_999), 7200);
+        assert_eq!(eu.at(1_792_890_000), 3600);
+        // Jn never counts 29 February; n does.
+        assert_eq!(when(2028, Day::Julian(60), 0, 0), Some(1_835_481_600));
+        assert_eq!(when(2027, Day::Julian(60), 0, 0), Some(1_803_859_200));
+        assert_eq!(when(2028, Day::Zero(59), 0, 0), Some(1_835_395_200));
+        assert_eq!(when(2026, Day::Zero(364), 0, 0), Some(1_798_675_200));
+        assert_eq!(when(2026, Day::Zero(365), 0, 0), None);
+        assert_eq!(when(2026, Day::Julian(0), 0, 0), None);
+        // A local time and offset shift the second.
+        assert_eq!(
+            when(2026, Day::Julian(1), 7200, 3600),
+            Some(1_767_225_600 + 3600)
+        );
+        // Day-of-week rules in a 31-day month whose fifth Sunday exists.
+        assert_eq!(
+            when(2026, Day::Month(5, 5, 0), 0, 0),
+            when(2026, Day::Zero(150), 0, 0)
+        );
     }
 
     #[test]

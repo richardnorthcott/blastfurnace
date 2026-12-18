@@ -415,8 +415,7 @@ fn span(ms: i64) -> String {
 }
 
 fn when(ms: Option<i64>) -> String {
-    ms.and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+    ms.and_then(blastfurnace_proto::time::minute_utc)
         .unwrap_or_else(|| "—".into())
 }
 
@@ -696,8 +695,10 @@ mod tests {
 
     #[test]
     fn monday_is_monday() {
-        let d = chrono::DateTime::from_timestamp_millis(MON).unwrap();
-        assert_eq!(d.format("%a %F %R").to_string(), "Mon 2026-12-14 00:00");
+        assert_eq!(
+            blastfurnace_proto::time::format_ms(MON, "%a %F %R").unwrap(),
+            "Mon 2026-12-14 00:00"
+        );
     }
 
     #[test]

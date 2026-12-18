@@ -933,8 +933,7 @@ impl Server {
             }
             if let Some(body) = digest_body(s, &account, now)? {
                 let space = self.bot_dm(s, &account)?;
-                let date = chrono::DateTime::from_timestamp_millis(local_min * 60_000)
-                    .map(|d| d.format("%A %-d %B").to_string())
+                let date = blastfurnace_proto::time::format_ms(local_min * 60_000, "%A %-d %B")
                     .unwrap_or_default();
                 let body = crate::guard::outbound(s, &body);
                 let (post, title) = (new_id("p"), format!("Your Bellows digest for {date}"));

@@ -360,8 +360,8 @@ pub fn time_of(t: &str) -> i64 {
     }
     // Discord's data package: "2026-03-01 10:00:00.123000+00:00".
     for f in ["%Y-%m-%d %H:%M:%S%.f%:z", "%Y-%m-%d %H:%M:%S%:z"] {
-        if let Ok(d) = chrono::DateTime::parse_from_str(t, f) {
-            return d.timestamp_millis();
+        if let Some(ms) = blastfurnace_proto::time::parse_offset(t, f) {
+            return ms;
         }
     }
     let up = t.replace(" am", " AM").replace(" pm", " PM");
@@ -379,8 +379,8 @@ pub fn time_of(t: &str) -> i64 {
         "%m/%d/%Y %H:%M",
         "%d.%m.%Y %H:%M",
     ] {
-        if let Ok(d) = chrono::NaiveDateTime::parse_from_str(&up, f) {
-            return d.and_utc().timestamp_millis();
+        if let Some(ms) = blastfurnace_proto::time::parse_utc(&up, f) {
+            return ms;
         }
     }
     match day_of(t) {
@@ -402,17 +402,12 @@ pub fn day_of(t: &str) -> Option<String> {
     for f in [
         "%d/%b/%y", "%d/%b/%Y", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%b %d %Y",
     ] {
-        if let Ok(d) = chrono::NaiveDate::parse_from_str(first, f) {
-            return Some(d.format("%Y-%m-%d").to_string());
+        if let Some(d) = blastfurnace_proto::time::parse_date(first, f) {
+            return Some(d.strftime("%Y-%m-%d").to_string());
         }
     }
     let ms = time_of_strict(t);
-    (ms != 0).then(|| {
-        chrono::DateTime::from_timestamp_millis(ms)
-            .unwrap_or_default()
-            .format("%Y-%m-%d")
-            .to_string()
-    })
+    (ms != 0).then(|| blastfurnace_proto::time::day(ms).unwrap_or_else(|| "1970-01-01".into()))
 }
 
 fn time_of_strict(t: &str) -> i64 {
@@ -427,9 +422,7 @@ pub fn when(ms: i64) -> String {
     if ms <= 0 {
         return "an unknown date".into();
     }
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_else(|| "an unknown date".into())
+    blastfurnace_proto::time::minute_utc(ms).unwrap_or_else(|| "an unknown date".into())
 }
 
 /// A label as tasks take it: short, one line.
@@ -473,6 +466,22 @@ mod tests {
         assert_eq!(day_of("1707819300000").as_deref(), Some("2024-02-13"));
         assert_eq!(day_of("someday"), None);
         assert_eq!(when(0), "an unknown date");
+        // Two-digit years run 1970 to 2069; offsets with or without a colon.
+        assert_eq!(when(time_of("13/Feb/69 10:15")), "2069-02-13 10:15 UTC");
+        assert_eq!(when(time_of("13/Feb/70 10:15")), "1970-02-13 10:15 UTC");
+        assert_eq!(day_of("13/Feb/69").as_deref(), Some("2069-02-13"));
+        assert_eq!(
+            when(time_of("2026-03-01 10:00:00.123000+05:30")),
+            "2026-03-01 04:30 UTC"
+        );
+        assert_eq!(
+            when(time_of("2026-03-01 10:00:00-0300")),
+            "2026-03-01 13:00 UTC"
+        );
+        assert_eq!(
+            when(time_of("02/13/2024, 1:15:00 PM")),
+            "2024-02-13 13:15 UTC"
+        );
     }
 
     #[test]

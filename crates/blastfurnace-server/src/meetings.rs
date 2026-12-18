@@ -355,9 +355,7 @@ fn apply(
 // MARK: Granola and Fireflies
 
 fn ms_to_day(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_default()
+    blastfurnace_proto::time::minute_utc(ms).unwrap_or_default()
 }
 
 async fn granola(
@@ -511,9 +509,7 @@ async fn fireflies(
         });
     }
     // Fireflies takes an ISO time; one ms past the newest.
-    let next = newest
-        .and_then(|n| chrono::DateTime::from_timestamp_millis(n + 1))
-        .map(|d| d.to_rfc3339());
+    let next = newest.and_then(|n| blastfurnace_proto::time::rfc3339_offset(n + 1));
     Ok((out, next))
 }
 
