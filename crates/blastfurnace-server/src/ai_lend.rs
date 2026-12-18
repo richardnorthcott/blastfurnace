@@ -115,6 +115,12 @@ pub struct Limits {
     /// URL); empty: any, or none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<String>,
+    /// What an ACP agent's tool requests on a borrowed run get:
+    /// `ask_lender` (the default: the lender answers, never the borrower),
+    /// `read_only` (only read-only kinds) or `allow_edits` (also file
+    /// edits inside the run's folder; commands never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<String>,
 }
 
 impl Limits {
@@ -137,6 +143,12 @@ impl Limits {
                 "invalid: spend_cap_usd is a sum of dollars"
             );
         }
+        if let Some(p) = &self.tools {
+            ensure!(
+                matches!(p.as_str(), "ask_lender" | "read_only" | "allow_edits"),
+                "invalid: tools is ask_lender, read_only or allow_edits, not {p}"
+            );
+        }
         ensure!(
             self.spaces.len() <= 100 && self.repos.len() <= 100,
             "invalid: at most 100 spaces and 100 repos"
@@ -152,11 +164,15 @@ impl Limits {
     fn max_minutes(&self) -> i64 {
         self.max_minutes.unwrap_or(30)
     }
+    fn tools(&self) -> &str {
+        self.tools.as_deref().unwrap_or("ask_lender")
+    }
     fn shown(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(json!({}));
         v["runs_per_day"] = json!(self.runs_per_day());
         v["max_concurrent"] = json!(self.max_concurrent());
         v["max_minutes"] = json!(self.max_minutes());
+        v["tools"] = json!(self.tools());
         v
     }
 }
@@ -711,6 +727,12 @@ pub fn offer_revoke(
                     params![req, now_ms()],
                 )?;
                 close_card(srv, s, &req, "Withdrawn: the offer ended")?;
+                notify_borrower(
+                    srv,
+                    s,
+                    &req,
+                    "withdrew the offer your request was waiting on",
+                )?;
                 cancelled += 1;
                 true
             }
@@ -1123,6 +1145,115 @@ fn ask_lender(
     Ok(())
 }
 
+/// A note from @furnace in `account`'s direct messages, with a Bellows
+/// nudge (and their messaging apps) pointing at it: `post` (in `space`) is
+/// what it is about.
+fn notify(
+    srv: &Server,
+    s: &mut Store,
+    account: &str,
+    why: &str,
+    space: &str,
+    post: &str,
+) -> Result<()> {
+    let dm = srv.bot_dm(s, account)?;
+    let why = crate::guard::outbound(s, &clip(why, 190));
+    let note = new_id("p");
+    srv.wf_apply(
+        s,
+        &dm,
+        Op::PostCreate {
+            post: note.clone(),
+            title: why.clone(),
+            body: String::new(),
+            post_type: PostType::Discussion,
+            no_bump: false,
+            card: Some(Card {
+                kind: "ai_lend_notice".into(),
+                title: why.clone(),
+                fields: vec![
+                    CardField {
+                        label: "Space".into(),
+                        value: clip(&space_name(s, space), 200),
+                    },
+                    CardField {
+                        label: "Post".into(),
+                        value: post.into(),
+                    },
+                ],
+                actions: vec![],
+            }),
+        },
+    )?;
+    let nudge = new_id("ng");
+    s.conn().execute(
+        "INSERT INTO srv_nudges(id, account, space, post, why, level, delivered, at) VALUES (?1, ?2, ?3, ?4, ?5, 2, 'thread', ?6)",
+        params![nudge, account, dm, note, why, now_ms()],
+    )?;
+    if let Err(e) = crate::tuyeres::nudge(s, account, &nudge, &why, &dm, Some(&note), None, false) {
+        crate::report!("tuyeres: {e:#}");
+    }
+    Ok(())
+}
+
+/// After the host takes an event: a lender stopping a borrowed run that
+/// was under way tells the borrower (a nudge).
+pub fn after_event(srv: &Server, s: &mut Store, ev: &blastfurnace_proto::Signed) -> Result<()> {
+    let Op::RunSet {
+        run,
+        state: RunState::Stopped,
+        ..
+    } = &ev.event.op
+    else {
+        return Ok(());
+    };
+    let row: Option<(String, String, String, String)> = s
+        .conn()
+        .query_row(
+            "SELECT lender, borrower, space, post FROM srv_ai_borrow WHERE run = ?1 AND status = 'approved'",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((lender, borrower, space, post)) = row else {
+        return Ok(());
+    };
+    if ev.event.author != lender {
+        return Ok(());
+    }
+    let why = format!("@{} stopped your agent run on their AI", handle(s, &lender));
+    notify(srv, s, &borrower, &why, &space, &post)
+}
+
+/// The lender's node asks the lender about an agent's tool request on a
+/// borrowed run: a nudge (and a note in their messages) pointing at the
+/// run's post, where the request's card is.
+pub fn tool_ask(
+    srv: &Server,
+    s: &mut Store,
+    account: &str,
+    run: &str,
+    tool: &str,
+) -> Result<Value> {
+    let row: Option<(String, String, String)> = s
+        .conn()
+        .query_row(
+            "SELECT borrower, space, post FROM srv_ai_borrow WHERE run = ?1 AND lender = ?2",
+            params![run, account],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let (borrower, space, post) =
+        row.ok_or_else(|| anyhow!("not found: no borrowed run of yours"))?;
+    let why = format!(
+        "@{}'s agent on your AI asks to use a tool: {}",
+        handle(s, &borrower),
+        clip(tool, 120)
+    );
+    notify(srv, s, account, &why, &space, &post)?;
+    Ok(json!({"run": run, "nudged": true}))
+}
+
 /// Replace the lender's card with one saying how it ended, without buttons.
 fn close_card(srv: &Server, s: &mut Store, req: &str, outcome: &str) -> Result<()> {
     let row: Option<(Option<String>, Option<String>, Option<String>)> = s
@@ -1166,6 +1297,17 @@ fn close_card(srv: &Server, s: &mut Store, req: &str, outcome: &str) -> Result<(
             card: Some(card),
         },
     )
+}
+
+/// Tells a request's borrower what the lender did: "@ken {what}".
+fn notify_borrower(srv: &Server, s: &mut Store, req: &str, what: &str) -> Result<()> {
+    let (lender, borrower, space, post): (String, String, String, String) = s.conn().query_row(
+        "SELECT lender, borrower, space, post FROM srv_ai_borrow WHERE id = ?1",
+        [req],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let why = format!("@{} {what}", handle(s, &lender));
+    notify(srv, s, &borrower, &why, &space, &post)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1247,6 +1389,16 @@ pub fn answer(srv: &Server, s: &mut Store, lender: &str, req: &str, b: AnswerB) 
         params![req, new, lender, now_ms(), serde_json::to_string(&b.limits.unwrap_or_default())?],
     )?;
     close_card(srv, s, req, if b.approve { "Approved" } else { "Declined" })?;
+    notify_borrower(
+        srv,
+        s,
+        req,
+        if b.approve {
+            "approved your agent run on their AI"
+        } else {
+            "declined your agent run on their AI"
+        },
+    )?;
     db::audit(
         s,
         lender,
@@ -1382,6 +1534,12 @@ pub fn check(s: &Store, account: &str, device: &str, run: &str) -> Result<Value>
         .max_minutes
         .unwrap_or_else(|| o.limits.max_minutes())
         .min(o.limits.max_minutes());
+    // The lender's edits on approving may only tighten the tool policy.
+    let tools = match (o.limits.tools(), lim.tools.as_deref()) {
+        ("allow_edits", Some(p @ ("ask_lender" | "read_only"))) => p,
+        ("ask_lender", Some("read_only")) => "read_only",
+        (p, _) => p,
+    };
     let attribution = format!(
         "Agent of @{}, on @{}'s AI",
         handle(s, &borrower),
@@ -1389,7 +1547,7 @@ pub fn check(s: &Store, account: &str, device: &str, run: &str) -> Result<Value>
     );
     let base = json!({"borrowed": true, "request": req, "offer": offer_id,
         "borrower": person_json(s, &borrower), "lender": person_json(s, account),
-        "attribution": attribution, "max_minutes": max_minutes});
+        "attribution": attribution, "max_minutes": max_minutes, "tools": tools});
     let deny = |wait: bool, reason: String| {
         let mut v = base.clone();
         v["allowed"] = json!(false);
@@ -1589,6 +1747,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/ai/borrow/{id}/answer", post(post_answer))
         .route("/v1/ai/check", post(post_check))
         .route("/v1/ai/done", post(post_done))
+        .route("/v1/ai/tool_ask", post(post_tool_ask))
         .route("/v1/ai/usage", get(get_usage))
 }
 
@@ -1695,6 +1854,36 @@ async fn post_done(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<DoneB>
     Ok(Json(
         blocking(move || srv.with_store(|s| done(s, &a.account, b))).await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct ToolAskB {
+    run: String,
+    #[serde(default)]
+    tool: Option<String>,
+}
+
+async fn post_tool_ask(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<ToolAskB>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let s2 = srv.clone();
+    let out = blocking(move || {
+        s2.with_store(|s| {
+            tool_ask(
+                &s2,
+                s,
+                &a.account,
+                &b.run,
+                b.tool.as_deref().unwrap_or("a tool"),
+            )
+        })
+    })
+    .await?;
+    srv.notify_pub();
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]

@@ -344,7 +344,9 @@ requests of the last 24 hours), `max_concurrent` (1 to 20, default 1),
 `max_minutes` (1 to 1440, default 30: the worker cuts a run off there),
 `spend_cap_usd` (a day, counted from what the lender's worker reports;
 runners that can't measure report nothing), `spaces` and `repos` (only
-these; empty means any). `approve` is `ask` (default) or `auto`.
+these; empty means any), and `tools`, what an ACP agent's permission
+requests on a borrowed run get: `ask_lender` (default), `read_only` or
+`allow_edits` (see "On the lender's node"). `approve` is `ask` (default) or `auto`.
 `expires_at` (ms; `0` clears it), `paused`, `agent` (the account a run
 names as its agent; default the lender), and `exclusive` (default true:
 once a node is lent, other people's runs reach it only through an offer;
@@ -353,7 +355,7 @@ the lender's own runs are unaffected). Fields left out keep their value.
 ```json
 {"action": "ai_offer_set", "node": "here", "label": "Claude Code on my Mac",
  "to": {"people": ["@mai"], "groups": ["@ios"], "spaces": ["s_team"]},
- "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3, "spaces": ["s_team"], "repos": ["enfour/app"]},
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
  "approve": "ask", "expires_at": 1798761600000}
 ```
 
@@ -362,7 +364,7 @@ answers the offer:
 ```json
 {"id": "lo_…", "lender": {"id": "a_…", "handle": "ken", "name": "Ken", "agent": false},
  "node": "d_…", "node_name": "Ken's Mac", "runner": "claude-code", "label": "Claude Code on my Mac",
- "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3.0, "spaces": ["s_team"], "repos": ["enfour/app"]},
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3.0, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
  "approve": "ask", "agent": null, "expires_at": 1798761600000, "status": "active",
  "to": {"people": [{"id": "a_…", "handle": "mai"}], "groups": ["ios"], "spaces": [{"id": "s_team", "name": "Team"}]},
  "exclusive": true, "spaces": [{"id": "s_team", "name": "Team"}],
@@ -412,12 +414,18 @@ direct messages with @furnace (a Request post, card kind
 `ai_borrow_request`: From, Space, Ask, On, Limit, Repo, Branch; buttons
 Approve and Decline running `ai_borrow_answer`) and a Bellows nudge (and
 their messaging apps, Tuyeres). `ai_borrow_answer {request, approve,
-limits?}` (the lender only; `limits.max_minutes` tightens this run):
+limits?}` (the lender only; `limits.max_minutes` and `limits.tools`
+tighten this run):
 approving signs the run `queued` (as the node's owner), declining signs
 it `stopped`; the card is replaced by one without buttons saying how it
 was answered. A press sends the card's post, and the server refuses it
 unless that is the request's own card. Approving asks the person first
-(`card_action` wants `confirmed: true`); declining doesn't.
+(`card_action` wants `confirmed: true`); declining doesn't. The borrower
+gets a Bellows nudge (and a note from @furnace, card kind
+`ai_lend_notice`) when the lender approves or declines, when a waiting
+request is withdrawn with its offer, and when the lender stops a run
+that was approved (`run_control` stop, or withdrawing with `running:
+stop`).
 
 ```json
 {"action": "ai_borrow_answer", "request": "ab_…", "approve": true, "limits": {"max_minutes": 10}}
@@ -440,14 +448,37 @@ later (waiting for approval, busy, paused).
 ```json
 {"allowed": true, "borrowed": true, "request": "ab_…", "offer": "lo_…",
  "borrower": {"id": "a_…", "handle": "mai"}, "lender": {"id": "a_…", "handle": "ken"},
- "attribution": "Agent of @mai, on @ken's AI", "max_minutes": 20}
+ "attribution": "Agent of @mai, on @ken's AI", "max_minutes": 20, "tools": "ask_lender"}
 ```
 
 `blastfurnace worker` cuts a borrowed run off at `max_minutes` (failed,
-"Ran past its time limit"), starts its reply with the attribution in
+"Ran past its time limit"; an ACP agent gets `session/cancel` first), starts its reply with the attribution in
 italics, and reports `ai_borrow_done {run, ok, outcome?, cost_usd?,
 tokens_in?, tokens_out?}` (`POST /v1/ai/done`). The lender stops any run
 on their AI with `run_control {do: stop}` (as the node's owner).
+
+**An ACP agent's permission requests on a borrowed run** never take the
+borrower's answer. The node goes by the offer's `tools` (a node policy
+that denies a kind still denies it): read-only kinds (`read`, `search`,
+`think`) are allowed; `allow_edits` also allows `edit`, `delete` and
+`move`, which the node only does inside the run's folder; everything
+else (commands, fetches, other) is denied, unless `tools` is
+`ask_lender`. Then the request's `acp_permission` card goes on the run's
+post as usual, where the borrower can read it, and the node asks
+`ai_borrow_tool_ask {run, tool}` (`POST /v1/ai/tool_ask`, from the
+lender's device), which nudges the lender. Only the lender's answer
+counts: `run_permission` (and the card's buttons) refuse anyone else on
+a borrowed run, the node ignores answer cards by others, and a borrower
+setting the run `running` doesn't answer it (the node marks it waiting
+again). No answer in time is a no, as for any run.
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "allow"}
+```
+
+from the borrower answers `{"ok": false, "code": "forbidden", "error":
+"this run is on a lent AI; only the lender answers its agent's permission
+requests"}`.
 
 **Withdrawing** (`ai_offer_revoke {offer, pause?, running?: stop|finish}`,
 default `finish`): withdrawn offers cancel waiting requests and stop

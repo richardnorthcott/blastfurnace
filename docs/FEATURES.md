@@ -94,8 +94,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   ordinary Forge Floor run on your node, marked "Agent of @them, on
   @you's AI", reviewable by them and stoppable by you; pause or withdraw
   the offer any time (`ai_offer_revoke`), and both see usage
-  (`ai_usage`, `ai_borrow_requests`). Keys and sign-ins never leave your
-  machine. Feature `ai.lend`.
+  (`ai_usage`, `ai_borrow_requests`). An ACP agent's requests to use
+  tools on a borrowed run come to you, never the borrower, unless the
+  offer answers them (`limits.tools`: read only, or file edits too); the
+  borrower hears when you approve, decline or stop. Keys and sign-ins
+  never leave your machine. Feature `ai.lend`.
 - **ACP Apprentices.** Coding agents that speak the Agent Client Protocol
   (Claude Code and Codex through their ACP adapters, Goose, Gemini CLI,
   OpenCode and anything in the ACP registry) run a node's runs:

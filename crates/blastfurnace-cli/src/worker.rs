@@ -157,7 +157,7 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             let done = match (agent, &command) {
                 (Some(agent), _) => {
                     let cfg = acp.as_ref().expect("an ACP agent comes from the config");
-                    blastfurnace_client::acp::run::work(c, &r, agent, cfg).map(|_| ())
+                    blastfurnace_client::acp::run::work_lent(c, &r, agent, cfg, lent).map(|_| ())
                 }
                 (None, Some(command)) => work(c, &r, command, lent),
                 (None, None) => Ok(()),

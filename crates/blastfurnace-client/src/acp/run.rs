@@ -13,6 +13,14 @@
 //!   until who asked or a reviewer answers, or the time runs out (denied).
 //! - `fs/*` and `terminal/*`: served inside the run's folder ([`super::sandbox`]).
 //!
+//! A run borrowed through a lent AI (feature `ai.lend`, [`work_lent`])
+//! goes by the offer's tool policy instead: `read_only` allows only
+//! read-only kinds, `allow_edits` also file edits inside the run's folder
+//! (never commands), and `ask_lender` (the default) asks on the run's post
+//! with a nudge to the lender, and only the lender's answer counts; the
+//! borrower sees the request but can't answer it. The run is also cut off
+//! at the offer's time limit (failed, "Ran past its time limit").
+//!
 //! Every two seconds the node looks at the run: paused suspends the agent's
 //! process group (and its terminals), resumed continues it, stopped or
 //! handed on sends `session/cancel`, answers a waiting permission request
@@ -90,8 +98,22 @@ enum Control {
     Drop,
 }
 
+/// A borrowed run's terms, from the server's `ai_borrow_check` answer.
+struct Lent {
+    /// The lender: the only one whose answer to a permission request counts.
+    lender: String,
+    /// ask_lender, read_only or allow_edits.
+    tools: String,
+    /// "Agent of @mai, on @ken's AI": the reply starts with it.
+    attribution: String,
+}
+
 struct Driver<'a> {
     c: &'a Client,
+    lent: Option<Lent>,
+    /// When a borrowed run must stop.
+    deadline: Option<Instant>,
+    timed_out: bool,
     cfg: &'a AcpConfig,
     agent: &'a AgentConfig,
     run: &'a Value,
@@ -180,6 +202,29 @@ fn step_state(status: &str) -> &'static str {
 /// Runs `run` (a row from `node_runs`) with `agent`. Reports progress, the
 /// result and the end state on the run; answers how it ended.
 pub fn work(c: &Client, run: &Value, agent: &AgentConfig, cfg: &AcpConfig) -> Result<Outcome> {
+    work_lent(c, run, agent, cfg, None)
+}
+
+/// [`work`], for a run that may be borrowed through a lent AI: `lent` is
+/// the server's `ai_borrow_check` answer (its `lender`, `tools` policy and
+/// `max_minutes`, or `max_seconds`), or None for the node's own runs.
+pub fn work_lent(
+    c: &Client,
+    run: &Value,
+    agent: &AgentConfig,
+    cfg: &AcpConfig,
+    lent: Option<&Value>,
+) -> Result<Outcome> {
+    let limit = lent.and_then(|g| {
+        g["max_seconds"]
+            .as_u64()
+            .or_else(|| g["max_minutes"].as_u64().map(|m| m * 60))
+    });
+    let lent_terms = lent.filter(|g| g["borrowed"] == true).map(|g| Lent {
+        lender: g["lender"]["id"].as_str().unwrap_or("").to_string(),
+        tools: g["tools"].as_str().unwrap_or("ask_lender").to_string(),
+        attribution: g["attribution"].as_str().unwrap_or("").to_string(),
+    });
     let post = run["post"]
         .as_str()
         .context("run without post")?
@@ -270,6 +315,9 @@ pub fn work(c: &Client, run: &Value, agent: &AgentConfig, cfg: &AcpConfig) -> Re
         })?;
         let mut d = Driver {
             c,
+            lent: lent_terms,
+            deadline: limit.map(|s| Instant::now() + Duration::from_secs(s)),
+            timed_out: false,
             cfg,
             agent,
             run,
@@ -340,6 +388,28 @@ pub fn work(c: &Client, run: &Value, agent: &AgentConfig, cfg: &AcpConfig) -> Re
     let Some(answer) = answer else {
         d.end();
         react(c, run, "👀", false);
+        if d.timed_out {
+            // A borrowed run past its time limit: say so, and fail it.
+            let mins = limit.unwrap_or(0).div_ceil(60);
+            let mut reply = json!({"action": "comment", "post": post,
+                "body": format!("Stopped after {mins} minute{}, the limit for this borrowed run.", if mins == 1 { "" } else { "s" })});
+            if let Some(rc) = run["request_comment"].as_str() {
+                reply["parent"] = json!(rc);
+            }
+            let posted = c.call(&reply)?;
+            react(c, run, "❌", true);
+            c.call(&json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
+                           "state": "failed", "steps": d.steps(), "summary": "Ran past its time limit",
+                           "result_comment": posted["comment"]}))?;
+            let _ = c.write_log(
+                "run",
+                &[
+                    json!({"kind": "run", "run": run_id, "post": post, "timed_out": true,
+                "started": started, "ended": blastfurnace_proto::now_ms()}),
+                ],
+            );
+            return Ok(Outcome::Failed);
+        }
         return Ok(Outcome::Stopped);
     };
     d.end();
@@ -370,6 +440,9 @@ pub fn work(c: &Client, run: &Value, agent: &AgentConfig, cfg: &AcpConfig) -> Re
     }
     if text.len() > MAX_OUTPUT {
         text = format!("{}\n\n…(cut)", cut(&text, MAX_OUTPUT));
+    }
+    if let Some(a) = d.lent.as_ref().filter(|l| !l.attribution.is_empty()) {
+        text = format!("_{}_\n\n{text}", a.attribution);
     }
     // None of what it says goes back into the thread with a secret in it.
     let text = blastfurnace_proto::firewall::redact(&text).0;
@@ -713,6 +786,10 @@ impl Driver<'_> {
     /// Looks at the run. `false`: drop it.
     fn check(&mut self) -> Result<bool> {
         self.last_check = Instant::now();
+        if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            self.timed_out = true;
+            return Ok(false);
+        }
         let state = match control(self.c, &self.run_id) {
             Control::Drop => return Ok(false),
             Control::Hold => {
@@ -741,7 +818,10 @@ impl Driver<'_> {
             }
             if let Some((opt, who)) = self.answer()? {
                 self.reply(&opt, &format!("answered by {who}"));
-            } else if state == "running" && self.waiting.as_ref().is_some_and(|w| w.seen) {
+            } else if state == "running"
+                && self.lent.is_none()
+                && self.waiting.as_ref().is_some_and(|w| w.seen)
+            {
                 // Approved in an app without the card (the run set running
                 // by who asked or a reviewer): allow once.
                 let opt = self
@@ -758,7 +838,9 @@ impl Driver<'_> {
                 .is_some_and(|w| Instant::now() >= w.deadline)
             {
                 self.time_out();
-            } else if resumed || state == "queued" {
+            } else if resumed || state == "queued" || (state == "running" && self.lent.is_some()) {
+                // On a borrowed run only the lender's card answer counts: a
+                // run set running by the borrower still waits.
                 self.sign("needs_approval", &self.summary_now());
                 if let Some(w) = &mut self.waiting {
                     w.seen = false;
@@ -813,7 +895,11 @@ impl Driver<'_> {
             if !w.options.iter().any(|o| o.id == opt) {
                 continue;
             }
-            if super::may_answer(self.c, &info, &author)? {
+            let may = match &self.lent {
+                Some(l) => author == l.lender,
+                None => super::may_answer(self.c, &info, &author)?,
+            };
+            if may {
                 return Ok(Some((opt, name)));
             }
         }
@@ -907,10 +993,19 @@ impl Driver<'_> {
             .filter(|o| !o.id.is_empty() && o.id.len() <= 200)
             .take(8)
             .collect();
-        let decided = match self.cfg.decision(&kind) {
-            super::Decision::Allow => Some(pick(&options, "allow")),
-            super::Decision::Deny => Some(pick(&options, "reject")),
-            super::Decision::Ask => None,
+        let decided = match (self.cfg.decision(&kind), &self.lent) {
+            (super::Decision::Deny, _) => Some(pick(&options, "reject")),
+            // A borrowed run: the offer's policy. Read-only kinds go ahead;
+            // allow_edits adds file edits inside the run's folder, never
+            // commands; ask_lender asks the lender.
+            (_, Some(l)) => match (kind.as_str(), l.tools.as_str()) {
+                ("read" | "search" | "think", _) => Some(pick(&options, "allow")),
+                ("edit" | "delete" | "move", "allow_edits") => Some(pick(&options, "allow")),
+                (_, "ask_lender") => None,
+                _ => Some(pick(&options, "reject")),
+            },
+            (super::Decision::Allow, None) => Some(pick(&options, "allow")),
+            (super::Decision::Ask, None) => None,
         };
         if let Some(choice) = decided {
             let outcome = match &choice {
@@ -1015,6 +1110,11 @@ impl Driver<'_> {
         });
         self.sign("needs_approval", &self.summary_now());
         self.dirty = false;
+        if self.lent.is_some() {
+            // The lender answers: a nudge (and card) to them.
+            let _ = self.c.call(&json!({"action": "ai_borrow_tool_ask", "run": self.run_id,
+                "comment": self.waiting.as_ref().map(|w| w.comment.clone()), "tool": cut(&title_for_nudge(&self.waiting), 200)}));
+        }
         if super::run_info(self.c, &self.run_id).is_ok_and(|i| i.state == "needs_approval") {
             if let Some(w) = &mut self.waiting {
                 w.seen = true;
@@ -1082,6 +1182,10 @@ impl Driver<'_> {
         let _ = self.conn.child.kill();
         let _ = self.conn.child.wait();
     }
+}
+
+fn title_for_nudge(w: &Option<Waiting>) -> String {
+    w.as_ref().map(|w| w.title.clone()).unwrap_or_default()
 }
 
 /// The option of a kind (`allow`, `reject`): the `_once` one first.

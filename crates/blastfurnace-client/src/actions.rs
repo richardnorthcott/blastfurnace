@@ -62,7 +62,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request)"),
     ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
     ("review_inbox", "Finished runs you asked for that wait for your review"),
-    ("ai_offer_set", "{offer?, node?: device id|\"here\", runner?, label?, to?: {people: [@handle|id], groups: [@group], spaces: [space id]}, limits?: {runs_per_day?, max_concurrent?, max_minutes?, spend_cap_usd?, spaces?, repos?}, approve?: auto|ask, agent?, expires_at?, paused?, exclusive?}: lend the AI on one of your nodes (feature ai.lend); fields left out keep (new: ask, 10 a day, 1 at a time, 30 minutes); secrets stay on the node -> the offer"),
+    ("ai_offer_set", "{offer?, node?: device id|\"here\", runner?, label?, to?: {people: [@handle|id], groups: [@group], spaces: [space id]}, limits?: {runs_per_day?, max_concurrent?, max_minutes?, spend_cap_usd?, spaces?, repos?, tools?: ask_lender|read_only|allow_edits}, approve?: auto|ask, agent?, expires_at?, paused?, exclusive?}: lend the AI on one of your nodes (feature ai.lend); fields left out keep (new: ask, 10 a day, 1 at a time, 30 minutes); secrets stay on the node -> the offer"),
     ("ai_offers", "Offers of AI: {mine: your offers with who they're for and today's usage, available: live offers you may borrow, each with the spaces you can use it in}"),
     ("ai_offer_revoke", "{offer, pause?, running?: stop|finish}: withdraw an offer (or pause it: resume with ai_offer_set paused: false); waiting requests are cancelled; runs under way stop or finish (default finish) -> {offer, status, cancelled, events}"),
     ("ai_borrow_request", "{lender, space, prompt, offer?, post?, agent?, repo?, branch?, title?}: ask for an agent run on a teammate's lent AI: a Request post (unless post), your ask with a card \"Agent of @you, on @lender's AI\", and a run placed on their node, queued (auto) or waiting for their approval (they get a card and a nudge) -> {request, status: approved|pending, run, post, comment, attribution}"),
@@ -70,6 +70,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("ai_borrow_answer", "{request, approve: true|false, limits?: {max_minutes?}}: the lender approves (queues the run on their node) or declines (stops it) a waiting request; also the card's buttons"),
     ("ai_usage", "{as?: lender|borrower, with?: @handle}: usage of lent AI: lent (what others ran on yours, per borrower and offer) and borrowed (what you ran on others'): runs today, minutes, cost"),
     ("ai_borrow_check", "{run}: (a lender's worker) may this run placed on this device start? -> {allowed, borrowed, wait?, reason?, max_minutes?, attribution?}; records the start of a borrowed run"),
+    ("ai_borrow_tool_ask", "{run, tool?}: (a lender's worker) an ACP agent on a borrowed run asks to use a tool: nudge the lender, who answers on the run's post"),
     ("ai_borrow_done", "{run, ok, outcome?: done|failed|stopped|timed_out, cost_usd?, tokens_in?, tokens_out?}: (a lender's worker) a borrowed run finished, with its cost when the runner can tell"),
     ("memory", "{scope?: mine|team}: notes kept in memory (yours on this device, or the team's on the server)"),
     ("memory_read", "{path, scope?}"),
@@ -1742,7 +1743,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(out)
         }
         "ai_offer_set" | "ai_offers" | "ai_offer_revoke" | "ai_borrow_request" | "ai_borrow_requests" | "ai_borrow_answer" | "ai_usage"
-        | "ai_borrow_check" | "ai_borrow_done" => crate::ai_lend::run(c, action, r),
+        | "ai_borrow_check" | "ai_borrow_done" | "ai_borrow_tool_ask" => crate::ai_lend::run(c, action, r),
         "agent_start" => {
             let sess = c.require_session()?;
             let agents: Vec<String> = match &r["agents"] {

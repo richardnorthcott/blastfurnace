@@ -21,7 +21,12 @@ All notable changes are recorded here. The format follows
   borrower and placed on the lender's node, marked "Agent of @borrower,
   on @lender's AI"; `blastfurnace worker` checks each run with the server
   before it starts (`ai_borrow_check`), cuts borrowed runs off at their
-  time limit and reports them (`ai_borrow_done`). Usage for both sides
+  time limit (ACP agents too) and reports them (`ai_borrow_done`). An ACP
+  agent's permission requests on a borrowed run go by the offer's
+  `limits.tools` (`ask_lender`, the default, `read_only` or
+  `allow_edits`); only the lender answers them (nudged through
+  `ai_borrow_tool_ask`), never the borrower. Borrowers get a Bellows nudge
+  when the lender approves, declines or stops their run. Usage for both sides
   (`ai_usage`, `ai_borrow_requests`), audit entries for grants, uses and
   withdrawals, and a new permission `ai.borrow` (members and up). No
   engine migration: the server keeps offers in its own tables.

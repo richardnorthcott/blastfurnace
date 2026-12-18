@@ -291,6 +291,13 @@ fn lending_ai_end_to_end() {
         json!({"action": "run_control", "run": run2, "do": "stop"}),
     );
     assert_eq!(on_node(&mac, &run2), None);
+    // Gus hears about it (Bellows).
+    let bell = ok(&gus, json!({"action": "bellows"}));
+    assert!(
+        bell.to_string()
+            .contains("@ken stopped your agent run on their AI"),
+        "{bell}"
+    );
     // Two a day: the third is refused.
     let e = err(
         &nora,
@@ -349,6 +356,12 @@ fn lending_ai_end_to_end() {
         json!({"action": "card_action", "target": card_post, "id": "approve", "confirmed": true}),
     );
     assert_eq!(a["status"], "approved", "{a}");
+    let bell = ok(&nora, json!({"action": "bellows"}));
+    assert!(
+        bell.to_string()
+            .contains("@ken approved your agent run on their AI"),
+        "{bell}"
+    );
     // Pressing again does nothing more: the card lost its buttons.
     ok(&ken, json!({"action": "sync"}));
     let card = ok(&ken, json!({"action": "tree", "post": card_post}));
@@ -365,6 +378,12 @@ fn lending_ai_end_to_end() {
         json!({"action": "ai_borrow_answer", "request": req4["request"], "approve": false}),
     );
     assert_eq!(d["status"], "declined");
+    let bell = ok(&mai, json!({"action": "bellows"}));
+    assert!(
+        bell.to_string()
+            .contains("@ken declined your agent run on their AI"),
+        "{bell}"
+    );
     assert_eq!(
         floor_run(&mai, req4["run"].as_str().unwrap())["state"],
         "cancelled"
@@ -449,6 +468,12 @@ fn lending_ai_end_to_end() {
     assert!(!rv["events"].as_array().unwrap().is_empty(), "{rv}");
     assert_eq!(on_node(&mac, &r6), None);
     assert_eq!(floor_run(&mai, &r6)["state"], "cancelled");
+    let bell = ok(&mai, json!({"action": "bellows"}));
+    assert!(
+        bell.to_string()
+            .contains("@ken stopped your agent run on their AI"),
+        "{bell}"
+    );
     let e = err(
         &mai,
         json!({"action": "ai_borrow_request", "lender": "ken", "space": team, "prompt": "Again"}),

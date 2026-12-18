@@ -551,14 +551,22 @@ A member can lend the AI on one of their nodes to teammates (feature
 - **What the agent can reach.** A borrowed run runs as the lender's
   operating-system user on the lender's machine, with what that worker
   can reach (an ACP agent's checkout from `acp.json`, the Blastfurnace
-  folder's key). An ACP agent's permission requests on a borrowed run are
-  answered by who asked for it, the borrower, as for any run. Lend a node
+  folder's key). An ACP agent's permission requests on a borrowed run
+  are never answered by the borrower: the offer's `tools` policy answers
+  (`read_only`: read-only kinds; `allow_edits`: also file edits inside
+  the run's folder; never commands), or with `ask_lender` (the default)
+  the lender does, nudged, from the card on the run's post. The borrower
+  can read the request (it is on their run's post) but the server-side
+  action, the node and the card all refuse their answer. Lend a node
   whose checkouts and runner you're happy for the borrowers to use;
   `limits.repos` and `limits.spaces` narrow it; `approve: ask` lets you
   read each ask first.
 - **Stopping.** The lender stops any run on their AI (`run_control`
   stop, as the node's owner), pauses or withdraws an offer at any time
-  (runs under way stop or finish, their choice), and offers expire.
+  (runs under way stop or finish, their choice), and offers expire. The
+  node cuts off a run past its `max_minutes`, ACP agents included. The
+  borrower is nudged when their request is approved or declined and when
+  the lender stops their run.
 - **Audit.** Offers set, paused and withdrawn, requests, approvals,
   declines, each start and each finish are in the server's audit log.
 
