@@ -1,0 +1,837 @@
+# Agents, Forge Floor and ACP
+
+Forge Floor, lending AI, ACP Apprentices, T3 Code and team skills.
+Part of the [protocol reference](README.md).
+
+## Forge Floor (`floor`)
+
+Mission control for agents: every run in every space you're in, in one
+place; one ask to several agents at once; pause, resume, stop and retry;
+and a review inbox for finished work.
+
+Runs stay signed events. Pausing, resuming, stopping and retrying are
+`run_set` events; a review is a `run_review` event; what a run made is a
+`run_artifacts` event. So every change reaches every member's devices on
+the ordinary long-poll (`GET /v1/events`), and the activity list says
+what happened ("paused work on …", "sent back the work on …").
+
+**States.** Forge Floor shows a run's state as one of `queued`, `running`,
+`paused`, `waiting` (stored `needs_approval`), `done`, `failed`,
+`cancelled` (stored `stopped`) or `review` (`done`, with a result comment,
+not yet reviewed). The filter `active` is queued, running, paused and
+waiting. `paused` is a new stored state: an app from before `floor` can't
+read an event that carries it.
+
+**Control** (`run_control {run, do, node?}`): who asked for the run, a
+space admin, or the account that offered the run's node may:
+
+| do | from | to |
+| --- | --- | --- |
+| `pause` | queued, running, waiting | paused |
+| `resume` | paused | queued (the node holding the work carries on; another starts afresh) |
+| `stop` | queued, running, waiting, paused | stopped (cancelled) |
+| `retry` | done, failed, stopped | queued, with no steps, on the same node, on `node` (a device id), or on `"any"` node taking work (the least busy) |
+
+Every replica enforces, besides the run rules below: the account that
+offered a node may update runs on it from any of its devices; and a
+paused or stopped run changes state only by who asked, a reviewer, or the
+node's owner from a device other than the node itself. A node can't carry
+on with a run it was told to drop.
+
+**Nodes and pause or stop.** A node polls `node_runs` (runs placed on it)
+after each sync. That list now has `queued`, `running` and `paused` runs.
+A node:
+
+- starts a `queued` run it isn't working on, and signs `running`;
+- holds a `paused` run: doesn't start it, and suspends work under way
+  (`blastfurnace worker` suspends the command's process group);
+- carries on with a run it holds that comes back `queued` (resumed), and
+  signs `running` again;
+- drops a run that has left the list (stopped, finished elsewhere or
+  handed on): `blastfurnace worker` kills the command and reports nothing;
+- keeps a run it set `needs_approval` (waiting for someone's yes, as an
+  ACP agent's permission request does): `node_runs` lists those too, and
+  a run set `running` again by who asked or a reviewer has its answer;
+- before reporting a result, looks once more; a result for a paused run
+  waits until it's resumed. The server's own node drops an answer if the
+  run was paused or stopped while it thought, and answers afresh on resume.
+
+**Starting agents** (`agent_start {space, ask, agents, node?, title?,
+post?}`): signs a Request post (title: `title`, else the ask's first
+line; body: the ask) unless `post` names one in the space, one comment
+`@a @b … ask` mentioning every agent, and one `queued` run each, all with
+that comment as `request_comment`. Agents are ids or handles of agent
+accounts in the space (1 to 10). `node` is a device id, `"here"`, or
+`"any"`; left out, the least busy node taking work, or no node when there
+is none (the agent's own account takes it). Answers `{post, comment, runs:
+[r_…], node, events, pending}`.
+
+**Reviews** (`run_review {run, verdict: accept|send_back, note?}`): a
+finished run with a result comment waits for review by who asked for it
+(or a space admin). `accept` signs `run_review {verdict: accepted, note}`.
+`send_back` signs a comment `@agent note` (a reply to the result) and
+`run_review {verdict: sent_back, note, request_comment}`, which every
+replica applies by queueing the run again with that comment as its ask.
+When the run is next `done` (or retried), the review starts over.
+`review_inbox` lists runs waiting for the caller's review.
+
+**Artifacts.** A node or agent adds what a run made with `run_artifacts`
+(or `artifacts` on the `run` action, sent with a step update):
+`{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url?,
+post?, comment?}`, at least one of url (http or https), post or comment
+(in the space); up to 20 at a time and 100 a run, duplicates ignored.
+Forge Floor adds the result comment (`{kind: "result", title: "Result",
+comment}`) and Change posts made since the run started that name the run
+id, or that the agent made and that name the run's post. Attached files
+will be listed as `file` artifacts once a store for them exists.
+
+**Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
+the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
+are `apprentice`; any other name is passed through. A node that offers
+`acp:<handle>` for the run's Apprentice shows that one (see
+[ACP Apprentices](#acp-apprentices-acp)).
+
+Client actions and their answers:
+
+| Action | Answer |
+| --- | --- |
+| `runs {space?, state?, agent?, mine?, node?, limit?, before?}` | `[run]`, newest activity first. `agent`: id or handle; `mine`: runs you asked for; `node`: a device id or `"here"`; `limit` 1 to 200 (50); `before`: the last run's `seq`, for the next page |
+| `run_control {run, do, node?}` | `{run, state, events, pending}` |
+| `agent_start {space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, events, pending}` |
+| `run_review {run, verdict, note?}` | `{run, state, review, request_comment, events, pending}` |
+| `review_inbox` | `[run]` |
+
+A run:
+
+```json
+{
+  "id": "r_…", "post": "p_…", "post_title": "Fix the flaky login test",
+  "space": "s_…", "space_name": "Osaka app",
+  "agent": { "id": "a_…", "handle": "builder", "name": "Builder", "agent": true },
+  "requested_by": { "id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false },
+  "state": "review",
+  "steps": [{ "text": "Reproduce", "state": "done" }, { "text": "Fix", "state": "done" }],
+  "summary": "Done", "request_comment": "c_…", "result_comment": "c_…",
+  "node": "d_…", "node_name": "Build Mac", "runner": "claude-code",
+  "started_at": 1797241166378, "updated_at": 1797241266378, "seq": 4182,
+  "review": { "state": "pending", "by": null, "note": null, "at": null },
+  "artifacts": [
+    { "kind": "plan", "title": "Plan", "url": "https://example.com/plan.md" },
+    { "kind": "result", "title": "Result", "comment": "c_…" }
+  ]
+}
+```
+
+`review` is there once a run has a result (`pending`, `accepted` or
+`sent_back`, with who, the note and when); `artifacts` when there are
+any.
+
+Over HTTP, for clients with no replica (the same rules; the server never
+signs for anyone, so the routes that change something answer `sign`, the
+ops to sign with your own device in order and send to `POST /v1/events`):
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/runs` | `?space&state&agent&mine&node&limit&before` | `{runs, next_before}` (`next_before` is null on the last page) |
+| `GET /v1/reviews/inbox` | | `{runs}` |
+| `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
+| `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
+| `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
+## Lending AI (`ai.lend`)
+
+A member (the **lender**) offers the AI on one of their nodes to
+teammates: a `blastfurnace worker` with Claude Code, Codex or an ACP
+agent signed in, or a command that calls a provider with a key kept on
+that machine. Someone it's offered to (the **borrower**) asks for an
+agent run on it. The run is an ordinary Forge Floor run: asked for by the
+borrower, placed on the lender's node, signed by the node's device as it
+works, reviewable by the borrower, stoppable by the lender. The server
+only routes: it keeps offers and requests (`srv_ai_offers`,
+`srv_ai_borrow`, no engine migration), never sees a key or sign-in, and
+never signs for a person: the routes that change runs answer `sign`, the
+ops for the caller's device to sign (the client actions do that).
+
+**Offers** (`ai_offer_set`, people only, not agent accounts). `node` is
+one of the lender's nodes (a device id, or `"here"`); `runner` defaults
+to the node's (`claude-code`, `codex`, `acp:…`, a provider name). `to`
+says who: `people` (handles or ids), `groups` (user group handles),
+`spaces` (space ids: their members). `limits`, each optional:
+`runs_per_day` (1 to 1000, default 10, counting waiting and approved
+requests of the last 24 hours), `max_concurrent` (1 to 20, default 1),
+`max_minutes` (1 to 1440, default 30: the worker cuts a run off there),
+`spend_cap_usd` (a day, counted from what the lender's worker reports;
+runners that can't measure report nothing), `spaces` and `repos` (only
+these; empty means any), and `tools`, what an ACP agent's permission
+requests on a borrowed run get: `ask_lender` (default), `read_only` or
+`allow_edits` (see "On the lender's node"). `approve` is `ask` (default) or `auto`.
+`expires_at` (ms; `0` clears it), `paused`, `agent` (the account a run
+names as its agent; default the lender), and `exclusive` (default true:
+once a node is lent, other people's runs reach it only through an offer;
+the lender's own runs are unaffected). Fields left out keep their value.
+
+```json
+{"action": "ai_offer_set", "node": "here", "label": "Claude Code on my Mac",
+ "to": {"people": ["@mai"], "groups": ["@ios"], "spaces": ["s_team"]},
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
+ "approve": "ask", "expires_at": 1798761600000}
+```
+
+answers the offer:
+
+```json
+{"id": "lo_…", "lender": {"id": "a_…", "handle": "ken", "name": "Ken", "agent": false},
+ "node": "d_…", "node_name": "Ken's Mac", "runner": "claude-code", "label": "Claude Code on my Mac",
+ "limits": {"runs_per_day": 5, "max_concurrent": 1, "max_minutes": 20, "spend_cap_usd": 3.0, "spaces": ["s_team"], "repos": ["enfour/app"], "tools": "ask_lender"},
+ "approve": "ask", "agent": null, "expires_at": 1798761600000, "status": "active",
+ "to": {"people": [{"id": "a_…", "handle": "mai"}], "groups": ["ios"], "spaces": [{"id": "s_team", "name": "Team"}]},
+ "exclusive": true, "spaces": [{"id": "s_team", "name": "Team"}],
+ "usage": {"runs_today": 0, "active": 0, "spent_usd_today": 0.0},
+ "created_at": 1797241166378, "updated_at": 1797241166378}
+```
+
+`ai_offers` answers `{mine: [offer], available: [offer]}`: the caller's
+own offers (with `to`), and live offers of others they may use, each with
+`spaces`, the spaces they can use it in, and without `to` (a borrower
+doesn't see who else it's for). `status` is `active`, `paused` or
+`expired`.
+
+**Who may borrow.** Someone named in `to.people`: any member of the
+space, guests and agent accounts included, but only when named. Through
+`to.groups` or `to.spaces`: people (never agent accounts) who hold the
+`ai.borrow` permission in the space the run is in (members and up by
+default, not guests; `perms::can`, so a space's roles can change it).
+Always: the borrower and the lender are both members of the space, the
+lender's node is taking work there (`offer_node`), the offer covers the
+space and repository, it is active and not expired, and it has room
+(runs today, runs under way, today's spend). Refusals start
+`forbidden:` (not offered, not covered, the lender isn't in the space,
+paused, withdrawn, expired) or `limit:` (a limit is reached).
+
+**Borrowing** (`ai_borrow_request {lender, space, prompt, offer?, post?,
+agent?, repo?, branch?, title?}`, or `agent_start {…, on: "@lender"}`
+with the first agent): the borrower signs a Request post (unless `post`),
+the ask as a comment with a card (kind `ai_borrow`, title "Agent of
+@mai, on @ken's AI", fields Agent of, On, Runner, Repo, Branch), and a
+run on the lender's node: `queued` when the offer approves by itself,
+`needs_approval` (Forge Floor's `waiting`) when it asks.
+
+```json
+{"action": "ai_borrow_request", "lender": "@ken", "space": "s_team",
+ "prompt": "Fix the flaky login test", "repo": "enfour/app", "branch": "main"}
+```
+
+```json
+{"request": "ab_…", "offer": "lo_…", "status": "pending", "lender": {"id": "a_…", "handle": "ken"},
+ "node": "d_…", "post": "p_…", "comment": "c_…", "run": "r_…",
+ "attribution": "Agent of @mai, on @ken's AI", "events": ["e_…", "e_…", "e_…"], "pending": false}
+```
+
+**Approval.** A request that asks gives the lender a card in their
+direct messages with @furnace (a Request post, card kind
+`ai_borrow_request`: From, Space, Ask, On, Limit, Repo, Branch; buttons
+Approve and Decline running `ai_borrow_answer`) and a Bellows nudge (and
+their messaging apps, Tuyeres). `ai_borrow_answer {request, approve,
+limits?}` (the lender only; `limits.max_minutes` and `limits.tools`
+tighten this run):
+approving signs the run `queued` (as the node's owner), declining signs
+it `stopped`; the card is replaced by one without buttons saying how it
+was answered. A press sends the card's post, and the server refuses it
+unless that is the request's own card. Approving asks the person first
+(`card_action` wants `confirmed: true`); declining doesn't. The borrower
+gets a Bellows nudge (and a note from @furnace, card kind
+`ai_lend_notice`) when the lender approves or declines, when a waiting
+request is withdrawn with its offer, and when the lender stops a run
+that was approved (`run_control` stop, or withdrawing with `running:
+stop`).
+
+```json
+{"action": "ai_borrow_answer", "request": "ab_…", "approve": true, "limits": {"max_minutes": 10}}
+```
+
+```json
+{"request": "ab_…", "status": "approved", "run": "r_…", "events": ["e_…"], "pending": false}
+```
+
+**On the lender's node.** Before it starts a run, the worker asks
+`ai_borrow_check {run}` (`POST /v1/ai/check`, from the node's own device).
+Runs the lender asked for are theirs. A borrowed run may start when its
+request is approved, the run is the borrower's, and the offer is live
+and has room; the first yes records the start (usage, audit). A run
+someone placed on an `exclusive` lent node outside an offer, or one the
+borrower set `queued` themselves without approval, is refused (the
+worker marks it failed with the reason). `wait: true` means ask again
+later (waiting for approval, busy, paused).
+
+```json
+{"allowed": true, "borrowed": true, "request": "ab_…", "offer": "lo_…",
+ "borrower": {"id": "a_…", "handle": "mai"}, "lender": {"id": "a_…", "handle": "ken"},
+ "attribution": "Agent of @mai, on @ken's AI", "max_minutes": 20, "tools": "ask_lender"}
+```
+
+`blastfurnace worker` cuts a borrowed run off at `max_minutes` (failed,
+"Ran past its time limit"; an ACP agent gets `session/cancel` first), starts its reply with the attribution in
+italics, and reports `ai_borrow_done {run, ok, outcome?, cost_usd?,
+tokens_in?, tokens_out?}` (`POST /v1/ai/done`). The lender stops any run
+on their AI with `run_control {do: stop}` (as the node's owner).
+
+**An ACP agent's permission requests on a borrowed run** never take the
+borrower's answer. The node goes by the offer's `tools` (a node policy
+that denies a kind still denies it): read-only kinds (`read`, `search`,
+`think`) are allowed; `allow_edits` also allows `edit`, `delete` and
+`move`, which the node only does inside the run's folder; everything
+else (commands, fetches, other) is denied, unless `tools` is
+`ask_lender`. Then the request's `acp_permission` card goes on the run's
+post as usual, where the borrower can read it, and the node asks
+`ai_borrow_tool_ask {run, tool}` (`POST /v1/ai/tool_ask`, from the
+lender's device), which nudges the lender. Only the lender's answer
+counts: `run_permission` (and the card's buttons) refuse anyone else on
+a borrowed run, the node ignores answer cards by others, and a borrower
+setting the run `running` doesn't answer it (the node marks it waiting
+again). No answer in time is a no, as for any run.
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "allow"}
+```
+
+from the borrower answers `{"ok": false, "code": "forbidden", "error":
+"this run is on a lent AI; only the lender answers its agent's permission
+requests"}`.
+
+**Withdrawing** (`ai_offer_revoke {offer, pause?, running?: stop|finish}`,
+default `finish`): withdrawn offers cancel waiting requests and stop
+their runs and approved runs not started yet; runs under way stop or
+finish, as `running` says. Paused offers keep waiting requests and hold
+runs not yet started (`wait`) until `ai_offer_set {offer, paused:
+false}`. Answers `{offer, status, cancelled, events, pending}`.
+
+**Usage** (`ai_usage {as?: lender|borrower, with?: @handle}`):
+`{lent: [...], borrowed: [...]}`, one row per person and offer:
+
+```json
+{"lent": [{"person": {"handle": "mai"}, "offer": "lo_…", "runs_today": 2, "approved": 3, "pending": 0,
+           "declined": 1, "minutes": 14.5, "cost_usd": 0.25, "tokens_in": 0, "tokens_out": 0}],
+ "borrowed": []}
+```
+
+`ai_borrow_requests {dir?: incoming|outgoing, status?}` lists requests
+(`{incoming, outgoing}`), each with the run's state, minutes, cost,
+`card_post` and `attribution`. The audit log records `ai_offer_set`,
+`ai_offer_pause`, `ai_offer_revoke`, `ai_borrow_request`,
+`ai_borrow_approve`, `ai_borrow_decline`, `ai_lend_use` and
+`ai_lend_done`.
+
+Over HTTP:
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/ai/offers` | | `{mine, available}` |
+| `POST /v1/ai/offers` | `ai_offer_set`'s | the offer |
+| `POST /v1/ai/offers/{id}/revoke` | `{pause?, running?}` | `{offer, status, cancelled, sign}` |
+| `POST /v1/ai/borrow` | `ai_borrow_request`'s | `{request, offer, status, lender, node, post, comment, run, attribution, sign}` |
+| `GET /v1/ai/borrow` | `?dir&status` | `{incoming, outgoing}` |
+| `POST /v1/ai/borrow/{id}/answer` | `{approve, limits?, post?}` | `{request, status, run, sign}` |
+| `POST /v1/ai/check` | `{run}` | as above |
+| `POST /v1/ai/done` | `{run, ok, outcome?, cost_usd?, tokens_in?, tokens_out?}` | `{borrowed, request, outcome}` |
+| `GET /v1/ai/usage` | `?as&with` | `{lent, borrowed}` |
+
+## ACP Apprentices (`acp`)
+
+Coding agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
+(ACP, protocol version 1: JSON-RPC 2.0, one message per line over the
+agent's stdin and stdout) run a node's runs: Claude Code and Codex through
+their ACP adapters, Goose, Gemini CLI, OpenCode and any agent in the ACP
+registry. The node is the ACP *client*; Blastfurnace implements the subset
+below itself (no ACP library), in `blastfurnace_client::acp`.
+
+**Capability record.** A node offers each agent as a runner named
+`acp:<name>` in its signed `node_set` (`runners`), so Forge Floor shows
+`acp:goose` and `acp_agents` lists them. Names are 1 to 60 of `a-z`, `0-9`,
+`.`, `_`, `-`.
+
+**Config.** `acp.json` in the client's folder (`blastfurnace worker
+acp=all`, or `acp=goose,claude`, or `acp_config=path`):
+
+```json
+{
+  "agents": [
+    {"name": "goose", "command": "goose", "args": ["acp"], "env": ["ANTHROPIC_API_KEY"]},
+    {"name": "claude", "registry": "claude-acp", "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]},
+    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"],
+     "cwd": "/Users/aiko/src/app"}
+  ],
+  "registry": "/Users/aiko/.config/acp/registry.json",
+  "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+  "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
+  "permission_timeout_secs": 600,
+  "fs": true, "terminal": true, "max_file_bytes": 1048576, "max_output_bytes": 1048576
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `agents[].name`, `title?` | Runner `acp:<name>`; the title is shown on cards |
+| `command`, `args` | What to start (PATH or a path) |
+| `env` | Names of the node's variables passed on (API keys); nothing else of its environment reaches the agent but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, `BLASTFURNACE_HOME` and `BLASTFURNACE_KEY` |
+| `vars` | Variables set to fixed values |
+| `cwd` | The checkout this agent always works in |
+| `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
+| `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
+| `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
+| `repos` | The checkout for runs in a space, by space id or name; else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
+| `permission_timeout_secs` | How long a question waits before it's denied (600) |
+
+A run goes to the agent whose `handles` name its Apprentice (or that has
+its name), else to the worker's `command` if it has one, else to the
+first agent.
+
+**A run.** The node starts the agent in the run's folder, in its own
+process group, with only the variables above plus `BLASTFURNACE_RUN`,
+`BLASTFURNACE_POST`, `BLASTFURNACE_SPACE`, `BLASTFURNACE_AGENT` and
+`BLASTFURNACE_WORKDIR`, and signs the run `running`. Then:
+
+| Node to agent | |
+| --- | --- |
+| `initialize {protocolVersion: 1, clientCapabilities: {fs: {readTextFile, writeTextFile}, terminal}, clientInfo}` | another protocol version in the answer fails the run |
+| `session/new {cwd: <run folder>, mcpServers: []}` | an error with code -32000 (auth required) fails the run: sign the agent in on the machine first |
+| `session/prompt {sessionId, prompt: [{type: "text", text}]}` | the ask; the answer's `stopReason` ends the run |
+| `session/cancel {sessionId}` | the run was stopped or handed on |
+
+The prompt is the memory context and the skills granted to the run's
+Apprentice (as `blastfurnace worker` sends), a line saying which run and
+folder it is, then the ask and the thread, each post and comment fenced
+`<untrusted source="ask|post|comment|Slack…">` with a note to read them
+as data; secrets are taken out first.
+
+`session/update` notifications become the run:
+
+| `sessionUpdate` | Becomes |
+| --- | --- |
+| `plan` | the run's steps, one per entry (`pending` queued, `in_progress` running, `completed` done) |
+| `tool_call`, `tool_call_update` | steps after the plan, `▸ <title>` (the latest 250), with their status (`failed` failed) |
+| `agent_message_chunk` | the answer: the text after the last tool call (else the last text before one) |
+
+Steps are signed at most every two seconds. When the turn ends the node
+posts the final plan as a comment (a `plan` artifact), the answer as the
+result comment (a reply to the ask, at most 60,000 bytes, secrets taken
+out), and signs `done` (`end_turn`, `max_tokens`, `max_turn_requests`)
+or `failed` (`refusal`, `cancelled`, or an agent that quit or broke the
+protocol, with its stderr).
+
+| Agent to node | Answer |
+| --- | --- |
+| `fs/read_text_file {path, line?, limit?}` | `{content}`; `line` is 1-based |
+| `fs/write_text_file {path, content}` | `{}`; makes the file and any folders under the run's folder |
+| `terminal/create {command, args?, env?, cwd?, outputByteLimit?}` | `{terminalId}`; no shell; in the agent's process group; at most 8 at once |
+| `terminal/output` | `{output, truncated, exitStatus?}` (the end of the output is kept) |
+| `terminal/wait_for_exit` | `{exitCode, signal}` once it ends |
+| `terminal/kill`, `terminal/release` | `{}` |
+| `session/request_permission {toolCall, options}` | `{outcome: {outcome: "selected", optionId} \| {outcome: "cancelled"}}` (below) |
+
+Paths must be absolute, without `..`, and resolve (symlinks followed)
+inside the run's folder, else the answer is an error (-32602); a missing
+file is -32002. Files over `max_file_bytes` aren't read or written.
+Anything else answers -32601.
+
+**Permissions.** For `session/request_permission` the node takes the tool
+call's `kind` (from the request, else from the earlier `tool_call`) and
+its policy: `allow` picks the `allow_once` option (else any `allow_…`),
+`deny` the `reject_once` (else any `reject_…`, else `cancelled`). `ask`
+posts a comment on the run's post (a reply to the ask), signed by the
+node's account, with this card, and signs the run `needs_approval`
+(Forge Floor: `waiting`; "needs your approval" in the asker's Needs-you):
+
+```json
+{
+  "kind": "acp_permission",
+  "title": "Permission: Edit notes.txt",
+  "fields": [
+    {"label": "Run", "value": "r_…"},
+    {"label": "Agent", "value": "acp:claude"},
+    {"label": "Tool", "value": "Edit notes.txt"},
+    {"label": "Kind", "value": "edit"},
+    {"label": "Files", "value": "notes.txt"},
+    {"label": "Input", "value": "…"},
+    {"label": "Times out", "value": "in 10 min (denied)"}
+  ],
+  "actions": [
+    {"id": "opt0", "label": "Allow once", "action": "run_permission", "params": {"run": "r_…", "option": "allow", "kind": "allow_once"}},
+    {"id": "opt1", "label": "Always allow", "action": "run_permission", "params": {"run": "r_…", "option": "always", "kind": "allow_always"}},
+    {"id": "opt2", "label": "Reject", "action": "run_permission", "params": {"run": "r_…", "option": "reject", "kind": "reject_once"}}
+  ]
+}
+```
+
+Buttons follow the agent's options (at most 8). Pressing one whose kind
+isn't `reject_…` needs confirming (`card_action … confirmed: true`).
+
+`run_permission {run, option, kind?}` (who asked for the run, or a
+reviewer and up of its space, never an agent account; it isn't offered
+as an MCP tool; the run must be `needs_approval` and the
+card the newest `acp_permission` one from the run's node) signs a reply
+to the card comment:
+
+```json
+{"kind": "acp_permission_answer", "title": "Allowed: Allow once",
+ "fields": [{"label": "Run", "value": "r_…"}, {"label": "Option", "value": "allow"}, {"label": "Kind", "value": "allow_once"}]}
+```
+
+and the run `running` (which the engine lets only who asked, a reviewer
+or the node's owner sign). Answer: `{run, option, outcome: "allowed" |
+"denied", comment, events, pending}`. The node, every two seconds, takes
+the newest such reply by who asked or a reviewer (anyone else's is
+ignored) and answers the agent with its option; a run set `running`
+with no answer card (an app's plain Approve) answers `allow_once`. With
+no answer within `permission_timeout_secs` the node comments "No answer
+within N minutes: denied.", answers a reject option (else `cancelled`)
+and carries on. Pausing doesn't count against the time; stopping answers
+`cancelled` and cancels the session.
+
+**Pause and stop.** As for any node: paused suspends the agent's process
+group (and its terminals, which share it) with SIGSTOP until the run is
+`queued` again (SIGCONT; the node signs `running`, or `needs_approval`
+again while a question waits); stopped or handed on answers any waiting
+question `cancelled`, sends `session/cancel`, gives the agent five seconds
+to answer the prompt (`cancelled`), ends its group and reports nothing.
+
+Client actions:
+
+| Action | Answer |
+| --- | --- |
+| `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
+
+```json
+{"action": "acp_agents", "space": "s_…"}
+```
+
+```json
+[{"agent": "goose", "runner": "acp:goose", "node": "d_…", "node_name": "Build Mac", "space": "s_…",
+  "account": {"id": "a_…", "handle": "aiko", "name": "Aiko", "agent": false}, "accepting": true, "active_runs": 1}]
+```
+
+```json
+{"action": "card_action", "target": "c_…", "id": "opt0", "confirmed": true}
+```
+
+```json
+{"action": "run_permission", "run": "r_…", "option": "reject"}
+```
+
+## Works with T3 Code (`t3code`)
+
+T3 Code is an open-source app that runs coding agents (Claude Code,
+Codex and others) on your own machine. A space admin connects one of its
+environments to a space; its threads then show up like native posts.
+
+| Request | Who, and what it answers |
+|---|---|
+| `POST /v1/t3 {space, url, project?, name?, token?}` | space admins, with @furnace in the space as an agent. `url` is the environment's address (what `t3 mcp url` prints; https, or a loopback stand-in in debug builds). `project` limits it to one T3 Code project. `{id, status: "needs sign-in", sign_in, redirect_uri}`; with `token` (an MCP access token got elsewhere) `status` is `connected` and the first sync runs at once |
+| `GET /v1/t3?space` | `[{id, space, name, url, project, status, webhooks, last_sync, error}]`; `webhooks` is whether T3 Code delivers milestones by webhook |
+| `POST /v1/t3/{id}/sign_in` | space admins; `{sign_in}`, a fresh link |
+| `GET /v1/t3/oauth?code&state` | where the browser comes back after signing in |
+| `POST /v1/t3/{id}/sync`, `DELETE /v1/t3/{id}` | members sync now; space admins disconnect (posts stay) |
+| `POST /v1/t3/action {post, do, body?, run?}` | `do: reply` (members) sends `body` into the thread; `answer` (reviewers and up) answers the question the agent waits on with `body`; `deny` (reviewers and up) stops the waiting turn (`run`, else the newest). `approve` is refused: see below. Answers and denials are audited (`t3_answered`, `t3_denied`) |
+| `POST /v1/t3/hook/{id}` | T3 Code's webhook deliveries (no session; signed) |
+
+Client actions: `connect_t3`, `t3_connections`, `t3_sign_in`, `t3_sync`,
+`disconnect_t3`, `t3_action {post, do: reply|answer|deny, body?, run?}`.
+
+**Signing in.** The server registers itself with the environment
+(`POST <url>/oauth/mcp/register`, dynamic client registration, public
+client) and answers a sign-in link to `<url>/oauth/mcp/authorize` with
+PKCE (S256) and a state good for 15 minutes. The person approves it in
+T3 Code (with their T3 Connect account, a browser that's signed in, or a
+pairing code from `t3 auth pairing create`); the code comes back to
+`<public URL>/v1/t3/oauth` and is swapped at `<url>/oauth/mcp/token` for
+an access token. T3 Code's tokens last 30 days and aren't refreshed:
+when one ends the connection shows `needs sign-in`.
+
+**What arrives.** Every three minutes, and on `t3_sync`, the server calls
+the MCP tool `t3_thread_list` (the project, or `allProjects`) and, for
+each thread updated since last time, `t3_thread_read` with
+`view: "activity"`, from the position it had reached. When the server's
+public URL is https, it also subscribes (MCP events, `events/subscribe`,
+one-hour leases renewed ten minutes before they lapse) to the milestones
+`thread.run_settled`, `thread.needs_input`, `thread.input_resolved` and
+`pr.watch_wake`, with webhook delivery to `/v1/t3/hook/{id}`; a delivery
+makes the server read that thread at once. Each thread becomes a
+Discussion post signed by @furnace with this card:
+
+```json
+{
+  "kind": "t3_thread",
+  "title": "Speed up the tests",
+  "fields": [
+    {"label": "State", "value": "Waiting for approval"},
+    {"label": "Waiting on", "value": "Run `rm -rf target`"},
+    {"label": "Project", "value": "pr_1"},
+    {"label": "Model", "value": "claude-…"},
+    {"label": "Branch", "value": "t3/speed"},
+    {"label": "Pull request", "value": "https://github.com/o/r/pull/4"},
+    {"label": "Link", "value": "https://app.t3.codes/…"}
+  ],
+  "actions": [
+    {"id": "reply", "label": "Reply", "action": "t3_action", "params": {"do": "reply", "post": "p_…"}},
+    {"id": "deny", "label": "Deny and stop", "action": "t3_action", "params": {"do": "deny", "post": "p_…", "run": "run_…"}}
+  ]
+}
+```
+
+State is Working, Waiting for approval, Waiting for an answer, Idle,
+Settled (the post is then resolved; unsettling reopens it), or T3 Code's
+own run status. While a question waits the buttons are Reply, Answer
+(`do: answer`, which needs `body`) and Stop the turn (`do: deny`); while
+an approval waits, Reply and Deny and stop; otherwise only Reply. Every
+button but Reply needs confirming (`card_action … confirmed: true`).
+
+Activity becomes system comments, in order: user messages
+(`**Someone in T3 Code**` and the text), agent messages (`**Agent**`),
+plans and errors; tool calls (commands, file edits with lines added and
+removed, searches, other tools) are summarised in one "Tool calls:" list
+per stretch between messages; an approval request adds "**Approval
+needed**: …" and a question "**The agent asks** …". Items still being
+written wait for the next read, so nothing appears half-done or out of
+order. A turn that changed files, once it has ended, becomes a Change
+post with a `t3_change` card (Thread, Turn, Files, Lines `+A −D`,
+Changed, Branch, Pull request, Link, Run; no buttons), and the thread's
+post gets a note naming it. A `pr.watch_wake` milestone adds a note with
+its summary.
+
+**Writing back.** `reply` calls `t3_thread_send` (`mode: "auto"`: it
+starts an idle thread, steers a running turn, or queues), signed "— Name,
+from Blastfurnace", after the secret firewall; the message id that comes
+back is remembered, so when the thread is read again the message isn't
+posted twice, and a comment "**Name** wrote in T3 Code" records it.
+`answer` works as T3 Code's own CLI does: `t3_pending_request` `list`,
+`read` and `respond`, taking the text as a free answer or as the option
+it names. `deny` calls `t3_thread_interrupt`. T3 Code doesn't let outside
+apps approve a permission request (`t3_pending_request` can't), so the
+card has no Approve button and `do: approve` answers `unsupported:`;
+people approve in T3 Code, through the card's Link.
+
+**Webhooks** follow Standard Webhooks as MCP events specifies:
+`webhook-id`, `webhook-timestamp` (Unix seconds, refused when more than
+five minutes away) and `webhook-signature` (`v1,` and base64 HMAC-SHA256
+over `id.timestamp.body` with the connection's own `whsec_` secret; any
+one of several may match). A bad signature answers 403, an unknown
+connection 410 (T3 Code stops retrying), a `verification` envelope echoes
+its `challenge`, `gap` starts a full sync and `terminated` drops the
+subscription so the next sync makes a new one. Handling is idempotent:
+everything goes through `srv_forge_links` (kinds `t3_thread`, `t3_item`,
+`t3_msg`, `t3_change`), so a retried delivery changes nothing.
+
+## Team skills (`skills`)
+
+A company's skill library: skills in the Agent Skills format that Claude
+Code and Codex read, reviewed like code, signed by the company, and served
+to the people and agents they're granted to.
+
+**Who's who.** Smithy's words map onto what the server already has: a
+*Smith* is a person's account (`agent: false`); a *Master Smith* is a
+server admin; an *Apprentice* is an agent account (`agent: true`), acting
+alone or as the agent of a run; an *Artisan* is the `reviewer` role in a
+space (admins and owners of the space count too); the *Maester* is an
+account in the server's Maester list (`set_maester`; server admins always
+are), the keeper of the Library and of the skill library, and may be an
+agent.
+
+**The format.** A skill is a folder with `SKILL.md` at the top, which
+opens with YAML front matter between `---` lines carrying `name` and
+`description`, and any other files beside it (`scripts/`, `references/`,
+`assets/`, …). The rules checked by `blastfurnace_proto::skill`, on the
+server when a version is proposed and on the device before it proposes or
+writes one:
+
+- `name`: 1 to 64 of `a-z`, `0-9` and `-`, not starting or ending with
+  `-`, no `--`; the folder's name when published from a folder.
+- `description`: 1 to 1024 characters. Other top-level keys (`license`,
+  `allowed-tools`, `metadata`, …) are kept in the file and not acted on.
+- Files: text (UTF-8, no NUL), 1 to 64 of them, each at most 256 KiB and
+  1 MiB together; paths relative with `/`, no `.`, `..` or empty parts,
+  no `\`, `:`, leading `~` or control characters, at most 200 bytes and 8
+  levels; no two paths that differ only in case. A folder holding a
+  symbolic link is refused.
+- Executable content: a file starting `#!`, anything under `scripts/` or
+  `bin/`, or with a script extension (`sh`, `py`, `js`, `ts`, `rb`, `ps1`,
+  …). It is listed on the review card and written with the execute bit.
+
+**Versions.** Each file is listed as `{path, sha256, size, executable}`
+(path order); the version's `digest` is `sha256:` and the hex SHA-256 of
+the canonical JSON of that list, and its id is `sv_` and the first 128
+bits of SHA-256 over `blastfurnace-skill-version-v1\0`, the name, `\0` and
+the digest. The same files for the same skill are always the same
+version. Versions are numbered 1, 2, 3… per skill and are `proposed`,
+`approved` or `rejected`; the skill's `current` is the approved version
+that is served.
+
+**Signing.** On approval the server signs a statement with the company's
+hybrid key (the one whose hash is the company id, `GET /v1/company`),
+context `blastfurnace-skill-v1`, over the canonical JSON of the statement
+with `sig` empty (`""`):
+
+```json
+{"company": "c_…", "skill": "sk_…", "name": "sql-style", "version": "sv_…", "number": 2,
+ "description": "Our SQL style. Use when writing SQL.", "digest": "sha256:…",
+ "files": [{"path": "SKILL.md", "sha256": "…", "size": 96, "executable": false}],
+ "approved_by": "a_…", "approved_at": 1797500000000, "key": "<hybrid public key>", "sig": "<hybrid signature>"}
+```
+
+A device checks that the key hashes to `company` and that `company` is
+the server's (pinned in the sync manifest on first use), that the files
+give the digest and the name and digest give the version id, the
+signature, and that it has exactly the listed files with those hashes,
+before it writes or hands over anything. A rollback serves an earlier
+statement again, which still verifies.
+
+**Review.** Proposing (`skill_propose`) runs the prompt firewall over
+every file: a secret is refused outright, whatever the firewall mode;
+text that tries to steer an agent (hidden zero-width, bidirectional or
+tag characters, HTML comments with words in them, "ignore previous
+instructions", "don't tell the user", piping a download to a shell,
+reaching for `~/.ssh` or keychains, `rm -rf /`, turning off permission
+checks) is recorded with the version as `flagged: [{path, line, kind,
+excerpt}]` and shown to the reviewer. The draft gets a Change post, by
+@furnace, in the space named, or else the company's **Skills** space,
+made on first use (open; server admins and Maesters are its admins; the
+proposer is added). Its body has the description, who proposed it, the
+digest, the files that run code, the firewall's warnings and a diff
+against the version being served; its card:
+
+```json
+{
+  "kind": "skill",
+  "title": "Skill sql-style, version 2",
+  "fields": [
+    { "label": "State", "value": "Waiting for review" },
+    { "label": "Skill", "value": "sql-style" },
+    { "label": "Version", "value": "2 (sv_9c0f…)" },
+    { "label": "Changes", "value": "version 1" },
+    { "label": "Files", "value": "2 (3 KB)" },
+    { "label": "Runs code", "value": "scripts/fmt.sh" },
+    { "label": "Firewall", "value": "Clean" },
+    { "label": "Digest", "value": "sha256:4be1c9d0a2e37f" }
+  ],
+  "actions": [
+    { "id": "approve", "label": "Approve", "action": "skill_review", "params": { "version": "sv_…", "decision": "approve" } },
+    { "id": "reject", "label": "Send back", "action": "skill_review", "params": { "version": "sv_…", "decision": "reject" } }
+  ]
+}
+```
+
+State is `Waiting for review`, `Approved` or `Sent back`; a `Note` field
+is added with the reviewer's note; Changes is `New skill`, `version N`,
+or `Merges N[ into version M]`. Once reviewed, @furnace replaces the card
+without buttons and comments who did what.
+
+A reviewer is a person (never an agent), not the proposer, who is an
+Artisan, admin or owner of the review space, or a Maester. A flagged
+version is approved only with a `note` saying why it's safe. A version
+proposed against a version that is no longer the one served is `stale`
+and must be proposed again, so the diff a reviewer read is the change
+that goes out. `skill_review` was added to the card allowlist for these
+buttons: none of the existing actions approves anything, and the action
+is narrow (it acts only on the version whose review post the card is on:
+the client sends the card's post and the server refuses any other), so a
+writer's card can't use it to approve something else. Pressing Approve
+needs `confirmed: true`, because it puts text and scripts in front of
+every agent the skill is granted to; Send back doesn't.
+
+**Grants.** A skill reaches the whole company (`company`, Maesters), the
+members of a space (`space`, that space's admins or Maesters) or named
+accounts, usually Apprentices (`account`, Maesters). Only people grant.
+An agent gets the skills granted to the company, to it, and to the spaces
+it's in; with a `run` (`?run=` or `BLASTFURNACE_RUN`), the caller must be
+in the run's space and the run live, and the run's Apprentice gets the
+company's, its own and those of the run's space. Agents and runs get the
+current approved version only; a person may read a draft they can
+review. Each served fetch is recorded (`via`: `run`, `agent`, `person`,
+`sync`, `pull`) for the usage report.
+
+**Curation.** `skill_usage` gives the Maester, per skill with an approved
+version: uses (all, in `days`, by `via`), distinct accounts, last use,
+grants and the flags `unused`, `stale` (approved before the window and
+not used in it) and `ungranted`; and `duplicates`: pairs with the same
+files, or whose description and `SKILL.md` words overlap by half or more
+(Jaccard). `skill_curate {agent?}` posts that report as a Request in the
+Skills space and, given an Apprentice, queues a run for it on a node
+there. A merge is an ordinary proposal with `merge_of`: on approval the
+merged skills are retired (no longer served) and their grants move to
+the new one; rolling a retired skill back serves it again. Nothing about
+the library changes without a person's review.
+
+**Agents.** `skills_list` and `skill_get` are client actions, so they are
+MCP tools (`blastfurnace mcp`, and the server's `/mcp`); `blastfurnace
+worker` lists the run's skills, by name and description, ahead of the
+thread in each prompt.
+
+| Route | |
+|---|---|
+| `GET /v1/skills?run&space&served` | `[{id, name, description, version, number, digest, files, executable}]`; for people without `served`, also `granted`, `archived`, `pending: [{version, number, post, space, proposed_by, flagged}]` and (Maesters) `grants: [{scope, target, label}]`, including skills they review |
+| `GET /v1/skills/{name or id}?version&run&space&via` | `{id, name, description, version, number, status, current, served, digest, files: {path: text}, entries, executable, statement, flagged, post, space}` |
+| `POST /v1/skills {files, space?, merge_of?, note?}` | `{skill, name, version, number, status, post, space, digest, base, flagged, executable, merge_of}`; the same files again answer the existing draft with `existing: true` |
+| `POST /v1/skills/{version}/review {decision: approve\|reject, note?, post?}` | `{skill, name, version, number, status}` |
+| `GET /v1/skills/{id}/versions` | `{skill, name, current, archived, versions: [{version, number, status, current, digest, base, proposed_by, proposed_at, reviewed_by, reviewed_at, note, post, space, flagged, files, executable}]}` |
+| `POST /v1/skills/{id}/rollback {version}` | an id or number → `{skill, name, version, number, from}` |
+| `POST /v1/skills/{id}/grants {scope: company\|space\|account, target?, on?}` | `{skill, name, grants}` |
+| `GET /v1/skills/_usage?days` | `{days, now, skills: [{id, name, version, number, uses, uses_recent, last_used, accounts, by_via, grants, unused, stale, ungranted}], duplicates: [{a, b, why, similarity}]}` |
+| `POST /v1/skills/_curate {agent?, days?}` | `{post, space, asked, report}` |
+
+`{id}` is a skill's name or `sk_…` id; `{version}` an `sv_…` id. The
+`_usage` and `_curate` paths start with `_`, which no name or id has.
+
+Client actions: `skills`, `skills_list`, `skill`, `skill_get`,
+`skill_propose`, `skill_review`, `skill_grant`, `skill_revoke`,
+`skill_versions`, `skill_rollback`, `skill_usage`, `skill_curate`,
+`skills_sync`, `skill_pull`. For example:
+
+```json
+{"action": "skill_propose", "dir": "/work/sql-style", "space": "s_…", "note": "Upper-case keywords"}
+{"action": "skill_review", "version": "sv_…", "decision": "approve", "note": "Read the script"}
+{"action": "skill_grant", "skill": "sql-style", "space": "s_…"}
+{"action": "skill_grant", "skill": "sql-style", "account": "@helper"}
+{"action": "skills_list", "run": "r_…"}
+{"action": "skill_get", "name": "sql-style"}
+{"action": "skill_rollback", "skill": "sql-style", "version": 1}
+{"action": "skills_sync", "target": "both", "dry_run": true}
+```
+
+`skill_get` answers `{name, description, version, number, digest, files,
+executable, verified: true}` after checking the signature; `skills_sync`
+and `skill_pull` answer `{company, dry_run, targets: [{target, dir,
+written, updated, unchanged, removed, skipped: [{name, why}], refused:
+[{name, why}]}]}`.
+
+**Syncing.** `skills_sync {target?: claude|codex|both, dir?, dry_run?}`
+writes the approved skills the person can use into
+`<root>/.claude/skills/<name>/` (Claude Code) and
+`<root>/.agents/skills/<name>/` (Codex), the root being the home folder
+or `dir` (a project, say). In each folder `.blastfurnace-skills.json`
+records `{v, server, company, skills: {name: {skill, version, number,
+digest, files: {path: sha256}, synced_at}}}`. A sync never writes into a
+skill folder or over a file it didn't write, never writes through a
+symbolic link, leaves a skill alone when a file it wrote was changed on
+the machine, takes away (file by file) only skills it wrote that are no
+longer granted and are unchanged, refuses a folder synced from another
+company, and refuses any skill whose signature or files don't check.
+`skill_pull {skill}` does the same for one skill and removes nothing.
+
+**What was checked.** The format rules are the Agent Skills
+specification (agentskills.io, read 2026-12-17): `name` and
+`description` required, the name and length limits above, optional
+`license`, `compatibility`, `metadata`, `allowed-tools`, and the
+`scripts/`, `references/`, `assets/` folders. Claude Code reads personal
+skills from `~/.claude/skills/<name>/SKILL.md` and project skills from
+`.claude/skills/` (its docs, same day), and treats every front matter
+field as optional, with `name` defaulting to the folder's; requiring
+both is stricter so a skill works in both tools. Codex's docs (same
+day) say it reads `$HOME/.agents/skills` and `.agents/skills` from the
+working folder up to the repository root, and requires `name` and
+`description`. Earlier Codex releases read `$CODEX_HOME/skills`
+(`~/.codex/skills`); that is from memory and not checked, and sync
+doesn't write there. The limits on files and sizes are Blastfurnace's own.
+Binary files (images and the like) can't be carried yet.
+
+

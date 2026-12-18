@@ -6,7 +6,7 @@
 | Protocol version | `1` (the event field `v`, and `version` in the capability document) |
 | Date | 2026-12-18 |
 | Status | Draft for Blastfurnace 1.0. Normative once 1.0 is released; until then it may change, and each change is listed in [CHANGELOG.md](../../CHANGELOG.md). |
-| Friendly reference | [docs/PROTOCOL.md](../PROTOCOL.md) |
+| Friendly reference | [docs/protocol/](../protocol/README.md) |
 | Test vectors | [vectors.json](vectors.json) |
 | Conformance suite | `crates/blastfurnace-conformance` ([§13.3](#133-the-conformance-suite)) |
 | Licence | CC BY 4.0 |
@@ -20,7 +20,7 @@ Blastfurnace 0.5.0. Where the code and this document disagree, the
 difference is a bug in one of them; known differences are listed in
 [Appendix B](#appendix-b-known-differences-and-open-questions).
 
-[docs/PROTOCOL.md](../PROTOCOL.md) is the friendly reference: shorter, with
+[docs/protocol/](../protocol/README.md) is the friendly reference: shorter, with
 examples, and covering every feature API. This document is the normative
 one for what it covers.
 
@@ -254,9 +254,9 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
-| `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | PROTOCOL.md (Communities and bot apps) |
-| `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | PROTOCOL.md (More everyday chat) |
-| `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | PROTOCOL.md (More everyday chat) |
+| `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
+| `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
+| `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
 
 A key MUST NOT sign data for one context with another context's string.
 The reference implementation's encrypted logs sign with two contexts of
@@ -748,6 +748,7 @@ these client actions, each of which acts only on the post the card is on,
 or only reads. The last column says which presses need the person's yes
 first (below):
 
+<!-- generated:card-actions begin -->
 | Action | What a press does | Asks first |
 | --- | --- | --- |
 | `ai_borrow_answer` | approve or decline the request to run an agent on the caller's lent AI that the card is for; servers MUST refuse it unless the card's post is that request's card and the caller is its lender (*feature `ai.lend`*) | every press whose `approve` isn't `false` |
@@ -766,6 +767,7 @@ first (below):
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
 | `voice_join` | join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*) | no; the app starts sending audio only once the person is in the call |
+<!-- generated:card-actions end -->
 
 Clients MUST check this when they make an event and hosts when they take a
 new one ([§4.5](#45-verifying-an-event)); it isn't part of verifying, so
@@ -1167,7 +1169,7 @@ nothing and suspend work under way), carry on with one it holds that is
 reporting nothing more for it.
 
 A node that signs a run it holds `needs_approval` (*feature `acp`*: an
-agent's permission request, PROTOCOL.md "ACP Apprentices") keeps it: a
+agent's permission request, [protocol/agents.md](../protocol/agents.md#acp-apprentices-acp)) keeps it: a
 `run_set` to `running` by the account that asked or a checker is the
 answer, and the node takes the option from the newest reply to its
 `acp_permission` card comment that carries an `acp_permission_answer`
@@ -1272,14 +1274,14 @@ the latest `slow_mode` (earlier ones don't count).
 
 **Anonymous polls.** A signed vote names its voter to every replica, so an
 anonymous poll's votes aren't events: they go to the host
-(`POST /v1/polls/{poll}/vote`, PROTOCOL.md), which enforces one vote per
+(`POST /v1/polls/{poll}/vote`, [protocol/roles.md](../protocol/roles.md)), which enforces one vote per
 account and the poll's close, and answers only the tally. The host knows
 who voted for what; members and other replicas don't. In an end-to-end
 encrypted space `poll_set` and `emoji_set` are refused (their words and
 images would reach the host readable).
 
 **Host-only policy.** A host MAY refuse or hold a member's event by local
-policy (the reference server's auto-mod, PROTOCOL.md); such refusals'
+policy (the reference server's auto-mod, [protocol/roles.md](../protocol/roles.md)); such refusals'
 messages carry `automod:` or `held:`, and a held event the host later takes is the
 event as its author signed it.
 
@@ -1355,10 +1357,13 @@ Clients MUST only compare digests, never recompute them.
 
 Feature names are lower-case ASCII words joined by `.` or `_`. A server
 advertises a feature only when every part of it that this document (or
-PROTOCOL.md, for features this version doesn't specify) describes works.
+docs/protocol/, for features this version doesn't specify) describes works.
+
+<!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `hub`, `mail`, `saved`, `scheduled`,
 `search`, `smelter` and `voice` (version 2).
+<!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
 SHOULD advertise them, and every protocol version 1 implementation supports
@@ -1373,7 +1378,7 @@ the core ops whether or not it does.
 | `goals` | `goal_set`, `goal_link` | [§5.8](#58-goals) |
 | `runs` | `run_set` | [§5.10](#510-runs-and-nodes) |
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
-| `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views (PROTOCOL.md) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
@@ -1382,7 +1387,7 @@ the core ops whether or not it does.
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
 | `view` | Server-built views for clients without a replica | [§8.7](#87-views) |
 | `readstate` | Read, follow and snooze marks across devices | [§8.8](#88-other-feature-apis) |
-| `skills` | Team skills: version ids, digests and signed statements (the rest of the API in PROTOCOL.md) | [§8.8](#88-other-feature-apis) |
+| `skills` | Team skills: version ids, digests and signed statements (the rest of the API in [protocol/agents.md](../protocol/agents.md#team-skills-skills)) | [§8.8](#88-other-feature-apis) |
 | `forge_webhooks` | Forge webhooks | [§9.1](#91-forge-webhooks) |
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
@@ -1407,15 +1412,17 @@ the core ops whether or not it does.
 | `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
 | `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
 
-These features are specified, for now, only in [PROTOCOL.md](../PROTOCOL.md)
-and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
-`admin.logs`, `admin.settings`, `agent_transcripts`, `ai.complete`,
-`ai.lend`, `ai.providers`, `apps.queue`, `automod`, `basecamp`,
-`bellows`, `bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
-`changes`, `channels`, `channels.inbound`, `code_workspace`, `community`, `community.directory`,
-`community.templates`, `counter`, `counter.mail`,
-`counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
-`events.rsvp`, `files`, `folders`, `forecourt`,
+<!-- generated:features-informative begin -->
+These features are specified, for now, only in the protocol reference
+([docs/protocol/](../protocol/README.md)) and are informative in this
+draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
+`admin.settings`, `agent_transcripts`, `ai.complete`, `ai.lend`,
+`ai.providers`, `apps.queue`, `automod`, `basecamp`, `bellows`,
+`bellows.digest`, `bellows.when_build`, `calendar`, `categories`,
+`changes`, `channels`, `channels.inbound`, `code_workspace`,
+`community`, `community.directory`, `community.templates`, `counter`,
+`counter.mail`, `counter.reports`, `counter.sdk`, `counter.sla`,
+`counter.widget`, `events.rsvp`, `files`, `folders`, `forecourt`,
 `forge.merge`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.write`, `forms`,
 `integrations`, `keywords`, `library`, `logs`, `mcp`, `mcp.remote`,
@@ -1423,7 +1430,8 @@ and are informative in this draft: `acp`, `admin.health`, `admin.keys`,
 `reminders`, `saved`, `scheduled`, `search`, `slack`, `smelter`,
 `space_export`, `spend`, `status`, `t3code`, `time`, `tongs`, `tools`,
 `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate`, `workload`.
+`workflows.forms`, `workflows.simulate` and `workload`.
+<!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
 and `time_delete` ops) and `workload` (`task_set.estimate_minutes`,
@@ -1638,7 +1646,7 @@ admin makes so). Non-admins get 403.
   log, a hash chain in which each entry's hash covers the previous one.
 
 An **admin key** (`bfadm_…`) is a token that acts as the admin who made it
-and reaches only paths under `/v1/admin/` (see PROTOCOL.md, `admin.keys`).
+and reaches only paths under `/v1/admin/` (see [protocol/admin.md](../protocol/admin.md), `admin.keys`).
 
 ### 8.7 Views
 
@@ -1651,10 +1659,10 @@ space the account isn't in is 404.
 ### 8.8 Other feature APIs
 
 The HTTP APIs of the remaining features are described in
-[PROTOCOL.md](../PROTOCOL.md). Each MUST be offered only when its feature is
+[docs/protocol/](../protocol/README.md). Each MUST be offered only when its feature is
 advertised, and MUST follow [§8.1](#81-general) to [§8.3](#83-rate-limits).
 
-*Feature `skills`* (PROTOCOL.md, Team skills): a skill version's id and
+*Feature `skills`* ([protocol/agents.md](../protocol/agents.md#team-skills-skills)): a skill version's id and
 digest are content addresses. Each file is `{path, sha256, size,
 executable}` with `sha256` the lower-case hex SHA-256 of its UTF-8 bytes;
 `digest` is `sha256:` and the hex SHA-256 of the canonical JSON
@@ -1696,7 +1704,7 @@ url}` (`sha256` is checked when given; without it the server hashes what
 it received). The upload routes also take an integration token with the
 `upload` scope and a connector's access token ([§8.9](#89-rest-writes)).
 
-*Feature `voice`* (PROTOCOL.md, Voice, video and stages): the server
+*Feature `voice`* ([protocol/voice.md](../protocol/voice.md)): the server
 carries no media. `POST /v1/voice/rooms/{id}/join` answers a `session`;
 every later call of that participant MUST name it, and a server MUST
 answer 410 to a session that was replaced or let go. Signalling messages
@@ -1742,7 +1750,7 @@ that hold no device key. The signed-event API ([§8.5](#85-sync)) stays
 canonical: everything here becomes ordinary signed events.
 
 These routes take only a **server-signed token**: an integration token
-(`bfit_…`, feature `integrations`, see PROTOCOL.md) or a connector's
+(`bfit_…`, feature `integrations`, see [protocol/integrations.md](../protocol/integrations.md)) or a connector's
 access token (feature `mcp.remote`). The server holds a device key for
 each such token, a device of the token holder's account, and signs each
 write with it. It MUST apply every rule a signed event of that device
@@ -1798,7 +1806,7 @@ A delivery without a forge event header is 400; an unknown hook id is 404.
 `PUT /v1/hooks/{id}/token` sets the forge token used for writing back
 (*feature `forge.write`*).
 
-*Features `forge.merge`, `forge.review`* (informative; see PROTOCOL.md).
+*Features `forge.merge`, `forge.review`* (informative; see [protocol/forge.md](../protocol/forge.md)).
 `POST /v1/forge/{post}/action` with `action: "merge"` or `"review"`
 merges or reviews the pull request the post is linked to. Before acting
 the server MUST read the pull request from the forge and MUST refuse,
@@ -1810,7 +1818,7 @@ do. `GET /v1/forge/pulls` lists the pull requests in the caller's spaces
 and MUST NOT include any from a space the caller isn't in.
 
 *Features `forge.stacks`, `forge.queue`, `forge.swarms`,
-`forge.releases`* (informative; see PROTOCOL.md). They add no events or
+`forge.releases`* (informative; see [protocol/forge.md](../protocol/forge.md)). They add no events or
 operations: the server derives stacks (a change whose base branch is
 another open change's head branch, whose jj change's parent is another's
 change, or whose Radicle base is another's head) and swarms (changes
@@ -1877,7 +1885,7 @@ Answer: `{post, comment?, task?, event, link}`.
 
 *Feature: `mail`.* This section fixes how mail maps onto posts and
 comments, so that servers and mail systems (Syrup, Butter, a relay) agree;
-PROTOCOL.md gives the management API.
+[protocol/mail.md](../protocol/mail.md) gives the management API.
 
 **Addresses.** A space's address is `<slug>+<tag>@<domain>` or
 `<alias>@<domain>`, where `<domain>` is the server's mail domain, `<tag>`
@@ -1890,7 +1898,7 @@ unsubscribe address, below). Unknown suffixes MUST NOT match any space.
 
 **Inbound webhook.** A mail system delivers a message with
 **`POST /v1/mail/inbound`**: the raw RFC 5322 message, or JSON (`{raw}`
-in Base64, or the fields named in PROTOCOL.md), authenticated with
+in Base64, or the fields named in [protocol/mail.md](../protocol/mail.md)), authenticated with
 `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the raw body>`
 under a secret shared with the server (or the secret as a bearer token,
 for mail systems that can't sign). The server MUST refuse a request
@@ -1929,7 +1937,7 @@ when there is one, and SHOULD set Reply-To to a reply address.
 
 **Approvals by email** are recorded with assurance `email`. They MUST
 NOT satisfy an action the space keeps for a native approval
-(PROTOCOL.md, Flux, `native_only`). Opening an approval link MUST NOT
+([protocol/flux.md](../protocol/flux.md), `native_only`). Opening an approval link MUST NOT
 record an answer; the answer is a separate POST, and each link answers
 once.
 
@@ -1957,7 +1965,7 @@ to again or an admin adds it again.
 ### 9.5 App webhooks and interaction tokens
 
 *Features: `apps`, `apps.commands`.* A bot app is a set of slash commands
-declared in a manifest (PROTOCOL.md) and answered by a program the app's
+declared in a manifest ([protocol/communities.md](../protocol/communities.md)) and answered by a program the app's
 owner runs. The server signs the app's posts with a device of the app's
 bot account; the program never holds a device key.
 
@@ -2141,7 +2149,7 @@ Events from Nostr carry only a Schnorr signature: a server MUST keep it
 with whatever it makes from them, MUST NOT present them as signed by a
 device (§3), and MUST NOT let an approval made on Nostr stand in for one
 that its policy keeps for device-signed (ML-DSA) approvals. The event
-kinds, routes and mapping are in PROTOCOL.md; this draft treats them as
+kinds, routes and mapping are in docs/protocol/; this draft treats them as
 informative.
 
 ## 11. Anchoring
@@ -2717,7 +2725,7 @@ mirror, since}]`, with `forked_from` and `moved_to`.
 *Feature: `weld`.* A **weld** links one space of a company that runs a
 Blastfurnace server with one channel in **another company's** Slack
 workspace, like Slack Connect across the two platforms. It is not the
-same-company Slack bridge of PROTOCOL.md (`slack`), and not a way to move
+same-company Slack bridge of [protocol/integrations.md](../protocol/integrations.md#slack-slack) (`slack`), and not a way to move
 a team off Slack. New messages flow both ways in that one channel and
 space; history from before the link is never shared, and no other
 channel is touched.
@@ -3466,11 +3474,11 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 ## Appendix B. Known differences and open questions
 
 Open items found while writing this draft from the code, and parts the
-feature descriptions in PROTOCOL.md list as not built yet. They are listed
+feature descriptions in docs/protocol/ list as not built yet. They are listed
 so they can be settled in the code or in this document before 1.0.
 Differences found earlier and since fixed (canonical key order, unsigned
 redacted entries, cards left by redaction, error bodies, rate-limit
-statuses, `GET /v1/company` re-signing, `closed` spaces, PROTOCOL.md's
+statuses, `GET /v1/company` re-signing, `closed` spaces, docs/protocol's
 enumerations, the anchor payload's length) are recorded in
 [CHANGELOG.md](../../CHANGELOG.md).
 
@@ -3526,14 +3534,14 @@ enumerations, the anchor payload's length) are recorded in
     server is told which `Authentication-Results` authserv-id to trust,
     a relay that doesn't strip a forged header lets a sender claim to
     pass. The management API (addresses, stakeholders, moderation,
-    approvals by email, the Mail tab) is only in PROTOCOL.md. Time zones
+    approvals by email, the Mail tab) is only in docs/protocol/. Time zones
     by name depend on the server's system zoneinfo.
 12. **Integration tokens** (`integrations`) are specified only in
-    PROTOCOL.md; [§8.9](#89-rest-writes) relies on them. Space hooks write
+    docs/protocol/; [§8.9](#89-rest-writes) relies on them. Space hooks write
     as the admin who made them and stop when that person stops being an
     admin; nothing tells the sender why beyond the 403.
 13. **Informative features.** The features [§7.4](#74-features) lists as
-    specified only in PROTOCOL.md need normative text (or to be marked
+    specified only in docs/protocol/ need normative text (or to be marked
     implementation-specific) before this document is final.
 14. **Communities and apps** (`community`, `apps`,
     [§9.5](#95-app-webhooks-and-interaction-tokens)): community bundles

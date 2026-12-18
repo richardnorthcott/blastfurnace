@@ -3,7 +3,7 @@
 A guide for app makers: how a mail client, a monitor or a script puts
 posts, comments, tasks and files into a Blastfurnace server. Butter, the
 mail app, is the example throughout. The exact rules are in
-[PROTOCOL.md](PROTOCOL.md#integrations-integrations-restwrites-space_hooks)
+[protocol/integrations.md](protocol/integrations.md#integrations-integrations-restwrites-space_hooks)
 and the [specification](spec/blastfurnace-protocol-1.0.md) (§8.9, §9.3).
 
 Blastfurnace's own apps sign every event with a device key. Your app
@@ -176,5 +176,5 @@ person may use several servers.
 | `POST /v1/spaces/{id}/posts`, `/v1/posts/{id}/comments`, `/v1/posts/{id}/tasks` | as proposed; answers carry `link` and `via` | Same shapes; `type` not `post_type` |
 | An incoming webhook per space taking a card | space hooks: HMAC over timestamp and body, 5-minute window, no buttons; they write as the admin who made them, via the hook, not as @furnace | Butter can stay a token client; hooks suit Syrup-side rules that can't hold a token |
 | Card fields that link `butter://` | Field values that are a single URI are links; `butter:` is allowed by default; unknown schemes ask first | Put the `butter://` URL as a field value (label "Open in Butter") |
-| `blastfurnace://compose?…` | Documented as a client convention; the Smithy app implements it | Use it as specified in PROTOCOL.md |
+| `blastfurnace://compose?…` | Documented as a client convention; the Smithy app implements it | Use it as specified in [protocol/local-tools.md](protocol/local-tools.md) |
 | Standalone tasks | `POST /v1/spaces/{id}/tasks` (or `task {space, title}` over `/mcp`) makes the request post and task in one call | Drop the separate post call |
