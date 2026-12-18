@@ -545,6 +545,7 @@ fn handle_delivery(
                 }
                 "synchronize" | "synchronized" => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    crate::forge_heat::seen(cx.store, &post, "push", &sender, &p["sender"])?;
                     crate::forge_prs::set_checks(cx.store, &post, None)?;
                     let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
@@ -600,6 +601,12 @@ fn handle_delivery(
                 if verdict.is_some() && d.event != "pull_request_review_comment" {
                     crate::forge_prs::set_review(cx.store, &post, verdict)?;
                 }
+                let kind = if d.event == "pull_request_review_comment" {
+                    "review_comment"
+                } else {
+                    crate::forge_heat::review_kind(&state)
+                };
+                crate::forge_heat::seen(cx.store, &post, kind, &sender, &p["sender"])?;
                 let body = s(&p, &["review", "body"]);
                 let text = if body.is_empty() {
                     format!("{sender} {state}")
@@ -676,6 +683,9 @@ fn handle_delivery(
             let ours = crate::forge_write::sent_by_us(cx.store, hook, n(&p, &["comment", "id"]))?;
             if action == "created" && !ours {
                 if let Some(post) = cx.link(kind, &key)? {
+                    if kind == "pr" {
+                        crate::forge_heat::seen(cx.store, &post, "comment", &sender, &p["sender"])?;
+                    }
                     cx.note(
                         &post,
                         clip(
@@ -913,6 +923,7 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 }
                 "update" if !sha.is_empty() && p["object_attributes"]["oldrev"].is_string() => {
                     cx.set_link("pr", &key, &post, Some(&sha))?;
+                    crate::forge_heat::seen(cx.store, &post, "push", &sender, &p["user"])?;
                     crate::forge_prs::set_checks(cx.store, &post, None)?;
                     let change = cx.follow_change(&repo, &post, &sha)?;
                     cx.note(
@@ -931,6 +942,7 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 })?,
                 "approved" => {
                     crate::forge_prs::set_review(cx.store, &post, Some("approved"))?;
+                    crate::forge_heat::seen(cx.store, &post, "approve", &sender, &p["user"])?;
                     cx.note(&post, format!("{sender} approved"))?
                 }
                 "unapproved" => {
@@ -997,6 +1009,9 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
             let ours = crate::forge_write::sent_by_us(cx.store, hook, n(o, &["id"]))?;
             if !ours && !o["system"].as_bool().unwrap_or(false) {
                 if let Some(post) = cx.link(kind, &key)? {
+                    if kind == "pr" {
+                        crate::forge_heat::seen(cx.store, &post, "comment", &sender, &p["user"])?;
+                    }
                     cx.note(
                         &post,
                         clip(
