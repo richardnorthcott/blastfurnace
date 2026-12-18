@@ -95,10 +95,11 @@ show something it has no special screen for, and offer the right buttons:
 fields and 8 actions. Each action names a client action and its
 parameters; an app shows the buttons whose action it knows and may ask
 for missing input (a comment's text, say) before running it. A new card's
-actions may only be `automod_review`, `basecamp_action`, `event_rsvp`,
-`forge_action`, `form_submissions`, `meeting_tasks`, `poll_vote`, `react`,
-`resolve`, `run_permission`, `skill_review`, `t3_action` or `tool_action` (cards signed before this rule still
-verify). Apps run one only when the person presses it, on the card's own
+actions may only be `app_action`, `automod_review`, `basecamp_action`,
+`event_rsvp`, `forge_action`, `form_submissions`, `meeting_tasks`,
+`poll_vote`, `react`, `resolve`, `run_permission`, `skill_review`,
+`t3_action`, `tool_action` or `voice_join` (cards signed before this rule
+still verify). Apps run one only when the person presses it, on the card's own
 post, and ask before one that changes something outside, answers an
 agent, allows an agent's tool or approves a skill (spec §5.13 lists
 which presses ask; `card_action {target, id, confirmed?}` in the client
@@ -2669,8 +2670,8 @@ later:
 - `apps`: installed apps' `{manifest, digest, scopes, quota}`
 
 `digest` is the SHA-256 of the bundle's canonical JSON. `sig` is
-@furnace's signature over `blastfurnace-community-bundle-v1` and the
-digest. An importer MUST check `sig` and every entry's signature against
+@furnace's signature over that canonical JSON, with context
+`blastfurnace-community-bundle-v1`. An importer MUST check `sig` and every entry's signature against
 the bundled device keys. Bundles carry no tokens, secrets or passwords.
 
 ### Directories and templates
@@ -2818,10 +2819,7 @@ reserved for that.
 
 ### Not yet
 
-- Federation between a fork and its original (today: `forked_from` and
-  `moved_to` records).
 - Files in bundles.
-- A directory published through the hub.
 - SSE delivery.
 - A join form on the web page (it opens the app instead).
 
