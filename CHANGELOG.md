@@ -699,8 +699,8 @@ All notable changes are recorded here. The format follows
   Smithy by default), and the client actions `ui_map`, `ui_state`,
   `ui_do` and `ui_go`, offered as tools by the local `blastfurnace mcp`,
   read an app's bundled `UIMap.json` (`uimap/1`) and its live
-  `ui-state.json` (`uistate/1`), and press a control or show a screen by
-  its id through the app's own `blastfurnace://ui/…` URL. Unknown ids are
+  `ui-state.json`, and press an element or show a screen by
+  its id (row templates match by `id_pattern`) through the app's own `blastfurnace://ui/…` URL. Unknown ids are
   refused; a control that runs a core action names it. Refused inside a
   server (connectors, `/mcp`).
 

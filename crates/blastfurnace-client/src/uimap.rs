@@ -23,7 +23,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -87,14 +87,17 @@ pub fn run(action: &str, r: &Value, host: &dyn Host) -> Result<Value> {
         "ui_do" => {
             let id = arg(r, "id")?;
             let (_, map) = load_map(&app, host)?;
-            let (screen, control) = find_control(&map, &id).with_context(|| {
-                format!("not found: {app}'s UI map has no control {id:?}; see ui_map")
+            let (screen, control, vars) = find_control(&map, &id).with_context(|| {
+                format!("not found: {app}'s UI map has no element {id:?}; see ui_map")
             })?;
             let url = format!("blastfurnace://ui/do?id={}", encode(&id));
             host.open(&app, &url)?;
             let mut out = json!({"via": "url", "url": url, "app": app, "screen": screen, "id": id});
             if let Some(l) = control.get("label").and_then(Value::as_str) {
                 out["label"] = json!(l);
+            }
+            if !vars.is_empty() {
+                out["matched"] = json!({"id_pattern": control["id_pattern"], "values": vars});
             }
             // A control that runs a core action: the agent may call it
             // itself next time instead.
@@ -103,8 +106,13 @@ pub fn run(action: &str, r: &Value, host: &dyn Host) -> Result<Value> {
                 if let Some(name) = act["name"].as_str() {
                     if crate::ACTIONS.iter().any(|(a, _)| *a == name) {
                         out["action"] = json!(name);
-                        if act["args"].is_object() {
-                            out["args"] = act["args"].clone();
+                        let params = if act["params"].is_object() {
+                            &act["params"]
+                        } else {
+                            &act["args"]
+                        };
+                        if params.is_object() {
+                            out["args"] = fill(params, &vars);
                         }
                     }
                 }
@@ -280,15 +288,85 @@ fn screens(map: &Value) -> &[Value] {
     map["screens"].as_array().map_or(&[], Vec::as_slice)
 }
 
-/// The screen a control is on, and the control.
-fn find_control<'a>(map: &'a Value, id: &str) -> Option<(&'a str, &'a Value)> {
-    screens(map).iter().find_map(|s| {
-        let c = s["controls"]
-            .as_array()?
-            .iter()
-            .find(|c| c["id"].as_str() == Some(id))?;
-        Some((s["id"].as_str().unwrap_or(""), c))
+/// The screen an element is on, the element, and the values a row
+/// template's `id_pattern` (such as `smithy.card.{post}`) took from the id.
+/// An exact `id` wins over a pattern. Screens list `elements`; `controls`
+/// is read too, for maps written before uimap/1 settled.
+fn find_control<'a>(map: &'a Value, id: &str) -> Option<(&'a str, &'a Value, Map<String, Value>)> {
+    let elements = |s: &'a Value| {
+        s["elements"]
+            .as_array()
+            .or_else(|| s["controls"].as_array())
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let exact = screens(map).iter().find_map(|s| {
+        let c = elements(s).iter().find(|c| c["id"].as_str() == Some(id))?;
+        Some((s["id"].as_str().unwrap_or(""), c, Map::new()))
+    });
+    exact.or_else(|| {
+        screens(map).iter().find_map(|s| {
+            elements(s).iter().find_map(|c| {
+                let vars = match_pattern(c["id_pattern"].as_str()?, id)?;
+                Some((s["id"].as_str().unwrap_or(""), c, vars))
+            })
+        })
     })
+}
+
+/// Matches `id` against a pattern whose `{name}` placeholders each stand
+/// for one non-empty run of letters, digits, `_` or `-` (never a dot, so a
+/// placeholder can't swallow the rest of an id). Answers the values.
+pub fn match_pattern(pattern: &str, id: &str) -> Option<Map<String, Value>> {
+    let mut vars = Map::new();
+    let (mut p, mut rest) = (pattern, id);
+    while !p.is_empty() {
+        if let Some(open) = p.strip_prefix('{') {
+            let close = open.find('}')?;
+            let name = &open[..close];
+            if name.is_empty() {
+                return None;
+            }
+            let n = rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+                .unwrap_or(rest.len());
+            if n == 0 {
+                return None;
+            }
+            vars.insert(name.to_string(), json!(&rest[..n]));
+            rest = &rest[n..];
+            p = &open[close + 1..];
+        } else {
+            let lit = p.find('{').unwrap_or(p.len());
+            rest = rest.strip_prefix(&p[..lit])?;
+            p = &p[lit..];
+        }
+    }
+    rest.is_empty().then_some(vars)
+}
+
+/// An action's params with each `{name}` the id filled in.
+fn fill(v: &Value, vars: &Map<String, Value>) -> Value {
+    match v {
+        Value::String(t) => {
+            if let Some(name) = t.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
+                if let Some(val) = vars.get(name) {
+                    return val.clone();
+                }
+            }
+            let mut out = t.clone();
+            for (k, val) in vars {
+                if let Some(val) = val.as_str() {
+                    out = out.replace(&format!("{{{k}}}"), val);
+                }
+            }
+            json!(out)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| fill(x, vars)).collect()),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), fill(x, vars))).collect())
+        }
+        other => other.clone(),
+    }
 }
 
 /// The folder name the app keeps its Application Support under.
@@ -331,7 +409,8 @@ pub fn state_paths(app: &str, host: &dyn Host) -> Result<Vec<PathBuf>> {
     ])
 }
 
-/// What the app shows now, checked to be `uistate/1`.
+/// What the app shows now, checked to be uimap/1 state (`uistate/1`, an
+/// early name, is read too).
 pub fn load_state(app: &str, host: &dyn Host) -> Result<(PathBuf, Value)> {
     let path = state_paths(app, host)?
         .into_iter()
@@ -343,9 +422,9 @@ pub fn load_state(app: &str, host: &dyn Host) -> Result<(PathBuf, Value)> {
             )
         })?;
     let state = read_json(&path)?;
-    if state["format"] != "uistate/1" {
+    if state["format"] != "uimap/1" && state["format"] != "uistate/1" {
         bail!(
-            "invalid: {} isn't uistate/1 (format {})",
+            "invalid: {} isn't uimap/1 state (format {})",
             path.display(),
             state["format"]
         );
@@ -499,15 +578,19 @@ mod tests {
             "version": "1.4",
             "extra": {"ignored": true},
             "screens": [
-                {"id": "feed", "title": "Feed", "controls": [
+                {"id": "feed", "title": "Feed", "elements": [
                     {"id": "feed.new_post", "label": "New Post", "role": "button",
                      "action": {"kind": "url", "url": "blastfurnace://compose"}},
                     {"id": "feed.mark_read", "label": "Mark All Read", "role": "button",
-                     "action": {"kind": "mcp", "name": "mark_read", "args": {"post": "p_1"}}},
+                     "action": {"kind": "mcp", "name": "mark_read", "params": {"post": "p_1"}}},
+                    {"id": "smithy.card", "id_pattern": "smithy.card.{post}", "label": "Card",
+                     "role": "row", "action": {"kind": "mcp", "name": "mark_read",
+                     "params": {"post": "{post}", "note": "row {post}"}}},
                     {"id": "feed.bogus", "label": "Bogus", "role": "button",
                      "action": {"kind": "mcp", "name": "no_such_action"}}
                 ]},
-                {"id": "settings/general", "title": "General"}
+                {"id": "settings/general", "title": "General", "parent": "feed"},
+                {"id": "old", "title": "Old", "controls": [{"id": "old.button", "label": "Old"}]}
             ]
         })
     }
@@ -640,13 +723,23 @@ mod tests {
         let out = run("ui_do", &json!({"id": "feed.bogus"}), &h).unwrap();
         assert!(out.get("action").is_none());
 
+        // A row template matches a concrete id and fills its params.
+        let out = run("ui_do", &json!({"id": "smithy.card.p_42"}), &h).unwrap();
+        assert_eq!(out["url"], "blastfurnace://ui/do?id=smithy.card.p_42");
+        assert_eq!(out["args"], json!({"post": "p_42", "note": "row p_42"}));
+        assert_eq!(out["matched"]["values"], json!({"post": "p_42"}));
+        for bad in ["smithy.card.", "smithy.card.p_1.x", "smithy.card.a b"] {
+            assert!(run("ui_do", &json!({"id": bad}), &h).is_err(), "{bad}");
+        }
+        // Older maps that say controls still work.
+        run("ui_do", &json!({"id": "old.button"}), &h).unwrap();
         let out = run("ui_go", &json!({"screen": "settings/general"}), &h).unwrap();
         assert_eq!(out["url"], "blastfurnace://ui/go?screen=settings%2Fgeneral");
         let opened = h.opened.borrow();
-        assert_eq!(opened.len(), 4);
+        assert_eq!(opened.len(), 6);
         assert!(opened.iter().all(|(b, _)| b == DEFAULT_APP));
         assert_eq!(
-            opened[3].1,
+            opened[5].1,
             "blastfurnace://ui/go?screen=settings%2Fgeneral"
         );
     }
@@ -668,8 +761,10 @@ mod tests {
         assert!(e.contains("is it running?"), "{e}");
         let plain = h.home.join("Library/Application Support/Smithy");
         std::fs::create_dir_all(&plain).unwrap();
-        let state = json!({"format": "uistate/1", "screen": "feed",
-            "visible": ["feed.new_post"], "focused": null, "at": "2026-12-18T09:00:00Z", "more": 1});
+        let state = json!({"format": "uimap/1", "app": DEFAULT_APP, "screen": "feed",
+            "window": "main", "focus": null, "selection": {"space": "s_1"},
+            "visible": ["feed.new_post"], "enabled": {"feed.new_post": true},
+            "values": {}, "updated_at": "2026-12-18T09:00:00Z", "more": 1});
         std::fs::write(plain.join("ui-state.json"), state.to_string()).unwrap();
         let out = run("ui_state", &json!({}), &h).unwrap();
         assert_eq!(out["state"]["screen"], "feed");

@@ -3018,29 +3018,43 @@ core reads only the fields below and ignores the rest.
 
 ```json
 {"format": "uimap/1", "app": "jp.co.enfour.smithy", "version": "1.4",
- "screens": [{"id": "feed", "title": "Feed", "controls": [
-   {"id": "feed.new_post", "label": "New Post", "role": "button",
-    "action": {"kind": "url", "url": "blastfurnace://compose"}},
-   {"id": "feed.mark_read", "label": "Mark Read", "role": "button",
-    "action": {"kind": "mcp", "name": "mark_read", "args": {"post": "p_1"}}}]}]}
+ "screens": [{"id": "feed", "title": "Feed", "parent": null, "elements": [
+   {"id": "feed.new_post", "role": "button", "label": "New Post",
+    "label_ja": "新規投稿", "shortcut": "cmd+N", "platforms": ["macos"],
+    "action": {"kind": "url", "name": "blastfurnace://compose"}},
+   {"id": "smithy.card", "id_pattern": "smithy.card.{post}", "role": "row",
+    "label": "Post card", "platforms": ["macos", "ios"],
+    "action": {"kind": "mcp", "name": "mark_read", "params": {"post": "{post}"}}}]},
+  {"id": "card-menu", "title": "Card", "parent": "feed",
+   "presentation": "context-menu", "elements": []}]}
 ```
 
-`format` must be `uimap/1` and `screens` an array; a screen's and a
-control's `id` are the names agents use. `action.kind` is the app's
-business, except `mcp`: `name` is a client core action (with optional
-`args`), which `ui_do` reports so an agent can call it directly next
-time. The state file is
+`format` must be `uimap/1` and `screens` an array; a screen's and an
+element's `id` are the names agents use. An element with `id_pattern` is a
+row template: `ui_do` accepts a concrete id that matches it, each
+`{name}` standing for one run of letters, digits, `_` or `-`
+(`smithy.card.p_42`), and fills those values into the action's `params`.
+`action.kind` is the app's business, except `mcp`: `name` is a client
+core action (with optional `params`), which `ui_do` reports so an agent
+can call it directly next time. Maps that list `controls` instead of
+`elements`, and `args` instead of `params`, are read too. The state file is
 
 ```json
-{"format": "uistate/1", "screen": "feed", "visible": ["feed.new_post"],
- "focused": "feed.new_post", "at": "2026-12-18T09:00:00Z"}
+{"format": "uimap/1", "app": "jp.co.enfour.smithy", "screen": "feed",
+ "window": "main", "focus": "feed.new_post",
+ "selection": {"space": "s_1", "post": "p_42"},
+ "visible": ["feed.new_post", "smithy.card.p_42"],
+ "enabled": {"feed.new_post": true}, "values": {},
+ "updated_at": "2026-12-18T09:00:00Z"}
 ```
+
+(`uistate/1`, an early name for the state format, is read too.)
 
 | Action (CLI) | Does |
 |---|---|
 | `ui_map {app?}` (`blastfurnace ui map`) | `{app, path, map}` |
 | `ui_state {app?}` (`blastfurnace ui state`) | `{app, path, state}` |
-| `ui_do {id, app?}` (`blastfurnace ui do <id>`) | `{via: "url", url, app, screen, id, label?, action?, args?}` |
+| `ui_do {id, app?}` (`blastfurnace ui do <id>`) | `{via: "url", url, app, screen, id, label?, matched?, action?, args?}` |
 | `ui_go {screen, app?}` (`blastfurnace ui go <screen>`) | `{via: "url", url, app, screen}` |
 
 The CLI takes `--app <bundle id>`. The app id must be reverse-DNS
@@ -3054,7 +3068,8 @@ else `~/Library/Application Support/<Name>/ui-state.json` (`<Name>` is
 `Smithy`, or another app's `CFBundleName`). Files over 4 MiB are refused.
 `ui_do` and `ui_go` refuse ids and screens the map doesn't have, then run
 `open -g -b <id> "blastfurnace://ui/do?id=<id>"` (or `ui/go?screen=`),
-values percent-encoded, so the app does the rest. Elsewhere than macOS
+values percent-encoded, so the app does the rest (Smithy also answers
+`smithy://ui/…`). Elsewhere than macOS
 they answer `invalid: … only on macOS`; inside a server (connectors,
 `/mcp`) they're `forbidden` and not listed.
 
