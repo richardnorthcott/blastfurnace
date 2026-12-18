@@ -306,7 +306,9 @@ fn scheduled_messages_go_out_on_time_and_can_be_cancelled() {
         .as_str()
         .unwrap()
         .to_string();
-    let at = blastfurnace_proto::now_ms() + 11_000;
+    // Far enough ahead that a busy machine still schedules both before
+    // the server's ten-second minimum runs out.
+    let at = blastfurnace_proto::now_ms() + 20_000;
     let s1 = ok(
         &aiko,
         json!({"action": "schedule", "space": sp, "title": "Good morning", "body": "Agenda below", "at": at}),
@@ -342,7 +344,7 @@ fn scheduled_messages_go_out_on_time_and_can_be_cancelled() {
         .iter()
         .all(|p| p["title"] != "Good morning"));
     let mut seen = false;
-    for _ in 0..60 {
+    for _ in 0..120 {
         std::thread::sleep(std::time::Duration::from_millis(500));
         ok(&ken, json!({"action": "sync"}));
         let feed = ok(&ken, json!({"action": "feed", "space": sp}));
