@@ -248,7 +248,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `POST /hooks/{id}` | Forge deliveries (signed with the hook's secret) |
 | `PUT /v1/hooks/{id}/token` | `{token}`: the token a forge connection uses for people without their own (space admins) |
 | `POST /v1/forge/{post}/action` | `{action: comment\|close\|reopen\|label, body?, labels?}` on the pull request or issue the post is linked to (`forge.write`); `{action: merge, method?, delete_branch?}` (`forge.merge`) and `{action: review, event, body?}` (`forge.review`) on a pull request: see Settling pull requests; `merge_stack`, `queue_add`, `queue_remove`, `swarm_approve`, `swarm_close`, `swarm_queue` (with `confirmed`): see Stacks, the merge queue, swarms and releases |
-| `GET /v1/forge/pulls?space=&state=&limit=` | Pull requests in your spaces (`forge.merge`): see Settling pull requests |
+| `GET /v1/forge/pulls?space=&state=&sort=&limit=` | Pull requests in your spaces, with heat; `sort=heat` ranks them (`forge.merge`): see Settling pull requests |
 | `GET /v1/forge/stacks?space=&repo=`, `GET /v1/forge/swarms?space=` | Stacked changes (`forge.stacks`) and agent change swarms (`forge.swarms`): see Stacks, the merge queue, swarms and releases |
 | `GET /v1/forge/queue?space=&repo=` | The merge queues (`forge.queue`); `forge_action` `queue_add`/`queue_remove` change them |
 | `GET/POST /v1/forge/releases` | Releases in your spaces; POST `{space, repo, tag, name?, notes?, draft?, target?, confirmed}` makes one on the forge (`forge.releases`) |
