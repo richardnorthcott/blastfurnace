@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Running a server from an app: its health, its settings and its logs, for
-//! server admins (Smithy's Server tab, Syrup's pane, the admin demo app).
+//! server admins (Smithy's Server tab, Syrup's pane, the dashboard).
 //!
 //! Everything here is shaped so an app can draw it without knowing each
 //! item: health is a list of checks, settings a list of typed fields.
@@ -154,7 +154,7 @@ pub fn set_status(key: &str, v: Value) {
     }
 }
 
-fn status_of(key: &str) -> Value {
+pub(crate) fn status_of(key: &str) -> Value {
     status_map()
         .lock()
         .ok()
@@ -186,7 +186,7 @@ fn dir_size(p: &std::path::Path) -> u64 {
         .sum()
 }
 
-fn human(bytes: u64) -> String {
+pub(crate) fn human(bytes: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
     let mut u = 0;
@@ -299,9 +299,195 @@ fn count(s: &Store, sql: &str, p: impl rusqlite::Params) -> i64 {
     s.conn().query_row(sql, p, |r| r.get(0)).unwrap_or(0)
 }
 
-pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
+/// A certificate the server was started with, by file name.
+pub(crate) struct Cert {
+    pub name: String,
+    /// Unix ms; none when the file couldn't be read.
+    pub expires_at: Option<i64>,
+}
+
+/// What the server measured about itself, once: health shows these as a
+/// list of checks, the dashboard (`dashboard.rs`) as one document.
+pub(crate) struct Facts {
+    pub now: i64,
+    pub up_secs: u64,
+    pub sizes: Sizes,
+    /// (peak memory in bytes, CPU seconds used).
+    pub usage: Option<(u64, f64)>,
+    pub accounts: i64,
+    pub devices_today: i64,
+    pub spaces: i64,
+    pub events_today: i64,
+    pub runs_queued: i64,
+    pub runs_running: i64,
+    pub runs_failed_today: i64,
+    /// None: the server didn't record them (it runs inside another program).
+    pub listeners: Option<Vec<String>>,
+    pub certs: Vec<Cert>,
+    pub tailscale: Value,
+    pub bonjour: Value,
+    pub mcp: i64,
+    pub mcp_signed_out: i64,
+    pub basecamp: i64,
+    pub basecamp_bad: i64,
+    pub forges: i64,
+    pub connectors: i64,
+    pub ai: crate::ai::AiConfig,
+    pub problems: Problems,
+}
+
+/// Warnings and errors in the server's log since some time.
+#[derive(Clone, Default)]
+pub(crate) struct Problems {
+    pub errors: usize,
+    pub warnings: usize,
+    pub last: Option<String>,
+}
+
+pub(crate) fn problems(from: i64, to: i64) -> Problems {
+    let mut p = Problems::default();
+    if let Ok(r) = ring().lock() {
+        for l in r.iter().filter(|l| l.at > from && l.at <= to) {
+            match rank(l.level) {
+                3 => p.errors += 1,
+                2 => p.warnings += 1,
+                _ => continue,
+            }
+            p.last = Some(l.message.clone());
+        }
+    }
+    p
+}
+
+/// The sizes of the data folder. Walking it takes a while on a big server,
+/// so it is measured outside the store's lock (see [`sizes`]).
+#[derive(Clone, Default)]
+pub(crate) struct Sizes {
+    pub data: Option<u64>,
+    pub database: Option<u64>,
+    pub logs: Option<u64>,
+    pub free: Option<u64>,
+}
+
+/// Measures the data folder; all none without one.
+pub(crate) fn sizes(dir: Option<&std::path::Path>) -> Sizes {
+    let Some(d) = dir else {
+        return Sizes::default();
+    };
+    // The database and its write-ahead files.
+    let database = std::fs::read_dir(d).ok().map(|rd| {
+        rd.flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("blastfurnace.db")
+            })
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
+    });
+    Sizes {
+        data: Some(dir_size(d)),
+        database,
+        logs: Some(dir_size(&d.join("logs"))),
+        free: free_disk(d),
+    }
+}
+
+/// ok, warning or error for this much free disk.
+pub(crate) fn disk_status(free: u64) -> &'static str {
+    if free < 1 << 30 {
+        "error"
+    } else if free < 5 << 30 {
+        "warning"
+    } else {
+        "ok"
+    }
+}
+
+/// ok, warning or error for a certificate with this many days left.
+pub(crate) fn cert_status(days: i64) -> &'static str {
+    if days < 3 {
+        "error"
+    } else if days < 14 {
+        "warning"
+    } else {
+        "ok"
+    }
+}
+
+pub(crate) fn facts(s: &Store, sizes: Sizes) -> Result<Facts> {
     let now = now_ms();
     let day = now - 86_400_000;
+    let (queued, running, failed) = s.conn().query_row(
+        "SELECT (SELECT count(*) FROM runs WHERE state = 'queued'),
+                (SELECT count(*) FROM runs WHERE state = 'running'),
+                (SELECT count(*) FROM runs WHERE state = 'failed' AND updated_at > ?1)",
+        [day],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let hour = now - 3_600_000;
+    Ok(Facts {
+        now,
+        up_secs: started().elapsed().as_secs(),
+        sizes,
+        usage: usage(),
+        accounts: db::account_count(s)?,
+        devices_today: count(
+            s,
+            "SELECT count(DISTINCT device) FROM srv_tokens WHERE last_used > ?1",
+            [day],
+        ),
+        spaces: count(s, "SELECT count(*) FROM spaces", []),
+        events_today: count(s, "SELECT count(*) FROM events WHERE received > ?1", [day]),
+        runs_queued: queued,
+        runs_running: running,
+        runs_failed_today: failed,
+        listeners: status_of("listeners").as_array().map(|l| {
+            l.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        }),
+        certs: status_of("certs")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c.as_str())
+            .map(|p| {
+                let p = std::path::Path::new(p);
+                Cert {
+                    name: p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    expires_at: cert_expiry(p),
+                }
+            })
+            .collect(),
+        tailscale: status_of("tailscale"),
+        bonjour: status_of("bonjour"),
+        mcp: count(s, "SELECT count(*) FROM srv_mcp", []),
+        mcp_signed_out: count(
+            s,
+            "SELECT count(*) FROM srv_mcp WHERE status != 'connected'",
+            [],
+        ),
+        basecamp: count(s, "SELECT count(*) FROM srv_basecamp", []),
+        basecamp_bad: count(
+            s,
+            "SELECT count(*) FROM srv_basecamp WHERE error IS NOT NULL OR status != 'connected'",
+            [],
+        ),
+        forges: count(s, "SELECT count(*) FROM srv_hooks", []),
+        connectors: count(s, "SELECT count(*) FROM srv_connectors", []),
+        ai: crate::ai::get(s)?,
+        problems: problems(hour, now),
+    })
+}
+
+pub(crate) fn health(srv: &crate::Server, s: &Store, sizes: Sizes) -> Result<Value> {
+    let f = facts(s, sizes)?;
+    let now = f.now;
     let mut checks = vec![];
     checks.push(check(
         "version",
@@ -314,32 +500,23 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         ),
         "ok",
     ));
-    let up = started().elapsed().as_secs();
+    let up = f.up_secs;
     checks.push(check(
         "uptime",
         "Up for",
         format!("{}d {}h {}m", up / 86_400, up / 3600 % 24, up / 60 % 60),
         "ok",
     ));
-    if let Some(d) = &srv.config.data_dir {
-        let size = dir_size(d);
-        let logs = dir_size(&d.join("logs"));
+    if let (Some(size), Some(logs)) = (f.sizes.data, f.sizes.logs) {
         checks.push(with_detail(
             check("data", "Data", human(size), "ok"),
             format!("{} of it encrypted logs", human(logs)),
         ));
-        if let Some(free) = free_disk(d) {
-            let st = if free < 1 << 30 {
-                "error"
-            } else if free < 5 << 30 {
-                "warning"
-            } else {
-                "ok"
-            };
-            checks.push(check("disk", "Free disk", human(free), st));
-        }
     }
-    if let Some((rss, cpu)) = usage() {
+    if let Some(free) = f.sizes.free {
+        checks.push(check("disk", "Free disk", human(free), disk_status(free)));
+    }
+    if let Some((rss, cpu)) = f.usage {
         checks.push(check("memory", "Memory (peak)", human(rss), "ok"));
         checks.push(with_detail(
             check("cpu", "CPU time", format!("{cpu:.0} s"), "ok"),
@@ -349,45 +526,16 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
             ),
         ));
     }
-    checks.push(check(
-        "accounts",
-        "Accounts",
-        count(
-            s,
-            "SELECT count(*) FROM srv_accounts WHERE id != 'a_furnace'",
-            [],
-        ),
-        "ok",
-    ));
+    checks.push(check("accounts", "Accounts", f.accounts, "ok"));
     checks.push(check(
         "devices",
         "Devices seen today",
-        count(
-            s,
-            "SELECT count(DISTINCT device) FROM srv_tokens WHERE last_used > ?1",
-            [day],
-        ),
+        f.devices_today,
         "ok",
     ));
-    checks.push(check(
-        "spaces",
-        "Workspaces",
-        count(s, "SELECT count(*) FROM spaces", []),
-        "ok",
-    ));
-    checks.push(check(
-        "events",
-        "Events today",
-        count(s, "SELECT count(*) FROM events WHERE received > ?1", [day]),
-        "ok",
-    ));
-    let queued = count(s, "SELECT count(*) FROM runs WHERE state = 'queued'", []);
-    let running = count(s, "SELECT count(*) FROM runs WHERE state = 'running'", []);
-    let failed = count(
-        s,
-        "SELECT count(*) FROM runs WHERE state = 'failed' AND updated_at > ?1",
-        [day],
-    );
+    checks.push(check("spaces", "Workspaces", f.spaces, "ok"));
+    checks.push(check("events", "Events today", f.events_today, "ok"));
+    let (queued, running, failed) = (f.runs_queued, f.runs_running, f.runs_failed_today);
     checks.push(with_detail(
         check(
             "runs",
@@ -398,11 +546,7 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         format!("{failed} failed today"),
     ));
     // Listeners and certificates.
-    if let Some(l) = status_of("listeners").as_array() {
-        let list: Vec<String> = l
-            .iter()
-            .filter_map(|x| x.as_str().map(str::to_string))
-            .collect();
+    if let Some(list) = &f.listeners {
         checks.push(check("listeners", "Listening on", list.join(", "), "ok"));
     }
     checks.push(check(
@@ -411,33 +555,20 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         srv.config.public_url.clone(),
         "ok",
     ));
-    for c in status_of("certs").as_array().into_iter().flatten() {
-        let Some(p) = c.as_str() else { continue };
-        if let Some(exp) = cert_expiry(std::path::Path::new(p)) {
-            let days = (exp - now) / 86_400_000;
-            let st = if days < 3 {
-                "error"
-            } else if days < 14 {
-                "warning"
-            } else {
-                "ok"
-            };
-            let name = std::path::Path::new(p)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            checks.push(with_detail(
-                check(
-                    &format!("cert:{name}"),
-                    "Certificate",
-                    format!("expires in {days} days"),
-                    st,
-                ),
-                name,
-            ));
-        }
+    for c in &f.certs {
+        let Some(exp) = c.expires_at else { continue };
+        let days = (exp - now) / 86_400_000;
+        checks.push(with_detail(
+            check(
+                &format!("cert:{}", c.name),
+                "Certificate",
+                format!("expires in {days} days"),
+                cert_status(days),
+            ),
+            c.name.clone(),
+        ));
     }
-    let ts = status_of("tailscale");
+    let ts = &f.tailscale;
     if !ts.is_null() {
         let st = if ts["on"] == true {
             "ok"
@@ -448,7 +579,7 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         };
         checks.push(check("tailscale", "Tailscale", ts["detail"].clone(), st));
     }
-    let bj = status_of("bonjour");
+    let bj = &f.bonjour;
     if !bj.is_null() {
         let st = if bj["on"] == true { "ok" } else { "off" };
         checks.push(check(
@@ -476,47 +607,28 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         if srv.config.signpost { "ok" } else { "off" },
     ));
     // Connectors.
-    let mcp_bad = count(
-        s,
-        "SELECT count(*) FROM srv_mcp WHERE status != 'connected'",
-        [],
-    );
+    let mcp_bad = f.mcp_signed_out;
     checks.push(check(
         "mcp",
         "MCP servers",
-        format!(
-            "{} ({mcp_bad} need sign-in)",
-            count(s, "SELECT count(*) FROM srv_mcp", [])
-        ),
+        format!("{} ({mcp_bad} need sign-in)", f.mcp),
         if mcp_bad > 0 { "warning" } else { "ok" },
     ));
-    let bc_bad = count(
-        s,
-        "SELECT count(*) FROM srv_basecamp WHERE error IS NOT NULL OR status != 'connected'",
-        [],
-    );
+    let bc_bad = f.basecamp_bad;
     checks.push(check(
         "basecamp",
         "Basecamp",
-        format!(
-            "{} ({bc_bad} with problems)",
-            count(s, "SELECT count(*) FROM srv_basecamp", [])
-        ),
+        format!("{} ({bc_bad} with problems)", f.basecamp),
         if bc_bad > 0 { "warning" } else { "ok" },
     ));
-    checks.push(check(
-        "forges",
-        "Forge webhooks",
-        count(s, "SELECT count(*) FROM srv_hooks", []),
-        "ok",
-    ));
+    checks.push(check("forges", "Forge webhooks", f.forges, "ok"));
     checks.push(check(
         "connectors",
         "Claude/ChatGPT connectors",
-        count(s, "SELECT count(*) FROM srv_connectors", []),
+        f.connectors,
         "ok",
     ));
-    let ai = crate::ai::get(s)?;
+    let ai = &f.ai;
     checks.push(check(
         "ai",
         "Server AI",
@@ -527,44 +639,32 @@ pub fn health(srv: &crate::Server, s: &Store) -> Result<Value> {
         },
         if ai.enabled() { "ok" } else { "off" },
     ));
+    let audit = db::verify_audit(s);
     checks.push(check(
         "audit",
         "Audit log",
-        match db::verify_audit(s) {
+        match &audit {
             Ok(n) => format!("{n} entries, chain intact"),
             Err(e) => format!("{e:#}"),
         },
-        if db::verify_audit(s).is_ok() {
-            "ok"
-        } else {
-            "error"
-        },
+        if audit.is_ok() { "ok" } else { "error" },
     ));
-    let hour = now - 3_600_000;
-    let recent: Vec<Line> = ring()
-        .lock()
-        .map(|r| {
-            r.iter()
-                .filter(|l| l.at > hour && rank(l.level) >= 2)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let errors = recent.iter().filter(|l| l.level == "error").count();
+    let p = &f.problems;
+    let recent = p.errors + p.warnings;
     let mut c = check(
         "errors",
         "Problems in the last hour",
-        recent.len(),
-        if errors > 0 {
+        recent,
+        if p.errors > 0 {
             "error"
-        } else if !recent.is_empty() {
+        } else if recent > 0 {
             "warning"
         } else {
             "ok"
         },
     );
-    if let Some(l) = recent.last() {
-        c = with_detail(c, l.message.clone());
+    if let Some(l) = &p.last {
+        c = with_detail(c, l.clone());
     }
     checks.push(c);
     let worst = checks
@@ -693,6 +793,7 @@ struct Field {
 const FIELDS: &[Field] = &[
     Field { key: "name", label: "Server name", group: "Server", kind: "text", restart: true, help: "Shown to people signing in and on the local network.", options: &[] },
     Field { key: "public_url", label: "Public address", group: "Server", kind: "text", restart: true, help: "The address people, forges and connectors reach the server at. Empty: worked out at start.", options: &[] },
+    Field { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", restart: false, help: "The status page this server shows admins at /dashboard. Off: the page, its links and their sessions stop working; apps still read the same numbers through the API.", options: &[] },
     Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: true, help: "Who can create an account.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
     Field { key: "tailscale", label: "Tailscale", group: "Network", kind: "choice", restart: true, help: "Serve HTTPS on this machine's tailnet with Tailscale's certificate.", options: &[("auto", "When connected"), ("on", "Always (fail if it can't)"), ("off", "Off")] },
     Field { key: "tailscale_port", label: "Tailscale port", group: "Network", kind: "number", restart: true, help: "Empty: the same port as the main address.", options: &[] },
@@ -760,6 +861,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "link_schemes" => json!(crate::integrations::link_schemes(s).join(", ")),
         "outbound_lan_allow" => json!(crate::outbound::Lan::of(s).to_text()),
         "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
+        "dashboard_page" => json!(crate::dashboard::page_on(s)),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
         "video_limit_mb" => json!(video_limit_bytes(s) / (1024 * 1024)),
@@ -926,7 +1028,7 @@ pub fn set_settings(
                 cell.store(n, Ordering::Relaxed);
                 saved.insert(k.clone(), json!(n));
             }
-            "counter_gravatar_default" => {
+            "counter_gravatar_default" | "dashboard_page" => {
                 saved.insert(k.clone(), clean.clone());
             }
             "anchor_chain" => {
@@ -1043,7 +1145,7 @@ pub async fn keys_only_for_admin(req: Request, next: Next) -> Response {
 
 // MARK: HTTP
 
-async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
+pub(crate) async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
     let a = auth(srv, h).await?;
     let s2 = srv.clone();
     let acct = a.account.clone();
@@ -1061,7 +1163,11 @@ async fn health_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     admin(&srv, &h).await?;
     let s2 = srv.clone();
     Ok(Json(
-        blocking(move || s2.with_store(|s| health(&s2, s))).await?,
+        blocking(move || {
+            let sizes = sizes(s2.config.data_dir.as_deref());
+            s2.with_store(|s| health(&s2, s, sizes))
+        })
+        .await?,
     ))
 }
 
@@ -1172,7 +1278,7 @@ async fn revoke_key_route(
     Ok(Json(json!({"ok": true})))
 }
 
-fn bearer_is_key(h: &HeaderMap) -> bool {
+pub(crate) fn bearer_is_key(h: &HeaderMap) -> bool {
     crate::bearer(h).is_some_and(|t| t.starts_with(KEY_PREFIX))
 }
 

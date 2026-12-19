@@ -129,6 +129,20 @@ All notable changes are recorded here. The format follows
   `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
   `revoke_admin_key`.
 
+- **A dashboard** (feature `dashboard`). `GET /v1/admin/dashboard` gives
+  server admins and admin keys the server's state in one document: alerts
+  worked out by the server and an overall state, people, agents and
+  devices, event rate, agent runs, queues, connectors, federation,
+  certificates, storage, AI spend this month, recent audit entries and a
+  week of hourly samples; never secrets, message text or customers' data,
+  and `null` for what can't be measured. The server draws it at
+  `/dashboard` (light, dark, phone), with a few admin actions. Apps such as
+  Smithy draw it natively (`admin_dashboard`) or open the page with
+  `dashboard_link`: a link that works once, within a minute, and gives a
+  read-only view for at most an hour. Setting `dashboard_page` turns the
+  page off. The server adds two indexes (events by time, runs by state),
+  made once at the first start.
+
 #### Federation, encryption and bridges
 
 - **Federation** (feature `federation`): two companies' servers can

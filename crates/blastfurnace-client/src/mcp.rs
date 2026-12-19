@@ -60,6 +60,8 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // Quieting sources wholesale is the person's call, not an agent's.
     "noise_apply",
     "noise_undo",
+    // It opens the server's dashboard to whoever holds the link.
+    "dashboard_link",
 ];
 
 const READ_ONLY: &[&str] = &[

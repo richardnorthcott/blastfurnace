@@ -420,6 +420,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("directory_settings", "{federated?, peers?: [url]}: which other servers the directory asks: those this one federates with (federated) and peers; with values, change it (server admins)"),
     ("credits_grant", "{app, handle, amount, note?}: give (or take, negative) credits (the app's owner or server admins)"),
     ("admin_health", "Server admins: the server's health, {status: ok|warning|error, checks: [{id, label, value, status: ok|warning|error|off, detail?}]}"),
+    ("admin_dashboard", "{history?: false}: the server's state in one document, to draw a dashboard from: {state: ok|warn|critical, alerts: [{level, code, message, link}], server, storage, network, counts, events, runs, queues, connectors, federation, ai, audit, problems, history: {step_ms, samples}} (server admins); null is what the server can't measure; history: false leaves the week of samples out"),
+    ("dashboard_link", "{embed?}: a link that opens the server's dashboard page read-only in a web view or browser, without signing in: works once, for a minute -> {url, path, expires_in, read_only}; embed: true hides the page's own header (server admins)"),
     ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, options?: [{value, label}], help?, restart}]}"),
     ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start"),
     ("admin_logs", "{level?: info|warning|error, since?, limit?}: the server's recent log lines, [{at, level, target, message}] (server admins)"),
@@ -3259,6 +3261,21 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 _ => "/v1/admin/keys",
             };
             c.get(&sess, path, std::time::Duration::from_secs(30))
+        }
+        "admin_dashboard" => {
+            let sess = c.require_session()?;
+            let path = if r["history"] == false { "/v1/admin/dashboard?history=false" } else { "/v1/admin/dashboard" };
+            c.get(&sess, path, std::time::Duration::from_secs(30))
+        }
+        "dashboard_link" => {
+            let sess = c.require_session()?;
+            let mut v = c.post(&sess, "/v1/admin/dashboard/link", &json!({"embed": r["embed"].as_bool().unwrap_or(false)}))?;
+            // At the address this app reaches the server by, which may not
+            // be its public one.
+            if let Some(p) = v["path"].as_str() {
+                v["url"] = json!(format!("{}{p}", sess.server.trim_end_matches('/')));
+            }
+            Ok(v)
         }
         "set_admin_settings" => {
             let sess = c.require_session()?;

@@ -26,6 +26,7 @@ pub mod changes;
 pub mod chat;
 pub mod community;
 pub mod connect;
+pub mod dashboard;
 pub mod db;
 pub mod desk;
 pub mod dht;
@@ -134,6 +135,8 @@ pub struct Server {
     pub(crate) self_url: Mutex<Option<String>>,
     /// Who is in which voice room, and their signalling.
     pub(crate) voice: voice::Live,
+    /// The dashboard's links, sessions and remembered measurements.
+    pub(crate) dash: dashboard::Live,
 }
 
 pub type Shared = Arc<Server>;
@@ -158,6 +161,7 @@ impl Server {
             capabilities,
             self_url: Mutex::new(None),
             voice: voice::Live::default(),
+            dash: dashboard::Live::default(),
         }))
     }
 
@@ -383,6 +387,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(community::routes())
         .merge(directory::routes())
         .merge(admin::routes())
+        .merge(dashboard::routes())
         .merge(meetings::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
@@ -400,6 +405,9 @@ pub fn router(srv: Shared) -> Router {
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
+        .layer(axum::middleware::from_fn(
+            dashboard::sessions_only_for_dashboard,
+        ))
         .layer(axum::middleware::from_fn(
             integrations::tokens_only_where_allowed,
         ))
@@ -452,6 +460,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("counter.sdk", 1),
     ("counter.sla", 1),
     ("counter.widget", 1),
+    ("dashboard", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -1775,6 +1784,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     weld::spawn(srv.clone());
     mail::spawn(srv.clone());
     desk::sla::spawn(srv.clone());
+    dashboard::spawn(srv.clone());
     for (l, tls) in &listeners {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {
