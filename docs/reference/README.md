@@ -35,11 +35,15 @@ to keep in step by hand, so the description comes from the source the way
   bytes and text, answers built in another function, enums with data.
   Each operation links (`externalDocs`) the section of the spec or
   `docs/protocol/` that describes it.
-- **Auth** (`x-blastfurnace-auth`): `public`, `bearer` (a session token),
-  `admin` (under `/v1/admin/` or through an admin helper; an admin's
-  session token or an admin key), `server-signature` (federation, spec
-  §14), `webhook-signature` (a provider's signature or secret header) or
-  `counter-token`.
+- **Auth** (`x-blastfurnace-auth`), from what the handler and the
+  functions it calls do: `public`, `bearer` (a session token), `admin`
+  (under `/v1/admin/` or through an admin helper; an admin's session
+  token or an admin key), `token` (another bearer token: an app's, an
+  integration's, an interaction's), `server-signature` (federation, spec
+  §14), `webhook-signature` (an HMAC of the body with the hook's secret,
+  or a provider's signature or secret header) or `counter-token` (the
+  Counter's customer links). Routes with a secret in the path (a mail
+  action link, a channel hook key) count as `public`.
 
 `info.description` in the file gives the counts of what is typed and
 what is loose.

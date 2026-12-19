@@ -20,12 +20,14 @@
 //!   returns (`x-blastfurnace-shape: keys`), with a type only when the
 //!   value is a literal. None of them is marked required: a key may be
 //!   absent on some paths. Answers built elsewhere are loose.
-//! - **Auth** (`x-blastfurnace-auth`): `bearer` when the handler (or a
-//!   helper in its file) calls `auth(&srv, &h)`, `admin` under
-//!   `/v1/admin/` or through an admin helper, `server-signature` for
-//!   federation's signed server-to-server routes, `webhook-signature` for
-//!   inbound webhooks checked by a signature or secret header,
-//!   `counter-token` for the Counter's widget, `public` otherwise.
+//! - **Auth** (`x-blastfurnace-auth`), from what the handler and the
+//!   functions it calls (two levels deep) do: `bearer` when they call
+//!   `auth(&srv, &h)`; `admin` under `/v1/admin/` or through an admin
+//!   helper; `token` for another bearer token (an app's, an
+//!   integration's); `server-signature` for federation's signed
+//!   server-to-server requests; `webhook-signature` for hooks checked by
+//!   an HMAC or a provider's signature or secret header; `counter-token`
+//!   for the Counter's customer links; `public` otherwise.
 //! - **Summaries** from the handler's `///` comment; a link to the
 //!   protocol section that describes the route, taken from the generated
 //!   HTTP reference.
@@ -819,70 +821,118 @@ fn response_keys(body: &str) -> BTreeMap<String, Value> {
 
 // ---- Auth ----
 
-/// Auth markers in a function body, before following helpers.
-fn auth_marks(body: &str) -> BTreeSet<&'static str> {
+/// Names a body calls as functions (`name(` or `path::name(`, not
+/// `.method(`), with their paths.
+fn calls(body: &str) -> BTreeSet<String> {
+    let b = body.as_bytes();
     let mut out = BTreeSet::new();
-    let calls = |name: &str| {
-        body.match_indices(&format!("{name}(")).any(|(i, _)| {
-            i == 0 || {
-                let b = body.as_bytes()[i - 1];
-                !is_ident(b) && b != b'.'
-            }
-        })
-    };
-    if calls("auth") || calls("crate::auth") {
-        out.insert("bearer");
-    }
-    if body.contains("x-blastfurnace-signature") && !calls("auth") {
-        out.insert("server-signature");
-    }
-    for h in [
-        "x-slack-signature",
-        "x-twilio-signature",
-        "x-line-signature",
-        "x-telegram-bot-api-secret-token",
-        "x-hub-signature",
-        "x-gitlab-token",
-        "x-signature-ed25519",
-        "x-gitea-signature",
-    ] {
-        if body.contains(h) {
-            out.insert("webhook-signature");
+    let mut i = 0;
+    while i < b.len() {
+        let j = skip_lit(body, i);
+        if j != i {
+            i = j;
+            continue;
         }
-    }
-    if body.contains("x-counter-token") {
-        out.insert("counter-token");
+        if b[i] == b'(' && i > 0 && is_ident(b[i - 1]) {
+            let start = body[..i]
+                .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+                .map_or(0, |p| p + 1);
+            let name = body[start..i].trim_start_matches(':');
+            let method = start > 0 && b[start - 1] == b'.';
+            let first = name.as_bytes().first().copied().unwrap_or(b'A');
+            if !method && !name.is_empty() && first.is_ascii_lowercase() && !name.ends_with('!') {
+                out.insert(name.to_string());
+            }
+        }
+        i += 1;
     }
     out
 }
 
-/// Auth markers of the function `name` in file `fi`, following calls to
-/// other functions of the same file (`admin(&srv, &h)` that calls
-/// `auth`) two levels deep.
+/// Auth markers in a function body, before following what it calls.
+fn auth_marks(body: &str, called: &BTreeSet<String>) -> BTreeSet<&'static str> {
+    let mut out = BTreeSet::new();
+    let last = |q: &String| q.rsplit("::").next().unwrap_or(q).to_string();
+    let names: BTreeSet<String> = called.iter().map(last).collect();
+    if names.contains("auth") {
+        out.insert("bearer");
+    }
+    if names.contains("app_auth") || names.contains("bearer") || body.contains("get(\"authorization\")") {
+        out.insert("token");
+    }
+    if ["verify", "verify_max", "signed"]
+            .iter()
+            .any(|v| body.contains(&format!("{v}(srv")) || body.contains(&format!("{v}(&srv")))
+    {
+        out.insert("server-signature");
+    }
+    for (at, _) in body.match_indices("\"x-") {
+        let h = body[at + 1..].split('"').next().unwrap_or("");
+        if h.starts_with("x-counter-") {
+            out.insert("counter-token");
+        } else if h.contains("signature") || h.contains("secret") || h.ends_with("-token")
+        {
+            out.insert("webhook-signature");
+        }
+    }
+    out
+}
+
+/// Auth markers of the function `name` used in file `fi`, following the
+/// functions it calls two levels deep (`admin(&srv, &h)` that calls
+/// `auth`, `writer(&srv, &h)` that reads an integration token).
 fn auth_of(src: &Source, fi: usize, name: &str, depth: u8) -> BTreeSet<&'static str> {
     let Some(f) = src.func(fi, name) else {
         return BTreeSet::new();
     };
-    let mut out = auth_marks(&f.body);
+    let called = calls(&f.body);
+    let mut out = auth_marks(&f.body, &called);
     if depth == 0 {
         return out;
     }
-    let here = src.files.iter().position(|x| std::ptr::eq(x, f.file)).unwrap_or(fi);
-    for (callee, defs) in &src.fns {
-        if callee == name || !defs.iter().any(|d| d.0 == here) {
+    let here = src
+        .files
+        .iter()
+        .position(|x| std::ptr::eq(x, f.file))
+        .unwrap_or(fi);
+    let own = name.rsplit("::").next().unwrap_or(name);
+    for callee in &called {
+        let short = callee.rsplit("::").next().unwrap_or(callee);
+        if short == own || !src.fns.contains_key(short) {
             continue;
         }
-        let pat = format!("{callee}(&srv");
-        let alt = format!("{callee}(srv");
-        if f.body.contains(&pat) || f.body.contains(&alt) {
-            let sub = auth_of(src, here, callee, depth - 1);
-            if sub.contains("bearer") && callee.contains("admin") {
-                out.insert("admin");
-            }
-            out.extend(sub);
+        let sub = auth_of(src, here, callee, depth - 1);
+        if (sub.contains("bearer") || sub.contains("admin")) && short.contains("admin") {
+            out.insert("admin");
         }
+        out.extend(sub);
     }
     out
+}
+
+/// The answer keys of the one function a handler hands its answer to,
+/// when the handler builds none itself.
+fn helper_keys(src: &Source, fi: usize, body: &str) -> BTreeMap<String, Value> {
+    let mut found = Vec::new();
+    for callee in calls(body) {
+        let short = callee.rsplit("::").next().unwrap_or(&callee);
+        if !src.fns.contains_key(short) {
+            continue;
+        }
+        let Some(f) = src.func(fi, &callee) else { continue };
+        if !(f.ret.ends_with("Value>") || f.ret == "Value" || f.ret.contains("Json<Value>")) {
+            continue;
+        }
+        let k = response_keys(&f.body);
+        if !k.is_empty() {
+            found.push(k);
+        }
+    }
+    if found.len() == 1 {
+        found.pop().unwrap()
+    } else {
+        BTreeMap::new()
+    }
 }
 
 // ---- The description ----
@@ -1078,6 +1128,8 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                 "admin"
             } else if marks.contains("bearer") {
                 "bearer"
+            } else if marks.contains("token") {
+                "token"
             } else if marks.contains("server-signature") {
                 "server-signature"
             } else if marks.contains("webhook-signature") {
@@ -1091,7 +1143,7 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             op.insert("x-blastfurnace-auth".into(), json!(auth));
             op.insert(
                 "security".into(),
-                if matches!(auth, "admin" | "bearer") {
+                if matches!(auth, "admin" | "bearer" | "token") {
                     json!([{"bearer": []}])
                 } else {
                     json!([])
@@ -1219,7 +1271,15 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                 || ret_name == "ApiResult";
             if json_answer {
                 cov.json_responses += 1;
-                let keys = func.as_ref().map(|f| response_keys(&f.body)).unwrap_or_default();
+                let mut keys = func
+                    .as_ref()
+                    .map(|f| response_keys(&f.body))
+                    .unwrap_or_default();
+                if keys.is_empty() {
+                    if let Some(f) = &func {
+                        keys = helper_keys(&src, handler_file, &f.body);
+                    }
+                }
                 let schema = if keys.is_empty() {
                     json!({"type": "object", "x-blastfurnace-shape": "loose"})
                 } else {
@@ -1259,12 +1319,14 @@ its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked \
 `x-blastfurnace-shape: loose` and described in the linked protocol section \
 (`externalDocs`). Of {qs} query extractors, {qt} are typed. Answers are built \
 with `json!`, so {rk} of {jr} JSON answers list the top-level keys the handler \
-returns (`x-blastfurnace-shape: keys`; none marked required, types only where \
+(or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where \
 the value is a literal); the others are loose. `x-blastfurnace-auth` says how a \
 route is signed in to: `public`, `bearer` (a session token from /v1/login or \
-/v1/register), `admin` (an admin's session token or admin key), \
+/v1/register), `admin` (an admin's session token or admin key), `token` \
+(another bearer token: an app's, an integration's or an interaction's), \
 `server-signature` (federation's signed server-to-server requests, spec §14), \
-`webhook-signature` (a provider's signature or secret header) or \
+`webhook-signature` (an HMAC of the body with the hook's secret, \
+`x-blastfurnace-signature`, or a provider's signature or secret header) or \
 `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; \
 scripts/release.sh fails when the API breaks against the previous one \
 (`blastfurnace-conformance --openapi-diff`).",
