@@ -286,13 +286,24 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// How our comments are marked: as system ones where we may, else as
+    /// anyone's (@furnace is only a member of the space).
+    pub(crate) fn comment_kind(&self) -> Result<CommentKind> {
+        let role = self.store.role(self.space, &self.bot.account)?;
+        Ok(match role.as_deref() {
+            Some("member" | "reviewer" | "guest") => CommentKind::Comment,
+            _ => CommentKind::System,
+        })
+    }
+
     pub(crate) fn note(&mut self, post: &str, body: String) -> Result<()> {
+        let comment_kind = self.comment_kind()?;
         self.apply(Op::CommentCreate {
             comment: new_id("c"),
             post: post.to_string(),
             parent: None,
             body,
-            comment_kind: CommentKind::System,
+            comment_kind,
             anchor: None,
             card: None,
         })

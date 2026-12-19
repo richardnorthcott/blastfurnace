@@ -215,6 +215,7 @@ fn named(all: &[Value], title: &str) -> Value {
 
 /// A list's row by name (sprints, fields, statuses).
 fn def(c: &Client, action: &str, space: &str, name: &str) -> Value {
+    ok(c, json!({"action": "sync"}));
     let all = ok(c, json!({"action": action, "space": space}));
     let mut found = all.as_array().unwrap().iter().filter(|d| d["name"] == name);
     let d = found
@@ -549,9 +550,18 @@ fn import(c: &Client, req: Value) -> Value {
     panic!("the import didn't finish");
 }
 
+fn connect(c: &Client, space: &str, base: &str) {
+    let added = ok(
+        c,
+        json!({"action": "connect_tool", "space": space, "tool": "linear",
+               "token": "lin_api_x", "project": "ENG", "base": base}),
+    );
+    ok(c, json!({"action": "tool_sync", "connection": added["id"]}));
+}
+
 #[test]
 fn a_linear_import_places_tasks_and_a_connection_goes_on() {
-    let (_url, _sd, dir, aiko, ken, space) = setup();
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
     let (base, _state) = mock();
     let req = json!({"action": "smelter_import", "source": "linear", "space": space,
         "token": "lin_api_x", "project": "ENG", "base": base});
@@ -571,31 +581,20 @@ fn a_linear_import_places_tasks_and_a_connection_goes_on() {
     let c4 = def(&ken, "sprints", &space, "Cycle 4")["id"].clone();
     assert_eq!(form["sprint"], c4);
 
-    let connect = |space: &Value| {
-        let added = ok(
-            &aiko,
-            json!({"action": "connect_tool", "space": space, "tool": "linear",
-                   "token": "lin_api_x", "project": "ENG", "base": base}),
-        );
-        ok(
-            &aiko,
-            json!({"action": "tool_sync", "connection": added["id"]}),
-        );
-    };
-    connect(&json!(space));
+    connect(&aiko, &space, &base);
     let after = tasks(&ken, &space);
     assert_eq!(after.len(), 8, "{after:?}");
     assert_eq!(named(&after, "Card form")["id"], form["id"]);
     assert_eq!(def(&ken, "sprints", &space, "Cycle 4")["id"], c4);
     def(&ken, "status_defs", &space, "In Review");
     def(&ken, "field_defs", &space, "Estimate (points)");
+}
 
-    // The CSV knows a cycle by its number only; the connection finds it.
-    let other = ok(
-        &aiko,
-        json!({"action": "create_space", "name": "File", "project": true}),
-    )["space"]
-        .clone();
+#[test]
+fn a_linear_file_places_tasks_and_a_connection_goes_on() {
+    let (_url, _sd, dir, aiko, _ken, space) = setup();
+    let (base, _state) = mock();
+    let sp = space.as_str();
     let path = dir.path().join("linear.csv");
     std::fs::write(
         &path,
@@ -606,17 +605,17 @@ fn a_linear_import_places_tasks_and_a_connection_goes_on() {
     .unwrap();
     import(
         &aiko,
-        json!({"action": "smelter_import", "source": "linear", "space": other,
+        json!({"action": "smelter_import", "source": "linear", "space": space,
                "local_file": path.to_str().unwrap()}),
     );
-    let sp = other.as_str().unwrap();
     let all = tasks(&aiko, sp);
     assert_eq!(all.len(), 3, "{all:?}");
     let form = named(&all, "Card form");
     assert_eq!(form["parent"], named(&all, "Checkout")["id"]);
     let c4 = def(&aiko, "sprints", sp, "Cycle 4")["id"].clone();
     assert_eq!(form["sprint"], c4);
-    connect(&other);
+    // The file knows a cycle by its number only; the connection finds it.
+    connect(&aiko, sp, &base);
     let all = tasks(&aiko, sp);
     assert_eq!(named(&all, "Card form")["id"], form["id"]);
     assert_eq!(named(&all, "Web")["rollup"]["total"], 3);

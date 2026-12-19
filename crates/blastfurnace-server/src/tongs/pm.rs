@@ -149,6 +149,8 @@ fn sprint(cx: &mut Ctx, scope: &Scope, sp: &PmSprint) -> Result<Option<String>> 
     let ours = scope.sprint(cx, sp)?;
     let start = sp.start.unwrap_or_else(now_ms);
     let end = sp.end.filter(|e| *e > start).unwrap_or(start + 14 * DAY);
+    // Sprints here last a year at most.
+    let end = end.min(start + 365 * DAY);
     let name = clip(
         if sp.name.trim().is_empty() {
             "Sprint"

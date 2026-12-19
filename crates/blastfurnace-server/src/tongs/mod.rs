@@ -1180,12 +1180,13 @@ fn apply_items(
                 cx.set_link("tg_comment", &c.id, &p, None)?;
                 continue;
             }
+            let comment_kind = cx.comment_kind()?;
             cx.apply(Op::CommentCreate {
                 comment: new_id("c"),
                 post: post.clone(),
                 parent: None,
                 body: clip(&format!("**{}** on {tn}:\n\n{}", c.author, c.body), 60_000),
-                comment_kind: blastfurnace_proto::CommentKind::System,
+                comment_kind,
                 anchor: None,
                 card: None,
             })?;

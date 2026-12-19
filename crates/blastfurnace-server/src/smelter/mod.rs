@@ -1552,6 +1552,7 @@ impl W<'_> {
         self.n.posts += 1;
         self.attach_media(space, &it.id, &post)?;
         let mut task_id = None;
+        let mut placing = None;
         if let Some(t) = &it.task {
             let status = self.p.status(it, t);
             let mut labels: Vec<String> = vec![];
@@ -1591,9 +1592,7 @@ impl W<'_> {
                 },
             )?;
             self.n.tasks += 1;
-            if let Some(pm) = &it.pm {
-                self.place(space, &post, it, pm, status, &given)?;
-            }
+            placing = it.pm.as_ref().map(|pm| (pm, status, given));
             if matches!(status, TaskStatus::Done | TaskStatus::Cancelled) {
                 apply(
                     self.s,
@@ -1625,6 +1624,10 @@ impl W<'_> {
         self.react(space, &post, &r)?;
         if it.pinned {
             crate::chat::pin_as(self.s, space, &post, &self.bot.account)?;
+        }
+        // Last, so the item is known as imported whatever comes of it.
+        if let Some((pm, status, labels)) = placing {
+            self.place(space, &post, it, pm, status, &labels)?;
         }
         Ok(post)
     }

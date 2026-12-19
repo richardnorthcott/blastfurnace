@@ -91,7 +91,8 @@ When @furnace isn't an agent or admin of the space, or the space is
 end-to-end encrypted, it can't make sprints, fields and statuses. The
 posts, tasks, epics and parents still come, with the built-in statuses,
 and the sprint and field values are labels (`cycle:Cycle 5`,
-`estimate (points):3`); the connection's `error` says so. Once it's made
+`estimate (points):3`); the connection's `error` says so. Where it is only
+a member, the tool's comments are ordinary comments of its, not system ones. Once it's made
 an agent, the next sync reads recent items again and fills them in.
 
 **Limits.** A tool that answers 429 (or Linear's `RATELIMITED` error) is
