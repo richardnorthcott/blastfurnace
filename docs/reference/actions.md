@@ -32,8 +32,19 @@ don't edit it by hand.
 | `status` |  | Who is signed in, sync state, device fingerprint |  |
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features |  |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  |
-| `sign_in` | `{server, handle, password}` |  | PERSON_ONLY |
-| `register` | `{server, handle, name, password, invite?}` |  | PERSON_ONLY |
+| `sign_in` | `{server, handle?, password, ticket?, link?}` | handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account | PERSON_ONLY |
+| `register` | `{server, handle, name, password, invite?, ticket?}` | an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites -> {account, handle, name, server, admin, spaces} | PERSON_ONLY |
+| `email_start` | `{server, email}` | mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at} | PERSON_ONLY |
+| `email_verify` | `{server, email, code}` | trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket | PERSON_ONLY |
+| `git_verify` | `{server, host, token}` | trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register} | PERSON_ONLY |
+| `pair_start` |  | Let a new device into your account from this one (server feature pairing) -> {pair, code, url (show it as a QR code), server, expires_at, state}; then pair_status and pair_approve | PERSON_ONLY |
+| `pair_claim` | `{url \| server + code}` | on the new device, signed out: take the code with this device's own key -> {pair, state, account, server, expires_at}; then pair_status until state is done | PERSON_ONLY |
+| `pair_status` | `{wait?}` | how the pairing on this device stands, waiting up to wait seconds for a change -> {side: old\|new, state: waiting\|claimed\|answered\|ready\|approved\|done\|rejected\|expired, number? (123 456: both devices must show the same), device?, account?}. On the new device, done means it is signed in | PERSON_ONLY |
+| `pair_approve` | `{number}` | let the new device in, with the number a person compared on both screens; signed by this device | PERSON_ONLY |
+| `pair_reject` |  | Turn the new device away (the numbers differed, or it isn't yours) | PERSON_ONLY |
+| `identity` |  | Your linked email address and Git accounts, which only you and server admins see -> {email: {email, verified_at} \| null, git: [{host, login, linked_at}]} | PERSON_ONLY |
+| `identity_link` | `{ticket}` | link the address or Git account a ticket proves to your account, so a later ticket finds it | PERSON_ONLY |
+| `identity_unlink` | `{host?}` | unlink your address, or the Git account at host | PERSON_ONLY |
 | `sign_out` | `{erase?}` | end the session; erase deletes the local library | PERSON_ONLY |
 | `sync` | `{wait?}` | send queued changes and fetch new ones |  |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused |  |
@@ -313,7 +324,7 @@ don't edit it by hand.
 | `templates` |  | Built-in space templates: community, incident, project, support, team |  |
 | `space_template` | `{space}` | a template from a space: topic, kind, pinned posts and lists' columns (no conversation) |  |
 | `create_from_template` | `{template: id or template, name, topic?, kind?}` | make a space from a template, with its posts (pinned as marked) and lists |  |
-| `find_server` | `{query?, via?: [server urls], hub?: {url, key}}` | find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns\|well_known\|tailnet\|local\|dht_name\|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last |  |
+| `find_server` | `{query?, repo?, path?, via?: [server urls], hub?: {url, key}}` | find a team's server by domain, address, company name or Git repository (an address such as https://git.example.com/team/app or git@host:team/app; repo says it is one, path is a checkout on this computer), before signing in; a repository names its server in .blastfurnace.json, {"server": "https://..."}, which is never verified: show the note and ask; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns\|well_known\|tailnet\|local\|dht_name\|hub\|repo, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last | LOCAL_ONLY with `path` |
 | `connect_forge` | `{space, forge: gitea\|forgejo\|github\|gitlab, repo_url?}` | webhook URL and secret, and where to paste them |  |
 | `disconnect_forge` | `{hook}` | stop a forge posting into a space (space admins) |  |
 | `connect_radicle` | `{space, rid, httpd, web?}` | follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI |  |
@@ -545,6 +556,14 @@ don't edit it by hand.
 | `weld_update` | `{link, retention_days?, slack_plan?: free\|paid\|auto, ai?}` | change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once |  |
 | `weld_disconnect` | `{link}` | end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention |  |
 | `invite` |  | Make a one-time invite code (server admins) | PERSON_ONLY |
+| `invites_send` | `{people: [{email, name?}], spaces?, role?: guest\|member, note?, days?, add_furnace?}` | invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued\|link\|suppressed\|limited\|invalid, link, app_link, invite, expires_at}], queued, mail}. Anything but queued: hand the link over yourself | PERSON_ONLY |
+| `invite_link` | `{spaces?, role?: guest\|member, days?, uses?, add_furnace?}` | an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at} | PERSON_ONLY |
+| `invites` | `{all?}` | your invites, or everyone's (server admins) -> {invites: [{id, email, name, spaces, role, state: open\|queued\|sent\|failed\|bounced\|accepted\|expired\|revoked, uses, max_uses, from, created_at, expires_at}]} | PERSON_ONLY |
+| `invite_revoke` | `{invite}` | end an invite; its link stops working and its mail isn't sent if it hasn't gone | PERSON_ONLY |
+| `invite_accept` | `{url \| server + code \| invite, handle?, name?, password?, ticket?}` | use an invite link (or a community's join link, or the id of an invite mailed to your linked address); signed out, makes the account with handle and password first -> {account, handle, name, server, spaces} | PERSON_ONLY |
+| `git_people` | `{repo: https://host/owner/repo, token?}` | a repository's collaborators, to invite (server admins, and admins of a space connected to it); asks with token, else your linked forge token or the connection's -> {repo, people: [{login, name, email?}]} | PERSON_ONLY |
+| `signup_settings` | `{domains?: [example.com], git?: [{host \| url, kind: github\|gitea\|forgejo\|gitlab, orgs?, repos?}]}` | who may register without an invite (server admins): addresses at these mail domains, and people in these organizations or with write access to these repositories. Each list given replaces the old one; with neither, shows them | PERSON_ONLY |
+| `account_emails` |  | The linked addresses of everyone's accounts (server admins) -> {emails: [{account, handle, email, verified_at}]} | PERSON_ONLY |
 | `devices` |  | Your devices | PERSON_ONLY |
 | `revoke_device` | `{device}` |  | PERSON_ONLY |
 | `change_password` | `{old, new}` |  | PERSON_ONLY |

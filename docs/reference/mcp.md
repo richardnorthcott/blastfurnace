@@ -310,7 +310,7 @@ don't edit by hand.
 | `templates` |  | Built-in space templates: community, incident, project, support, team |  | no | yes |
 | `space_template` | `{space}` | a template from a space: topic, kind, pinned posts and lists' columns (no conversation) |  | yes | yes |
 | `create_from_template` | `{template: id or template, name, topic?, kind?}` | make a space from a template, with its posts (pinned as marked) and lists |  | no | yes |
-| `find_server` | `{query?, via?: [server urls], hub?: {url, key}}` | find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns\|well_known\|tailnet\|local\|dht_name\|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last |  | no | yes |
+| `find_server` | `{query?, repo?, path?, via?: [server urls], hub?: {url, key}}` | find a team's server by domain, address, company name or Git repository (an address such as https://git.example.com/team/app or git@host:team/app; repo says it is one, path is a checkout on this computer), before signing in; a repository names its server in .blastfurnace.json, {"server": "https://..."}, which is never verified: show the note and ask; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns\|well_known\|tailnet\|local\|dht_name\|hub\|repo, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last |  | no | yes, without `path` |
 | `connect_forge` | `{space, forge: gitea\|forgejo\|github\|gitlab, repo_url?}` | webhook URL and secret, and where to paste them |  | yes | yes |
 | `disconnect_forge` | `{hook}` | stop a forge posting into a space (space admins) |  | no | yes |
 | `connect_radicle` | `{space, rid, httpd, web?}` | follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI |  | yes | yes |
@@ -573,11 +573,15 @@ person's own folders, or read their private coding-agent conversations.
 A `tools/call` for one answers "no tool called …".
 
 <!-- generated:mcp-person-only begin -->
-`agent_transcript_read`, `agent_transcripts`, `ai_borrow_answer`,
-`ai_offer_set`, `app_create`, `app_rotate`, `change_password`,
-`code_workspace_read`, `community_join`, `devices`, `discard`, `help`,
-`integration_token_create`, `invite`, `memory_folder`, `noise_apply`,
-`noise_undo`, `register`, `revoke_device`, `run_permission`,
-`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `skill_pull`,
-`skills_sync` and `space_hook_create`.
+`account_emails`, `agent_transcript_read`, `agent_transcripts`,
+`ai_borrow_answer`, `ai_offer_set`, `app_create`, `app_rotate`,
+`change_password`, `code_workspace_read`, `community_join`, `devices`,
+`discard`, `email_start`, `email_verify`, `git_people`, `git_verify`,
+`help`, `identity`, `identity_link`, `identity_unlink`,
+`integration_token_create`, `invite`, `invite_accept`, `invite_link`,
+`invite_revoke`, `invites`, `invites_send`, `memory_folder`,
+`noise_apply`, `noise_undo`, `pair_approve`, `pair_claim`,
+`pair_reject`, `pair_start`, `pair_status`, `register`, `revoke_device`,
+`run_permission`, `set_firewall`, `set_maester`, `sign_in`, `sign_out`,
+`signup_settings`, `skill_pull`, `skills_sync` and `space_hook_create`.
 <!-- generated:mcp-person-only end -->
