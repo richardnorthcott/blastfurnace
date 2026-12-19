@@ -426,7 +426,7 @@ async fn upload_stream(
     };
     let (s2, a2, i2) = (srv.clone(), account.to_string(), id.clone());
     let mut st = blocking(move || upload_state(&s2, &a2, &i2)).await?;
-    if length.is_some_and(|n| n > 0 && offset + n == st.size && offset < st.size) {
+    if length.is_some_and(|n| n > 0 && offset.checked_add(n) == Some(st.size)) {
         // Read it to the end (the sender is still sending), keep nothing.
         while let Some(Ok(_)) =
             std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
@@ -439,7 +439,7 @@ async fn upload_stream(
             st.size
         )));
     }
-    if length.is_some_and(|n| st.size + n > st.limit) {
+    if length.is_some_and(|n| st.size.saturating_add(n) > st.limit) {
         let (s2, a2, i2) = (srv.clone(), account.to_string(), id.clone());
         let _ = blocking(move || upload_delete(&s2, &a2, &i2)).await;
         return Err(ApiError::from(anyhow!(

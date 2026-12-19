@@ -444,7 +444,7 @@ key) of the file id, the account and the expiry. It lasts 5 minutes by
 default and an hour at most; a changed id, account or expiry, or a late
 use, gets 401. The link reads as that account, whose right to read the
 file is checked again on every use (leaving the space ends it before the
-link expires). Anyone holding the link can read that one file until then,
+link expires; signing out does not). Anyone holding the link can read that one file until then,
 so apps keep it in memory, never in logs or history; it carries no token
 and opens nothing else. The server's logs don't record query strings.
 
@@ -459,7 +459,12 @@ carries exactly the stored record (`signature_ok`), so a record changed on
 a device or server after it arrived shows as unverified; `evidence_fetch`
 refuses an unverified check and keeps a download only if its SHA-256 is
 the signed one. Only the run's agent, the node it runs on (or that
-node's owner) and who asked for the run may record checks. A file whose bytes are markup
+node's owner) and who asked for the run may record checks. In an
+encrypted space the signature covers the sealed event, and the check on
+read compares only its unsealed members (kind, status, times, counts):
+words changed in a device's own database after unsealing don't show.
+
+A file whose bytes are markup
 but that says it's an image, plain text or PDF is refused. The server
 never opens a file beyond reading an image's size from its header; the
 text an agent reads (`file_download` with `text`) is the first 256 KiB of
