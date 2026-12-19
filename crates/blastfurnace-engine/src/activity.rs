@@ -541,7 +541,7 @@ impl Store {
                     .verdict(&blastfurnace_proto::noise::Item {
                         signal,
                         source,
-                        author: Some(&author),
+                        author: Some(author.as_str()),
                         workflow: None,
                         followed: true,
                     })

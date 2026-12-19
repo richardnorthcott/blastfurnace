@@ -167,7 +167,7 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         json!({"action": "run", "run": "r_done", "post": p4, "agent": "builder", "state": "queued"}),
     );
     ok(&builder, json!({"action": "sync"}));
-    let b_id = id(&ok(&builder, json!({"action": "status"})), "account");
+    let b_id = id(&ok(&builder, json!({"action": "status"}))["account"], "id");
     ok(
         &builder,
         json!({"action": "run", "run": "r_fail", "post": p3, "agent": b_id, "state": "failed"}),
@@ -210,16 +210,14 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         json!({"fold": "agent_progress"})
     );
     let acts = ok(&aiko, json!({"action": "activity"}));
-    let reacted = acts["happenings"]
+    let h = acts["happenings"]
         .as_array()
-        .or(acts.as_array())
-        .into_iter()
-        .flatten()
+        .unwrap()
+        .iter()
         .find(|h| h["kind"] == "reacted")
-        .cloned();
-    if let Some(h) = reacted {
-        assert_eq!(h["noise"], json!({"fold": "reaction"}), "{h}");
-    }
+        .cloned()
+        .unwrap_or_else(|| panic!("{acts}"));
+    assert_eq!(h["noise"], json!({"fold": "reaction"}), "{h}");
 
     // Essential: only the mention, the task and the failed run.
     ok(&aiko, json!({"action": "noise_set", "level": "essential"}));
@@ -312,7 +310,7 @@ fn noise_applies_to_push_and_email() {
         &aiko,
         json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
     );
-    let me = id(&ok(&aiko, json!({"action": "status"})), "account");
+    let me = id(&ok(&aiko, json!({"action": "status"}))["account"], "id");
     let p = post(&aiko, &space, "Kiln schedule");
     ok(&ken, json!({"action": "sync"}));
     // Quiet hours off, so nothing waits.
@@ -498,6 +496,7 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     };
     let noisy = mk("Random");
     let core = mk("Core");
+    let bots = mk("Bots");
     for c in [&ken, &builder] {
         ok(c, json!({"action": "sync"}));
     }
@@ -524,12 +523,12 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     let wf = id(
         &ok(
             &aiko,
-            json!({"action": "workflow_save", "space": noisy, "name": "Echo",
+            json!({"action": "workflow_save", "space": bots, "name": "Echo",
                    "workflow": {"trigger": {"on": "manual"}, "steps": [{"do": "comment", "body": "Echo"}]}}),
         ),
         "id",
     );
-    let target = post(&aiko, &noisy, "Echo chamber");
+    let target = post(&aiko, &bots, "Echo chamber");
     for _ in 0..3 {
         ok(
             &aiko,
@@ -550,7 +549,7 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     // Ranked: score goes down the list.
     let scores: Vec<f64> = list.iter().map(|x| x["score"].as_f64().unwrap()).collect();
     assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
-    let b_id = id(&ok(&builder, json!({"action": "status"})), "account");
+    let b_id = id(&ok(&builder, json!({"action": "status"}))["account"], "id");
     let b = find(&b_id).unwrap_or_else(|| panic!("no builder in {sug}"));
     assert_eq!((b["kind"].as_str(), b["suggest"].as_str()), (Some("agent"), Some("results_only")));
     let w = find(&wf).unwrap_or_else(|| panic!("no workflow in {sug}"));
@@ -668,7 +667,7 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     assert_eq!(core_row["top"][0]["post"], busy);
     assert_eq!(core_row["top"][0]["count"], 2);
     // The same, as the daily digest's text.
-    let me = id(&ok(&aiko, json!({"action": "status"})), "account");
+    let me = id(&ok(&aiko, json!({"action": "status"}))["account"], "id");
     let text = srv
         .with_store(|s| blastfurnace_server::everyday::noise::digest_text(s, &me, since))
         .unwrap()

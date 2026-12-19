@@ -1634,7 +1634,7 @@ impl Store {
                 let item = Item {
                     signal,
                     source: noise.source(self, &agent),
-                    author: Some(&agent),
+                    author: Some(agent.as_str()),
                     workflow: None,
                     followed: true,
                 };
