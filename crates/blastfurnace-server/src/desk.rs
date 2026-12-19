@@ -659,8 +659,9 @@ pub fn configure(
         "difficulty is 8 to 24 bits"
     );
     if !cfg.notify_url.is_empty() {
-        crate::apps::check_outbound_url(&cfg.notify_url)
-            .map_err(|_| anyhow::anyhow!("the notify address must be https on the internet"))?;
+        crate::apps::check_outbound_url(s, &cfg.notify_url).map_err(|_| {
+            anyhow::anyhow!("the notify address must be https on the internet, or a host the server's admin lists")
+        })?;
     }
     let secret: Option<String> = s
         .conn()
@@ -810,6 +811,7 @@ pub fn update(
         )?;
         if matches!(st.as_str(), "solved" | "waiting") {
             notify(
+                s,
                 &cfg,
                 json!({ "event": format!("ticket_{st}"), "to": email, "number": number, "subject": subject }),
             );
@@ -935,6 +937,7 @@ pub fn staff_reply(
         params![ticket, now],
     )?;
     notify(
+        s,
         &cfg,
         json!({ "event": "reply", "to": email, "number": number, "subject": subject, "from": who, "body": body, "token": token }),
     );
@@ -1031,10 +1034,11 @@ pub fn link(
     Ok(json!({ "ok": true }))
 }
 
-fn notify(cfg: &DeskConfig, event: Value) {
+fn notify(s: &Store, cfg: &DeskConfig, event: Value) {
     if cfg.notify_url.is_empty() {
         return;
     }
+    let lan = crate::outbound::Lan::of(s);
     let url = cfg.notify_url.clone();
     let desk = cfg.name.clone();
     tokio::spawn(async move {
@@ -1045,6 +1049,7 @@ fn notify(cfg: &DeskConfig, event: Value) {
             &[("content-type", "application/json".into())],
             e.to_string().into_bytes(),
             std::time::Duration::from_secs(10),
+            &lan,
         )
         .await;
     });

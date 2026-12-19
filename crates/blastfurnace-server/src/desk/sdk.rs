@@ -268,6 +268,7 @@ fn send_link(
 ) -> Result<()> {
     if !c.notify_url.is_empty() {
         super::notify(
+            s,
             c,
             json!({ "event": "customer_link", "to": email, "link": url }),
         );

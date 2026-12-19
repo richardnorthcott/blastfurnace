@@ -69,6 +69,25 @@ cargo build --release -j2 -p blastfurnace-server
   announcement carries the public URL, so devices on the network still
   need a way to reach that address (Tailscale, or a public name).
 
+### Webhooks to your own network
+
+App webhooks, community and Counter `notify_url`s and workflow
+`call_url` steps reach only public internet addresses over `https://`:
+anyone can make a space, an app or a community, so the server never sends
+into its own network for them. To let them reach a service on your
+network (an automation server, a mailer), list it in the admin setting
+`outbound_lan_allow` (Settings ▸ Network ▸ "Private hosts webhooks may
+reach", or `PUT /v1/admin/settings {"values": {"outbound_lan_allow":
+"10.20.0.0/16, n8n.lan:5678, 192.168.1.20"}}`): host names, addresses,
+`host:port` (`[v6]:port`) and address ranges (CIDR, at most /8 wide for
+IPv4, /7 for IPv6), up to 100, separated by commas. It is empty by
+default. A host listed by name or address, or an address written in a
+listed range, may also use plain `http://`; a name that only resolves into
+a listed range still needs `https://`. Everything else private stays
+refused. Changes apply at once and go in the audit log
+(`setting_changed`). Federation partners on your network are listed in
+federation `hosts` instead.
+
 Accounts from the command line (the password comes from
 `BLASTFURNACE_PASSWORD` or the first line of standard input):
 

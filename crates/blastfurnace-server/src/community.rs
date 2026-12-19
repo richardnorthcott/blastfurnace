@@ -216,7 +216,9 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn check(&self) -> Result<()> {
+    /// Checks the settings; `s` (the server's store) supplies the admin's
+    /// list of private hosts a `notify_url` may name (none without it).
+    pub fn check(&self, s: Option<&Store>) -> Result<()> {
         ensure!(
             VERIFICATION.contains(&self.verification.as_str()),
             "invalid: verification is none, email or approved"
@@ -234,7 +236,8 @@ impl Settings {
             "invalid: description or rules too long"
         );
         if !self.notify_url.is_empty() {
-            crate::apps::check_outbound_url(&self.notify_url)?;
+            let lan = s.map(crate::outbound::Lan::of).unwrap_or_default();
+            crate::outbound::check_url(&self.notify_url, cfg!(debug_assertions), &lan)?;
         }
         ensure!(self.pow_bits <= 24, "invalid: pow_bits is 0 to 24");
         ensure!(
@@ -566,7 +569,7 @@ pub fn enable(
     }
     let mut settings = Settings::default();
     merge(&mut settings, b)?;
-    settings.check()?;
+    settings.check(Some(s))?;
     s.conn().execute(
         "INSERT INTO srv_communities(space, settings, state, owner, notify_secret, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![space, serde_json::to_string(&settings)?, state, actor, db::random_token(), now_ms()],
@@ -607,7 +610,7 @@ pub fn update(
     );
     let mut settings = c.settings.clone();
     merge(&mut settings, b)?;
-    settings.check()?;
+    settings.check(Some(s))?;
     s.conn().execute(
         "UPDATE srv_communities SET settings = ?2 WHERE space = ?1",
         params![space, serde_json::to_string(&settings)?],
@@ -1975,7 +1978,7 @@ pub fn moved(srv: &crate::Server, s: &Store, actor: &str, space: &str, b: &Value
         let server = to["server"]
             .as_str()
             .context("invalid: to.server is required")?;
-        crate::apps::check_outbound_url(server)?;
+        crate::apps::check_outbound_url(s, server)?;
         let mut m = json!({"server": server, "at": now_ms()});
         for k in ["space", "url", "note"] {
             if let Some(x) = to[k].as_str().or(b[k].as_str()) {
@@ -2131,8 +2134,12 @@ async fn r_join(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<JoinReq>)
     })
     .await?;
     if let Some(m) = mail {
+        let s3 = srv.clone();
         tokio::spawn(async move {
-            let _ = crate::apps::send_signed(&m.url, &m.secret, &m.body).await;
+            let lan = s3
+                .with_store(|s| Ok(crate::outbound::Lan::of(s)))
+                .unwrap_or_default();
+            let _ = crate::apps::send_signed(&m.url, &m.secret, &m.body, &lan).await;
         });
     }
     srv.notify_pub();

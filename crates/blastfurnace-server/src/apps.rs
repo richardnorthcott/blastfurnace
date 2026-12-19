@@ -160,17 +160,24 @@ fn sha(t: &str) -> String {
 
 // MARK: outbound
 
-/// An address the server may send to: https on the internet (debug
-/// builds also reach this machine, for tests and local development). See
+/// An address the server may send to: https on the internet, or a host
+/// the server's admin lists in `outbound_lan_allow` (debug builds also
+/// reach this machine, for tests and local development). See
 /// [`crate::outbound`].
-pub fn check_outbound_url(u: &str) -> Result<()> {
-    crate::outbound::check_url(u, cfg!(debug_assertions)).map(|_| ())
+pub fn check_outbound_url(s: &Store, u: &str) -> Result<()> {
+    crate::outbound::check_url(u, cfg!(debug_assertions), &crate::outbound::Lan::of(s))
+        .map(|_| ())
 }
 
 /// POSTs `body` signed like a space hook: `X-Blastfurnace-Timestamp` and
 /// `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256(secret, ts + "." + body)>`.
 /// The address is checked again when it is looked up ([`crate::outbound::post`]).
-pub async fn send_signed(url: &str, secret: &str, body: &Value) -> Result<u16> {
+pub async fn send_signed(
+    url: &str,
+    secret: &str,
+    body: &Value,
+    lan: &crate::outbound::Lan,
+) -> Result<u16> {
     let text = body.to_string();
     let ts = (now_ms() / 1000).to_string();
     let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
@@ -185,6 +192,7 @@ pub async fn send_signed(url: &str, secret: &str, body: &Value) -> Result<u16> {
         ],
         text.into_bytes(),
         Duration::from_secs(10),
+        lan,
     )
     .await
 }
@@ -348,9 +356,9 @@ fn max_concurrency(srv: &crate::Server, s: &Store) -> Result<u32> {
         .clamp(1, apps::MAX_CONCURRENCY as u64) as u32)
 }
 
-fn check_manifest(m: &Manifest) -> Result<()> {
+fn check_manifest(s: &Store, m: &Manifest) -> Result<()> {
     if let Some(u) = &m.delivery.url {
-        check_outbound_url(u)?;
+        check_outbound_url(s, u)?;
     }
     if let Some(c) = &m.category {
         ensure!(
@@ -446,7 +454,7 @@ pub fn create(
         "forbidden: this account can't register apps"
     );
     let m = Manifest::from_json(&b["manifest"])?;
-    check_manifest(&m)?;
+    check_manifest(s, &m)?;
     let team = b["team"].as_str().map(str::to_string);
     if let Some(t) = &team {
         ensure!(
@@ -520,7 +528,7 @@ pub fn update(
         );
     }
     let m = Manifest::from_json(&b["manifest"])?;
-    check_manifest(&m)?;
+    check_manifest(s, &m)?;
     ensure!(
         m.bot_handle() == a.handle,
         "invalid: an app's handle can't change (it is @{})",
@@ -1344,12 +1352,15 @@ fn run_effects(srv: &Shared, fx: Vec<Effect>) {
                 let srv = srv.clone();
                 if let Ok(h) = tokio::runtime::Handle::try_current() {
                     h.spawn(async move {
+                        let lan = srv
+                            .with_store(|s| Ok(crate::outbound::Lan::of(s)))
+                            .unwrap_or_default();
                         let mut ok = false;
                         for attempt in 0..2 {
                             if attempt > 0 {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                             }
-                            if let Ok(st) = send_signed(&url, &secret, &body).await {
+                            if let Ok(st) = send_signed(&url, &secret, &body, &lan).await {
                                 if (200..300).contains(&st) {
                                     ok = true;
                                     break;
@@ -2855,8 +2866,10 @@ mod tests {
         assert_eq!(ordinal(3), "3rd");
         assert_eq!(ordinal(11), "11th");
         assert_eq!(ordinal(22), "22nd");
-        assert!(check_outbound_url("https://kiln.example.com/hook").is_ok());
-        assert!(check_outbound_url("ftp://kiln.example.com/").is_err());
-        assert!(check_outbound_url("http://kiln.example.com/").is_err());
+        let lan = crate::outbound::Lan::default();
+        let ok = |u: &str| crate::outbound::check_url(u, cfg!(debug_assertions), &lan).is_ok();
+        assert!(ok("https://kiln.example.com/hook"));
+        assert!(!ok("ftp://kiln.example.com/"));
+        assert!(!ok("http://kiln.example.com/"));
     }
 }
