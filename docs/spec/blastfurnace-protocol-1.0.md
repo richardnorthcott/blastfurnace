@@ -264,8 +264,9 @@ their own (`pancake-log-close-v1`, `pancake-escrow-cert-v1`), outside this
 specification. It also derives keys and names for its own storage with
 labels nobody else checks (`blastfurnace-file-key-v1`,
 `blastfurnace-file-blob-v1`, `blastfurnace-index-file-v1`,
-`blastfurnace-search-index-v1`, `blastfurnace-counter-customer-v1`); they
-are not part of the protocol either.
+`blastfurnace-search-index-v1`, `blastfurnace-counter-customer-v1`,
+`blastfurnace-file-url-v1` for the HMAC key of short-lived file links);
+they are not part of the protocol either.
 
 These strings separate domains but are not signature contexts. The
 webhook HMACs of [§9](#9-webhooks) (forges, workflows, space hooks, mail)
