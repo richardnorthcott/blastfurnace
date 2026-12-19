@@ -12,7 +12,8 @@ Flat files, by area (folders have their own README):
   audit chain), `errors.rs`, `perms.rs`, `roles.rs`, `guard.rs` (prompt
   firewall), `readstate.rs`, `search.rs`, `web.rs`, `tls.rs`,
   `tailscale.rs`, `bonjour.rs`, `outbound.rs` (requests to addresses
-  people gave), `logs.rs`, `admin.rs`.
+  people gave), `logs.rs`, `admin.rs`,
+  `dashboard.rs` (its page is `web/dashboard.*`).
 - **Discovery and trust:** `dht.rs`, `signpost.rs`, `anchor.rs`,
   `e2ee.rs`; folders `federation/`, `hub/`, `weld/`, `flux/`.
 - **Forge and pull requests:** `forge.rs` (webhooks), `forge_write.rs`,

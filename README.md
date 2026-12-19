@@ -110,6 +110,12 @@ Then start the server from the repository folder, or set
 `BLASTFURNACE_WEB_DIR` to the `web` folder, and open
 http://127.0.0.1:8640/web.
 
+### The dashboard
+
+Server admins see the server's health, queues, connectors and the last
+week at `/dashboard`, in the browser or inside Smithy. See
+[Running it: the dashboard](docs/RUNNING.md#the-dashboard).
+
 ## Documentation
 
 - [docs/FEATURES.md](docs/FEATURES.md): a tour of what it does

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Running a server from an app: its health, its settings and its logs, for
-//! server admins (Smithy's Server tab, Syrup's pane, the admin demo app).
+//! server admins (Smithy's Server tab, Syrup's pane, the dashboard).
 //!
 //! Everything here is shaped so an app can draw it without knowing each
 //! item: health is a list of checks, settings a list of typed fields.
