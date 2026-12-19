@@ -19213,16 +19213,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Lists a repository's collaborators, to invite them.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::git::r_people"
       }
     },
@@ -20091,16 +20098,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Your invites and what became of them.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::invites::r_list"
       },
       "post": {
@@ -20136,16 +20150,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Invites people by mail; answers each one's state and link.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::invites::r_send"
       }
     },
@@ -20182,16 +20203,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Uses an invite with the account you're signed in to: joins its spaces.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::invites::r_accept"
       }
     },
@@ -20233,16 +20261,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Makes an invite link to hand round.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::invites::r_link"
       }
     },
@@ -20347,16 +20382,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Revokes an invite of yours (server admins: anyone's).",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::invites::r_revoke"
       }
     },
@@ -23123,16 +23165,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Starts pairing a new device from this one: a code to type or scan there.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::pairing::r_start"
       }
     },
@@ -23165,16 +23214,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "How a pairing this device started stands.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::pairing::r_get"
       }
     },
@@ -23224,16 +23280,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Lets the new device in (signed by this one), or turns it away.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::pairing::r_decide"
       }
     },
@@ -23276,16 +23339,23 @@
             },
             "description": "Success"
           },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Opens the commitment, once the new device has sent its nonce.",
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::pairing::r_reveal"
       }
     },
