@@ -1,0 +1,5716 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "An error, with a message for people"
+      }
+    },
+    "schemas": {
+      "anchor.Config": {
+        "properties": {
+          "chain": {
+            "description": "The chain's name, for people and explorers: bch, btc, eth…",
+            "type": "string"
+          },
+          "command": {
+            "description": "The program that writes a root on chain; empty keeps batches waiting.",
+            "type": "string"
+          },
+          "every_minutes": {
+            "description": "Minutes between batches.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "explorer": {
+            "description": "A transaction link, with {txid}.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bellows.LevelB": {
+        "properties": {
+          "level": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "type": "object"
+      },
+      "bellows.RemB": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "every_minutes": {
+            "type": "integer"
+          },
+          "for": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "bellows.SlagB": {
+        "properties": {
+          "post": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "space",
+          "title"
+        ],
+        "type": "object"
+      },
+      "bellows.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "calendar.NewEvent": {
+        "properties": {
+          "all_day": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "title"
+        ],
+        "type": "object"
+      },
+      "calendar.NewFeed": {
+        "properties": {
+          "kind": {
+            "description": "\"ics\" (a link) or \"caldav\" (a collection URL).",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "url"
+        ],
+        "type": "object"
+      },
+      "desk.CustomerReply": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "stamp": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "nonce",
+          "stamp",
+          "token"
+        ],
+        "type": "object"
+      },
+      "desk.DeskConfig": {
+        "properties": {
+          "forum": {
+            "description": "Questions marked public are listed for everyone.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notify_url": {
+            "description": "Where to send customer-facing events (Syrup turns them into mail).",
+            "type": "string"
+          },
+          "open": {
+            "description": "Taking new tickets.",
+            "type": "boolean"
+          },
+          "pow_bits": {
+            "description": "Proof-of-work difficulty, in bits.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sla_hours": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Hours to a first reply, by priority.",
+            "type": "object"
+          },
+          "welcome": {
+            "description": "A line shown above the form.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "desk.ForumQ": {
+        "properties": {
+          "number": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "desk.IdQ": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "desk.LinkReq": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "desk.NewTicket": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "stamp": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "website": {
+            "description": "A field people can't see; bots fill it in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "email",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "desk.PutDesk": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/desk.DeskConfig"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "config",
+          "slug",
+          "space"
+        ],
+        "type": "object"
+      },
+      "desk.ReplyReq": {
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "comment",
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "desk.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "desk.TicketUpdate": {
+        "properties": {
+          "assignee": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "desk.TokenQ": {
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "files.Back": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "files.NewSource": {
+        "properties": {
+          "config": {},
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "provider",
+          "space"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "files.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "lib.AiReq": {
+        "additionalProperties": true,
+        "properties": {
+          "key": {
+            "description": "Leave out to keep the key; \"\" forgets it.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "lib.CalQ": {
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "lib.DeviceReg": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "public": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "public"
+        ],
+        "type": "object"
+      },
+      "lib.EventsQuery": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "since": {
+            "type": "integer"
+          },
+          "wait": {
+            "description": "Seconds to wait for new events (long-poll), at most 55.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "lib.HookReq": {
+        "properties": {
+          "forge": {
+            "description": "gitea | forgejo | github",
+            "type": "string"
+          },
+          "repo_url": {
+            "description": "The repository's web address, if known before the first delivery.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "forge"
+        ],
+        "type": "object"
+      },
+      "lib.IdQ": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "lib.KeyQ": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "lib.LoginReq": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/lib.DeviceReg"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "handle",
+          "password"
+        ],
+        "type": "object"
+      },
+      "lib.MaesterReq": {
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "handle",
+          "on"
+        ],
+        "type": "object"
+      },
+      "lib.NoteQ": {
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "lib.NoteW": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "path"
+        ],
+        "type": "object"
+      },
+      "lib.PasswordReq": {
+        "properties": {
+          "new": {
+            "type": "string"
+          },
+          "old": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new",
+          "old"
+        ],
+        "type": "object"
+      },
+      "lib.PostEvents": {
+        "properties": {
+          "events": {
+            "items": {
+              "description": "Rust type `Signed`, not described here"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "lib.PostQ": {
+        "properties": {
+          "post": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "type": "object"
+      },
+      "lib.RegisterReq": {
+        "properties": {
+          "agent": {
+            "type": "boolean"
+          },
+          "device": {
+            "$ref": "#/components/schemas/lib.DeviceReg"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "invite": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "handle",
+          "password"
+        ],
+        "type": "object"
+      },
+      "lib.ResolveQ": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "lib.SearchQ": {
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "q": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "type": "object"
+      },
+      "spend.Entries": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/spend.Entry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "spend.Entry": {
+        "properties": {
+          "amount": {
+            "description": "In the currency's units, e.g. 12.50.",
+            "type": "number"
+          },
+          "at": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "person": {
+            "description": "A handle or account id; empty for shared costs.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "tokens_in": {
+            "type": "integer"
+          },
+          "tokens_out": {
+            "type": "integer"
+          },
+          "vendor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "vendor"
+        ],
+        "type": "object"
+      },
+      "spend.ImportReq": {
+        "properties": {
+          "csv": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "csv"
+        ],
+        "type": "object"
+      },
+      "spend.LinesQ": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "spend.Price": {
+        "description": "Price per million tokens, in millionths of the currency unit.",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "input": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "type": "object"
+      },
+      "spend.PriceReq": {
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/spend.Price"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "spend.ReportQ": {
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "tools.Files": {
+        "properties": {
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "tools.IdQ": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "tools.NewTool": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "kind",
+          "name",
+          "space"
+        ],
+        "type": "object"
+      },
+      "tools.Review": {
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "workflow.Condition": {
+        "properties": {
+          "field": {
+            "description": "A dotted path into the event, e.g. post.title, author.handle, emoji.",
+            "type": "string"
+          },
+          "op": {
+            "description": "equals, not_equals, contains, not_contains, starts_with, matches, is_empty, not_empty",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "type": "object"
+      },
+      "workflow.PutWf": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/workflow.Workflow"
+          }
+        },
+        "required": [
+          "name",
+          "space",
+          "workflow"
+        ],
+        "type": "object"
+      },
+      "workflow.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "workflow.Step": {
+        "additionalProperties": true,
+        "properties": {
+          "do": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "do"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "workflow.Trigger": {
+        "properties": {
+          "at": {
+            "description": "…or a daily time, \"HH:MM\" UTC.",
+            "type": "string"
+          },
+          "every_minutes": {
+            "description": "For schedule: minutes between runs (at least 5)…",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "on": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "workflow.Workflow": {
+        "properties": {
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/workflow.Step"
+            },
+            "type": "array"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/workflow.Trigger"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/components/schemas/workflow.Condition"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "trigger"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "description": "A session token from /v1/login or /v1/register; admin routes also take an admin key (bfadm_…).",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "externalDocs": {
+    "description": "HTTP reference and the protocol documents",
+    "url": "http-api.md"
+  },
+  "info": {
+    "description": "Frozen: the HTTP API of Blastfurnace 0.5.0, made after the release from the source of the v0.5.0 tag with the same generator as openapi.json (`blastfurnace-conformance --openapi --root <v0.5.0 checkout>`). Never edit it.\n\nThe HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 97 operations on 74 paths. Of 38 request bodies, 29 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 25 query extractors, 25 are typed. Answers are built with `json!`, so 81 of 94 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "license": {
+      "identifier": "AGPL-3.0-or-later",
+      "name": "AGPL-3.0-or-later"
+    },
+    "title": "Blastfurnace reference server",
+    "version": "0.5.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/.well-known/blastfurnace": {
+      "get": {
+        "operationId": "get__well_known_blastfurnace",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::well_known"
+      }
+    },
+    "/desk/{slug}": {
+      "get": {
+        "operationId": "get_desk_slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::page"
+      }
+    },
+    "/hooks/{id}": {
+      "post": {
+        "operationId": "post_hooks_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "lib::webhook"
+      }
+    },
+    "/v1/admin/ai": {
+      "get": {
+        "operationId": "get_v1_admin_ai",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "endpoint": {},
+                    "has_key": {},
+                    "model": {},
+                    "provider": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::get_ai"
+      },
+      "put": {
+        "operationId": "put_v1_admin_ai",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.AiReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "endpoint": {},
+                    "has_key": {},
+                    "model": {},
+                    "provider": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::put_ai"
+      }
+    },
+    "/v1/admin/anchor": {
+      "get": {
+        "operationId": "get_v1_admin_anchor",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::get_anchor_config"
+      },
+      "put": {
+        "operationId": "put_v1_admin_anchor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/anchor.Config"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::put_anchor_config"
+      }
+    },
+    "/v1/admin/audit": {
+      "get": {
+        "operationId": "get_v1_admin_audit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "entries": {},
+                    "verified_entries": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::audit"
+      }
+    },
+    "/v1/admin/firewall": {
+      "put": {
+        "operationId": "put_v1_admin_firewall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Rust type `blastfurnace_proto::firewall::Policy`, not described here",
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Server admins (Master Smiths) set the policy for everyone.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::put_firewall"
+      }
+    },
+    "/v1/admin/invites": {
+      "post": {
+        "operationId": "post_v1_admin_invites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {},
+                    "expires_in_days": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::create_invite"
+      }
+    },
+    "/v1/admin/maesters": {
+      "get": {
+        "operationId": "get_v1_admin_maesters",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::get_maesters"
+      },
+      "put": {
+        "operationId": "put_v1_admin_maesters",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.MaesterReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Server admins choose the Maesters.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "lib::put_maester"
+      }
+    },
+    "/v1/anchor": {
+      "get": {
+        "operationId": "get_v1_anchor",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "anchors": {},
+                    "chain": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_anchor"
+      },
+      "post": {
+        "operationId": "post_v1_anchor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "post": {},
+                    "thread": {},
+                    "upto_seq": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::post_anchor"
+      }
+    },
+    "/v1/bellows": {
+      "get": {
+        "operationId": "get_v1_bellows",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "charges": {},
+                    "delivered": {},
+                    "done": {},
+                    "every_minutes": {},
+                    "for": {},
+                    "heat": {},
+                    "id": {},
+                    "kind": {},
+                    "last_activity": {},
+                    "level": {},
+                    "me": {},
+                    "name": {},
+                    "not_me": {},
+                    "nudges": {},
+                    "open_tasks": {},
+                    "post": {},
+                    "project": {},
+                    "reminder": {},
+                    "reminders": {},
+                    "snoozed_until": {},
+                    "space": {},
+                    "spaces": {},
+                    "task": {},
+                    "text": {},
+                    "title": {},
+                    "why": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::get_overview"
+      }
+    },
+    "/v1/bellows/level": {
+      "put": {
+        "operationId": "put_v1_bellows_level",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bellows.LevelB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "level": {},
+                    "target": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::put_level"
+      }
+    },
+    "/v1/bellows/me": {
+      "put": {
+        "operationId": "put_v1_bellows_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::put_me"
+      }
+    },
+    "/v1/bellows/nudges/{id}": {
+      "post": {
+        "operationId": "post_v1_bellows_nudges_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::post_nudge"
+      }
+    },
+    "/v1/bellows/reminders": {
+      "post": {
+        "operationId": "post_v1_bellows_reminders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bellows.RemB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::post_reminder"
+      }
+    },
+    "/v1/bellows/reminders/{id}": {
+      "delete": {
+        "operationId": "delete_v1_bellows_reminders_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::del_reminder"
+      }
+    },
+    "/v1/bellows/tick": {
+      "post": {
+        "operationId": "post_v1_bellows_tick",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Runs a pass now (server admins), for trying the Bellows out.",
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::post_tick"
+      }
+    },
+    "/v1/calendar": {
+      "get": {
+        "operationId": "get_v1_calendar",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "all_day": {},
+                    "calendar": {},
+                    "created_by": {},
+                    "end": {},
+                    "id": {},
+                    "kind": {},
+                    "location": {},
+                    "notes": {},
+                    "source": {
+                      "type": "string"
+                    },
+                    "space": {},
+                    "start": {},
+                    "title": {},
+                    "tz": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_list"
+      }
+    },
+    "/v1/calendar.ics": {
+      "get": {
+        "operationId": "get_v1_calendar_ics",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "The subscription feed: the key in the link is the only credential, as calendar apps can't send a bearer token.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::cal_ics"
+      }
+    },
+    "/v1/calendar/events": {
+      "delete": {
+        "operationId": "delete_v1_calendar_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_delete"
+      },
+      "post": {
+        "operationId": "post_v1_calendar_events",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/calendar.NewEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_add"
+      }
+    },
+    "/v1/calendar/feeds": {
+      "delete": {
+        "operationId": "delete_v1_calendar_feeds",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_remove_feed"
+      },
+      "get": {
+        "operationId": "get_v1_calendar_feeds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_feeds"
+      },
+      "post": {
+        "operationId": "post_v1_calendar_feeds",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/calendar.NewFeed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "id": {},
+                    "last_fetch": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_add_feed"
+      }
+    },
+    "/v1/calendar/link": {
+      "get": {
+        "operationId": "get_v1_calendar_link",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "url": {},
+                    "webcal": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_link"
+      }
+    },
+    "/v1/company": {
+      "get": {
+        "operationId": "get_v1_company",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "record": {},
+                    "signpost_key": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "This company's id and signed record (no sign-in: it's public by design).",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::get_company"
+      }
+    },
+    "/v1/desk": {
+      "get": {
+        "operationId": "get_v1_desk",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "assignee": {},
+                    "config": {},
+                    "created_at": {},
+                    "email": {},
+                    "first_reply_at": {},
+                    "id": {},
+                    "kind": {},
+                    "name": {},
+                    "number": {},
+                    "overdue": {},
+                    "post": {},
+                    "priority": {},
+                    "public": {},
+                    "sla_due": {},
+                    "slug": {},
+                    "status": {},
+                    "subject": {},
+                    "tickets": {},
+                    "updated_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::get_desk"
+      },
+      "put": {
+        "operationId": "put_v1_desk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.PutDesk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "email_secret": {},
+                    "slug": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::put_desk"
+      }
+    },
+    "/v1/desk/link": {
+      "post": {
+        "operationId": "post_v1_desk_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.LinkReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::post_link"
+      }
+    },
+    "/v1/desk/reply": {
+      "post": {
+        "operationId": "post_v1_desk_reply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.ReplyReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::post_reply"
+      }
+    },
+    "/v1/desk/ticket": {
+      "get": {
+        "operationId": "get_v1_desk_ticket",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "assignee": {},
+                    "created_at": {},
+                    "email": {},
+                    "first_reply_at": {},
+                    "id": {},
+                    "kind": {},
+                    "links": {},
+                    "messages": {},
+                    "name": {},
+                    "number": {},
+                    "post": {},
+                    "priority": {},
+                    "public": {},
+                    "sla_due": {},
+                    "space": {},
+                    "status": {},
+                    "subject": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::get_ticket"
+      },
+      "put": {
+        "operationId": "put_v1_desk_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.TicketUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::put_ticket"
+      }
+    },
+    "/v1/desks": {
+      "get": {
+        "operationId": "get_v1_desks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "forum": {},
+                    "name": {},
+                    "open": {},
+                    "overdue": {},
+                    "slug": {},
+                    "space": {},
+                    "waiting": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "desk::get_desks"
+      }
+    },
+    "/v1/devices/{id}/revoke": {
+      "post": {
+        "operationId": "post_v1_devices_id_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::revoke"
+      }
+    },
+    "/v1/dht": {
+      "post": {
+        "operationId": "post_v1_dht",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Rust type `blastfurnace_proto::dht::Message`, not described here",
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::dht_message"
+      }
+    },
+    "/v1/directory": {
+      "get": {
+        "operationId": "get_v1_directory",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "accounts": {},
+                    "devices": {},
+                    "version": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::directory"
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "operationId": "get_v1_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Seconds to wait for new events (long-poll), at most 55.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "description": "Seconds to wait for new events (long-poll), at most 55.",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "capabilities": {},
+                    "directory_version": {},
+                    "entries": {},
+                    "more": {},
+                    "next": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_events"
+      },
+      "post": {
+        "operationId": "post_v1_events",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.PostEvents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::post_events"
+      }
+    },
+    "/v1/files": {
+      "get": {
+        "operationId": "get_v1_files",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "files": {},
+                    "folder": {},
+                    "id": {},
+                    "last_sync": {},
+                    "name": {},
+                    "provider": {},
+                    "provider_name": {},
+                    "space": {},
+                    "space_name": {},
+                    "status": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::get_sources"
+      },
+      "post": {
+        "operationId": "post_v1_files",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/files.NewSource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {},
+                    "changed": {},
+                    "complete": {},
+                    "files": {},
+                    "removed": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::post_source"
+      }
+    },
+    "/v1/files/oauth": {
+      "get": {
+        "operationId": "get_v1_files_oauth",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "files::oauth_back"
+      }
+    },
+    "/v1/files/{id}": {
+      "delete": {
+        "operationId": "delete_v1_files_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::del_source"
+      }
+    },
+    "/v1/files/{id}/sign-in": {
+      "get": {
+        "operationId": "get_v1_files_id_sign_in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "redirect_uri": {},
+                    "url": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::get_sign_in"
+      }
+    },
+    "/v1/files/{id}/sync": {
+      "post": {
+        "operationId": "post_v1_files_id_sync",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {},
+                    "changed": {},
+                    "complete": {},
+                    "files": {},
+                    "removed": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::post_sync"
+      }
+    },
+    "/v1/firewall": {
+      "get": {
+        "operationId": "get_v1_firewall",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_firewall"
+      }
+    },
+    "/v1/hooks": {
+      "get": {
+        "operationId": "get_v1_hooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_manage": {},
+                    "created_at": {},
+                    "forge": {},
+                    "id": {},
+                    "last_delivery_at": {},
+                    "repo": {},
+                    "repo_url": {},
+                    "space": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Forge hooks in the spaces you belong to (never their secrets).",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::list_hooks"
+      }
+    },
+    "/v1/hooks/{id}": {
+      "delete": {
+        "operationId": "delete_v1_hooks_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::delete_hook"
+      }
+    },
+    "/v1/library": {
+      "get": {
+        "operationId": "get_v1_library",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "maester": {},
+                    "notes": {},
+                    "spaces": {},
+                    "vault": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::library_list"
+      }
+    },
+    "/v1/library/doc": {
+      "delete": {
+        "operationId": "delete_v1_library_doc",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::library_delete"
+      },
+      "get": {
+        "operationId": "get_v1_library_doc",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::library_read"
+      },
+      "put": {
+        "operationId": "put_v1_library_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.NoteW"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::library_write"
+      }
+    },
+    "/v1/login": {
+      "post": {
+        "operationId": "post_v1_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.LoginReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "admin": {},
+                    "device": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::login"
+      }
+    },
+    "/v1/logout": {
+      "post": {
+        "operationId": "post_v1_logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "lib::logout"
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "get_v1_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "admin": {},
+                    "device": {},
+                    "devices": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::me"
+      }
+    },
+    "/v1/memory": {
+      "get": {
+        "operationId": "get_v1_memory",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "notes": {},
+                    "vault": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::memory_list"
+      }
+    },
+    "/v1/memory/note": {
+      "delete": {
+        "operationId": "delete_v1_memory_note",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Forgetting a note: whoever last wrote it, or a server admin.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::memory_delete"
+      },
+      "get": {
+        "operationId": "get_v1_memory_note",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::memory_read"
+      },
+      "put": {
+        "operationId": "put_v1_memory_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.NoteW"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Anyone on the server may add to the team's memory (agents included); every change is in the audit log.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::memory_write"
+      }
+    },
+    "/v1/password": {
+      "post": {
+        "operationId": "post_v1_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.PasswordReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "signed_out": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::change_password"
+      }
+    },
+    "/v1/public/desk/{slug}": {
+      "get": {
+        "operationId": "get_v1_public_desk_slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "forum": {},
+                    "kinds": {},
+                    "name": {},
+                    "open": {},
+                    "pow_bits": {},
+                    "welcome": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_desk"
+      }
+    },
+    "/v1/public/desk/{slug}/email": {
+      "post": {
+        "operationId": "post_v1_public_desk_slug_email",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Mail in, from Syrup, Butter or any mail system: HMAC-SHA256 of the body with the desk's email secret, in X-Blastfurnace-Signature.",
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "desk::pub_email"
+      }
+    },
+    "/v1/public/desk/{slug}/forum": {
+      "get": {
+        "operationId": "get_v1_public_desk_slug_forum",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "number",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "name": {},
+                    "topics": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_forum"
+      }
+    },
+    "/v1/public/desk/{slug}/stamp": {
+      "get": {
+        "operationId": "get_v1_public_desk_slug_stamp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "bits": {},
+                    "stamp": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_stamp"
+      }
+    },
+    "/v1/public/desk/{slug}/ticket": {
+      "get": {
+        "operationId": "get_v1_public_desk_slug_ticket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kind": {},
+                    "messages": {},
+                    "number": {},
+                    "status": {},
+                    "subject": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_ticket"
+      },
+      "post": {
+        "operationId": "post_v1_public_desk_slug_ticket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.CustomerReply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_ticket_reply"
+      }
+    },
+    "/v1/public/desk/{slug}/tickets": {
+      "post": {
+        "operationId": "post_v1_public_desk_slug_tickets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/desk.NewTicket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "number": {
+                      "type": "integer"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "desk"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "desk::pub_new_ticket"
+      }
+    },
+    "/v1/register": {
+      "post": {
+        "operationId": "post_v1_register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.RegisterReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "admin": {},
+                    "device": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::register"
+      }
+    },
+    "/v1/resolve": {
+      "get": {
+        "operationId": "get_v1_resolve",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "record": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::resolve_company"
+      }
+    },
+    "/v1/search": {
+      "get": {
+        "operationId": "get_v1_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "hits": {},
+                    "total": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::team_search"
+      }
+    },
+    "/v1/slag": {
+      "get": {
+        "operationId": "get_v1_slag",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "by": {},
+                    "id": {},
+                    "post": {},
+                    "reason": {},
+                    "space": {},
+                    "space_name": {},
+                    "title": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::get_slag"
+      },
+      "post": {
+        "operationId": "post_v1_slag",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bellows.SlagB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::post_slag"
+      }
+    },
+    "/v1/slag/{id}": {
+      "delete": {
+        "operationId": "delete_v1_slag_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::del_slag"
+      }
+    },
+    "/v1/spaces/joinable": {
+      "get": {
+        "operationId": "get_v1_spaces_joinable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "spaces": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::joinable"
+      }
+    },
+    "/v1/spaces/{id}/events": {
+      "get": {
+        "operationId": "get_v1_spaces_id_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Seconds to wait for new events (long-poll), at most 55.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "description": "Seconds to wait for new events (long-poll), at most 55.",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "entries": {},
+                    "more": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::space_events"
+      }
+    },
+    "/v1/spaces/{id}/hooks": {
+      "post": {
+        "operationId": "post_v1_spaces_id_hooks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.HookReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "content_type": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "array"
+                    },
+                    "id": {},
+                    "secret": {},
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::create_hook"
+      }
+    },
+    "/v1/spend": {
+      "get": {
+        "operationId": "get_v1_spend",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amount": {},
+                    "by": {},
+                    "currency": {},
+                    "from": {},
+                    "gaps": {},
+                    "key": {},
+                    "lines": {},
+                    "rows": {},
+                    "scope": {},
+                    "to": {},
+                    "tokens_in": {},
+                    "tokens_out": {},
+                    "totals": {},
+                    "unpriced": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::get_report"
+      },
+      "post": {
+        "operationId": "post_v1_spend",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/spend.Entries"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::post_entries"
+      }
+    },
+    "/v1/spend/import": {
+      "post": {
+        "operationId": "post_v1_spend_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/spend.ImportReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "errors": {},
+                    "imported": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::post_import"
+      }
+    },
+    "/v1/spend/line/{id}": {
+      "delete": {
+        "operationId": "delete_v1_spend_line_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::del_line"
+      }
+    },
+    "/v1/spend/lines": {
+      "get": {
+        "operationId": "get_v1_spend_lines",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "amount": {},
+                    "at": {},
+                    "currency": {},
+                    "id": {},
+                    "item": {},
+                    "kind": {},
+                    "note": {},
+                    "person": {},
+                    "source": {},
+                    "space": {},
+                    "tokens_in": {},
+                    "tokens_out": {},
+                    "vendor": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::get_lines"
+      }
+    },
+    "/v1/spend/prices": {
+      "get": {
+        "operationId": "get_v1_spend_prices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::get_prices"
+      },
+      "put": {
+        "operationId": "put_v1_spend_prices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/spend.PriceReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "spend"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "spend::put_price"
+      }
+    },
+    "/v1/tools": {
+      "get": {
+        "operationId": "get_v1_tools",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tools"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools::get_list"
+      },
+      "post": {
+        "operationId": "post_v1_tools",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools.NewTool"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asked": {},
+                    "id": {},
+                    "post": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tools"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools::post_request"
+      }
+    },
+    "/v1/tools/{id}/files": {
+      "put": {
+        "operationId": "put_v1_tools_id_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools.Files"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tools"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools::put_files"
+      }
+    },
+    "/v1/tools/{id}/install": {
+      "post": {
+        "operationId": "post_v1_tools_id_install",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "shelf": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tools"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools::post_install"
+      }
+    },
+    "/v1/tools/{id}/review": {
+      "post": {
+        "operationId": "post_v1_tools_id_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools.Review"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "status": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tools"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools::post_review"
+      }
+    },
+    "/v1/workflow-hook/{id}": {
+      "post": {
+        "operationId": "post_v1_workflow_hook_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "input": {},
+                    "skipped": {
+                      "type": "string"
+                    },
+                    "space": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "An outside system starts a webhook workflow: HMAC-SHA256 of the body with the workflow's secret, in X-Blastfurnace-Signature.",
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "workflow::hook"
+      }
+    },
+    "/v1/workflows": {
+      "get": {
+        "operationId": "get_v1_workflows",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "workflow::get_list"
+      },
+      "put": {
+        "operationId": "put_v1_workflows",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/workflow.PutWf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "webhook": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "workflow::put_wf"
+      }
+    },
+    "/v1/workflows/{id}": {
+      "delete": {
+        "operationId": "delete_v1_workflows_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "workflow::del_wf"
+      },
+      "get": {
+        "operationId": "get_v1_workflows_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "log": {},
+                    "ok": {},
+                    "trigger": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "workflow::get_runs"
+      },
+      "post": {
+        "operationId": "post_v1_workflows_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "input": {},
+                    "skipped": {
+                      "type": "string"
+                    },
+                    "space": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "workflow"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "workflow::post_run"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "bellows"
+    },
+    {
+      "name": "core"
+    },
+    {
+      "name": "desk"
+    },
+    {
+      "name": "files"
+    },
+    {
+      "name": "spend"
+    },
+    {
+      "name": "tools"
+    },
+    {
+      "name": "workflow"
+    }
+  ]
+}

@@ -10,7 +10,8 @@
 # `gh release create` command to run yourself. See docs/RELEASING.md.
 #
 #   scripts/release.sh               check, build and package
-#   scripts/release.sh --dry-run     say what it would do; build nothing
+#   scripts/release.sh --dry-run     say what it would do; build no release
+#                                    (it still checks and freezes the API)
 #   scripts/release.sh --skip-check  don't run scripts/check.sh first
 #   scripts/release.sh --allow-breaking
 #                                    let the HTTP API break against the
@@ -108,7 +109,8 @@ else
         echo "breaking changes allowed (--allow-breaking): list them under \"Changed\" in CHANGELOG.md"
     else
         echo "The HTTP API breaks against $prev. Keep the old routes and fields working," >&2
-        echo "or, for a major version, run again with --allow-breaking." >&2
+        echo "or, for a version allowed to break it (a major one, or a minor one before 1.0)," >&2
+        echo "run again with --allow-breaking." >&2
         exit 1
     fi
 fi
