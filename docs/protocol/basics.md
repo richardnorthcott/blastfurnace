@@ -350,7 +350,9 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/search` | Search the team's Library, memory and calendar |
 | `GET /v1/library`, `GET/PUT/DELETE /v1/library/doc` | The Library |
 | `GET /v1/memory`, `GET/PUT/DELETE /v1/memory/note` | The team's memory |
-| `/v1/calendar…` | Team events, feeds, ICS (`/v1/calendar.ics`) |
+| `GET /v1/calendar`, `POST/DELETE /v1/calendar/events`, `GET/POST/DELETE /v1/calendar/feeds`, `GET /v1/calendar/link`, `GET /v1/calendar.ics` | The team calendar (`calendar`); see [The team calendar](bellows.md#the-team-calendar-calendar) |
+| `GET /v1/bellows`, `PUT /v1/bellows/level`, `PUT /v1/bellows/me`, `POST /v1/bellows/reminders`, `DELETE /v1/bellows/reminders/{id}`, `POST /v1/bellows/nudges/{id}`, `POST /v1/bellows/tick`, `GET/POST /v1/slag`, `DELETE /v1/slag/{id}` | The Bellows, reminders and the Slag list; see [The Bellows](bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) |
+| `GET /web`, `GET /web/`, `GET /web/app.js`, `GET /web/bf.js`, `GET /web/style.css`, `GET /web/blastfurnace.wasm` | The web client's page and files (no sign-in; the page signs in itself with a device key it makes in the browser). `blastfurnace.wasm` is read from the first of `BLASTFURNACE_WEB_DIR`, `web/` in the data folder, `web/` beside the program, `../share/blastfurnace/web` from the program, and `web/` in the working folder; without one it is 404 |
 | `GET/POST /v1/anchor` | Anchored threads and proofs; mark a thread |
 | `POST /v1/dht`, `GET /v1/company`, `GET /v1/resolve` | Discovery (ping, find_node, find_value, store); this server's signed record; find another company |
 | `GET/PUT /v1/desk`, `GET /v1/desks`, `GET/PUT /v1/desk/ticket`, `POST /v1/desk/reply`, `POST /v1/desk/link`, `GET /v1/desk/report`, `GET /v1/desk/report.csv` | The Counter, for staff (see The Counter and The Forecourt) |

@@ -1,6 +1,6 @@
 # Integrations
 
-Integration tokens, REST writes, space hooks, Slack, project tools and messaging channels.
+Integration tokens, REST writes, space hooks, Slack, project tools, Basecamp and messaging channels.
 Part of the [protocol reference](README.md).
 
 ## Project tools (`tongs`)
@@ -70,6 +70,32 @@ The first sync reads up to 200 recently updated items and leaves out
 those already finished; later syncs read what changed since the last one
 (with three minutes' overlap). Webhooks are not used yet. A connection's
 config records `auth: token`; OAuth can be added beside it.
+
+## Basecamp (`basecamp`)
+
+A space follows a Basecamp 4 account: each to-do becomes a Request post
+with a card (project, list, who it's assigned to, due date, link) and
+Comment and Complete buttons, each message-board message a Discussion
+post, and comments on them comments on the post. Completing or reopening
+a to-do in Basecamp resolves or reopens its post. The server asks
+Basecamp what changed every few minutes. Tokens stay in the server's
+encrypted database; Basecamp's export is web pages, so the Smelter imports
+Basecamp through this API only ([smelter.md](smelter.md)).
+
+A space admin registers an app at launchpad.37signals.com/integrations
+with the redirect URI `<public URL>/v1/basecamp/oauth`, adds the
+connection and opens the `sign_in` link in a browser. @furnace signs
+the posts, so it must be in the space (as an agent) first.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `POST /v1/basecamp` | `{space, client_id, client_secret, account?, name?}` (`account`: which Basecamp account, when the person has several) | `{id, status: "needs sign-in", sign_in, redirect_uri}`; space admins (`connect_basecamp`) |
+| `GET /v1/basecamp?space=` | | `[{id, space, name, status, last_sync, error}]` in the caller's spaces (`basecamps`) |
+| `GET /v1/basecamp/oauth?code=&state=` | | Where Launchpad sends the browser back; an HTML page that says whether it worked |
+| `POST /v1/basecamp/{id}/sign_in` | | `{sign_in}`: a fresh link; space admins (`basecamp_sign_in`) |
+| `POST /v1/basecamp/{id}/sync` | | `{ok, events}`: reads what changed now; members of the space (`basecamp_sync`) |
+| `DELETE /v1/basecamp/{id}` | | `{ok: true}`: stops following the account; space admins (`disconnect_basecamp`) |
+| `POST /v1/basecamp/action` | `{post, do: comment\|complete\|reopen, body?}` | Acts in Basecamp on the to-do or message the post came from, with the connection's token; comments go through the secret firewall first (`basecamp_action`, and the card's buttons) |
 
 ## Slack (`slack`)
 

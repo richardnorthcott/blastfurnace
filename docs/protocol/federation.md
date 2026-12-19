@@ -51,7 +51,9 @@ the server's own bot (`a_furnace`, the same id on every server) was ever
 a member can't be shared.
 
 **Accepting.** The partner's server admin sees `federation_requests` and
-answers `federation_accept {request, policy}` or `federation_decline`.
+answers `federation_accept {request, policy}` or `federation_decline`
+(`POST /v1/admin/federation/requests/{id}/accept` or
+`POST /v1/admin/federation/requests/{id}/decline`).
 The policy — `{agents, retention_days, ai: allowed|local_only|
 not_allowed, legal_hold}` — is the partner's promise and must fit the
 rules; both sides record it, with the rules, on the link. The accepting

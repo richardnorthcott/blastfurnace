@@ -755,7 +755,7 @@ async fn send_direct(
 /// domain too, so servers in one process keep separate counts).
 fn rate_ok(me: &str, peer: &str, limit: u32) -> bool {
     static M: Mutex<Option<HashMap<String, (Instant, u32)>>> = Mutex::new(None);
-    let mut g = M.lock().expect("rate lock");
+    let mut g = M.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let m = g.get_or_insert_with(HashMap::new);
     let now = Instant::now();
     m.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(300));

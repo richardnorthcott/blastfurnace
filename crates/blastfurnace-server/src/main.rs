@@ -116,11 +116,13 @@ enum Cmd {
     /// The server's encrypted logs: list, read one, add a FrontierStack
     /// escrow holder, or set how many days they're kept.
     Logs {
+        /// Read one log (a name from the list); the read is audited.
         #[arg(long)]
         read: Option<String>,
         /// An escrow certificate (JSON file).
         #[arg(long)]
         escrow: Option<PathBuf>,
+        /// Days to keep logs (1 to 3650); older ones are shredded now.
         #[arg(long)]
         retention: Option<i64>,
     },

@@ -41,7 +41,8 @@ where to start and which tests cover it.
 - Before pushing, run `scripts/check.sh` (fmt, clippy `-D warnings`, the
   generated-docs check, REUSE, workspace tests, `cargo deny`, the wasm
   build; `-j2`; `--quick` skips tests, deny and wasm). There is no hosted
-  CI: don't rely on `.github/workflows`.
+  CI and no GitHub Actions: checks and releases run locally
+  (`scripts/release.sh`, `docs/RELEASING.md`).
 - Every new source file starts with the SPDX header its crate uses
   (`blastfurnace-server`, `blastfurnace-flux` and the server's HTML pages:
   AGPL-3.0-or-later; other crates: GPL-3.0-or-later WITH

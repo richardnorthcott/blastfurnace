@@ -9,7 +9,7 @@
 //! and anyone who asks it something. The Enfour hub is just another peer.
 
 use crate::{Server, Shared};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::capabilities::{negotiate, Agreement, Capabilities};
 use blastfurnace_proto::dht::{self, CompanyRecord, Contact, Message, Reply, Request, Table};
@@ -248,7 +248,11 @@ fn saw(srv: &Server, s: &Store, c: &Contact) -> Result<()> {
     if me(srv, s)?.is_some_and(|m| m.id == c.id) {
         return Ok(());
     }
-    state(srv, s)?.as_mut().unwrap().table.saw(c.clone());
+    state(srv, s)?
+        .as_mut()
+        .context("no discovery table")?
+        .table
+        .saw(c.clone());
     s.conn().execute(
         "INSERT INTO srv_dht_contacts(id, url, seen_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET url = excluded.url, seen_at = excluded.seen_at",
         rusqlite::params![c.id, c.url, blastfurnace_proto::now_ms()],
@@ -260,7 +264,7 @@ fn saw(srv: &Server, s: &Store, c: &Contact) -> Result<()> {
 pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> {
     {
         let mut g = state(srv, s)?;
-        let st = g.as_mut().unwrap();
+        let st = g.as_mut().context("no discovery table")?;
         let now = Instant::now();
         st.limiter
             .retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(300));
@@ -273,7 +277,11 @@ pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> 
     }
     let closest = |target: &str| -> Result<Vec<Contact>> {
         let t = dht::key_of(target)?;
-        Ok(state(srv, s)?.as_ref().unwrap().table.closest(&t, dht::K))
+        Ok(state(srv, s)?
+            .as_ref()
+            .context("no discovery table")?
+            .table
+            .closest(&t, dht::K))
     };
     let node = me(srv, s)?;
     Ok(match m.req {
@@ -388,7 +396,7 @@ pub async fn lookup(
                     me(&s2, s)?,
                     state(&s2, s)?
                         .as_ref()
-                        .unwrap()
+                        .context("no discovery table")?
                         .table
                         .closest(&dht::key_of(&target)?, dht::K),
                 ))

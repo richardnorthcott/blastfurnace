@@ -1,0 +1,82 @@
+# The Bellows, reminders and the team calendar
+
+Server-side features that keep work moving: the Bellows' levels, nudges
+and digest, reminders, the Slag list, and the team calendar. None of them
+changes the event format: their state is the server's, not signed team
+data, and the server acts on them as @furnace (posts, comments,
+@mentions and direct messages it signs like any bot). Times are
+milliseconds since 1970 unless a field says otherwise. The client actions
+named here are in `ACTIONS`; [docs/FEATURES.md](../FEATURES.md#the-bellows)
+says what people see.
+
+## The Bellows (`bellows`, `bellows.digest`, `bellows.when_build`, `reminders`)
+
+Each space (project) and each **charge** (a post being driven) has a
+level: `off`, `gentle`, `steady` or `full` (also `full blast`). Each
+person has their own level, which caps how hard they are nudged, quiet
+hours and a digest hour. Every 5 minutes the server looks for work going
+cold (overdue tasks, tasks nobody has touched, charges with no tasks)
+and nudges whoever can move it; every nudge has a `why`. Gentle nudges,
+and anything in the person's quiet hours, go to the daily digest
+(`bellows.digest`: one direct message from @furnace at the digest hour,
+at most once a day, only when something is waiting); Steady and Full
+blast ones are @mentions in the thread (`delivered: thread|digest`).
+Heat is `hot` (activity in the last day), `warm` (3 days), `cooling`
+(7 days) or `cold`.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/bellows?space=` | | `{me, spaces: [{space, name, project, level, heat, last_activity, open_tasks}], charges: [{post, space, level, title, heat}], nudges: [{id, space, post, task, why, level, delivered, at, snoozed_until, not_me, done, reminder}], reminders: [{id, post, kind, at, every_minutes, text, for}]}` (`bellows`) |
+| `PUT /v1/bellows/level` | `{space or post, level}` | `{target, level}`. A space's level: Artisans and space admins; a post's: also its author (`bellows_set`). Wakes `bellows_level` workflow triggers |
+| `PUT /v1/bellows/me` | `{level?, quiet_start?: "HH:MM", quiet_end?, tz_offset?: minutes, digest_hour?: 0-23}` | `me`: `{level, quiet_start, quiet_end, tz_offset, digest_hour}` (`bellows_me`) |
+| `POST /v1/bellows/nudges/{id}` | `{snooze_hours?, not_me?, done?}` | `{id}`; answers one of the caller's own nudges (anyone else's is `not found`) (`nudge`) |
+| `POST /v1/bellows/reminders` | `{text, at?, kind?, post?, comment?, for?: handle, every_minutes?, ref?}` | `{id}` (ids `rm_…`; `remind`, feature `reminders`) |
+| `DELETE /v1/bellows/reminders/{id}` | | `{ok: true}` (`remind_cancel`) |
+| `POST /v1/bellows/tick` | | Runs a pass now and answers what it did; server admins only, for trying the Bellows out (`bellows_tick`) |
+
+**Reminders.** `kind` is `at` (the default: once, at `at`), `repeat`
+(every `every_minutes`, at least 15), `no_reply` (at `at`, only if
+nobody else has replied on the post by then), `until_resolved` (every
+`every_minutes` until the post is resolved) or `when_build`
+(`bellows.when_build`: when the CI of a pull request's post turns green
+or red; `ref` is the pull request, `owner/repo#12`, a branch or a commit,
+at most 200 characters). Every kind but `at` and `repeat` needs `post`.
+The text is under 500 characters; `at` may not be in the past. A
+reminder `for` someone else goes on a post in a space they are in. A
+reminder fires as an @mention in its thread (or a direct message from
+@furnace without a post); a failing check fires `when_build` at once,
+green waits for the whole check suite (GitHub), a passing status (Gitea)
+or a finished pipeline (GitLab). With Tuyeres set up
+([integrations.md](integrations.md#messaging-channels-channels-channelsinbound))
+nudges, reminders and the digest also reach the person's messaging apps.
+
+## The Slag list
+
+What was cut from a project, and why: part of the Bellows, so it has no
+feature of its own.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/slag?space=` | | `[{id, space, space_name, post, title, reason, by, at}]` from the caller's spaces (`slag`) |
+| `POST /v1/slag` | `{space, post?, title, reason}` | `{id}` (ids `sl_…`); members of the space; `title` and `reason` are required, and `post` must be in `space` (`slag_add`) |
+| `DELETE /v1/slag/{id}` | | `{ok: true}` (`slag_remove`) |
+
+## The team calendar (`calendar`)
+
+The team's own events, calendars brought in from outside (an iCalendar
+link or a CalDAV collection), and a private iCalendar feed to subscribe
+to from Apple, Google or Outlook Calendar. Community events with RSVPs
+build on it ([roles.md](roles.md#community-events-and-rsvp-eventsrsvp)).
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/calendar?from=2026-12-14&days=14&space=` | `days` 1 to 366 | The events in the window, the team's and the brought-in calendars' (`calendar`) |
+| `POST /v1/calendar/events` | `{title, start: "2026-12-14T09:00", end?, tz?: "Asia/Tokyo", all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` | The event (`calendar_add`); it may not end before it starts |
+| `DELETE /v1/calendar/events?id=` | | `{ok: true}` (`calendar_delete`) |
+| `GET /v1/calendar/feeds` | | The brought-in calendars, without passwords (`calendars`) |
+| `POST /v1/calendar/feeds` | `{name, kind: ics\|caldav, url, username?, password?, space?}` | Fetches it at once and answers it with `last_fetch` and `error`. Server admins (Master Smiths); for a space, also its owners and admins. `https://` (or `webcal://`); only a server admin may add an `http://` address or one on this machine or the local network (`calendar_connect`) |
+| `DELETE /v1/calendar/feeds?id=` | | `{ok: true}` (`calendar_disconnect`) |
+| `GET /v1/calendar/link` | | `{url, webcal}`: the caller's private feed link (`calendar_link`) |
+| `GET /v1/calendar.ics?key=` | | `text/calendar`. The key in the link is the only credential, as calendar apps can't send a bearer token; a wrong key is 404 |
+| `GET /v1/calendar/community/{id}` | | One community event, as `event {id}` answers it (`events.rsvp`) |
+| `PUT /v1/calendar/community/{id}` | `{post}` | Links the post that announces the event, whose card's buttons RSVP; the event's maker or a space admin |

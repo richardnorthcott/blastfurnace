@@ -833,7 +833,7 @@ fn lock_of(id: &str) -> Arc<tokio::sync::Mutex<()>> {
         LazyLock::new(Default::default);
     LOCKS
         .lock()
-        .expect("tongs locks")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .entry(id.to_string())
         .or_default()
         .clone()

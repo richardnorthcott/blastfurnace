@@ -42,6 +42,12 @@ cargo build --release -j2 -p blastfurnace-server
   (the client core does).
 - Behind a TLS-terminating proxy, listen on loopback, or pass
   `--insecure-http` if the proxy is on another host.
+- The first account becomes the server admin; after it, people join with
+  invite codes. `--open-registration` lets anyone make an account.
+- `--memory-vault <folder>` and `--library-vault <folder>` keep the
+  team's memory and the Library as plain Markdown files in that folder
+  (an Obsidian vault, say) instead of in the encrypted database.
+- `blastfurnace-server serve --help` lists every option.
 
 ### Reaching it from other machines
 
@@ -92,9 +98,15 @@ public DHT (it makes the address public, so it's off by default), and
 blastfurnace-server --data /var/lib/blastfurnace anchor --chain bch --command /usr/local/bin/bch-op-return --every 60
 ```
 
+`anchor --now` batches the waiting threads and runs the command at once;
+`--explorer` gives a transaction link (with `{txid}`) for a chain without
+a built-in one.
+
 ```bash
 blastfurnace-server --data /var/lib/blastfurnace logs --retention 90 --escrow frontierstack-escrow.json
 ```
+
+`logs` alone lists the encrypted logs; `logs --read <name>` reads one.
 
 ```bash
 blastfurnace-server --data /var/lib/blastfurnace ai --provider claude

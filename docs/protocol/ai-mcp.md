@@ -9,6 +9,8 @@ Part of the [protocol reference](README.md).
 grouped as apps show it: `subscriptions` (`vibeproxy`, `claude-code`,
 `codex`; no key), `local` (`custom`, an OpenAI-compatible endpoint) and
 `api_keys` (30 providers in FrontierStack's order: `{id, name, base}`).
+`GET /v1/admin/ai/models` (server admins) asks the configured provider
+which models it offers: `{provider, models}`.
 
 `POST /v1/ai/complete {prompt, system?, space?}` answers with the
 server's AI for a member of a space (not agents), at most 60 times an hour
@@ -27,6 +29,7 @@ workspace. Without a token it answers 401 with
 | Route | |
 |---|---|
 | `GET /.well-known/oauth-protected-resource` | `{resource, authorization_servers}` |
+| `GET /.well-known/oauth-protected-resource/mcp` | The same document, at the path-suffixed address (RFC 9728) some clients ask for `/mcp` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata |
 | `POST /oauth/register` | RFC 7591; public clients (`none`) |
 | `GET`/`POST /oauth/authorize` | sign-in page; PKCE S256 required |
@@ -60,6 +63,6 @@ that run is live, to the caller's own account, or when the caller is a
 space admin. Every `tools/call` is recorded (tool, account, run, agent,
 outcome, duration; not the arguments) and listed by `GET
 /v1/mcp/calls?run=` or `?mcp=`. `GET /v1/mcp` lists servers without
-secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE` removes
-one.
+secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE /v1/mcp/{id}`
+removes one (space admins).
 

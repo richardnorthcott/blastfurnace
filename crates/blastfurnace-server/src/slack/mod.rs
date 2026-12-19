@@ -1511,7 +1511,7 @@ fn lock_of(id: &str) -> Arc<tokio::sync::Mutex<()>> {
         LazyLock::new(Default::default);
     LOCKS
         .lock()
-        .expect("slack locks")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .entry(id.to_string())
         .or_default()
         .clone()
@@ -2042,7 +2042,11 @@ fn set_socket(srv: &Shared, id: &str, state: &str, error: Option<String>) {
 /// Keeps a Socket Mode connection open while the connection has an
 /// app-level token.
 pub fn start_socket(srv: &Shared, id: &str) {
-    if !sockets().lock().expect("sockets").insert(id.to_string()) {
+    if !sockets()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id.to_string())
+    {
         return;
     }
     let (srv, id) = (srv.clone(), id.to_string());
@@ -2067,7 +2071,10 @@ pub fn start_socket(srv: &Shared, id: &str) {
             }
             tokio::time::sleep(Duration::from_secs(wait)).await;
         }
-        sockets().lock().expect("sockets").remove(&id);
+        sockets()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
     });
 }
 

@@ -207,7 +207,9 @@ every replica checks them). Server admins add server-wide ones
 (`server_emoji_add`, `POST /v1/emoji`), kept by the host. A reaction may
 be `:name:` (2 to 32 of `a-z0-9_`); the host refuses a name that is
 neither the space's nor the server's. Members of the space (anyone signed
-in, for server-wide ones) may download the image.
+in, for server-wide ones) may download the image. `GET /v1/emoji` lists
+the server's and the caller's spaces' emoji, `GET /v1/spaces/{id}/emoji`
+one space's and the server's (the `emoji` action).
 
 ```json
 {"action": "emoji_add", "space": "s_…", "name": "party_blob", "file": "/path/party.png"}

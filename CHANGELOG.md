@@ -9,6 +9,23 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+#### The protocol and the server
+
+- **The protocol specification**, as its own versioned document:
+  [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
+  written from the code with RFC 2119 requirements: canonical JSON, hybrid
+  Ed25519 + ML-DSA-65 signatures, events and which members each op must
+  carry, the rules every replica applies (roles, ordering, replays,
+  conflicts, branches, redaction), capabilities and feature names, the
+  HTTP API (sessions, devices, sync, errors, rate limits), webhooks,
+  discovery and anchoring. Test vectors in `docs/spec/vectors.json` are
+  made by the reference code, and a test keeps them true.
+- **`blastfurnace-conformance`**: a black-box suite that checks any server
+  over HTTP (`--server <url>`, `--json`, `--invite`): the capability
+  document, sign-in and devices, signed submit and sync, refusing bad
+  signatures, replays, out-of-order and future events, permissions, cards,
+  error shapes, and each optional feature the server advertises. Every
+  check cites its spec section. The reference server passes it in CI.
 - **Quick starts and references.** Quick starts for macOS, Linux
   (systemd) and Docker (`docs/quickstart/`), a `Dockerfile` (server, CLI
   and the web client's WebAssembly; non-root, data in `/data`, health
@@ -17,52 +34,35 @@ All notable changes are recorded here. The format follows
   can't go stale: the server's HTTP routes (`docs/reference/http-api.md`),
   the client actions (`docs/reference/actions.md`) and the MCP tools of
   `blastfurnace mcp` and `/mcp` (`docs/reference/mcp.md`).
-- **Jira fills sprints, epics, fields and statuses** (Tongs). A followed
-  Jira issue also becomes a task on its post: in the space's copy of its
-  sprint, under its epic, in a custom status named like Jira's (with its
-  category), with its custom fields (found from `GET /rest/api/3/field`).
-  Jira's ids are linked to ours, so later syncs update them; a post's
-  existing task is kept.
-- **Budgets** (feature `budgets`). `PUT /v1/budget {space, amount,
-  currency, period: month|quarter|year|total}` for space admins and `GET
-  /v1/budget?space` for members: `{amount, currency, period, spent (from
-  spend, in the budget's currency), forecast (straight-line by the share of
-  the period gone), remaining, …}`. Actions `budget_set`, `budget`. Server
-  table `srv_budgets`; no engine migration.
-- **Repeating tasks** (feature `recurring`). `task_set` gains `repeat
-  {every: day|week|month|weekday, interval, until?}`, and on an occurrence
-  `repeat_of` and `occurrence`. The device that marks a repeating task
-  done signs the next occurrence with the id
-  `occurrence_id(first, n)` (SHA-256 of the series and number), and every
-  replica applies such a `task_set` only if the task doesn't exist yet, so
-  two devices marking it done make one. `task_status` answers `next`.
-  Engine migration 15.
-- **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
-  `epic`) and `parent` (a task in the same space; every replica refuses
-  loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and
-  `parent`, and epics `rollup: {total, done, estimate_minutes,
-  done_minutes, progress}` over every task under them. Engine migration
-  14.
-- **Custom fields and statuses** (feature `fields`). New ops
-  `field_def_set {field, name, type, options?, archived?, removed?}`
-  (text, number, date, select, multi, person, url) and `status_def_set
-  {status, name, category, color?, position?, archived?}`, for space
-  admins; `task_set` gains `fields` (all values by field id, checked by
-  every replica against the space's fields) and `status_id` (a custom
-  status, whose category every replica stores as the task's `status`, so
-  done-ness reads the same everywhere). Actions `field_defs`,
-  `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
-  `status_def_save`; `task_status` takes a custom status's id. Engine
-  migration 13.
-- **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
-  start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
-  admins (and agents, for integrations); `task_set` gains `sprint`
-  (absent keeps, `clear: ["sprint"]` empties). Closing a sprint hands its
-  open tasks to `move_open_to` or the backlog and remembers how many it
-  carried. Actions `sprints {space}` (with velocity: planned and done
-  tasks and estimate minutes), `sprint_save`, `sprint_close`, and
-  `task_update {task, sprint}`; task rows carry `sprint`. Engine migration
-  12. See [docs/protocol/projects.md](docs/protocol/projects.md).
+- **"via" on content.** Posts and comments signed by a device the server
+  signs for (a connector, an integration token or a space hook) carry
+  `via: {kind: connector | integration | space_hook, name}` next to
+  `author`: post cards in `feed`, `lanes` and `tree`, each comment of
+  `tree`, comment previews, `search`/`find` hits, and the server's
+  `/v1/view/feed` and `/v1/view/post/{post}`. Left out for a person's own
+  devices. Taken from the directory's marks, kept on the replica in the
+  meta table (no migration); replicas read the directory once more after
+  upgrading.
+- Cards on posts and comments: kind, title, labelled fields and buttons
+  that run client actions (`cards`). Pull request and issue posts get one
+  with forge buttons, kept current as the forge reports changes.
+- Read state across devices: read, follow and snooze sync through the
+  server on every sync, latest change per part wins (`readstate`).
+- **File attachments** (feature `files.attachments`): any file on a post,
+  a comment or a Library document. Files go up in pieces under the upload
+  limit (`/v1/files/uploads`, finished with a SHA-256 check, the whole at
+  most `upload_limit_mb`) and are kept encrypted (AES-256-GCM, a key per
+  blob wrapped by a server key in the encrypted database, the same
+  content stored once). A new signed op, `attach {target, file: {id, name,
+  mime, size, sha256, width?, height?}, on}`, puts a file on a post or
+  comment; deleting the post or comment redacts it, ends access and
+  deletes the file. Members download with `GET /v1/files/{id}` (ranges,
+  always as a download, `nosniff`, sandboxed). Client actions
+  `file_upload`, `attach`, `file_download`, `attachments`, `file_info`,
+  `library_file`, and `files` on `post` and `comment`; `tree` lists
+  attachments; `blastfurnace upload <path> --post p_…`. Attaching in a
+  space another server hosts isn't supported yet. New direct dependencies
+  `aes-gcm` and `http-body` (already in the lock file).
 - **Profile pictures** (feature `avatars`). People set their own picture
   (`avatar_set`, `avatar_clear`, `PUT/POST/DELETE /v1/avatar`); agents'
   pictures are set by the agent, its app's managers or a server admin.
@@ -79,6 +79,212 @@ All notable changes are recorded here. The format follows
   page and The Forecourt show staff and customer pictures.
   `avatar_fetch` downloads and checks one. Engine migration 11 adds the
   account's picture to the directory.
+- A web client at `/web`. The browser makes its own device key and signs
+  every event itself, with the signing code compiled to WebAssembly
+  (`blastfurnace-wasm`, built by `scripts/build-web.sh`); the server never
+  sees the secret half. Reads go through new views (`view`).
+- `find_server`: find a team's server before signing in, by domain (DNS
+  TXT record and the usual addresses, verified against the server's signed
+  company record), address or company name. Servers file their company
+  record under their name in the discovery table (`find_name`,
+  `store_name`; feature `discovery.names`).
+- Servers announce themselves on the local network (Bonjour/mDNS,
+  `_blastfurnace._tcp`), and `find_server` with an empty query lists them
+  and the Blastfurnace servers on your Tailscale network.
+- Servers on a Tailscale network serve HTTPS on their tailnet address with
+  Tailscale's Let's Encrypt certificate, renewed while running
+  (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
+  on). `--https-listen` serves a certificate on a second address (such as
+  `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
+- Admin settings: `flag: true` marks a setting a command-line flag
+  overrides; new settings for the largest upload, sign-in attempts, AI
+  answers per hour and the default digest hour; `GET /v1/admin/firewall`
+  and `GET /v1/admin/ai/providers` work with an admin key; the startup
+  lines are in the admin log.
+- `log_retention` without `days` answers the current setting; `log_escrow
+  remove=<fingerprint>` removes an escrow holder (new segments only).
+- Running the server from an app: health checks (`admin.health`), typed
+  settings saved for the next start and marked when they need a restart
+  (`admin.settings`), the server's log lines and its encrypted log
+  segments (`admin.logs`), and admin keys a supervisor such as Syrup's
+  agent can hold (`admin.keys`, `blastfurnace-server admin-key`). Client
+  actions `admin_health`, `admin_settings`, `set_admin_settings`,
+  `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
+  `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
+  `revoke_admin_key`.
+
+#### Federation, encryption and bridges
+
+- **Federation** (feature `federation`): two companies' servers can
+  share a space. A space admin invites a domain (`federation_invite`);
+  the other server's admin sees the request with the space's rules and a
+  verification code and accepts with a policy (retention, AI use, legal
+  hold, agents) or declines. The host orders the space and pushes to
+  partners, which pull to catch up, forward their own people's posts at
+  once and queue them for up to 7 days while the host is away. Each
+  company adds and removes only its own people; the host can mute or
+  remove a partner company and either side can disconnect and keep its
+  copy. Servers find each other by DNS SRV `_blastfurnace._tcp`, the
+  well-known document or the discovery table, pin each other's federation
+  keys (rotations are signed by the old key), and sign every request with
+  RFC 9421 HTTP signatures, refusing unsigned, replayed and unlinked
+  requests. Off until a server admin turns it on; per-peer rate limits,
+  size caps and a domain and key blocklist. New actions
+  `federation_status`, `federation_settings`, `federation_invite`,
+  `federation_requests`, `federation_accept`, `federation_decline`,
+  `federation_links`, `federation_mute`, `federation_disconnect`,
+  `federation_block`, `federation_rotate_key`, `federation_sync`;
+  spec §14; conformance checks with `--peer <url>`.
+- **Federation as a platform** (features `federation` 2, `voice` 2,
+  `hub` 2, `community.directory` 2). Files can be attached in shared
+  spaces (up to 20 MiB): a partner pushes its people's files to the host
+  before forwarding the `attach` (`POST /v1/federation/files`) and
+  fetches others' from the host on first read
+  (`GET /v1/federation/files/{id}`), each checked against the signed
+  event (spec §14.9). People of a partner join a shared space's voice
+  rooms and huddles through their own server, which relays every voice
+  request to the room's home (`POST /v1/federation/voice`); the home's
+  permissions decide and it mints SFU tokens and TURN credentials (spec
+  §14.10). A fork made with `community_import` can link with its
+  original once both owners agree (`community_fork_link`,
+  `community_fork_accept`, `community_fork_decline`,
+  `community_fork_stop`, `community_forks`), mirroring new posts one way
+  or both, with `moved_to` and `fork_links` shown on both pages (spec
+  §14.11). Communities (`hub_listed`) and apps (`app_list {hub: true}`)
+  can be published to a hub's directory as listings signed by the
+  server's federation key, with rounded counts; directories merge the
+  hub's checked listings marked `how: "hub"` (spec §16.9; the spec's
+  "Not in this version" is now §16.10). The reference hub fixture
+  serves listings. Tests: `crates/blastfurnace-client/tests/federation_platform.rs`
+  (two and three servers, and a hub).
+- **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
+  `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
+  are then sealed with MLS (RFC 9420) between its members' devices and the
+  server stores only ciphertext. Cipher suite
+  `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (X-Wing: ML-KEM-768 with
+  X25519); each MLS leaf is bound to its device's hybrid key. Sealed events
+  keep their signed outer form with the words taken out and an `e2ee`
+  field (`{epoch, ct}`); other spaces' events, ids and vectors are
+  unchanged. New op `mls_commit`, ordered one per epoch by the host.
+  Clients keep key packages stocked (`/v1/e2ee/key_packages`) and add or
+  remove devices as members change, on sync; `e2ee_status` shows who can
+  read. The server's AI, forge hooks and bot are refused in such spaces,
+  and connectors never hold keys. Federation: an encrypted space can be
+  shared (`rules.e2ee`), the partner's devices join the group with key
+  packages claimed from their server, and removing a company removes its
+  devices. Run reviews and artifacts are sealed too; files can't be
+  attached in an encrypted space yet. New dependencies, client only: `openmls` (now
+  0.10.0-rc.3; see Security), `openmls_libcrux_crypto`,
+  `openmls_basic_credential`, `openmls_memory_storage` and
+  `openmls_traits` (all MIT), with
+  the `libcrux` crates (Apache-2.0, formally verified) for X-Wing, ML-KEM
+  and ChaCha20-Poly1305, `hpke-rs` (MPL-2.0), `tls_codec`, `x25519-dalek`
+  and a few RustCrypto crates (MIT/Apache-2.0/BSD-3-Clause); `cargo deny`
+  passes.
+- **Hub** (feature `hub`, spec §16): the open protocol for an optional hub
+  between companies' servers, and the server's client for it. A hub is one
+  more peer, never an authority or a requirement: servers still find each
+  other through DNS, well-known documents and the discovery table and
+  federate directly. An admin points the server at any hub, pins its key
+  (every hub answer is signed and bound to its request) and turns each
+  service on separately; all are off by default (`hub_settings`,
+  `hub_status`, `hub_sync`). **Directory**: a profile signed by the
+  federation key and countersigned by the company key (`hub_publish`),
+  lookups by name or domain (`hub_lookup`, and the last step of
+  federation discovery; `find_server` takes an optional `hub`), and a
+  verified badge after a DNS TXT proof (`hub_verify_domain`). **Invite
+  links** that resolve to the invited company's server or say it has none
+  (`hub_invite_link`, `hub_invite_resolve`). **Relay**: a server behind
+  NAT or offline still federates; requests keep their RFC 9421 signature
+  (tag `blastfurnace-federation-relay-v1`, up to 7 days), are sealed with
+  HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key and
+  answered with signed, sealed replies, so the hub can neither read nor
+  forge them; links show `via_hub`. **Push**: content-free wake-ups by
+  opaque handle (`hub_push_register`). **Blocklist** (signed, opt-in,
+  added to federation's blocks) and **abuse reports** to the reported
+  server's admin (`hub_report`). The uptime and backup host is specified
+  as future work. A minimal reference hub is a test fixture only.
+- **Weld** (feature `weld`, spec §15): link a space with a channel in
+  another company's Slack workspace, like Slack Connect across the two
+  platforms. The Slack-facing **gateway** runs any operator's Slack app
+  (`weld_gateway`: OAuth installs, a generated manifest, signed events and
+  a `/weld` command) and relays to the company's server over federation's
+  signed requests, keeping no message content beyond a 24-hour delivery
+  queue; a company can also link directly with its own Slack app. A
+  server admin makes a one-time invite code (`weld_invite`), the Slack
+  admin runs `/weld connect <code>`, and the server admin accepts
+  (`weld_requests`, `weld_accept`), both seeing the other company and a
+  verification code; either side can end it (`weld_disconnect`, `/weld
+  disconnect`, removing or uninstalling the app). Slack messages become
+  posts and comments signed by @furnace with a `weld_message` card; the
+  space's posts reach Slack from the app labelled with name, company and
+  "via Blastfurnace". A notice goes up in the channel; the other side's
+  messages are kept only for the link's retention and never past 90 days
+  on a free Slack plan; welded spaces get the `local_only` AI label
+  (the server's AI then refuses cloud models), and agents receive Slack
+  text fenced as untrusted. The gateway starts as an unlisted beta: the
+  Slack Marketplace lists an app only after 10 active installs.
+- **Flux: Buzz and Nostr** (feature `flux`). Link spaces with Buzz
+  channels (NIP-29 groups) over Nostr. The server has its own secp256k1
+  key and publishes a profile, a relay list and a kind 31640
+  announcement with an ML-DSA attestation of its npub (also in
+  `/v1/company`). Forum roots become posts and replies nested comments
+  (NIP-10/NIP-22 threads); a stream channel becomes a post per day;
+  edits, deletes, reactions, mentions and file links sync both ways, and
+  every bridged item keeps its event id and Schnorr signature
+  (`flux_message` card). A relay client with NIP-42 sign-in and an
+  outbox that waits out offline relays. People link their Nostr keys
+  with a two-way proof (kinds 31641/31642). Approvals from Buzz are
+  recorded as classical-signed and never satisfy actions a space's
+  ApprovalPolicy keeps for native ML-DSA approvals. `--flux-node` runs a
+  server as a sidecar beside a Buzz relay (packaging/flux-node). Actions
+  `flux_status`, `flux_link`, `flux_links`, `flux_unlink`, `flux_rotate`,
+  `flux_node`, `flux_identity_start`, `flux_identity_finish`,
+  `flux_policy`, `flux_approval_request`, `flux_approvals`. New crate
+  `blastfurnace-flux`; new dependency `k256` (Apache-2.0 OR MIT).
+
+#### Projects and planning
+
+- **Sprints** (feature `sprints`). New op `sprint_set {sprint, name,
+  start, end, goal?, closed?, move_open_to?, archived?}`, managed by space
+  admins (and agents, for integrations); `task_set` gains `sprint`
+  (absent keeps, `clear: ["sprint"]` empties). Closing a sprint hands its
+  open tasks to `move_open_to` or the backlog and remembers how many it
+  carried. Actions `sprints {space}` (with velocity: planned and done
+  tasks and estimate minutes), `sprint_save`, `sprint_close`, and
+  `task_update {task, sprint}`; task rows carry `sprint`. Engine migration
+  12. See [docs/protocol/projects.md](docs/protocol/projects.md).
+- **Custom fields and statuses** (feature `fields`). New ops
+  `field_def_set {field, name, type, options?, archived?, removed?}`
+  (text, number, date, select, multi, person, url) and `status_def_set
+  {status, name, category, color?, position?, archived?}`, for space
+  admins; `task_set` gains `fields` (all values by field id, checked by
+  every replica against the space's fields) and `status_id` (a custom
+  status, whose category every replica stores as the task's `status`, so
+  done-ness reads the same everywhere). Actions `field_defs`,
+  `field_def_save`, `field_def_delete`, `task_fields_set`, `status_defs`,
+  `status_def_save`; `task_status` takes a custom status's id. Engine
+  migration 13.
+- **Epics** (feature `epics`). `task_set` gains `task_kind` (`task` or
+  `epic`) and `parent` (a task in the same space; every replica refuses
+  loops; `clear: ["parent"]` takes it out). Task rows carry `kind` and
+  `parent`, and epics `rollup: {total, done, estimate_minutes,
+  done_minutes, progress}` over every task under them. Engine migration
+  14.
+- **Repeating tasks** (feature `recurring`). `task_set` gains `repeat
+  {every: day|week|month|weekday, interval, until?}`, and on an occurrence
+  `repeat_of` and `occurrence`. The device that marks a repeating task
+  done signs the next occurrence with the id
+  `occurrence_id(first, n)` (SHA-256 of the series and number), and every
+  replica applies such a `task_set` only if the task doesn't exist yet, so
+  two devices marking it done make one. `task_status` answers `next`.
+  Engine migration 15.
+- **Budgets** (feature `budgets`). `PUT /v1/budget {space, amount,
+  currency, period: month|quarter|year|total}` for space admins and `GET
+  /v1/budget?space` for members: `{amount, currency, period, spent (from
+  spend, in the budget's currency), forecast (straight-line by the share of
+  the period gone), remaining, …}`. Actions `budget_set`, `budget`. Server
+  table `srv_budgets`; no engine migration.
 - **Time tracking** (feature `time`). Timers and hand-logged time on
   tasks and posts, as signed `time_set` / `time_delete` events in the
   task's space, so they sync to every member and work offline:
@@ -92,17 +298,250 @@ All notable changes are recorded here. The format follows
   spread from its start to its due date, the time logged, and their
   weekly capacity scaled to the range (`workload_capacity_set`; kept by
   the server, set by yourself or a server admin).
-- **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
-  of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
-  label}`, shaped as a post's, on the idea scale (Spark, Flame,
-  Wildfire): comments, reactions, reviews and pushes, here or on the
-  forge, weighted 1 to 3 and halving every 3 days, plus two for each
-  person beyond the author active in the last week (bots count half and
-  as one person). Merged and closed pull requests have none.
-  `sort=heat` ranks hottest first; the default order is unchanged and any
-  other sort is refused. The server keeps forge comments, reviews and
-  pushes per post as webhooks arrive (`srv_forge_pr_activity`); no engine
-  migration.
+- Gantt data: tasks can have a start date, be a milestone and depend on
+  other tasks in their space (finish-to-start, optional lag in days;
+  loops are refused). `gantt {space}` answers with everything a chart
+  needs; `task_depend` adds or removes one dependency. The new `task_set`
+  fields keep their value when left out, so older events still verify
+  and older apps don't wipe a plan (`tasks.dependencies`).
+- Goals: signed `goal_set` and `goal_link` ops; a goal has a target date,
+  owner, status and progress worked out from its linked tasks and posts
+  or set by hand. `goal`, `goals`, `goal_link` (`goals`).
+- Portfolios: named sets of project spaces kept on the server, private or
+  shared, with a roll-up per project (open, done and overdue tasks,
+  milestones coming, goals, heat, risk with reasons). `portfolios`,
+  `portfolio`, `set_portfolio` (`portfolios`).
+- Intake forms: space admins build a form (title, description, up to 20
+  fields of short or long text, choice, multiple choice, email, date,
+  number, checkbox or file link) in a page the server hosts, or with
+  `form_create`, `forms`, `form_update`, `form_delete` and
+  `form_submissions`. Each response becomes a task on a chosen post, a
+  Request post or a Counter ticket, written by @furnace with a
+  `form_submission` card. Internal forms take answers from anyone signed in;
+  public ones from anyone with the link, behind the Counter's
+  proof-of-work stamp, honeypot and rate limits (`forms`).
+- Workflows can start on a Bellows nudge, a reminder coming due or a
+  Bellows level changing (`workflows.bellows`), and on a form's response
+  (`workflows.forms`).
+- Simulate a workflow: try it against the space's latest fitting event, or
+  one you give, and see which conditions match and which steps would run
+  with their text filled in, without acting (`workflow_simulate`,
+  `workflows.simulate`).
+- Bellows daily digest: at each person's digest hour, @furnace sends a
+  direct message listing the nudges that waited for it (`bellows.digest`).
+- `when_build` reminders: fire when a pull request's CI turns green or red,
+  straight from the forge's webhook (`bellows.when_build`).
+
+#### Chat, communities and calls
+
+- **Everyday chat** (see [docs/PARITY.md](docs/PARITY.md) for how
+  Blastfurnace lines up with Slack and Discord). Pins (`pin`, `pins`,
+  feature `pins`); saved items with notes (`save`, `saved`; feature `saved`);
+  custom status, presence and do not disturb, which the Bellows treat as
+  quiet hours (`set_status`, `presence`; feature `status`); user groups mentioned
+  like people, and `@here`, `@channel`, `@everyone` reaching the whole
+  space (`usergroup`, `usergroups`, `usergroup_delete`; feature `usergroups`);
+  keyword notifications in Needs you (`set_keywords`, `keywords`; feature `keywords`);
+  scheduled messages, signed by your device and sent by the server at
+  their time (`schedule`, `scheduled`, `schedule_cancel`; feature `scheduled`);
+  link previews fetched with SSRF protection and never for encrypted
+  spaces (`unfurl`; feature `unfurl`); group direct messages (`dm`); forwarding
+  with attribution (`forward`); and spaces from templates (`templates`,
+  `create_from_template`, `space_template`). Handles of user groups and
+  `here`, `channel`, `everyone` can no longer be registered. No engine
+  migration: the lanes read group handles and keywords from the
+  replica's meta.
+- **Mutes, folders, categories, read receipts, translation and space
+  exports** (features `mute`, `folders`, `categories`, `receipts`,
+  `translate`, `space_export`). Mute a space or post for yourself, with an
+  end time, letting direct mentions through unless you say not; mutes,
+  your folders of spaces and your settings are the same on every device
+  (`GET /v1/personal?since=`). Server categories of spaces, ordered, made
+  by server admins, a space put in one with `manage.space`. Read receipts,
+  off by default (direct messages too), turned on per space; turning
+  yours off hides others'; in encrypted spaces only when everyone opted
+  in. `translate` by the server's AI, cached per language, off per space,
+  never in encrypted spaces. Space exports (whole space for admins, your
+  own for anyone) as a ZIP with Markdown, HTML, JSON, files, the signed
+  events and a signed manifest, downloadable for 7 days. Client actions
+  `mute`, `unmute`, `mutes`, `folder`, `folders`, `folder_delete`,
+  `personal`, `personal_prefs`, `categories`, `category`,
+  `space_category`, `receipts`, `receipts_set`, `translate`,
+  `translate_set`, `space_export`, `space_exports`,
+  `space_export_download`.
+- **Search filters** (`search` 2): `has:file|link|image|poll|task|pin`,
+  `is:unread|saved|pinned|thread|mine`, `mentions:`, `in:#name`,
+  `in:@handle`, `on:`, `during:`, and `-word` / `-"phrase"` to leave out;
+  on the device, so encrypted spaces too. The grammar is in docs/protocol/chat.md.
+- **Saved-item reminders** (`saved` 2): `save {remind_at}` sets a Bellows
+  reminder. **Scheduled messages in encrypted spaces** (`scheduled` 2):
+  held on the device and sealed when they go out.
+- **A link preview limit per person**: `unfurls_per_hour` (Settings ▸
+  Limits, default 120).
+- **Custom roles, moderation, auto-mod, custom emoji, polls and
+  community events** (features `roles`, `moderation`, `automod`, `emoji`,
+  `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
+  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema
+  9). Permissions are dotted names (`post.create`,
+  `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
+  built-in role (its defaults keep the old rules, voice's and
+  communities' included), the space's override of it and custom roles by
+  position; `Store::can` (engine) and `perms::can` (server, which voice
+  and `community::can` now call) are the one place permission checks go.
+  Communities' mute, timeout, ban and slow mode now sign `moderate`
+  events through @furnace, so there is one moderation model. The Discord
+  import makes Discord's roles into custom roles (no permissions; an
+  admin grants them). Replicas check the new ops always
+  and the older ops' permissions once a space has roles. Hierarchy:
+  nobody manages roles or people at or above their own highest role.
+  Timeouts, kicks, bans with deletion of recent words, warnings, slow
+  mode and a moderation log. Per-space auto-mod (keywords and safe
+  regular expressions, links, invite links, mention floods, repeats, new
+  accounts, capitals) that blocks, holds for a moderator (an alert card
+  from @furnace with Approve and Reject), warns, times out or alerts,
+  with role exemptions. Space and server-wide custom emoji and stickers
+  usable in reactions. Polls (single or multiple choice, closing time,
+  results visibility, anonymous polls tallied by the server). Community
+  events with a voice room, link or place, basic repeats, going and
+  interested RSVPs, Bellows reminders and an event card. Card buttons may
+  now run `automod_review`, `event_rsvp` and `poll_vote`.
+- **Communities and bot apps** (features `community`,
+  `community.directory`, `community.templates`, `apps`, `apps.commands`,
+  `apps.queue`). Products can launch inside a Blastfurnace community the
+  way bots launched in Slack and Discord.
+  - **Community spaces.** Join links with a web join page; lightweight
+    guest accounts; verification (none, email or approval); slow mode;
+    mute, timeout and ban; a report queue; proof-of-work stamps from the
+    Counter.
+  - **Self-serve.** Anyone may make a community or an app, under a
+    server policy (open, approval or off), with caps per person.
+  - **Directories.** Communities and apps, searchable by category, tag
+    and language, across federated servers.
+  - **Templates**, and **forks**: a signed export bundle, import on
+    another server, and `forked_from`/`moved_to` records.
+  - **Bot apps.** Apps with manifests and their own slash commands
+    (typed options checked by the server, `/app:command` when names
+    clash, autocomplete). Delivery by signed webhook or by polling, with
+    15-minute interaction tokens; streamed edits, files, cards and
+    `app_action` buttons (a new card action) whose `custom_id` comes back
+    to the app.
+  - **The queue.** Round robin between people, with concurrency limits,
+    quotas, cancel and a credits ledger.
+  - **Docs and checks.** A guide for product makers in
+    [docs/COMMUNITIES.md](docs/COMMUNITIES.md), and conformance checks
+    for the community and app endpoints.
+  - No new ops and no engine migration.
+- **Voice, video, screen sharing and stages** (features `voice`,
+  `voice.sfu`, `voice.stage`). Persistent voice and stage rooms in a space
+  and huddles on a space or a post, with signalling and room control in
+  the server and media in the apps: a WebRTC mesh for up to 6 people
+  (offers, answers and ICE relayed over a long-poll or SSE channel per
+  room), and for larger rooms and stages an SFU the admin runs, with
+  LiveKit-compatible room tokens (HS256 JWT) minted by the server and
+  recording links taken from its signed webhooks. ICE servers with
+  time-limited TURN credentials (draft-uberti-behave-turn-rest, for
+  coturn). Mute, deafen, video, screen, speaking and hand flags;
+  stages with speakers, audience counts, a request-to-speak queue,
+  invitations and a recording-consent notice; moderators server-mute,
+  kick, ban and lock. Who is in which room shows in `/v1/view/spaces`
+  and `/v1/view/feed`. A huddle gets an @furnace card with a Join button,
+  updated with its duration and participants when it ends. Agents may
+  only listen, and only where the room allows them. Permissions come from
+  one function, `perms::can(account, space, perm)` (`voice.connect`,
+  `voice.speak`, `voice.video`, `voice.screen`, `voice.manage`,
+  `voice.moderate`, `stage.moderate`), where custom roles plug in. New
+  card action `voice_join`. Client actions `voice_rooms`, `voice_room`,
+  `voice_room_create`, `voice_room_update`, `voice_room_delete`,
+  `huddle_start`, `huddle_end`, `voice_join`, `voice_leave`,
+  `voice_state`, `voice_signal`, `voice_poll`, `voice_token`,
+  `voice_ice`, `voice_moderate`, `voice_stage`, `voice_settings`. Server
+  tables only; no engine migration.
+- **Tuyeres: Blastfurnace on your messaging apps.** Nudges, reminders,
+  digests and @mentions also go out on Telegram, Discord, Matrix,
+  WhatsApp (Business Cloud API, with the 24-hour window and approved
+  templates), LINE, SMS through Twilio, and email through a relay. Server
+  admins set channels up (`channel_adapters`, `set_channel_adapter`, with
+  a kill switch each); people link their account with a one-time code
+  (`channel_link_code`, `channel_identities`, `channel_unlink`), order
+  their channels with fallback and pick what's sent (`delivery_prefs`,
+  `set_delivery_prefs`, using their Bellows quiet hours), and see what was
+  sent, delivered, read or failed (`delivery_receipts`). Replying to a
+  message comments on its thread with a `channel_message` card, and
+  `done`, `snooze 2h` and `not me` answer a nudge. Webhook signatures are
+  checked, inbound text passes the secret firewall and is rate-limited.
+  Features `channels`, `channels.inbound`.
+
+#### Agents, AI and code
+
+- **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
+  agent run in the spaces you're in, newest activity first, filtered by
+  space, state (`active`, `queued`, `running`, `paused`, `waiting`,
+  `done`, `failed`, `cancelled`, `review`), agent, node or `mine`, paged
+  by `before`, each with its post, space, agent, who asked, steps, node,
+  runner, review and artifacts. `agent_start` asks several agents at once
+  (a Request post, one comment mentioning them all, a queued run each).
+  `run_control` pauses, resumes, stops or retries a run (who asked, space
+  admins or the node's owner). `run_review` accepts a finished run or
+  sends it back with a note, which queues it again; `review_inbox` lists
+  what waits for your review. New: the run state `paused`, and the signed
+  ops `run_review` and `run_artifacts` (what a run made: plans,
+  screenshots, walkthroughs, diffs, Change posts, files). Nodes see pause
+  and stop on their next poll of `node_runs`, which now lists paused runs
+  too; `blastfurnace worker` suspends a paused command's process group and
+  kills a stopped one; the server's AI drops an answer for a run paused or
+  stopped meanwhile. Over HTTP: `GET /v1/runs`, `GET /v1/reviews/inbox`,
+  and `POST /v1/runs/{id}/control`, `/v1/runs/{id}/review` and
+  `/v1/agents/start`, which answer the ops for the caller to sign. Apps
+  from before this can't read events with the new state or ops.
+- **ACP Apprentices** (feature `acp`): coding agents that speak the Agent
+  Client Protocol (Claude Code and Codex through their ACP adapters,
+  Goose, Gemini CLI, OpenCode and the ACP registry's others) run a node's
+  runs. `blastfurnace worker acp=all` reads `acp.json` (agents with
+  command, args, an environment allowlist, a checkout per space or agent,
+  Apprentice handles, registry ids, a permission policy) and offers each
+  agent as runner `acp:<name>` in the node's signed `node_set`; Forge
+  Floor shows it and `acp_agents` lists them. A run starts the agent in
+  its own process group, opens a session in the run's folder and sends
+  the ask with the thread fenced as untrusted; plan entries and tool calls
+  become steps, the plan a `plan` artifact, the last message the result
+  comment. File and terminal requests are served inside the run's folder
+  only (no `..`, no symlink escapes, size caps). Permission requests
+  follow the node's policy (read-only allowed, the rest ask) or become an
+  `acp_permission` card on the run's post with the run waiting
+  (`needs_approval`); who asked or a reviewer answers with `run_permission`
+  (a new card action, confirmed before allowing), and ten minutes without
+  an answer denies. Pause suspends the agent's group, stop sends
+  `session/cancel`. `node_runs` now includes runs waiting for approval.
+- **Works with T3 Code** (feature `t3code`): `connect_t3 {space, url,
+  project?}` signs in to a T3 Code environment's MCP endpoint with OAuth
+  (PKCE) and follows its threads, by signed webhook (MCP events) when the
+  server has an https address and every three minutes regardless. Each
+  thread becomes a Discussion post with a `t3_thread` card; user and
+  agent messages arrive as comments, tool calls summarised; approvals and
+  questions show on the card, where reviewers answer a question or deny
+  and stop the turn (confirmed, audited). A turn that changed files
+  becomes a Change post with a `t3_change` card (files, `+A −D`, branch,
+  pull requests). `t3_action do: reply` writes into the thread without
+  the message coming back twice. New card action `t3_action` (spec
+  §5.13). Approving stays in T3 Code, which doesn't let other apps
+  approve. Also `t3_connections`, `t3_sign_in`, `t3_sync`,
+  `disconnect_t3`. See docs/RUNNING.md.
+- **Team skills** (feature `skills`): a company skill library in the
+  `SKILL.md` folder format of Claude Code and Codex. Proposals
+  (`skill_propose`, `blastfurnace skills publish`) become content-addressed
+  draft versions with a review post (diff, files that run code, prompt
+  firewall warnings) and a `skill` card whose Approve / Send back buttons
+  run the new card action `skill_review`; approved versions are signed
+  with the company key (`blastfurnace-skill-v1`). Grants to the company,
+  spaces or named Apprentices (`skill_grant`, `skill_revoke`); agents get
+  approved, granted skills through `skills_list` / `skill_get` (MCP tools
+  too, and listed in worker prompts); `skill_versions`,
+  `skill_rollback`; usage, stale and duplicate reports and a tidy-up hook
+  for the Maester (`skill_usage`, `skill_curate`, merges with
+  `merge_of`). `blastfurnace skills sync|list|publish|pull` writes
+  approved skills into `~/.claude/skills` and `~/.agents/skills` with a
+  manifest, checking signatures and never touching skills it didn't
+  write. Routes under `/v1/skills`. See docs/protocol/agents.md.
 - **Lending AI** (feature `ai.lend`). A member offers the AI on one of
   their nodes (Claude Code, Codex, an ACP agent or a provider key on their
   machine) to people, user groups or spaces, with limits (runs a day, at
@@ -133,262 +572,63 @@ All notable changes are recorded here. The format follows
   (`code_workspace_read`), so Smithy can index and search them and link
   them to the code. Local only: refused inside a server, never offered
   over MCP, absent from the web client.
-- **Federation as a platform** (features `federation` 2, `voice` 2,
-  `hub` 2, `community.directory` 2). Files can be attached in shared
-  spaces (up to 20 MiB): a partner pushes its people's files to the host
-  before forwarding the `attach` (`POST /v1/federation/files`) and
-  fetches others' from the host on first read
-  (`GET /v1/federation/files/{id}`), each checked against the signed
-  event (spec §14.9). People of a partner join a shared space's voice
-  rooms and huddles through their own server, which relays every voice
-  request to the room's home (`POST /v1/federation/voice`); the home's
-  permissions decide and it mints SFU tokens and TURN credentials (spec
-  §14.10). A fork made with `community_import` can link with its
-  original once both owners agree (`community_fork_link`,
-  `community_fork_accept`, `community_fork_decline`,
-  `community_fork_stop`, `community_forks`), mirroring new posts one way
-  or both, with `moved_to` and `fork_links` shown on both pages (spec
-  §14.11). Communities (`hub_listed`) and apps (`app_list {hub: true}`)
-  can be published to a hub's directory as listings signed by the
-  server's federation key, with rounded counts; directories merge the
-  hub's checked listings marked `how: "hub"` (spec §16.9; the spec's
-  "Not in this version" is now §16.10). The reference hub fixture
-  serves listings. Tests: `crates/blastfurnace-client/tests/federation_platform.rs`
-  (two and three servers, and a hub).
-- **Mutes, folders, categories, read receipts, translation and space
-  exports** (features `mute`, `folders`, `categories`, `receipts`,
-  `translate`, `space_export`). Mute a space or post for yourself, with an
-  end time, letting direct mentions through unless you say not; mutes,
-  your folders of spaces and your settings are the same on every device
-  (`GET /v1/personal?since=`). Server categories of spaces, ordered, made
-  by server admins, a space put in one with `manage.space`. Read receipts,
-  off by default (direct messages too), turned on per space; turning
-  yours off hides others'; in encrypted spaces only when everyone opted
-  in. `translate` by the server's AI, cached per language, off per space,
-  never in encrypted spaces. Space exports (whole space for admins, your
-  own for anyone) as a ZIP with Markdown, HTML, JSON, files, the signed
-  events and a signed manifest, downloadable for 7 days. Client actions
-  `mute`, `unmute`, `mutes`, `folder`, `folders`, `folder_delete`,
-  `personal`, `personal_prefs`, `categories`, `category`,
-  `space_category`, `receipts`, `receipts_set`, `translate`,
-  `translate_set`, `space_export`, `space_exports`,
-  `space_export_download`.
-- **Search filters** (`search` 2): `has:file|link|image|poll|task|pin`,
-  `is:unread|saved|pinned|thread|mine`, `mentions:`, `in:#name`,
-  `in:@handle`, `on:`, `during:`, and `-word` / `-"phrase"` to leave out;
-  on the device, so encrypted spaces too. The grammar is in docs/protocol/chat.md.
-- **Saved-item reminders** (`saved` 2): `save {remind_at}` sets a Bellows
-  reminder. **Scheduled messages in encrypted spaces** (`scheduled` 2):
-  held on the device and sealed when they go out.
-- **Discord data packages and media** (`smelter` 2): anyone imports their
-  own direct and group messages from Discord's data package, as direct
-  messages here; files in a DiscordChatExporter export (or beside a
-  package's messages) are attached.
-- **A link preview limit per person**: `unfurls_per_hour` (Settings ▸
-  Limits, default 120).
-
-- **Custom roles, moderation, auto-mod, custom emoji, polls and
-  community events** (features `roles`, `moderation`, `automod`, `emoji`,
-  `polls`, `events.rsvp`). New signed ops `role_set`, `role_assign`,
-  `moderate`, `emoji_set`, `poll_set` and `poll_vote` (engine schema
-  9). Permissions are dotted names (`post.create`,
-  `moderate.ban`, `voice.speak`, `members.moderate`, …) worked out from the
-  built-in role (its defaults keep the old rules, voice's and
-  communities' included), the space's override of it and custom roles by
-  position; `Store::can` (engine) and `perms::can` (server, which voice
-  and `community::can` now call) are the one place permission checks go.
-  Communities' mute, timeout, ban and slow mode now sign `moderate`
-  events through @furnace, so there is one moderation model. The Discord
-  import makes Discord's roles into custom roles (no permissions; an
-  admin grants them). Replicas check the new ops always
-  and the older ops' permissions once a space has roles. Hierarchy:
-  nobody manages roles or people at or above their own highest role.
-  Timeouts, kicks, bans with deletion of recent words, warnings, slow
-  mode and a moderation log. Per-space auto-mod (keywords and safe
-  regular expressions, links, invite links, mention floods, repeats, new
-  accounts, capitals) that blocks, holds for a moderator (an alert card
-  from @furnace with Approve and Reject), warns, times out or alerts,
-  with role exemptions. Space and server-wide custom emoji and stickers
-  usable in reactions. Polls (single or multiple choice, closing time,
-  results visibility, anonymous polls tallied by the server). Community
-  events with a voice room, link or place, basic repeats, going and
-  interested RSVPs, Bellows reminders and an event card. Card buttons may
-  now run `automod_review`, `event_rsvp` and `poll_vote`.
-
-- **Communities and bot apps** (features `community`,
-  `community.directory`, `community.templates`, `apps`, `apps.commands`,
-  `apps.queue`). Products can launch inside a Blastfurnace community the
-  way bots launched in Slack and Discord.
-  - **Community spaces.** Join links with a web join page; lightweight
-    guest accounts; verification (none, email or approval); slow mode;
-    mute, timeout and ban; a report queue; proof-of-work stamps from the
-    Counter.
-  - **Self-serve.** Anyone may make a community or an app, under a
-    server policy (open, approval or off), with caps per person.
-  - **Directories.** Communities and apps, searchable by category, tag
-    and language, across federated servers.
-  - **Templates**, and **forks**: a signed export bundle, import on
-    another server, and `forked_from`/`moved_to` records.
-  - **Bot apps.** Apps with manifests and their own slash commands
-    (typed options checked by the server, `/app:command` when names
-    clash, autocomplete). Delivery by signed webhook or by polling, with
-    15-minute interaction tokens; streamed edits, files, cards and
-    `app_action` buttons (a new card action) whose `custom_id` comes back
-    to the app.
-  - **The queue.** Round robin between people, with concurrency limits,
-    quotas, cancel and a credits ledger.
-  - **Docs and checks.** A guide for product makers in
-    [docs/COMMUNITIES.md](docs/COMMUNITIES.md), and conformance checks
-    for the community and app endpoints.
-  - No new ops and no engine migration.
-
-- `desk_report_csv {space, from?, to?, to_file?}`: the Counter's per-ticket
-  CSV through the client core, as text or saved to a file on the device;
-  `counter_setup {business_hours: false}` (or `{}`) turns business hours
-  off.
-- **Everyday chat** (see [docs/PARITY.md](docs/PARITY.md) for how
-  Blastfurnace lines up with Slack and Discord). Pins (`pin`, `pins`,
-  feature `pins`); saved items with notes (`save`, `saved`; feature `saved`);
-  custom status, presence and do not disturb, which the Bellows treat as
-  quiet hours (`set_status`, `presence`; feature `status`); user groups mentioned
-  like people, and `@here`, `@channel`, `@everyone` reaching the whole
-  space (`usergroup`, `usergroups`, `usergroup_delete`; feature `usergroups`);
-  keyword notifications in Needs you (`set_keywords`, `keywords`; feature `keywords`);
-  scheduled messages, signed by your device and sent by the server at
-  their time (`schedule`, `scheduled`, `schedule_cancel`; feature `scheduled`);
-  link previews fetched with SSRF protection and never for encrypted
-  spaces (`unfurl`; feature `unfurl`); group direct messages (`dm`); forwarding
-  with attribution (`forward`); and spaces from templates (`templates`,
-  `create_from_template`, `space_template`). Handles of user groups and
-  `here`, `channel`, `everyone` can no longer be registered. No engine
-  migration: the lanes read group handles and keywords from the
-  replica's meta.
-
-- **Discord import.** The Smelter reads DiscordChatExporter's JSON (one
-  file, or a ZIP with media): channels and forum posts become spaces and
-  posts, replies and threads comments, with reactions, embeds on the
-  card, pins, and attachments as links (never downloaded); roles are
-  listed in the preview and kept for mapping later
-  (`smelter_preview {source: "discord", …}`).
-- **Voice, video, screen sharing and stages** (features `voice`,
-  `voice.sfu`, `voice.stage`). Persistent voice and stage rooms in a space
-  and huddles on a space or a post, with signalling and room control in
-  the server and media in the apps: a WebRTC mesh for up to 6 people
-  (offers, answers and ICE relayed over a long-poll or SSE channel per
-  room), and for larger rooms and stages an SFU the admin runs, with
-  LiveKit-compatible room tokens (HS256 JWT) minted by the server and
-  recording links taken from its signed webhooks. ICE servers with
-  time-limited TURN credentials (draft-uberti-behave-turn-rest, for
-  coturn). Mute, deafen, video, screen, speaking and hand flags;
-  stages with speakers, audience counts, a request-to-speak queue,
-  invitations and a recording-consent notice; moderators server-mute,
-  kick, ban and lock. Who is in which room shows in `/v1/view/spaces`
-  and `/v1/view/feed`. A huddle gets an @furnace card with a Join button,
-  updated with its duration and participants when it ends. Agents may
-  only listen, and only where the room allows them. Permissions come from
-  one function, `perms::can(account, space, perm)` (`voice.connect`,
-  `voice.speak`, `voice.video`, `voice.screen`, `voice.manage`,
-  `voice.moderate`, `stage.moderate`), where custom roles plug in. New
-  card action `voice_join`. Client actions `voice_rooms`, `voice_room`,
-  `voice_room_create`, `voice_room_update`, `voice_room_delete`,
-  `huddle_start`, `huddle_end`, `voice_join`, `voice_leave`,
-  `voice_state`, `voice_signal`, `voice_poll`, `voice_token`,
-  `voice_ice`, `voice_moderate`, `voice_stage`, `voice_settings`. Server
-  tables only; no engine migration.
-
-- **"via" on content.** Posts and comments signed by a device the server
-  signs for (a connector, an integration token or a space hook) carry
-  `via: {kind: connector | integration | space_hook, name}` next to
-  `author`: post cards in `feed`, `lanes` and `tree`, each comment of
-  `tree`, comment previews, `search`/`find` hits, and the server's
-  `/v1/view/feed` and `/v1/view/post/{post}`. Left out for a person's own
-  devices. Taken from the directory's marks, kept on the replica in the
-  meta table (no migration); replicas read the directory once more after
-  upgrading.
-
-- **Project mail 2** (feature `mail` version 2). A Mail tab list
-  (`mail_threads`: each email thread's title, last message, people,
-  message count, unread and held mail); held mail keeps its attachments
-  until a space admin accepts it (then attached) or rejects it (then
-  deleted; held mail goes after 30 days); stakeholder digests and
-  notifications carry `List-Unsubscribe` (mailto and https) with RFC 8058
-  one-click `List-Unsubscribe-Post` and a footer link, and members see who
-  unsubscribed; digest hour and time zone per space (`space_mail_set
-  {digest_hour, time_zone}`) and per stakeholder, defaulting to the
-  server's; delivery status from the relay (DSNs posted to the inbound
-  webhook, or JSON to `/v1/mail/status`) shown per outbox item, with hard
-  bounces marking the address and stopping automatic mail to it.
-- **The Counter for customers' sites, apps and mail** (features
-  `counter.widget`, `counter.sdk`, `counter.mail`, `counter.sla`,
-  `counter.reports`; `counter` stays at version 1). A widget
-  (`/desk/{slug}/widget.js`, one script tag) opens the desk in a frame on
-  the origins a space admin lists (`widget_origins`), with
-  `frame-ancestors` and origin-checked `postMessage`, and CORS for the
-  same origins. A documented public API ([docs/COUNTER-SDK.md](docs/COUNTER-SDK.md)):
-  ticket tokens in `X-Counter-Token`, a mailed customer link
-  (`POST …/link`, `GET …/mine`, `X-Counter-Customer`) to list all of a
-  customer's tickets, Forecourt topics (`POST …/forum`, with
-  `forum_posting` off, review or open), search and votes, and a small
-  JavaScript client (`/desk/{slug}/sdk.js`). Mail through project mail:
-  `<slug>+desk@` the mail domain, and outsiders writing to the space's
-  address, open tickets; customers' replies (by reply address,
-  In-Reply-To or `[#n]`) land on their ticket as customer messages; staff
-  replies go out through the relay with a reply address. SLAs:
-  resolution targets beside first-response ones, a warning point,
-  business hours with a time zone, a clock that stops while waiting on
-  the customer, `sla` on every ticket, and warning and breach cards in
-  the thread that nudge the owner. Reports: `desk_report` (opened,
-  closed, median first response and resolution, SLA met %, by priority,
-  owner and tag, top suggestions by votes) and a CSV export for space
-  admins. Tickets have tags. `counter_setup` now changes only the
-  settings it's given. The desk's page uses a script nonce instead of
-  `'unsafe-inline'` scripts.
-- **End-to-end encrypted spaces** (feature `e2ee`). `create_space` takes
-  `e2ee: true`; the space's posts, comments, tasks, goals, runs and lists
-  are then sealed with MLS (RFC 9420) between its members' devices and the
-  server stores only ciphertext. Cipher suite
-  `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (X-Wing: ML-KEM-768 with
-  X25519); each MLS leaf is bound to its device's hybrid key. Sealed events
-  keep their signed outer form with the words taken out and an `e2ee`
-  field (`{epoch, ct}`); other spaces' events, ids and vectors are
-  unchanged. New op `mls_commit`, ordered one per epoch by the host.
-  Clients keep key packages stocked (`/v1/e2ee/key_packages`) and add or
-  remove devices as members change, on sync; `e2ee_status` shows who can
-  read. The server's AI, forge hooks and bot are refused in such spaces,
-  and connectors never hold keys. Federation: an encrypted space can be
-  shared (`rules.e2ee`), the partner's devices join the group with key
-  packages claimed from their server, and removing a company removes its
-  devices. Run reviews and artifacts are sealed too; files can't be
-  attached in an encrypted space yet. New dependencies, client only: `openmls` 0.8,
-  `openmls_libcrux_crypto` 0.3, `openmls_basic_credential`,
-  `openmls_memory_storage` and `openmls_traits` 0.5 (all MIT), with
-  the `libcrux` crates (Apache-2.0, formally verified) for X-Wing, ML-KEM
-  and ChaCha20-Poly1305, `hpke-rs` (MPL-2.0), `tls_codec`, `x25519-dalek`
-  and a few RustCrypto crates (MIT/Apache-2.0/BSD-3-Clause); `cargo deny`
-  passes.
-- **Hub** (feature `hub`, spec §16): the open protocol for an optional hub
-  between companies' servers, and the server's client for it. A hub is one
-  more peer, never an authority or a requirement: servers still find each
-  other through DNS, well-known documents and the discovery table and
-  federate directly. An admin points the server at any hub, pins its key
-  (every hub answer is signed and bound to its request) and turns each
-  service on separately; all are off by default (`hub_settings`,
-  `hub_status`, `hub_sync`). **Directory**: a profile signed by the
-  federation key and countersigned by the company key (`hub_publish`),
-  lookups by name or domain (`hub_lookup`, and the last step of
-  federation discovery; `find_server` takes an optional `hub`), and a
-  verified badge after a DNS TXT proof (`hub_verify_domain`). **Invite
-  links** that resolve to the invited company's server or say it has none
-  (`hub_invite_link`, `hub_invite_resolve`). **Relay**: a server behind
-  NAT or offline still federates; requests keep their RFC 9421 signature
-  (tag `blastfurnace-federation-relay-v1`, up to 7 days), are sealed with
-  HPKE X-Wing (ML-KEM-768 + X25519) to the receiver's relay key and
-  answered with signed, sealed replies, so the hub can neither read nor
-  forge them; links show `via_hub`. **Push**: content-free wake-ups by
-  opaque handle (`hub_push_register`). **Blocklist** (signed, opt-in,
-  added to federation's blocks) and **abuse reports** to the reported
-  server's admin (`hub_report`). The uptime and backup host is specified
-  as future work. A minimal reference hub is a test fixture only.
+- Claude and ChatGPT connectors (`mcp.remote`): the server is a remote
+  MCP server at `/mcp` (Streamable HTTP) with OAuth 2.1 sign-in
+  (discovery, dynamic registration, PKCE). `/mcp?space=<id>` keeps the
+  connector to one workspace. Each connector is a revocable device of the
+  person's account. Client actions `connector_url`, `connectors`,
+  `disconnect_connector`. `blastfurnace mcp space=<id>` scopes a stdio
+  session the same way; the MCP server code moved into the client crate
+  (`blastfurnace_client::mcp`).
+- Remote MCP servers for agents (`mcp`): add one per space with OAuth
+  sign-in (discovery, dynamic registration, PKCE), grant it to
+  Apprentices, call it through the server (`/v1/mcp/{id}/rpc`), and see
+  every tool call per run. Client actions `mcp_add`, `mcp_servers`,
+  `mcp_sign_in`, `mcp_grant`, `mcp_remove`, `mcp_tools`, `mcp_call`,
+  `mcp_calls`, `mcp_config`.
+- The server's AI can use Claude Code or Codex signed in on its machine
+  (`claude-code`, `codex`: your Claude or ChatGPT plan, as a model with
+  no tools), and an API key for any of 30 providers in FrontierStack's
+  order (`GET /v1/ai/providers`, `server_ai_providers`, feature
+  `ai.providers`); `custom` is any OpenAI-compatible server, and `claude`
+  stays as the older name for `anthropic`.
+- Members ask the server's AI directly (`POST /v1/ai/complete`,
+  `ai_complete`, feature `ai.complete`, 60 an hour each), so apps with no
+  AI of their own can use the server's plan or key; on Spend, in the
+  encrypted log, through the secret firewall.
+- The server's AI can use your subscriptions through VibeProxy
+  (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
+  and lists the models an OpenAI-compatible provider offers
+  (`GET /v1/admin/ai/models`, `server_ai_models`). Client actions
+  `server_ai` and `set_server_ai`. Worker docs show Codex
+  (`runner=codex command='codex exec'`) next to Claude Code.
+- Forge write-back: comment, close, reopen and label a pull request or
+  issue on Gitea, Forgejo or GitHub from its post, with your own token or
+  the connection's (`forge.write`).
+- **Settling pull requests from Blastfurnace** (features `forge.merge`
+  and `forge.review`): `forge_action do: "merge" {method?: merge |
+  squash | rebase, delete_branch?}` and `do: "review" {event: approve |
+  request_changes | comment, body?}` on Gitea, Forgejo, GitHub and
+  GitLab, and reviews of Radicle patches through `rad patch review`.
+  Open pull request cards get Merge, Approve and Request changes
+  buttons, which ask first (`card_action` needs `confirmed: true`).
+  Merging a pull request that is merged, closed or that the forge says
+  can't be merged is refused; a merge shows on the post at once, and the
+  forge's webhook doesn't repeat it. `pull_requests {space?, state?,
+  limit?}` (`GET /v1/forge/pulls`) lists pull requests across your
+  spaces with their CI checks, mergeability and latest review, kept from
+  the forges' webhooks.
+- **Pull requests ranked by heat** (feature `forge.merge` 2). Every row
+  of `pull_requests` / `GET /v1/forge/pulls` has `heat: {score, level,
+  label}`, shaped as a post's, on the idea scale (Spark, Flame,
+  Wildfire): comments, reactions, reviews and pushes, here or on the
+  forge, weighted 1 to 3 and halving every 3 days, plus two for each
+  person beyond the author active in the last week (bots count half and
+  as one person). Merged and closed pull requests have none.
+  `sort=heat` ranks hottest first; the default order is unchanged and any
+  other sort is refused. The server keeps forge comments, reviews and
+  pushes per post as webhooks arrive (`srv_forge_pr_activity`); no engine
+  migration.
 - **Stacks, merge queue, swarms and releases** for forge posts (features
   `forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`; see
   docs/protocol/forge.md). Stacked pull requests (by base branch, jj change
@@ -408,25 +648,38 @@ All notable changes are recorded here. The format follows
   `jj_publish` now also sends each change's parent. Exercised against
   stand-in Gitea and GitHub APIs; GitLab and GitHub's merge queue are from
   their documentation only.
-- **ACP Apprentices** (feature `acp`): coding agents that speak the Agent
-  Client Protocol (Claude Code and Codex through their ACP adapters,
-  Goose, Gemini CLI, OpenCode and the ACP registry's others) run a node's
-  runs. `blastfurnace worker acp=all` reads `acp.json` (agents with
-  command, args, an environment allowlist, a checkout per space or agent,
-  Apprentice handles, registry ids, a permission policy) and offers each
-  agent as runner `acp:<name>` in the node's signed `node_set`; Forge
-  Floor shows it and `acp_agents` lists them. A run starts the agent in
-  its own process group, opens a session in the run's folder and sends
-  the ask with the thread fenced as untrusted; plan entries and tool calls
-  become steps, the plan a `plan` artifact, the last message the result
-  comment. File and terminal requests are served inside the run's folder
-  only (no `..`, no symlink escapes, size caps). Permission requests
-  follow the node's policy (read-only allowed, the rest ask) or become an
-  `acp_permission` card on the run's post with the run waiting
-  (`needs_approval`); who asked or a reviewer answers with `run_permission`
-  (a new card action, confirmed before allowing), and ten minutes without
-  an answer denies. Pause suspends the agent's group, stop sends
-  `session/cancel`. `node_runs` now includes runs waiting for approval.
+- GitLab: merge requests, issues, comments, pipelines and releases arrive
+  as posts and notes like the other forges, pipelines wake build
+  reminders, and write-back (comment, close, reopen, label) uses GitLab's
+  API (`connect_forge` with `forge=gitlab`).
+- **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
+  (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
+  follows a repository through a seed node's radicle-httpd, read every
+  five minutes or on `forge_sync`. Patches become Change posts and issues
+  Request posts with `radicle_patch` / `radicle_issue` cards (State,
+  Author, Revision, Base/Head, Link); new revisions and comments arrive
+  as notes, once; merged, archived and closed items resolve their post.
+  Write-back (`forge_action` comment, close, reopen) runs the `rad`
+  command only when the host sets `BLASTFURNACE_RAD_CLI`; otherwise cards
+  just link to the patch or issue. See docs/RUNNING.md.
+- Jujutsu: posts link to jj changes, keyed by change id so the link
+  survives rewrites. `jj_changes` reads a local jj repository,
+  `jj_publish` tells the server which commits belong to which change,
+  pull request posts link to the change at their head and name it when
+  the head moves, and `changes` / `link_change` read and add links
+  (`changes`).
+- **UI maps for the Mac apps** (macOS only). `blastfurnace ui map`,
+  `ui state`, `ui do <id>` and `ui go <screen>` (`--app <bundle id>`;
+  Smithy by default), and the client actions `ui_map`, `ui_state`,
+  `ui_do` and `ui_go`, offered as tools by the local `blastfurnace mcp`,
+  read an app's bundled `UIMap.json` (`uimap/1`) and its live
+  `ui-state.json`, and press an element or show a screen by
+  its id (row templates match by `id_pattern`) through the app's own `blastfurnace://ui/…` URL. Unknown ids are
+  refused; a control that runs a core action names it. Refused inside a
+  server (connectors, `/mcp`).
+
+#### Integrations, imports and customers
+
 - **Integrations** (features `integrations`, `rest.writes`,
   `space_hooks`, `cards.links`; guide in docs/INTEGRATIONS.md). People
   make integration tokens (`bfit_…`) for apps such as Butter, for chosen
@@ -465,212 +718,47 @@ All notable changes are recorded here. The format follows
   (`email_post`) send a post or comment with a signed reply address.
   Mail goes out through the email channel's relay. Adds the `mail-parser`
   crate (Apache-2.0 OR MIT) to the server.
-- **Weld** (feature `weld`, spec §15): link a space with a channel in
-  another company's Slack workspace, like Slack Connect across the two
-  platforms. The Slack-facing **gateway** runs any operator's Slack app
-  (`weld_gateway`: OAuth installs, a generated manifest, signed events and
-  a `/weld` command) and relays to the company's server over federation's
-  signed requests, keeping no message content beyond a 24-hour delivery
-  queue; a company can also link directly with its own Slack app. A
-  server admin makes a one-time invite code (`weld_invite`), the Slack
-  admin runs `/weld connect <code>`, and the server admin accepts
-  (`weld_requests`, `weld_accept`), both seeing the other company and a
-  verification code; either side can end it (`weld_disconnect`, `/weld
-  disconnect`, removing or uninstalling the app). Slack messages become
-  posts and comments signed by @furnace with a `weld_message` card; the
-  space's posts reach Slack from the app labelled with name, company and
-  "via Blastfurnace". A notice goes up in the channel; the other side's
-  messages are kept only for the link's retention and never past 90 days
-  on a free Slack plan; welded spaces get the `local_only` AI label
-  (the server's AI then refuses cloud models), and agents receive Slack
-  text fenced as untrusted. The gateway starts as an unlisted beta: the
-  Slack Marketplace lists an app only after 10 active installs.
-- **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
-  agent run in the spaces you're in, newest activity first, filtered by
-  space, state (`active`, `queued`, `running`, `paused`, `waiting`,
-  `done`, `failed`, `cancelled`, `review`), agent, node or `mine`, paged
-  by `before`, each with its post, space, agent, who asked, steps, node,
-  runner, review and artifacts. `agent_start` asks several agents at once
-  (a Request post, one comment mentioning them all, a queued run each).
-  `run_control` pauses, resumes, stops or retries a run (who asked, space
-  admins or the node's owner). `run_review` accepts a finished run or
-  sends it back with a note, which queues it again; `review_inbox` lists
-  what waits for your review. New: the run state `paused`, and the signed
-  ops `run_review` and `run_artifacts` (what a run made: plans,
-  screenshots, walkthroughs, diffs, Change posts, files). Nodes see pause
-  and stop on their next poll of `node_runs`, which now lists paused runs
-  too; `blastfurnace worker` suspends a paused command's process group and
-  kills a stopped one; the server's AI drops an answer for a run paused or
-  stopped meanwhile. Over HTTP: `GET /v1/runs`, `GET /v1/reviews/inbox`,
-  and `POST /v1/runs/{id}/control`, `/v1/runs/{id}/review` and
-  `/v1/agents/start`, which answer the ops for the caller to sign. Apps
-  from before this can't read events with the new state or ops.
-- **File attachments** (feature `files.attachments`): any file on a post,
-  a comment or a Library document. Files go up in pieces under the upload
-  limit (`/v1/files/uploads`, finished with a SHA-256 check, the whole at
-  most `upload_limit_mb`) and are kept encrypted (AES-256-GCM, a key per
-  blob wrapped by a server key in the encrypted database, the same
-  content stored once). A new signed op, `attach {target, file: {id, name,
-  mime, size, sha256, width?, height?}, on}`, puts a file on a post or
-  comment; deleting the post or comment redacts it, ends access and
-  deletes the file. Members download with `GET /v1/files/{id}` (ranges,
-  always as a download, `nosniff`, sandboxed). Client actions
-  `file_upload`, `attach`, `file_download`, `attachments`, `file_info`,
-  `library_file`, and `files` on `post` and `comment`; `tree` lists
-  attachments; `blastfurnace upload <path> --post p_…`. Attaching in a
-  space another server hosts isn't supported yet. New direct dependencies
-  `aes-gcm` and `http-body` (already in the lock file).
-
-- **The Smelter: importing history** (feature `smelter`). A Slack
-  workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
-  Basecamp projects (through their API with the live connectors' clients,
-  or a Trello JSON, Jira, Asana, Linear, ClickUp or monday.com CSV), become
-  posts signed by @furnace with an `imported` card (Source, Original
-  author, Original date, Link): channels and projects go to spaces (picked,
-  made, or as labels), messages and issues to posts, replies and comments
-  to comments, issues get tasks with status, matched assignee, due date,
-  priority and labels. `smelter_preview` shows counts and the plan without
-  writing; `smelter_import` runs it in the background (`smelter_jobs`,
-  `smelter_job`, `smelter_cancel`); files go up with `smelter_upload` in
-  pieces. An import map keeps every old id, so imports run again skip what
-  they brought, and a tongs, Basecamp or Slack connection made afterwards
-  carries on with the imported posts. ZIPs are checked for path traversal,
-  bombs and sizes; text passes the secret firewall. New dependencies:
-  `miniz_oxide` (pure-Rust inflate, MIT/Zlib/Apache-2.0, with `adler2`)
-  and `crc32fast` (MIT/Apache-2.0, already in the lock file).
-- **Federation** (feature `federation`): two companies' servers can
-  share a space. A space admin invites a domain (`federation_invite`);
-  the other server's admin sees the request with the space's rules and a
-  verification code and accepts with a policy (retention, AI use, legal
-  hold, agents) or declines. The host orders the space and pushes to
-  partners, which pull to catch up, forward their own people's posts at
-  once and queue them for up to 7 days while the host is away. Each
-  company adds and removes only its own people; the host can mute or
-  remove a partner company and either side can disconnect and keep its
-  copy. Servers find each other by DNS SRV `_blastfurnace._tcp`, the
-  well-known document or the discovery table, pin each other's federation
-  keys (rotations are signed by the old key), and sign every request with
-  RFC 9421 HTTP signatures, refusing unsigned, replayed and unlinked
-  requests. Off until a server admin turns it on; per-peer rate limits,
-  size caps and a domain and key blocklist. New actions
-  `federation_status`, `federation_settings`, `federation_invite`,
-  `federation_requests`, `federation_accept`, `federation_decline`,
-  `federation_links`, `federation_mute`, `federation_disconnect`,
-  `federation_block`, `federation_rotate_key`, `federation_sync`;
-  spec §14; conformance checks with `--peer <url>`.
-- **Flux: Buzz and Nostr** (feature `flux`). Link spaces with Buzz
-  channels (NIP-29 groups) over Nostr. The server has its own secp256k1
-  key and publishes a profile, a relay list and a kind 31640
-  announcement with an ML-DSA attestation of its npub (also in
-  `/v1/company`). Forum roots become posts and replies nested comments
-  (NIP-10/NIP-22 threads); a stream channel becomes a post per day;
-  edits, deletes, reactions, mentions and file links sync both ways, and
-  every bridged item keeps its event id and Schnorr signature
-  (`flux_message` card). A relay client with NIP-42 sign-in and an
-  outbox that waits out offline relays. People link their Nostr keys
-  with a two-way proof (kinds 31641/31642). Approvals from Buzz are
-  recorded as classical-signed and never satisfy actions a space's
-  ApprovalPolicy keeps for native ML-DSA approvals. `--flux-node` runs a
-  server as a sidecar beside a Buzz relay (packaging/flux-node). Actions
-  `flux_status`, `flux_link`, `flux_links`, `flux_unlink`, `flux_rotate`,
-  `flux_node`, `flux_identity_start`, `flux_identity_finish`,
-  `flux_policy`, `flux_approval_request`, `flux_approvals`. New crate
-  `blastfurnace-flux`; new dependency `k256` (Apache-2.0 OR MIT).
-- **Works with T3 Code** (feature `t3code`): `connect_t3 {space, url,
-  project?}` signs in to a T3 Code environment's MCP endpoint with OAuth
-  (PKCE) and follows its threads, by signed webhook (MCP events) when the
-  server has an https address and every three minutes regardless. Each
-  thread becomes a Discussion post with a `t3_thread` card; user and
-  agent messages arrive as comments, tool calls summarised; approvals and
-  questions show on the card, where reviewers answer a question or deny
-  and stop the turn (confirmed, audited). A turn that changed files
-  becomes a Change post with a `t3_change` card (files, `+A −D`, branch,
-  pull requests). `t3_action do: reply` writes into the thread without
-  the message coming back twice. New card action `t3_action` (spec
-  §5.13). Approving stays in T3 Code, which doesn't let other apps
-  approve. Also `t3_connections`, `t3_sign_in`, `t3_sync`,
-  `disconnect_t3`. See docs/RUNNING.md.
-- **Settling pull requests from Blastfurnace** (features `forge.merge`
-  and `forge.review`): `forge_action do: "merge" {method?: merge |
-  squash | rebase, delete_branch?}` and `do: "review" {event: approve |
-  request_changes | comment, body?}` on Gitea, Forgejo, GitHub and
-  GitLab, and reviews of Radicle patches through `rad patch review`.
-  Open pull request cards get Merge, Approve and Request changes
-  buttons, which ask first (`card_action` needs `confirmed: true`).
-  Merging a pull request that is merged, closed or that the forge says
-  can't be merged is refused; a merge shows on the post at once, and the
-  forge's webhook doesn't repeat it. `pull_requests {space?, state?,
-  limit?}` (`GET /v1/forge/pulls`) lists pull requests across your
-  spaces with their CI checks, mergeability and latest review, kept from
-  the forges' webhooks.
-- **Team skills** (feature `skills`): a company skill library in the
-  `SKILL.md` folder format of Claude Code and Codex. Proposals
-  (`skill_propose`, `blastfurnace skills publish`) become content-addressed
-  draft versions with a review post (diff, files that run code, prompt
-  firewall warnings) and a `skill` card whose Approve / Send back buttons
-  run the new card action `skill_review`; approved versions are signed
-  with the company key (`blastfurnace-skill-v1`). Grants to the company,
-  spaces or named Apprentices (`skill_grant`, `skill_revoke`); agents get
-  approved, granted skills through `skills_list` / `skill_get` (MCP tools
-  too, and listed in worker prompts); `skill_versions`,
-  `skill_rollback`; usage, stale and duplicate reports and a tidy-up hook
-  for the Maester (`skill_usage`, `skill_curate`, merges with
-  `merge_of`). `blastfurnace skills sync|list|publish|pull` writes
-  approved skills into `~/.claude/skills` and `~/.agents/skills` with a
-  manifest, checking signatures and never touching skills it didn't
-  write. Routes under `/v1/skills`. See docs/protocol/agents.md.
-- **Radicle**, alongside the Gitea, Forgejo, GitHub and GitLab forges
-  (feature `forge.radicle`): `connect_radicle {space, rid, httpd}`
-  follows a repository through a seed node's radicle-httpd, read every
-  five minutes or on `forge_sync`. Patches become Change posts and issues
-  Request posts with `radicle_patch` / `radicle_issue` cards (State,
-  Author, Revision, Base/Head, Link); new revisions and comments arrive
-  as notes, once; merged, archived and closed items resolve their post.
-  Write-back (`forge_action` comment, close, reopen) runs the `rad`
-  command only when the host sets `BLASTFURNACE_RAD_CLI`; otherwise cards
-  just link to the patch or issue. See docs/RUNNING.md.
-- **The protocol specification**, as its own versioned document:
-  [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
-  written from the code with RFC 2119 requirements: canonical JSON, hybrid
-  Ed25519 + ML-DSA-65 signatures, events and which members each op must
-  carry, the rules every replica applies (roles, ordering, replays,
-  conflicts, branches, redaction), capabilities and feature names, the
-  HTTP API (sessions, devices, sync, errors, rate limits), webhooks,
-  discovery and anchoring. Test vectors in `docs/spec/vectors.json` are
-  made by the reference code, and a test keeps them true.
-- **`blastfurnace-conformance`**: a black-box suite that checks any server
-  over HTTP (`--server <url>`, `--json`, `--invite`): the capability
-  document, sign-in and devices, signed submit and sync, refusing bad
-  signatures, replays, out-of-order and future events, permissions, cards,
-  error shapes, and each optional feature the server advertises. Every
-  check cites its spec section. The reference server passes it in CI.
-- **Tuyeres: Blastfurnace on your messaging apps.** Nudges, reminders,
-  digests and @mentions also go out on Telegram, Discord, Matrix,
-  WhatsApp (Business Cloud API, with the 24-hour window and approved
-  templates), LINE, SMS through Twilio, and email through a relay. Server
-  admins set channels up (`channel_adapters`, `set_channel_adapter`, with
-  a kill switch each); people link their account with a one-time code
-  (`channel_link_code`, `channel_identities`, `channel_unlink`), order
-  their channels with fallback and pick what's sent (`delivery_prefs`,
-  `set_delivery_prefs`, using their Bellows quiet hours), and see what was
-  sent, delivered, read or failed (`delivery_receipts`). Replying to a
-  message comments on its thread with a `channel_message` card, and
-  `done`, `snooze 2h` and `not me` answer a nudge. Webhook signatures are
-  checked, inbound text passes the secret firewall and is rate-limited.
-  Features `channels`, `channels.inbound`.
-- Gantt data: tasks can have a start date, be a milestone and depend on
-  other tasks in their space (finish-to-start, optional lag in days;
-  loops are refused). `gantt {space}` answers with everything a chart
-  needs; `task_depend` adds or removes one dependency. The new `task_set`
-  fields keep their value when left out, so older events still verify
-  and older apps don't wipe a plan (`tasks.dependencies`).
-- Goals: signed `goal_set` and `goal_link` ops; a goal has a target date,
-  owner, status and progress worked out from its linked tasks and posts
-  or set by hand. `goal`, `goals`, `goal_link` (`goals`).
-- Portfolios: named sets of project spaces kept on the server, private or
-  shared, with a roll-up per project (open, done and overdue tasks,
-  milestones coming, goals, heat, risk with reasons). `portfolios`,
-  `portfolio`, `set_portfolio` (`portfolios`).
+- **Project mail 2** (feature `mail` version 2). A Mail tab list
+  (`mail_threads`: each email thread's title, last message, people,
+  message count, unread and held mail); held mail keeps its attachments
+  until a space admin accepts it (then attached) or rejects it (then
+  deleted; held mail goes after 30 days); stakeholder digests and
+  notifications carry `List-Unsubscribe` (mailto and https) with RFC 8058
+  one-click `List-Unsubscribe-Post` and a footer link, and members see who
+  unsubscribed; digest hour and time zone per space (`space_mail_set
+  {digest_hour, time_zone}`) and per stakeholder, defaulting to the
+  server's; delivery status from the relay (DSNs posted to the inbound
+  webhook, or JSON to `/v1/mail/status`) shown per outbox item, with hard
+  bounces marking the address and stopping automatic mail to it.
+- **The Counter for customers' sites, apps and mail** (features
+  `counter.widget`, `counter.sdk`, `counter.mail`, `counter.sla`,
+  `counter.reports`; `counter` stays at version 1). A widget
+  (`/desk/{slug}/widget.js`, one script tag) opens the desk in a frame on
+  the origins a space admin lists (`widget_origins`), with
+  `frame-ancestors` and origin-checked `postMessage`, and CORS for the
+  same origins. A documented public API ([docs/COUNTER-SDK.md](docs/COUNTER-SDK.md)):
+  ticket tokens in `X-Counter-Token`, a mailed customer link
+  (`POST …/link`, `GET …/mine`, `X-Counter-Customer`) to list all of a
+  customer's tickets, Forecourt topics (`POST …/forum`, with
+  `forum_posting` off, review or open), search and votes, and a small
+  JavaScript client (`/desk/{slug}/sdk.js`). Mail through project mail:
+  `<slug>+desk@` the mail domain, and outsiders writing to the space's
+  address, open tickets; customers' replies (by reply address,
+  In-Reply-To or `[#n]`) land on their ticket as customer messages; staff
+  replies go out through the relay with a reply address. SLAs:
+  resolution targets beside first-response ones, a warning point,
+  business hours with a time zone, a clock that stops while waiting on
+  the customer, `sla` on every ticket, and warning and breach cards in
+  the thread that nudge the owner. Reports: `desk_report` (opened,
+  closed, median first response and resolution, SLA met %, by priority,
+  owner and tag, top suggestions by votes) and a CSV export for space
+  admins. Tickets have tags. `counter_setup` now changes only the
+  settings it's given. The desk's page uses a script nonce instead of
+  `'unsafe-inline'` scripts.
+- `desk_report_csv {space, from?, to?, to_file?}`: the Counter's per-ticket
+  CSV through the client core, as text or saved to a file on the device;
+  `counter_setup {business_hours: false}` (or `{}`) turns business hours
+  off.
 - **Slack bridge.** A server admin connects a Slack app with its bot
   token and signing secret, or an app-level token for Socket Mode
   (`slack_connect`, `slack_status`, `slack_disconnect`); space admins link
@@ -692,63 +780,18 @@ All notable changes are recorded here. The format follows
   (`tool_action`, `tool_statuses`, `tool_people`); our own comments don't
   come back twice. Also `tool_connections`, `tool_sync`,
   `disconnect_tool`. Feature `tongs`.
-- Intake forms: space admins build a form (title, description, up to 20
-  fields of short or long text, choice, multiple choice, email, date,
-  number, checkbox or file link) in a page the server hosts, or with
-  `form_create`, `forms`, `form_update`, `form_delete` and
-  `form_submissions`. Each response becomes a task on a chosen post, a
-  Request post or a Counter ticket, written by @furnace with a
-  `form_submission` card. Internal forms take answers from anyone signed in;
-  public ones from anyone with the link, behind the Counter's
-  proof-of-work stamp, honeypot and rate limits (`forms`).
-- Workflows can start on a Bellows nudge, a reminder coming due or a
-  Bellows level changing (`workflows.bellows`), and on a form's response
-  (`workflows.forms`).
-- Simulate a workflow: try it against the space's latest fitting event, or
-  one you give, and see which conditions match and which steps would run
-  with their text filled in, without acting (`workflow_simulate`,
-  `workflows.simulate`).
-
-- Bellows daily digest: at each person's digest hour, @furnace sends a
-  direct message listing the nudges that waited for it (`bellows.digest`).
-- `when_build` reminders: fire when a pull request's CI turns green or red,
-  straight from the forge's webhook (`bellows.when_build`).
-- Forge write-back: comment, close, reopen and label a pull request or
-  issue on Gitea, Forgejo or GitHub from its post, with your own token or
-  the connection's (`forge.write`).
-- Cards on posts and comments: kind, title, labelled fields and buttons
-  that run client actions (`cards`). Pull request and issue posts get one
-  with forge buttons, kept current as the forge reports changes.
-- Read state across devices: read, follow and snooze sync through the
-  server on every sync, latest change per part wins (`readstate`).
-- A web client at `/web`. The browser makes its own device key and signs
-  every event itself, with the signing code compiled to WebAssembly
-  (`blastfurnace-wasm`, built by `scripts/build-web.sh`); the server never
-  sees the secret half. Reads go through new views (`view`).
-- GitLab: merge requests, issues, comments, pipelines and releases arrive
-  as posts and notes like the other forges, pipelines wake build
-  reminders, and write-back (comment, close, reopen, label) uses GitLab's
-  API (`connect_forge` with `forge=gitlab`).
-- `find_server`: find a team's server before signing in, by domain (DNS
-  TXT record and the usual addresses, verified against the server's signed
-  company record), address or company name. Servers file their company
-  record under their name in the discovery table (`find_name`,
-  `store_name`; feature `discovery.names`).
-- Servers announce themselves on the local network (Bonjour/mDNS,
-  `_blastfurnace._tcp`), and `find_server` with an empty query lists them
-  and the Blastfurnace servers on your Tailscale network.
-- Servers on a Tailscale network serve HTTPS on their tailnet address with
-  Tailscale's Let's Encrypt certificate, renewed while running
-  (`--tailscale auto`, the default, when the tailnet has HTTPS certificates
-  on). `--https-listen` serves a certificate on a second address (such as
-  `0.0.0.0:443`, open to the web) while `--listen` stays on loopback.
-- Admin settings: `flag: true` marks a setting a command-line flag
-  overrides; new settings for the largest upload, sign-in attempts, AI
-  answers per hour and the default digest hour; `GET /v1/admin/firewall`
-  and `GET /v1/admin/ai/providers` work with an admin key; the startup
-  lines are in the admin log.
-- `log_retention` without `days` answers the current setting; `log_escrow
-  remove=<fingerprint>` removes an escrow holder (new segments only).
+- **Jira fills sprints, epics, fields and statuses** (Tongs). A followed
+  Jira issue also becomes a task on its post: in the space's copy of its
+  sprint, under its epic, in a custom status named like Jira's (with its
+  category), with its custom fields (found from `GET /rest/api/3/field`).
+  Jira's ids are linked to ours, so later syncs update them; a post's
+  existing task is kept.
+- Basecamp (`basecamp`): `connect_basecamp` signs in with OAuth
+  (Launchpad); every 5 minutes to-dos, messages and comments arrive as
+  posts and comments signed by @furnace, completions resolve and reopen
+  posts, and `basecamp_action` comments, completes or reopens in
+  Basecamp. Also `basecamps`, `basecamp_sign_in`, `basecamp_sync`,
+  `disconnect_basecamp`.
 - Meeting notes (`meetings`): `connect_meetings` reads Granola or
   Fireflies with an API key every 10 minutes; each meeting is a post with
   a `meeting` card (When, Attendees, Source, Link, Action items) and a
@@ -757,67 +800,33 @@ All notable changes are recorded here. The format follows
   `meeting_import` brings in minutes from anywhere else; `meeting_tasks`
   makes the items tasks, matching names to members. Also
   `meeting_sources`, `meetings_sync`, `disconnect_meetings`.
-- Running the server from an app: health checks (`admin.health`), typed
-  settings saved for the next start and marked when they need a restart
-  (`admin.settings`), the server's log lines and its encrypted log
-  segments (`admin.logs`), and admin keys a supervisor such as Syrup's
-  agent can hold (`admin.keys`, `blastfurnace-server admin-key`). Client
-  actions `admin_health`, `admin_settings`, `set_admin_settings`,
-  `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
-  `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
-  `revoke_admin_key`.
-- Claude and ChatGPT connectors (`mcp.remote`): the server is a remote
-  MCP server at `/mcp` (Streamable HTTP) with OAuth 2.1 sign-in
-  (discovery, dynamic registration, PKCE). `/mcp?space=<id>` keeps the
-  connector to one workspace. Each connector is a revocable device of the
-  person's account. Client actions `connector_url`, `connectors`,
-  `disconnect_connector`. `blastfurnace mcp space=<id>` scopes a stdio
-  session the same way; the MCP server code moved into the client crate
-  (`blastfurnace_client::mcp`).
-- Basecamp (`basecamp`): `connect_basecamp` signs in with OAuth
-  (Launchpad); every 5 minutes to-dos, messages and comments arrive as
-  posts and comments signed by @furnace, completions resolve and reopen
-  posts, and `basecamp_action` comments, completes or reopens in
-  Basecamp. Also `basecamps`, `basecamp_sign_in`, `basecamp_sync`,
-  `disconnect_basecamp`.
-- Remote MCP servers for agents (`mcp`): add one per space with OAuth
-  sign-in (discovery, dynamic registration, PKCE), grant it to
-  Apprentices, call it through the server (`/v1/mcp/{id}/rpc`), and see
-  every tool call per run. Client actions `mcp_add`, `mcp_servers`,
-  `mcp_sign_in`, `mcp_grant`, `mcp_remove`, `mcp_tools`, `mcp_call`,
-  `mcp_calls`, `mcp_config`.
-- The server's AI can use Claude Code or Codex signed in on its machine
-  (`claude-code`, `codex`: your Claude or ChatGPT plan, as a model with
-  no tools), and an API key for any of 30 providers in FrontierStack's
-  order (`GET /v1/ai/providers`, `server_ai_providers`, feature
-  `ai.providers`); `custom` is any OpenAI-compatible server, and `claude`
-  stays as the older name for `anthropic`.
-- Members ask the server's AI directly (`POST /v1/ai/complete`,
-  `ai_complete`, feature `ai.complete`, 60 an hour each), so apps with no
-  AI of their own can use the server's plan or key; on Spend, in the
-  encrypted log, through the secret firewall.
-- The server's AI can use your subscriptions through VibeProxy
-  (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
-  and lists the models an OpenAI-compatible provider offers
-  (`GET /v1/admin/ai/models`, `server_ai_models`). Client actions
-  `server_ai` and `set_server_ai`. Worker docs show Codex
-  (`runner=codex command='codex exec'`) next to Claude Code.
-- Jujutsu: posts link to jj changes, keyed by change id so the link
-  survives rewrites. `jj_changes` reads a local jj repository,
-  `jj_publish` tells the server which commits belong to which change,
-  pull request posts link to the change at their head and name it when
-  the head moves, and `changes` / `link_change` read and add links
-  (`changes`).
-
-- **UI maps for the Mac apps** (macOS only). `blastfurnace ui map`,
-  `ui state`, `ui do <id>` and `ui go <screen>` (`--app <bundle id>`;
-  Smithy by default), and the client actions `ui_map`, `ui_state`,
-  `ui_do` and `ui_go`, offered as tools by the local `blastfurnace mcp`,
-  read an app's bundled `UIMap.json` (`uimap/1`) and its live
-  `ui-state.json`, and press an element or show a screen by
-  its id (row templates match by `id_pattern`) through the app's own `blastfurnace://ui/…` URL. Unknown ids are
-  refused; a control that runs a core action names it. Refused inside a
-  server (connectors, `/mcp`).
+- **The Smelter: importing history** (feature `smelter`). A Slack
+  workspace export, or Jira, Asana, Trello, monday.com, Linear, ClickUp and
+  Basecamp projects (through their API with the live connectors' clients,
+  or a Trello JSON, Jira, Asana, Linear, ClickUp or monday.com CSV), become
+  posts signed by @furnace with an `imported` card (Source, Original
+  author, Original date, Link): channels and projects go to spaces (picked,
+  made, or as labels), messages and issues to posts, replies and comments
+  to comments, issues get tasks with status, matched assignee, due date,
+  priority and labels. `smelter_preview` shows counts and the plan without
+  writing; `smelter_import` runs it in the background (`smelter_jobs`,
+  `smelter_job`, `smelter_cancel`); files go up with `smelter_upload` in
+  pieces. An import map keeps every old id, so imports run again skip what
+  they brought, and a tongs, Basecamp or Slack connection made afterwards
+  carries on with the imported posts. ZIPs are checked for path traversal,
+  bombs and sizes; text passes the secret firewall. New dependencies:
+  `miniz_oxide` (pure-Rust inflate, MIT/Zlib/Apache-2.0, with `adler2`)
+  and `crc32fast` (MIT/Apache-2.0, already in the lock file).
+- **Discord import.** The Smelter reads DiscordChatExporter's JSON (one
+  file, or a ZIP with media): channels and forum posts become spaces and
+  posts, replies and threads comments, with reactions, embeds on the
+  card, pins, and attachments as links (never downloaded); roles are
+  listed in the preview and kept for mapping later
+  (`smelter_preview {source: "discord", …}`).
+- **Discord data packages and media** (`smelter` 2): anyone imports their
+  own direct and group messages from Discord's data package, as direct
+  messages here; files in a DiscordChatExporter export (or beside a
+  package's messages) are attached.
 
 ### Changed
 
@@ -872,6 +881,16 @@ All notable changes are recorded here. The format follows
   is schema 9, with no empty placeholders before it. A store a build of
   `main` from 2026-12-18 left at schema 12 (the same tables) carries on
   from 9.
+- Releases are built on a maintainer's Mac with `scripts/release.sh`
+  (checks, `--locked --release` builds for each target whose toolchain is
+  there, the web client's WebAssembly, archives, SHA-256 sums and notes
+  from this changelog in `dist/`; `--dry-run` builds nothing). It doesn't
+  tag, push or publish. The GitHub Actions workflows (CI, CLA, release)
+  are gone; see docs/RELEASING.md.
+- The Bellows, reminders, the Slag list, the team calendar and Basecamp
+  are described in the protocol reference (`docs/protocol/bellows.md`,
+  and Basecamp in `docs/protocol/integrations.md`), and every HTTP route
+  in docs/reference/http-api.md now links to a description.
 
 ### Security
 
@@ -953,6 +972,10 @@ All notable changes are recorded here. The format follows
   session can't be used to guess the password.
 - `PUT /v1/admin/anchor` no longer changes the program that writes
   anchors to a chain; that is set only on the server's machine.
+- The HTTPS listener gives a client 30 seconds to send a request's
+  headers, so half-sent requests can't hold connections open.
+- A panic while a rate-limit or job table was locked no longer leaves
+  that feature failing until a restart: its lock is taken back.
 
 ## [0.5.0] - 2026-12-16
 

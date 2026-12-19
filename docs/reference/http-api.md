@@ -33,7 +33,7 @@ doc comment, if it has one.
 | `/.well-known/blastfurnace` | GET: `well_known` | [7.1 The well-known document](../spec/blastfurnace-protocol-1.0.md#71-the-well-known-document)<br>[Versions and capabilities](../protocol/basics.md#versions-and-capabilities) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/.well-known/oauth-authorization-server` | GET: `auth_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/.well-known/oauth-protected-resource` | GET: `resource_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
-| `/.well-known/oauth-protected-resource/mcp` | GET: `resource_meta` |  | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
+| `/.well-known/oauth-protected-resource/mcp` | GET: `resource_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/desk/{slug}` | GET: `page` | [HTTP API](../protocol/basics.md#http-api)<br>[The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
 | `/desk/{slug}/sdk.js` | GET: `sdk_script` | [HTTP API](../protocol/basics.md#http-api)<br>[The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
 | `/desk/{slug}/widget.js` | GET: `script` | [HTTP API](../protocol/basics.md#http-api)<br>[The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
@@ -46,7 +46,7 @@ doc comment, if it has one.
 | `/oauth/register` | POST: `register` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/oauth/token` | POST: `token` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/v1/admin/ai` | GET: `get_ai`<br>PUT: `put_ai` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
-| `/v1/admin/ai/models` | GET: `get_ai_models` |  | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/admin/ai/models` | GET: `get_ai_models` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/ai/providers` | GET: `ai_providers` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/anchor` | GET: `get_anchor_config`<br>PUT: `put_anchor_config` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/audit` | GET: `audit` | [7.4 Features](../spec/blastfurnace-protocol-1.0.md#74-features)<br>[Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -58,8 +58,8 @@ doc comment, if it has one.
 | `/v1/admin/federation/links` | GET: `admin_links` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/admin/federation/links/{id}` | POST: `admin_link_action` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/admin/federation/requests` | GET: `admin_requests` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
-| `/v1/admin/federation/requests/{id}/accept` | POST: `admin_accept` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
-| `/v1/admin/federation/requests/{id}/decline` | POST: `admin_decline` |  | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
+| `/v1/admin/federation/requests/{id}/accept` | POST: `admin_accept` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api)<br>[Federation (federation)](../protocol/federation.md#federation-federation) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
+| `/v1/admin/federation/requests/{id}/decline` | POST: `admin_decline` | [Federation (federation)](../protocol/federation.md#federation-federation) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/admin/federation/rotate` | POST: `admin_rotate` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/admin/federation/sync` | POST: `admin_sync` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/admin/firewall` | GET: `get_firewall`<br>PUT: `put_firewall` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -118,28 +118,28 @@ doc comment, if it has one.
 | `/v1/automod/held/{id}` | POST: `post_decide` | [Auto-mod](../protocol/roles.md#auto-mod) | [automod.rs](../../crates/blastfurnace-server/src/automod.rs) |
 | `/v1/avatar` | PUT: `put_avatar`<br>POST: `post_avatar`<br>DELETE: `delete_avatar` | [HTTP API](../protocol/basics.md#http-api) | [avatars.rs](../../crates/blastfurnace-server/src/avatars.rs) |
 | `/v1/avatars/{key}` | GET: `get_avatar` | [HTTP API](../protocol/basics.md#http-api) | [avatars.rs](../../crates/blastfurnace-server/src/avatars.rs) |
-| `/v1/basecamp` | GET: `list_route`<br>POST: `add_route` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/basecamp/action` | POST: `act_route` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/basecamp/oauth` | GET: `oauth_back` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/basecamp/{id}` | DELETE: `remove_route` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/basecamp/{id}/sign_in` | POST: `sign_in_route` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/basecamp/{id}/sync` | POST: `sync_route` |  | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
-| `/v1/bellows` | GET: `get_overview` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/level` | PUT: `put_level` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/me` | PUT: `put_me` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/nudges/{id}` | POST: `post_nudge` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/reminders` | POST: `post_reminder` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/reminders/{id}` | DELETE: `del_reminder` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/bellows/tick` | POST: `post_tick` | Runs a pass now (server admins), for trying the Bellows out. | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/basecamp` | GET: `list_route`<br>POST: `add_route` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/basecamp/action` | POST: `act_route` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/basecamp/oauth` | GET: `oauth_back` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/basecamp/{id}` | DELETE: `remove_route` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/basecamp/{id}/sign_in` | POST: `sign_in_route` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/basecamp/{id}/sync` | POST: `sync_route` | [Basecamp (basecamp)](../protocol/integrations.md#basecamp-basecamp) | [basecamp.rs](../../crates/blastfurnace-server/src/basecamp.rs) |
+| `/v1/bellows` | GET: `get_overview` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/level` | PUT: `put_level` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/me` | PUT: `put_me` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/nudges/{id}` | POST: `post_nudge` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/reminders` | POST: `post_reminder` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/reminders/{id}` | DELETE: `del_reminder` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/bellows/tick` | POST: `post_tick` | [HTTP API](../protocol/basics.md#http-api)<br>[The Bellows (bellows, bellows.digest, bellows.when_build, reminders)](../protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
 | `/v1/budget` | GET: `get_budget`<br>PUT: `put_budget` | [Budgets (budgets)](../protocol/projects.md#budgets-budgets) | [budgets.rs](../../crates/blastfurnace-server/src/budgets.rs) |
-| `/v1/calendar` | GET: `cal_list` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
-| `/v1/calendar.ics` | GET: `cal_ics` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/calendar` | GET: `cal_list` | [HTTP API](../protocol/basics.md#http-api)<br>[The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/calendar.ics` | GET: `cal_ics` | [HTTP API](../protocol/basics.md#http-api)<br>[The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/calendar/community` | GET: `list`<br>POST: `create` | [Community events and RSVP (events.rsvp)](../protocol/roles.md#community-events-and-rsvp-eventsrsvp) | [calendar.rs](../../crates/blastfurnace-server/src/calendar.rs) |
-| `/v1/calendar/community/{id}` | GET: `one`<br>PUT: `set_post` |  | [calendar.rs](../../crates/blastfurnace-server/src/calendar.rs) |
+| `/v1/calendar/community/{id}` | GET: `one`<br>PUT: `set_post` | [The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [calendar.rs](../../crates/blastfurnace-server/src/calendar.rs) |
 | `/v1/calendar/community/{id}/rsvp` | POST: `answer` | [Community events and RSVP (events.rsvp)](../protocol/roles.md#community-events-and-rsvp-eventsrsvp) | [calendar.rs](../../crates/blastfurnace-server/src/calendar.rs) |
-| `/v1/calendar/events` | POST: `cal_add`<br>DELETE: `cal_delete` |  | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
-| `/v1/calendar/feeds` | GET: `cal_feeds`<br>POST: `cal_add_feed`<br>DELETE: `cal_remove_feed` |  | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
-| `/v1/calendar/link` | GET: `cal_link` |  | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/calendar/events` | POST: `cal_add`<br>DELETE: `cal_delete` | [HTTP API](../protocol/basics.md#http-api)<br>[The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/calendar/feeds` | GET: `cal_feeds`<br>POST: `cal_add_feed`<br>DELETE: `cal_remove_feed` | [HTTP API](../protocol/basics.md#http-api)<br>[The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/calendar/link` | GET: `cal_link` | [HTTP API](../protocol/basics.md#http-api)<br>[The team calendar (calendar)](../protocol/bellows.md#the-team-calendar-calendar) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/categories` | GET: `list_route`<br>POST: `set_route` | [More everyday chat (mute, folders, categories, receipts, translate, space_export, saved 2, scheduled 2, search 2)](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) | [everyday/categories.rs](../../crates/blastfurnace-server/src/everyday/categories.rs) |
 | `/v1/changes` | GET: `get_changes`<br>PUT: `put_changes` | [HTTP API](../protocol/basics.md#http-api) | [changes.rs](../../crates/blastfurnace-server/src/changes.rs) |
 | `/v1/changes/link` | POST: `link_change` | [HTTP API](../protocol/basics.md#http-api) | [changes.rs](../../crates/blastfurnace-server/src/changes.rs) |
@@ -286,7 +286,7 @@ doc comment, if it has one.
 | `/v1/mcp` | GET: `list_route`<br>POST: `add_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/calls` | GET: `calls_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/oauth` | GET: `oauth_back` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
-| `/v1/mcp/{id}` | DELETE: `remove_route` |  | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
+| `/v1/mcp/{id}` | DELETE: `remove_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/grants` | PUT: `grant_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/rpc` | POST: `rpc` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/sign_in` | POST: `sign_in_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
@@ -312,7 +312,7 @@ doc comment, if it has one.
 | `/v1/posts/{id}/tasks` | POST: `rest_task` | [8.9 REST writes](../spec/blastfurnace-protocol-1.0.md#89-rest-writes)<br>[HTTP API](../protocol/basics.md#http-api)<br>[Integrations (integrations, rest.writes, space_hooks)](../protocol/integrations.md#integrations-integrations-restwrites-space_hooks) | [integrations.rs](../../crates/blastfurnace-server/src/integrations.rs) |
 | `/v1/public/apps` | GET: `r_public_apps` | [Directories and templates](../protocol/communities.md#directories-and-templates) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/public/communities` | GET: `r_public` | [Directories and templates](../protocol/communities.md#directories-and-templates) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
-| `/v1/public/communities/{space}` | GET: `r_public_one` |  | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
+| `/v1/public/communities/{space}` | GET: `r_public_one` | [Directories and templates](../protocol/communities.md#directories-and-templates) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
 | `/v1/public/community-templates` | GET: `r_templates` | [Directories and templates](../protocol/communities.md#directories-and-templates) | [directory.rs](../../crates/blastfurnace-server/src/directory.rs) |
 | `/v1/public/desk/{slug}` | GET: `pub_desk` | [The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
 | `/v1/public/desk/{slug}/email` | POST: `pub_email` | [The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
@@ -357,8 +357,8 @@ doc comment, if it has one.
 | `/v1/slack/links/{id}` | DELETE: `unlink_route` | [Slack (slack)](../protocol/integrations.md#slack-slack) | [slack/mod.rs](../../crates/blastfurnace-server/src/slack/mod.rs) |
 | `/v1/slack/links/{id}/backfill` | POST: `backfill_route` | [Slack (slack)](../protocol/integrations.md#slack-slack) | [slack/mod.rs](../../crates/blastfurnace-server/src/slack/mod.rs) |
 | `/v1/slack/people` | GET: `people_route`<br>POST: `confirm_route` | [Slack (slack)](../protocol/integrations.md#slack-slack) | [slack/mod.rs](../../crates/blastfurnace-server/src/slack/mod.rs) |
-| `/v1/slag` | GET: `get_slag`<br>POST: `post_slag` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
-| `/v1/slag/{id}` | DELETE: `del_slag` |  | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/slag` | GET: `get_slag`<br>POST: `post_slag` | [HTTP API](../protocol/basics.md#http-api)<br>[The Slag list](../protocol/bellows.md#the-slag-list) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
+| `/v1/slag/{id}` | DELETE: `del_slag` | [HTTP API](../protocol/basics.md#http-api)<br>[The Slag list](../protocol/bellows.md#the-slag-list) | [bellows.rs](../../crates/blastfurnace-server/src/bellows.rs) |
 | `/v1/smelter/import` | POST: `import_route` | [Importing history: the Smelter (smelter)](../protocol/smelter.md#importing-history-the-smelter-smelter) | [smelter/mod.rs](../../crates/blastfurnace-server/src/smelter/mod.rs) |
 | `/v1/smelter/jobs` | GET: `jobs_route` | [Importing history: the Smelter (smelter)](../protocol/smelter.md#importing-history-the-smelter-smelter) | [smelter/mod.rs](../../crates/blastfurnace-server/src/smelter/mod.rs) |
 | `/v1/smelter/jobs/{id}` | GET: `job_route` | [Importing history: the Smelter (smelter)](../protocol/smelter.md#importing-history-the-smelter-smelter) | [smelter/mod.rs](../../crates/blastfurnace-server/src/smelter/mod.rs) |
@@ -372,7 +372,7 @@ doc comment, if it has one.
 | `/v1/spaces/{id}/automod` | GET: `get_cfg`<br>PUT: `put_cfg` | [Auto-mod](../protocol/roles.md#auto-mod) | [automod.rs](../../crates/blastfurnace-server/src/automod.rs) |
 | `/v1/spaces/{id}/automod/held` | GET: `get_held` | [Auto-mod](../protocol/roles.md#auto-mod) | [automod.rs](../../crates/blastfurnace-server/src/automod.rs) |
 | `/v1/spaces/{id}/category` | PUT: `place_route` | [More everyday chat (mute, folders, categories, receipts, translate, space_export, saved 2, scheduled 2, search 2)](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) | [everyday/categories.rs](../../crates/blastfurnace-server/src/everyday/categories.rs) |
-| `/v1/spaces/{id}/emoji` | GET: `get_space_emoji` |  | [roles.rs](../../crates/blastfurnace-server/src/roles.rs) |
+| `/v1/spaces/{id}/emoji` | GET: `get_space_emoji` | [Custom emoji and stickers](../protocol/roles.md#custom-emoji-and-stickers) | [roles.rs](../../crates/blastfurnace-server/src/roles.rs) |
 | `/v1/spaces/{id}/events` | GET: `space_events` | [8.5 Sync](../spec/blastfurnace-protocol-1.0.md#85-sync)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/spaces/{id}/federation` | GET: `space_get` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
 | `/v1/spaces/{id}/federation/invites` | POST: `space_invite` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api) | [federation/routes.rs](../../crates/blastfurnace-server/src/federation/routes.rs) |
@@ -449,10 +449,10 @@ doc comment, if it has one.
 | `/v1/workflows/simulate` | POST: `post_simulate` | [HTTP API](../protocol/basics.md#http-api)<br>[Workflow triggers and simulating (workflows.bellows, workflows.forms, workflows.simulate)](../protocol/workflows.md#workflow-triggers-and-simulating-workflowsbellows-workflowsforms-workflowssimulate) | [workflow.rs](../../crates/blastfurnace-server/src/workflow.rs) |
 | `/v1/workflows/{id}` | GET: `get_runs`<br>DELETE: `del_wf`<br>POST: `post_run` | [HTTP API](../protocol/basics.md#http-api) | [workflow.rs](../../crates/blastfurnace-server/src/workflow.rs) |
 | `/v1/workload/capacity` | GET: `get_list`<br>PUT: `put_one` | [Time tracking and workload (time, workload)](../protocol/basics.md#time-tracking-and-workload-time-workload) | [workload.rs](../../crates/blastfurnace-server/src/workload.rs) |
-| `/web` | GET: `index` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
-| `/web/` | GET: `index` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
-| `/web/app.js` | GET: `app_js` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
-| `/web/bf.js` | GET: `bf_js` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
-| `/web/blastfurnace.wasm` | GET: `wasm` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
-| `/web/style.css` | GET: `style` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web` | GET: `index` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/` | GET: `index` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/app.js` | GET: `app_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/bf.js` | GET: `bf_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/blastfurnace.wasm` | GET: `wasm` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/style.css` | GET: `style` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 <!-- generated:http-routes end -->

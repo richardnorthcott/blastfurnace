@@ -1969,7 +1969,9 @@ static LIMITS: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn allow(key: &str, per_minute: u32) -> bool {
-    let mut m = LIMITS.lock().expect("limits lock");
+    let mut m = LIMITS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = Instant::now();
     if m.len() > 10_000 {
         m.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(60));

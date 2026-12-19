@@ -579,3 +579,91 @@ fn legacy_numbering(conn: &Connection, current: usize) -> Result<usize> {
     tx.commit()?;
     Ok(current)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every table, index and trigger, with each table's columns.
+    fn shape(conn: &Connection) -> Vec<String> {
+        let mut q = conn
+            .prepare(
+                "SELECT type, name, tbl_name FROM sqlite_master
+                 WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+            )
+            .unwrap();
+        let objects: Vec<(String, String, String)> = q
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let mut out = Vec::new();
+        for (kind, name, table) in objects {
+            out.push(format!("{kind} {name} on {table}"));
+            if kind == "table" {
+                let mut c = conn
+                    .prepare(&format!("PRAGMA table_info(\"{name}\")"))
+                    .unwrap();
+                let cols: Vec<String> = c
+                    .query_map([], |r| {
+                        Ok(format!(
+                            "  {} {} notnull={} default={:?} pk={}",
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, i64>(5)?
+                        ))
+                    })
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                out.extend(cols);
+            }
+        }
+        out
+    }
+
+    fn version(conn: &Connection) -> String {
+        conn.query_row("SELECT v FROM meta WHERE k = 'schema'", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    /// A store left at any earlier schema (as a build that had only the
+    /// first `n` migrations left it) opens with this code and ends up
+    /// exactly like a fresh one; opening it again changes nothing.
+    #[test]
+    fn a_store_at_every_earlier_schema_upgrades_to_the_latest() {
+        let fresh = Connection::open_in_memory().unwrap();
+        migrate(&fresh).unwrap();
+        let want = shape(&fresh);
+        assert_eq!(version(&fresh), MIGRATIONS.len().to_string());
+        for n in 0..MIGRATIONS.len() {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);")
+                .unwrap();
+            for sql in &MIGRATIONS[..n] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO meta(k, v) VALUES ('schema', ?1)",
+                [n.to_string()],
+            )
+            .unwrap();
+            // Builds that had migration 9 or later mark their numbering
+            // (see `legacy_numbering`).
+            if n >= 9 {
+                conn.execute(
+                    "INSERT INTO meta(k, v) VALUES ('schema_numbering', '2')",
+                    [],
+                )
+                .unwrap();
+            }
+            migrate(&conn).unwrap();
+            assert_eq!(version(&conn), MIGRATIONS.len().to_string(), "from {n}");
+            assert_eq!(shape(&conn), want, "a store at schema {n}");
+            migrate(&conn).unwrap();
+            assert_eq!(shape(&conn), want, "opened twice from {n}");
+        }
+    }
+}

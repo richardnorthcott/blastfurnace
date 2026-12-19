@@ -497,7 +497,9 @@ pub fn kick(srv: &Shared, hook: &str) {
         return;
     }
     {
-        let mut b = busy().lock().expect("queue lock");
+        let mut b = busy()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(again) = b.get_mut(hook) {
             *again = true;
             return;
@@ -510,7 +512,9 @@ pub fn kick(srv: &Shared, hook: &str) {
             if let Err(e) = advance(&srv, &hook).await {
                 crate::report!("merge queue {hook}: {e:#}");
             }
-            let mut b = busy().lock().expect("queue lock");
+            let mut b = busy()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if b.get(&hook) == Some(&true) {
                 b.insert(hook.clone(), false);
                 continue;

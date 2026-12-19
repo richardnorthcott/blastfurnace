@@ -1,3 +1,7 @@
+# Dependabot version updates: GitHub runs these for free and they only
+# open pull requests; nothing here uses GitHub Actions (there are none:
+# checks and releases run locally, see docs/RELEASING.md). Each pull
+# request is checked with scripts/check.sh before it is merged.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -5,7 +9,3 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: monthly

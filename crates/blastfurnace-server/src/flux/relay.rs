@@ -70,7 +70,9 @@ pub(crate) fn sync(srv: &Shared) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    let mut p = pool().lock().expect("flux pool");
+    let mut p = pool()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for url in &wanted {
         let key = format!("{co}|{url}");
         if p.get(&key).is_some_and(|tx| tx.send(Cmd::Poke).is_ok()) {
@@ -90,7 +92,11 @@ pub(crate) fn sync(srv: &Shared) {
 
 pub(crate) fn restart_all(srv: &Shared) {
     let prefix = format!("{}|", company(srv));
-    for (k, tx) in pool().lock().expect("flux pool").iter() {
+    for (k, tx) in pool()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+    {
         if k.starts_with(&prefix) {
             let _ = tx.send(Cmd::Restart);
         }
@@ -147,7 +153,10 @@ async fn run(srv: Shared, key: String, url: String, mut rx: mpsc::UnboundedRecei
         }
     }
     set_relay(&srv, &url, "closed", None);
-    pool().lock().expect("flux pool").remove(&key);
+    pool()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&key);
 }
 
 /// The relay's own key, from its NIP-11 document (`self`), once: NIP-29

@@ -3,7 +3,7 @@
 Thank you for helping. This page says how to get a change in.
 
 > **Not yet open to outside code.** Until the Contributor Licence Agreement
-> is final and the CLA check is switched on, we can't merge pull requests
+> is final and we are recording signatures, we can't merge pull requests
 > from outside Enfour. Issues, bug reports and ideas are welcome now.
 
 ## Before you start
@@ -20,8 +20,8 @@ Enfour, Inc. licenses this code under the GPL and AGPL, and also under a
 commercial licence, which pays for the work. So that both stay possible,
 everyone signs the [CLA](CLA.md) before their first change is merged. You
 keep the copyright in your contribution; the CLA lets Enfour license it
-under other terms as well. A bot asks you to sign on your first pull
-request; it takes one comment.
+under other terms as well. A maintainer asks you to sign on your first
+pull request (nothing runs on GitHub Actions); it takes one comment.
 
 ## Setting up
 
