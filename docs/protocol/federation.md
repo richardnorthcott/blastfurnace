@@ -13,7 +13,12 @@ is how the reference server does it, and the choices it makes.
 `federation_settings {enabled: true, domain, url}` (`PUT
 /v1/admin/federation`); `url` is the https address other servers reach.
 `hosts {domain: url}` pins addresses for domains, like `/etc/hosts`,
-tried before DNS. The server
+tried before DNS. Discovery and requests to partners never reach a
+private network (loopback, RFC 1918, link-local, unique local, CGNAT;
+checked after the name is looked up, and the connection pinned to the
+checked address) unless the host is listed in `hosts`, so a partner on
+the company's own network is listed there; hub listings that point into
+a private network are left out the same way. The server
 then publishes `federation {endpoint, domain, key, key_id, company,
 rotations}` in its well-known document. Other servers find it from the
 domain by SRV `_blastfurnace._tcp.<domain>`, then the TXT record, then

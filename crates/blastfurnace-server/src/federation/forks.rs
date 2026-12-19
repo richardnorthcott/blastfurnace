@@ -237,13 +237,18 @@ async fn r_request(
         Some(d) => discover(&srv, d).await.map_err(api)?,
         None => {
             let url = from["server"].as_str().unwrap_or("").to_string();
-            let (_, f) = probe(&url).await.map_err(|e| {
-                api(anyhow!(
-                    "not found: the original's server at {url} doesn't offer federation ({e}); give its domain"
-                ))
+            let (_, f) = probe(&srv, &url).await.map_err(|e| {
+                // Never the connection's own error (security review item 8).
+                api(if e.to_string().starts_with("forbidden:") {
+                    anyhow!("forbidden: the original's server at {url} is on a private network; give its domain, or a server admin can list it in federation hosts")
+                } else {
+                    anyhow!("not found: the original's server at {url} doesn't offer federation; give its domain")
+                })
             })?;
             let d = normalize_domain(f["domain"].as_str().unwrap_or(""));
-            peer_from(&d, &url, &f).map_err(api)?
+            let p = peer_from(&d, &url, &f).map_err(api)?;
+            reachable(&srv, &p.url).await.map_err(api)?;
+            p
         }
     };
     let remote_space = from["space"].as_str().unwrap_or("").to_string();
