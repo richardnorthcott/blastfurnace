@@ -14,6 +14,9 @@
 //! (`/v1/view/...`, feature `view`). They show what the server holds for
 //! you, with the same access rules as the event log.
 //!
+//! The dashboard page (`/dashboard`, see `dashboard.rs`) is served here
+//! too, with the same headers and the same device key.
+//!
 //! The page's files are built in; the WebAssembly module is built with
 //! `scripts/build-web.sh` and read from `BLASTFURNACE_WEB_DIR`, the data
 //! folder's `web/`, `web/` or `../share/blastfurnace/web` next to the
@@ -21,7 +24,7 @@
 
 use crate::{auth, blocking, ApiError, ApiResult, Shared};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -34,12 +37,20 @@ const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; sty
                    img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; \
                    frame-ancestors 'none'";
 
+/// The dashboard's: the same, and the browser refuses any script that would
+/// turn text into HTML (Trusted Types, with no policy allowed).
+const DASHBOARD_CSP: &str =
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
+     connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; \
+     require-trusted-types-for 'script'; trusted-types 'none'";
+
 fn file(kind: &'static str, body: impl IntoResponse) -> Response {
     (
         [
             ("content-type", kind),
             ("content-security-policy", CSP),
             ("x-content-type-options", "nosniff"),
+            ("x-frame-options", "DENY"),
             ("referrer-policy", "no-referrer"),
             ("cache-control", "no-cache"),
         ],
@@ -71,6 +82,46 @@ async fn style() -> Response {
         "text/css; charset=utf-8",
         include_str!("../../../web/style.css"),
     )
+}
+
+/// A file of the dashboard page (`dashboard.rs`), unless an admin turned
+/// the page off.
+async fn dashboard_file(srv: Shared, kind: &'static str, body: &'static str) -> Response {
+    let on = blocking(move || srv.with_store(|s| Ok(crate::dashboard::page_on(s)))).await;
+    if !matches!(on, Ok(true)) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+    let mut r = file(kind, body);
+    r.headers_mut().insert(
+        "content-security-policy",
+        HeaderValue::from_static(DASHBOARD_CSP),
+    );
+    r
+}
+
+async fn dashboard(State(srv): State<Shared>) -> Response {
+    dashboard_file(
+        srv,
+        "text/html; charset=utf-8",
+        include_str!("../../../web/dashboard.html"),
+    )
+    .await
+}
+async fn dashboard_js(State(srv): State<Shared>) -> Response {
+    dashboard_file(
+        srv,
+        "text/javascript; charset=utf-8",
+        include_str!("../../../web/dashboard.js"),
+    )
+    .await
+}
+async fn dashboard_css(State(srv): State<Shared>) -> Response {
+    dashboard_file(
+        srv,
+        "text/css; charset=utf-8",
+        include_str!("../../../web/dashboard.css"),
+    )
+    .await
 }
 
 /// Where to look for blastfurnace.wasm, in order.
@@ -177,6 +228,10 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/web", get(index))
         .route("/web/", get(index))
+        .route("/dashboard", get(dashboard))
+        .route("/dashboard/", get(dashboard))
+        .route("/web/dashboard.js", get(dashboard_js))
+        .route("/web/dashboard.css", get(dashboard_css))
         .route("/web/app.js", get(app_js))
         .route("/web/bf.js", get(bf_js))
         .route("/web/style.css", get(style))

@@ -166,6 +166,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::voice::SCHEMA)?;
     s.conn().execute_batch(crate::apps::SCHEMA)?;
     s.conn().execute_batch(crate::community::SCHEMA)?;
+    s.conn().execute_batch(crate::dashboard::SCHEMA)?;
     crate::mail::upgrade(s)?;
     crate::desk::upgrade(s)?;
     // Columns added after the first release of the schema.

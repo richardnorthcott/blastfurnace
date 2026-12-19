@@ -1,0 +1,638 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+// The server's dashboard page. It draws GET /v1/admin/dashboard, asked for
+// as the signed-in admin with this browser's device key (bf.js, shared with
+// the web client), or read-only through a link an app made
+// (#link=…, see docs/protocol/admin.md). Text from the server is only ever
+// set as text, never as HTML, and every request carries its own
+// Authorization header: there is no cookie another site could ride on.
+
+import { Device } from "/web/bf.js";
+
+const EVERY = 10_000; // how often the numbers are fetched
+const STALE = 30_000; // after this long without an answer they are stale
+const HISTORY_EVERY = 300_000; // the week of samples changes slowly
+const LINK_KEY = "bf-dashboard-session";
+
+const $ = (id) => document.getElementById(id);
+const embed = new URLSearchParams(location.search).get("embed") === "1";
+let session = null; // {token, readOnly}
+let last = null; // the last document
+let history7 = null;
+let historyAt = 0;
+let updatedAt = 0;
+let timer = 0;
+let failing = "";
+let busy = false;
+let adminShown = false;
+
+// --- small things ------------------------------------------------------------
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function svg(tag, attrs = {}, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+const UNKNOWN = "not known";
+const num = (n) => (n == null ? UNKNOWN : n.toLocaleString());
+function bytes(n) {
+  if (n == null) return UNKNOWN;
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
+}
+function span(s) {
+  if (s < 90) return `${Math.round(s)} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  if (s < 129600) return `${Math.round(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} days`;
+}
+const ago = (ms) => (ms == null ? UNKNOWN : `${span(Math.max(0, (Date.now() - ms) / 1000))} ago`);
+const clock = (ms) => new Date(ms).toLocaleTimeString();
+const when = (ms) => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const day = (ms) => new Date(ms).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+
+// A state in words, with a sign and a colour.
+const STATES = {
+  ok: ["ok", "✓", "OK"],
+  warn: ["warn", "!", "Warning"],
+  critical: ["critical", "✕", "Critical"],
+  error: ["warn", "!", "Failing"],
+  sign_in: ["warn", "!", "Needs sign-in"],
+  pending: ["", "…", "Waiting"],
+  off: ["", "–", "Off"],
+  unknown: ["", "?", "Not known"],
+};
+function setState(e, key, words) {
+  const [cls, sign, label] = STATES[key] || STATES.unknown;
+  const text = words || label;
+  if (e.dataset.shown === `${key} ${text}`) return e; // don't announce it again
+  e.dataset.shown = `${key} ${text}`;
+  e.className = `state ${cls}`;
+  e.replaceChildren(el("span", { "aria-hidden": "true" }, sign), el("span", {}, text));
+  return e;
+}
+const state = (key, words) => setState(el("span"), key, words);
+
+function facts(id, rows) {
+  $(id).replaceChildren(...rows.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+}
+
+// A table with a caption, column headings and a heading for each row.
+// columns: [[heading, row => text or node, numeric?]]
+function table(caption, columns, rows, empty) {
+  if (!rows.length) return el("p", { class: "muted" }, empty);
+  return el("table", { class: "wide" },
+    el("caption", {}, caption),
+    el("thead", {}, el("tr", {}, ...columns.map(([h, , n]) => el("th", { scope: "col", class: n ? "num" : "" }, h)))),
+    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...columns.map(([h, f, n], i) =>
+      el(i ? "td" : "th", { scope: i ? null : "row", "data-label": h, class: n ? "num" : "" }, f(r)))))));
+}
+
+// --- asking the server ---------------------------------------------------------
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function api(method, path, body, token = session?.token) {
+  const headers = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body) headers["content-type"] = "application/json";
+  const r = await fetch(path, {
+    method, headers, cache: "no-store", credentials: "omit", redirect: "error",
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await r.text();
+  let v;
+  try { v = JSON.parse(text); } catch { v = { error: text }; }
+  if (!r.ok) throw new HttpError(r.status, v.error || r.statusText);
+  return v;
+}
+
+// --- signing in ------------------------------------------------------------------
+
+// Takes everything about the server off the page.
+function clear() {
+  clearTimeout(timer);
+  session = last = history7 = null;
+  historyAt = updatedAt = 0;
+  failing = "";
+  adminShown = false;
+  $("app").hidden = true;
+  $("admin").hidden = true;
+  $("invite-out").hidden = true;
+  $("invite-code").value = "";
+  if ($("confirm").open) $("confirm").close("no");
+  for (const id of ["server-name", "state", "updated", "alert-list", "tiles", "charts", "server-facts", "storage-facts", "run-facts", "ai-facts",
+    "network-facts", "cert-table", "queue-table", "connector-table", "peer-table", "audit-state", "audit-table", "key-table", "settings", "admin-result"]) {
+    $(id).replaceChildren();
+    delete $(id).dataset.shown;
+  }
+}
+
+function showSignIn(error = "") {
+  clear();
+  $("gate").hidden = false;
+  $("gate-message").hidden = true;
+  $("signin-form").hidden = false;
+  $("signin-error").textContent = error;
+}
+
+function showMessage(title, text, button, onclick) {
+  clear();
+  $("gate").hidden = false;
+  $("signin-form").hidden = true;
+  $("gate-message").hidden = false;
+  $("gate-title").textContent = title;
+  $("gate-text").textContent = text;
+  $("gate-button").hidden = !button;
+  $("gate-button").textContent = button || "";
+  $("gate-button").onclick = onclick || null;
+}
+
+function linkEnded() {
+  sessionStorage.removeItem(LINK_KEY);
+  showMessage("This view has ended", "A dashboard link works once, and its view lasts an hour at most. Open the dashboard again from your app.");
+}
+
+$("signin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  $("signin-error").textContent = "";
+  try {
+    const key = await Device.key();
+    const name = `Web browser (${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "unknown"})`;
+    const r = await api("POST", "/v1/login", {
+      handle: f.get("handle"), password: f.get("password"),
+      device: { public: key.public, name },
+    }, null);
+    await Device.setSession({ token: r.token, account: r.account, device: r.device });
+    e.target.reset();
+    open({ token: r.token, readOnly: false });
+  } catch (err) {
+    $("signin-error").textContent = err.message;
+  }
+});
+
+async function signOut() {
+  const token = session?.token;
+  try { await api("POST", "/v1/logout", null, token); } catch { /* signed out here anyway */ }
+  await Device.forget();
+  showSignIn();
+}
+$("signout").addEventListener("click", signOut);
+
+// --- refreshing --------------------------------------------------------------------
+
+function open(s) {
+  clear();
+  session = s;
+  $("gate").hidden = true;
+  $("app").hidden = false;
+  $("top").hidden = embed;
+  $("signout").hidden = s.readOnly;
+  $("body").hidden = true;
+  setState($("state"), "unknown", "Loading…");
+  $("offline").hidden = true;
+  refresh();
+}
+
+async function refresh() {
+  if (!session || busy) return;
+  clearTimeout(timer);
+  busy = true;
+  const s = session;
+  const withHistory = !history7 || Date.now() - historyAt > HISTORY_EVERY;
+  try {
+    const d = await api("GET", `/v1/admin/dashboard${withHistory ? "" : "?history=false"}`);
+    if (s !== session) return; // signed out meanwhile
+    if (d.history) { history7 = d.history; historyAt = Date.now(); }
+    last = d;
+    updatedAt = Date.now();
+    failing = "";
+    draw(d, withHistory);
+    if (!adminShown && !s.readOnly) { adminShown = true; loadAdmin(); }
+  } catch (err) {
+    if (s !== session) return;
+    if (err.status === 401) {
+      if (s.readOnly) return linkEnded();
+      await Device.forget();
+      return showSignIn("Your session has ended. Please sign in again.");
+    }
+    if (err.status === 403) {
+      return showMessage("Server admins only", "You are signed in, but this account doesn't look after this server.", "Sign out", () => { session = s; signOut(); });
+    }
+    failing = err.status ? `The server answered with an error (${err.status}).` : "The server can't be reached.";
+  } finally {
+    busy = false;
+    freshness();
+    if (session) {
+      clearTimeout(timer);
+      if (!document.hidden) timer = setTimeout(refresh, EVERY);
+      if (s !== session) refresh();
+    }
+  }
+}
+
+// Says how old the numbers are, and marks them when they can't be trusted.
+function freshness() {
+  if (!session) return;
+  const age = Date.now() - updatedAt;
+  const stale = !updatedAt || age > STALE;
+  $("updated").textContent = updatedAt ? `Last updated ${clock(updatedAt)} (${age < 2000 ? "just now" : ago(updatedAt)})` : "Not updated yet";
+  const bad = Boolean(failing) || (stale && Boolean(updatedAt));
+  $("offline").hidden = !bad;
+  if (bad) {
+    const why = failing || "No answer for a while.";
+    const text = updatedAt ? `${why} What you see is from ${clock(updatedAt)}. Trying again.` : `${why} Trying again.`;
+    if ($("offline").textContent !== text) $("offline").textContent = text;
+  }
+  $("body").classList.toggle("stale", bad);
+  if (bad) setState($("state"), "unknown", failing && !failing.includes("answered") ? "Offline" : "Out of date");
+  else if (last) overall(last);
+}
+setInterval(freshness, 1000);
+$("refresh").addEventListener("click", refresh);
+document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else refresh(); });
+
+// --- drawing -------------------------------------------------------------------------
+
+function overall(d) {
+  const words = { ok: "All well", warn: "Needs attention", critical: "Critical" };
+  setState($("state"), d.state, words[d.state]);
+}
+
+function tile(label, big, small) {
+  return el("div", {}, el("dt", {}, label), el("dd", { class: "big" }, big), el("dd", { class: "muted small" }, small));
+}
+
+const money = (list) => (list.length
+  ? list.map((s) => `${s.amount.toLocaleString([], { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${s.currency}`).join(" + ")
+  : "None");
+
+function draw(d, withHistory) {
+  $("body").hidden = false;
+  $("server-name").textContent = d.server.name;
+  overall(d);
+
+  // A link is only followed when it is one of this page's own sections.
+  $("alert-list").replaceChildren(...d.alerts.map((a) => {
+    const to = /^#[a-z]+$/.test(a.link || "") && $(a.link.slice(1));
+    return el("li", {}, state(a.level), el("span", {}, a.message, to ? " " : null, to ? el("a", { href: a.link }, "Show") : null));
+  }));
+
+  const c = d.counts;
+  const queued = d.queues.reduce((n, q) => n + (q.waiting || 0), 0);
+  $("tiles").replaceChildren(
+    tile("People active today", num(c.people.active_24h), `of ${num(c.people.total)}`),
+    tile("Agents active today", num(c.agents.active_24h), `of ${num(c.agents.total)}`),
+    tile("Devices seen today", num(c.devices.active_24h), `of ${num(c.devices.total)}`),
+    tile("Events in the last hour", num(d.events.last_hour), `${num(d.events.last_24h)} in a day`),
+    tile("Agent runs now", num(d.runs.running), `${num(d.runs.queued)} queued, ${num(d.runs.failed_24h)} failed today`),
+    tile("Waiting to go out", num(queued), "in all queues"),
+    tile("AI spend this month", money(d.ai.spend), d.ai.unpriced_calls ? `${num(d.ai.unpriced_calls)} calls have no price` : "by this server's records"),
+  );
+
+  facts("server-facts", [
+    ["Version", `${d.server.version} (protocol ${d.server.protocol})`],
+    ["Up for", span(d.server.uptime_seconds)],
+    ["Public address", d.server.public_url || UNKNOWN],
+    ["Memory, at most", bytes(d.server.memory_peak_bytes)],
+    ["Spaces", num(c.spaces.total)],
+    ["Problems logged", `${num(d.problems.errors_1h)} errors, ${num(d.problems.warnings_1h)} warnings in the last hour`],
+  ]);
+  facts("storage-facts", [
+    ["All data", bytes(d.storage.data_bytes)],
+    ["Database", bytes(d.storage.database_bytes)],
+    ["Encrypted logs", bytes(d.storage.log_bytes)],
+    ["Free disk", bytes(d.storage.disk_free_bytes)],
+  ]);
+  const states = Object.entries(d.runs.by_state);
+  facts("run-facts", states.length
+    ? states.map(([k, n]) => [k.replaceAll("_", " ").replace(/^./, (x) => x.toUpperCase()), num(n)]).concat([["Failed today", num(d.runs.failed_24h)]])
+    : [["Runs", "None yet"]]);
+  facts("ai-facts", [
+    ["Server AI", d.ai.on ? [d.ai.provider, d.ai.model].filter(Boolean).join(" ") : "Off"],
+    ["Spend", money(d.ai.spend)],
+    ["Tokens in", num(d.ai.tokens_in)],
+    ["Tokens out", num(d.ai.tokens_out)],
+    d.ai.unpriced_calls ? ["No price known", `${num(d.ai.unpriced_calls)} calls`] : null,
+  ]);
+
+  const n = d.network;
+  const on = (p) => (p == null ? UNKNOWN : p.on ? "On" : p.wanted ? "Couldn't start" : "Off");
+  facts("network-facts", [
+    ["Listening on", n.listeners ? n.listeners.join(", ") : UNKNOWN],
+    ["Tailscale", on(n.tailscale)],
+    ["Local network (Bonjour)", on(n.bonjour)],
+    ["Discovery peers", num(n.discovery_peers)],
+  ]);
+  $("cert-table").replaceChildren(table("Certificates", [
+    ["Certificate", (x) => x.name],
+    ["Expires", (x) => (x.expires_at ? day(x.expires_at) : UNKNOWN)],
+    ["Days left", (x) => num(x.days_left), true],
+  ], n.certificates, "No certificate was given to the server. If it has HTTPS, something in front of it provides that."));
+
+  $("queue-table").replaceChildren(table("What waits to go out, and what failed in the last day", [
+    ["Queue", (q) => q.label],
+    ["Waiting", (q) => num(q.waiting), true],
+    ["Failed today", (q) => num(q.failed_24h), true],
+    ["Longest wait", (q) => (q.oldest_at ? span((d.at - q.oldest_at) / 1000) : q.waiting == null ? (q.last_at ? `last sent ${ago(q.last_at)}` : UNKNOWN) : "None")],
+  ], d.queues, "No queues."));
+
+  const cn = d.connectors;
+  $("connector-table").replaceChildren(
+    table(`${num(cn.total)} connected, ${num(cn.failing)} with problems` + (cn.items.length < cn.total ? ` (${cn.items.length} shown)` : ""), [
+      ["Name", (x) => x.name],
+      ["Kind", (x) => x.label],
+      ["State", (x) => state(x.state)],
+      ["Last success", (x) => ago(x.last_success_at)],
+      ["Problem", (x) => (x.error ? x.error.message : "None")],
+    ], cn.items, "Nothing is connected."),
+    el("p", { class: "muted" }, `${num(cn.ai_apps)} Claude or ChatGPT connectors belong to people.`));
+
+  $("peer-table").replaceChildren(d.federation.on
+    ? table("Servers this one shares spaces with", [
+      ["Server", (p) => p.domain],
+      ["State", (p) => state(p.state)],
+      ["Spaces", (p) => num(p.spaces), true],
+      ["Waiting", (p) => num(p.waiting), true],
+      ["Last fetched", (p) => ago(p.last_sync_at)],
+      ["Problem", (p) => (p.error ? p.error.message : "None")],
+    ], d.federation.peers, "On, with no partners yet.")
+    : el("p", { class: "muted" }, "Off."));
+
+  $("audit-state").replaceChildren(
+    state(d.audit.intact ? "ok" : "critical", d.audit.intact ? "Chain intact" : "Altered"),
+    ` ${num(d.audit.entries)} entries, checked ${ago(d.audit.checked_at)}`);
+  $("audit-table").replaceChildren(table("Latest entries", [
+    ["What", (x) => x.action.replaceAll("_", " ")],
+    ["Who", (x) => x.actor || "Not shown"],
+    ["When", (x) => when(x.at)],
+  ], d.audit.recent, "Nothing yet."));
+
+  if (withHistory) charts();
+}
+
+// --- charts ----------------------------------------------------------------------------
+
+const CHARTS = [
+  { key: "events", title: "Events each hour", kind: "bar", unit: "events", show: num },
+  { key: "people", title: "People writing each hour", kind: "bar", unit: "people", show: num },
+  { key: "runs_failed", title: "Failed agent runs each hour", kind: "bar", unit: "runs", show: num },
+  { key: "waiting", title: "Waiting to go out", kind: "line", unit: "items", show: num },
+  { key: "data_bytes", title: "Size of the server's data", kind: "line", unit: "", show: bytes },
+  { key: "disk_free_bytes", title: "Free disk", kind: "line", unit: "", show: bytes },
+];
+
+// A round number at or above v, for the top of an axis.
+function roundUp(v, binary) {
+  if (v <= 4) return binary ? Math.max(v, 1) : 4;
+  const unit = binary ? 1024 ** Math.floor(Math.log(v) / Math.log(1024)) : 1;
+  const x = v / unit;
+  const p = 10 ** Math.floor(Math.log10(x));
+  const m = [1, 2, 4, 6, 8, 10].find((k) => k * p >= x);
+  return m * p * unit;
+}
+
+function charts() {
+  if (!history7) return;
+  // Keep the tables people opened open.
+  const opened = new Set([...document.querySelectorAll(".chart details[open]")].map((x) => x.dataset.key));
+  $("charts").replaceChildren(...CHARTS.map((c) => {
+    const pts = history7.samples.filter((s) => s[c.key] != null).map((s) => ({ at: s.at, v: s[c.key] }));
+    const fig = el("figure", { class: "chart" }, el("figcaption", {}, c.title));
+    if (!pts.length) {
+      fig.append(el("p", { class: "muted" }, "No samples yet, or this server can't measure it."));
+      return fig;
+    }
+    const peak = pts.reduce((a, b) => (b.v > a.v ? b : a));
+    const g = svg("svg", { role: "img", "aria-label": `${c.title}, last 7 days: latest ${c.show(pts.at(-1).v)} ${c.unit}, highest ${c.show(peak.v)} ${c.unit} at ${when(peak.at)}. The table below has every hour.` });
+    const box = el("div", {});
+    fig.append(g, el("details", { "data-key": c.key, open: opened.has(c.key) }, el("summary", {}, "Show as a table"), box));
+    const t = table(c.title, [["Hour", (p) => when(p.at)], [c.unit || "Size", (p) => c.show(p.v), true]], [...pts].reverse(), "");
+    t.className = "";
+    box.append(t);
+    requestAnimationFrame(() => plot(g, c, pts));
+    return fig;
+  }));
+}
+
+function plot(g, c, pts) {
+  const W = g.clientWidth, H = g.clientHeight;
+  if (!W) return;
+  const L = 52, R = 8, T = 8, B = 22;
+  const step = history7.step_ms;
+  const end = Math.max(Math.floor(last.at / step) * step, pts.at(-1).at) + step;
+  const start = end - history7.hours * step;
+  const top = roundUp(Math.max(...pts.map((p) => p.v)), c.show === bytes);
+  const x = (at) => L + ((at - start) / (end - start)) * (W - L - R);
+  const y = (v) => T + (1 - v / top) * (H - T - B);
+  g.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  g.replaceChildren();
+  for (const v of [0, top / 2, top]) {
+    g.append(svg("line", { class: v ? "grid" : "axis", x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+      svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, c.show(v)));
+  }
+  const d = new Date(start);
+  d.setHours(24, 0, 0, 0);
+  const every = W < 420 ? 2 : 1;
+  for (let i = 0; d.getTime() < end; i++, d.setDate(d.getDate() + 1)) {
+    const px = x(d.getTime());
+    g.append(svg("line", { class: "axis", x1: px, x2: px, y1: H - B, y2: H - B + 4 }));
+    if (i % every === 0 && px < W - 24) g.append(svg("text", { x: px, y: H - 6, "text-anchor": "middle" }, d.toLocaleDateString([], { weekday: "short", day: "numeric" })));
+  }
+  const w = (W - L - R) / history7.hours;
+  if (c.kind === "bar") {
+    const bw = Math.max(1, w - (w > 4 ? 2 : w > 2 ? 1 : .4));
+    for (const p of pts) {
+      if (p.v) g.append(svg("rect", { class: "bar", x: x(p.at) + (w - bw) / 2, y: Math.min(y(p.v), y(0) - 1), width: bw, height: Math.max(1, y(0) - y(p.v)), rx: Math.min(2, bw / 3) }));
+    }
+  } else {
+    // A gap where the server wasn't running, not a line across it.
+    let path = "";
+    pts.forEach((p, i) => { path += `${i && p.at - pts[i - 1].at <= step ? "L" : "M"}${x(p.at) + w / 2} ${y(p.v)}`; });
+    const e = pts.at(-1);
+    g.append(svg("path", { class: "line", d: path }), svg("circle", { class: "dot", cx: x(e.at) + w / 2, cy: y(e.v), r: 4 }));
+  }
+  const hair = svg("line", { class: "hair", y1: T, y2: H - B, visibility: "hidden" });
+  g.append(hair);
+  const tip = $("tip");
+  g.onpointermove = (ev) => {
+    const r = g.getBoundingClientRect();
+    const at = start + ((ev.clientX - r.left - L) / (W - L - R)) * (end - start) - step / 2;
+    const p = pts.reduce((a, b) => (Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a));
+    const px = x(p.at) + w / 2;
+    hair.setAttribute("x1", px);
+    hair.setAttribute("x2", px);
+    hair.setAttribute("visibility", "visible");
+    tip.textContent = `${when(p.at)}: ${c.show(p.v)} ${c.unit}`;
+    tip.hidden = false;
+    tip.style.left = `${Math.max(4, Math.min(r.left + px + 10, innerWidth - tip.offsetWidth - 4))}px`;
+    tip.style.top = `${Math.max(4, r.top - 6)}px`;
+  };
+  g.onpointerleave = () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); };
+}
+
+let width = innerWidth;
+addEventListener("resize", () => {
+  if (innerWidth === width || !last) return;
+  width = innerWidth;
+  charts();
+});
+
+// --- administration ------------------------------------------------------------------------
+
+function ask(title, text, yes) {
+  const d = $("confirm");
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-yes").textContent = yes;
+  d.returnValue = "no";
+  d.showModal();
+  return new Promise((ok) => { d.addEventListener("close", () => ok(d.returnValue === "yes"), { once: true }); });
+}
+
+// Runs one admin action after its question was answered, and says what came of it.
+async function act(button, title, text, yes, f) {
+  if (!(await ask(title, text, yes)) || !session) return;
+  button.disabled = true;
+  const out = $("admin-result");
+  out.className = "";
+  out.textContent = "Working…";
+  try {
+    out.textContent = await f();
+    refresh();
+  } catch (err) {
+    out.className = "error";
+    out.textContent = `That didn't work: ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadAdmin() {
+  $("admin").hidden = false;
+  try {
+    const [st, keys] = await Promise.all([api("GET", "/v1/admin/settings"), api("GET", "/v1/admin/keys")]);
+    if (!session) return;
+    showSettings(st.settings);
+    showKeys(keys);
+  } catch (err) {
+    $("admin-result").className = "error";
+    $("admin-result").textContent = `Settings couldn't be read: ${err.message}`;
+  }
+}
+
+$("make-invite").addEventListener("click", (e) => act(e.target, "Create an invite?",
+  "Whoever has the code can make one account on this server within 7 days.", "Create", async () => {
+    const r = await api("POST", "/v1/admin/invites");
+    $("invite-code").value = r.code;
+    $("invite-out").hidden = false;
+    $("invite-code").select();
+    return `Invite made. It works once, within ${r.expires_in_days} days.`;
+  }));
+
+$("fed-sync").addEventListener("click", (e) => act(e.target, "Sync with partners now?",
+  "The server sends what is waiting and fetches what is new. Nothing is lost if a partner is away.", "Sync", async () => {
+    await api("POST", "/v1/admin/federation/sync");
+    return "Synced with partners.";
+  }));
+
+function showKeys(keys) {
+  $("key-table").replaceChildren(table("Admin keys", [
+    ["Name", (k) => k.name],
+    ["Made", (k) => day(k.created_at)],
+    ["Last used", (k) => (k.last_used ? ago(k.last_used) : "Never")],
+    ["Revoke", (k) => el("button", { class: "quiet", "aria-label": `Revoke ${k.name}`, onclick: (e) => act(e.target, `Revoke “${k.name}”?`,
+      "The program holding it loses access at once. This can't be undone; it would need a new key.", "Revoke", async () => {
+        await api("DELETE", `/v1/admin/keys/${encodeURIComponent(k.id)}`);
+        showKeys(await api("GET", "/v1/admin/keys"));
+        return `Revoked “${k.name}”.`;
+      }) }, "Revoke")],
+  ], keys, "There are no admin keys."));
+}
+
+function showSettings(list) {
+  const groups = new Map();
+  for (const f of list) groups.set(f.group, [...(groups.get(f.group) || []), f]);
+  const opened = new Set([...document.querySelectorAll("#settings details[open]")].map((x) => x.dataset.key));
+  $("settings").replaceChildren(...[...groups].map(([g, fs]) =>
+    el("details", { "data-key": g, open: opened.has(g) }, el("summary", {}, g), ...fs.map(settingForm))));
+}
+
+function settingForm(f) {
+  const id = `set-${f.key}`;
+  const help = [f.help, f.restart ? "Takes effect at the next start." : "", f.flag ? "Set on the command line, which wins over this." : ""].filter(Boolean).join(" ");
+  const attrs = { id, "aria-describedby": help ? `${id}-help` : null, disabled: Boolean(f.flag) };
+  let input;
+  if (f.kind === "choice") {
+    input = el("select", attrs, ...(f.options || []).map((o) => el("option", { value: o.value }, o.label)));
+    input.value = f.value;
+  } else if (f.kind === "bool") {
+    input = el("input", { ...attrs, type: "checkbox" });
+    input.checked = f.value === true;
+  } else {
+    input = el("input", { ...attrs, type: f.kind === "number" ? "number" : f.kind === "secret" ? "password" : "text", min: f.min, max: f.max, step: f.step, autocomplete: "off" });
+    input.value = f.value ?? "";
+  }
+  const read = () => (f.kind === "bool" ? input.checked : f.kind === "number" ? (input.value === "" ? null : Number(input.value)) : input.value);
+  const words = (v) => (f.kind === "secret" ? "a new value" : v === true ? "on" : v === false ? "off" : v == null || v === "" ? "empty"
+    : `“${f.options?.find((o) => o.value === v)?.label ?? v}”`);
+  const save = el("button", { class: "quiet", disabled: true, "aria-label": `Save ${f.label}` }, "Save");
+  input.addEventListener("input", () => { save.disabled = read() === (f.value ?? (f.kind === "number" ? null : "")); });
+  return el("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      const v = read();
+      const off = f.key === "dashboard_page" && v === false ? " This page stops working at once, for every admin. An app or the API can turn it on again." : "";
+      act(save, `Change “${f.label}”?`, `From ${words(f.value)} to ${words(v)}.${f.restart ? " It takes effect when the server next starts." : ""}${off}`, "Change", async () => {
+        const r = await api("PUT", "/v1/admin/settings", { values: { [f.key]: v } });
+        showSettings((await api("GET", "/v1/admin/settings")).settings);
+        return `Changed “${f.label}”.${r.restart_needed ? " Restart the server to use it." : ""}`;
+      });
+    },
+  }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
+}
+
+// --- start ---------------------------------------------------------------------------------------
+
+async function start() {
+  // An app's link: exchange its code, and take it out of the address first.
+  const code = location.hash.startsWith("#link=") ? location.hash.slice(6) : "";
+  if (code) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const r = await api("POST", "/v1/dashboard/session", { code }, null);
+      sessionStorage.setItem(LINK_KEY, r.token);
+      return open({ token: r.token, readOnly: true });
+    } catch (err) {
+      if (err.status === 401) return linkEnded();
+      return showMessage("The dashboard couldn't open", "The server didn't answer. Open the dashboard again from your app.");
+    }
+  }
+  // The same view after a reload, in this tab only.
+  const link = sessionStorage.getItem(LINK_KEY);
+  if (link) return open({ token: link, readOnly: true });
+  const s = await Device.session();
+  if (s) open({ token: s.token, readOnly: false }); else showSignIn();
+}
+addEventListener("hashchange", () => { if (location.hash.startsWith("#link=")) start(); });
+start();

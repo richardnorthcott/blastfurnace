@@ -1,0 +1,110 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Enfour, Inc. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blastfurnace dashboard</title>
+  <link rel="stylesheet" href="/web/dashboard.css">
+  <script type="module" src="/web/dashboard.js"></script>
+</head>
+<body>
+  <noscript><p class="notice">The dashboard needs JavaScript.</p></noscript>
+
+  <main id="gate" hidden>
+    <form id="signin-form" class="card">
+      <h1>Server dashboard</h1>
+      <p class="muted">For server admins.</p>
+      <label>Handle <input name="handle" autocomplete="username" autocapitalize="none" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in</button>
+      <p class="error" id="signin-error" role="alert"></p>
+      <p class="muted small">This browser makes its own signing key and keeps it here, as the web client does.</p>
+    </form>
+    <div id="gate-message" class="card" hidden>
+      <h1 id="gate-title"></h1>
+      <p id="gate-text"></p>
+      <button id="gate-button" hidden></button>
+    </div>
+  </main>
+
+  <div id="app" hidden>
+    <header id="top">
+      <h1>Dashboard <span id="server-name" class="muted"></span></h1>
+      <div class="row"><a href="/web">Web client</a> <button id="signout" class="link">Sign out</button></div>
+    </header>
+
+    <div id="bar">
+      <strong id="state" class="state" role="status"></strong>
+      <span id="updated" class="muted"></span>
+      <button id="refresh" class="quiet">Refresh</button>
+    </div>
+    <p id="offline" class="notice" role="alert" hidden></p>
+
+    <main id="body">
+      <section id="alerts" aria-labelledby="h-alerts">
+        <h2 id="h-alerts">Alerts</h2>
+        <ul id="alert-list"></ul>
+      </section>
+
+      <section aria-labelledby="h-now">
+        <h2 id="h-now">Now</h2>
+        <dl id="tiles"></dl>
+      </section>
+
+      <section aria-labelledby="h-week">
+        <h2 id="h-week">Last 7 days</h2>
+        <div id="charts"></div>
+      </section>
+
+      <div class="columns">
+        <section id="server" aria-labelledby="h-server"><h2 id="h-server">Server</h2><dl id="server-facts" class="facts"></dl></section>
+        <section id="storage" aria-labelledby="h-storage"><h2 id="h-storage">Storage</h2><dl id="storage-facts" class="facts"></dl></section>
+        <section id="runs" aria-labelledby="h-runs"><h2 id="h-runs">Agent runs</h2><dl id="run-facts" class="facts"></dl></section>
+        <section id="ai" aria-labelledby="h-ai"><h2 id="h-ai">AI this month</h2><dl id="ai-facts" class="facts"></dl></section>
+      </div>
+
+      <section id="network" aria-labelledby="h-network"><h2 id="h-network">Network</h2><dl id="network-facts" class="facts"></dl><div id="cert-table"></div></section>
+      <section id="queues" aria-labelledby="h-queues"><h2 id="h-queues">Queues</h2><div id="queue-table"></div></section>
+      <section id="connectors" aria-labelledby="h-connectors"><h2 id="h-connectors">Connectors</h2><div id="connector-table"></div></section>
+      <section id="federation" aria-labelledby="h-federation"><h2 id="h-federation">Federation</h2><div id="peer-table"></div></section>
+      <section id="audit" aria-labelledby="h-audit"><h2 id="h-audit">Audit log</h2><p id="audit-state"></p><div id="audit-table"></div></section>
+
+      <section id="admin" aria-labelledby="h-admin" hidden>
+        <h2 id="h-admin">Administration</h2>
+        <p id="admin-result" role="status"></p>
+        <div class="card">
+          <h3>Invite someone</h3>
+          <p class="muted">Makes a code that lets one person create an account within 7 days.</p>
+          <button id="make-invite">Create an invite</button>
+          <p id="invite-out" hidden><label>Invite code, shown once <input id="invite-code" readonly></label></p>
+        </div>
+        <div class="card">
+          <h3>Federation</h3>
+          <p class="muted">Sends what is waiting for partners and fetches what they have, now.</p>
+          <button id="fed-sync">Sync now</button>
+        </div>
+        <div class="card">
+          <h3>Admin keys</h3>
+          <p class="muted">Held by programs that look after this server.</p>
+          <div id="key-table"></div>
+        </div>
+        <div class="card">
+          <h3>Settings</h3>
+          <div id="settings"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes" id="confirm-yes"></button></div>
+    </form>
+  </dialog>
+  <div id="tip" hidden></div>
+</body>
+</html>
