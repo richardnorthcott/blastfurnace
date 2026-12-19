@@ -913,14 +913,15 @@ fn customer_of(s: &Store, slug: &str, h: &HeaderMap) -> Result<(String, String)>
     };
     let ticket = hv("x-counter-token");
     if !ticket.is_empty() {
-        let email: Option<String> = s
-            .conn()
-            .query_row(
-                "SELECT email FROM srv_tickets WHERE token = ?1 AND space = ?2",
-                params![ticket, space],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let email: Option<String> = match crate::desk::ticket_by_token(s, &ticket, Some(&space))? {
+            Some(id) => s
+                .conn()
+                .query_row("SELECT email FROM srv_tickets WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?,
+            None => None,
+        };
         return Ok((space, email.context("not found")?));
     }
     let email = crate::desk::sdk::check_customer(s, &space, &hv("x-counter-customer"))?

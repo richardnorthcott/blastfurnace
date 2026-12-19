@@ -132,7 +132,10 @@ stay), `counters`, `counter`, `ticket`, `ticket_update` (`tags`),
 | `GET /desk/{slug}/sdk.js` | `counter.sdk`: a small JavaScript client |
 
 A **ticket token** goes in `X-Counter-Token` (or `token` in the query or
-body, as before); a **customer token** in `X-Counter-Customer`. A customer
+body, as before); a **customer token** in `X-Counter-Customer`. A ticket
+token is an HMAC-SHA256 of the ticket's id under the desk key (43
+characters, base64url); the server keeps only its SHA-256 and finds the
+ticket by that, and tokens from before 0.9 keep working. A customer
 token is a stored id and an HMAC over the id, the desk and the address
 (40 lowercase letters and digits); it expires after 30 days. A wrong or
 expired ticket token answers 404; a wrong customer token 401. Every

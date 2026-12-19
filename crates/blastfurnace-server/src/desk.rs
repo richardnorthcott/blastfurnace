@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS srv_tickets(
     space TEXT NOT NULL,
     number INTEGER NOT NULL,
     post TEXT NOT NULL,
-    token TEXT NOT NULL UNIQUE,
+    token_hash TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS srv_tickets(
     updated_at INTEGER NOT NULL,
     sla_due INTEGER NOT NULL,
     first_reply_at INTEGER,
-    links TEXT NOT NULL DEFAULT '[]'
+    links TEXT NOT NULL DEFAULT '[]',
+    legacy_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS srv_tickets_space ON srv_tickets(space, status);
 CREATE TABLE IF NOT EXISTS srv_ticket_messages(
@@ -414,7 +415,7 @@ pub fn open_ticket_as(
     let number: i64 = s.conn().query_row("UPDATE srv_desks SET next_number = next_number + 1 WHERE space = ?1 RETURNING next_number - 1", [space], |r| r.get(0))?;
     let post = new_id("p");
     let id = new_id("tk");
-    let token = db::random_token();
+    let token = ticket_token_of(s, &id)?;
     let now = sla::now(s);
     let due = sla::add_business(
         cfg.business_hours.as_ref(),
@@ -450,9 +451,9 @@ pub fn open_ticket_as(
         },
     )?;
     s.conn().execute(
-        "INSERT INTO srv_tickets(id, space, number, post, token, name, email, kind, subject, status, priority, public, created_at, updated_at, sla_due)
+        "INSERT INTO srv_tickets(id, space, number, post, token_hash, name, email, kind, subject, status, priority, public, created_at, updated_at, sla_due)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'new', 'normal', 0, ?10, ?10, ?11)",
-        params![id, space, number, post, token, name, t.email.trim().to_lowercase(), kind, subject, now, due],
+        params![id, space, number, post, token_hash(&token), name, t.email.trim().to_lowercase(), kind, subject, now, due],
     )?;
     s.conn().execute(
         "INSERT INTO srv_ticket_messages(ticket, at, from_customer, author, body) VALUES (?1, ?2, 1, ?3, ?4)",
@@ -465,37 +466,107 @@ pub fn open_ticket_as(
     Ok(json!({ "ticket": id, "number": number, "token": token, "post": post }))
 }
 
-fn ticket_row(s: &Store, id: &str) -> Result<(String, i64, String, String, String, String)> {
-    s.conn()
+// MARK: ticket tokens
+
+/// A ticket's token (security review item 11): an HMAC of the ticket's id
+/// under the desk key, like customer tokens, so the server can put it in
+/// later mail and in a customer's list without keeping it. Only its
+/// SHA-256 is stored (`token_hash`), like session tokens, and tickets are
+/// found by that hash.
+pub(crate) fn ticket_token_of(s: &Store, ticket: &str) -> Result<String> {
+    let mut m = Hmac::<Sha256>::new_from_slice(&pow_key(s)?)?;
+    m.update(format!("blastfurnace-counter-ticket-v1\0{ticket}").as_bytes());
+    Ok(blastfurnace_proto::b64(&m.finalize().into_bytes()))
+}
+
+/// What is stored of a ticket token.
+fn token_hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.trim().as_bytes()))
+}
+
+/// The ticket a token opens (in this desk's space, when given). Tokens
+/// from before 0.9 (kept as they were) still work by `legacy_hash`.
+pub(crate) fn ticket_by_token(
+    s: &Store,
+    token: &str,
+    space: Option<&str>,
+) -> Result<Option<String>> {
+    if token.trim().is_empty() {
+        return Ok(None);
+    }
+    let h = token_hash(token);
+    Ok(s.conn()
         .query_row(
-            "SELECT space, number, post, email, subject, token FROM srv_tickets WHERE id = ?1",
+            "SELECT id FROM srv_tickets WHERE (token_hash = ?1 OR legacy_hash = ?1) AND (?2 IS NULL OR space = ?2)",
+            params![h, space],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Moves tickets from before 0.9, whose tokens were stored as they are,
+/// to hashes, in place: the old column becomes `token_hash` (the hash of
+/// the ticket's derived token) and the old token's hash is kept in
+/// `legacy_hash`, so links already sent keep working. Runs once, in one
+/// transaction; nothing of the old tokens is left.
+pub fn upgrade(s: &Store) -> Result<()> {
+    let has = |col: &str| -> Result<bool> {
+        Ok(s.conn()
+            .prepare("SELECT 1 FROM pragma_table_info('srv_tickets') WHERE name = ?1")?
+            .exists([col])?)
+    };
+    if has("token")? {
+        s.conn().execute_batch("SAVEPOINT desk_token_hash")?;
+        let r = (|| -> Result<()> {
+            s.conn().execute_batch(
+                "ALTER TABLE srv_tickets RENAME COLUMN token TO token_hash;
+                 ALTER TABLE srv_tickets ADD COLUMN legacy_hash TEXT;",
+            )?;
+            let rows: Vec<(String, String)> = s
+                .conn()
+                .prepare("SELECT id, token_hash FROM srv_tickets")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (id, raw) in rows {
+                s.conn().execute(
+                    "UPDATE srv_tickets SET token_hash = ?2, legacy_hash = ?3 WHERE id = ?1",
+                    params![id, token_hash(&ticket_token_of(s, &id)?), token_hash(&raw)],
+                )?;
+            }
+            Ok(())
+        })();
+        match r {
+            Ok(()) => s.conn().execute_batch("RELEASE desk_token_hash")?,
+            Err(e) => {
+                let _ = s
+                    .conn()
+                    .execute_batch("ROLLBACK TO desk_token_hash; RELEASE desk_token_hash");
+                return Err(e);
+            }
+        }
+    }
+    s.conn().execute_batch(
+        "CREATE INDEX IF NOT EXISTS srv_tickets_legacy ON srv_tickets(legacy_hash) WHERE legacy_hash IS NOT NULL",
+    )?;
+    Ok(())
+}
+
+fn ticket_row(s: &Store, id: &str) -> Result<(String, i64, String, String, String, String)> {
+    let (space, number, post, email, subject) = s
+        .conn()
+        .query_row(
+            "SELECT space, number, post, email, subject FROM srv_tickets WHERE id = ?1",
             [id],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?
-        .context("not found")
+        .context("not found")?;
+    Ok((space, number, post, email, subject, ticket_token_of(s, id)?))
 }
 
 /// A customer writes again on their ticket, found by its token.
 pub fn customer_reply(srv: &crate::Server, s: &mut Store, token: &str, body: &str) -> Result<()> {
-    let id: String = s
-        .conn()
-        .query_row(
-            "SELECT id FROM srv_tickets WHERE token = ?1",
-            [token],
-            |r| r.get(0),
-        )
-        .optional()?
-        .context("not found")?;
+    let id = ticket_by_token(s, token, None)?.context("not found")?;
     customer_reply_to(srv, s, &id, body)
 }
 
@@ -1058,11 +1129,14 @@ fn notify(s: &Store, cfg: &DeskConfig, event: Value) {
 /// What a customer sees of their ticket.
 pub fn public_ticket(s: &Store, slug: &str, token: &str) -> Result<Value> {
     let (space, _) = desk_by_slug(s, slug)?;
+    let id = ticket_by_token(s, token, Some(&space))?.context("not found")?;
     let (id, number, subject, status, kind): (String, i64, String, String, String) = s
         .conn()
-        .query_row("SELECT id, number, subject, status, kind FROM srv_tickets WHERE token = ?1 AND space = ?2", params![token, space], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })
+        .query_row(
+            "SELECT id, number, subject, status, kind FROM srv_tickets WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
         .optional()?
         .context("not found")?;
     Ok(
@@ -1439,15 +1513,7 @@ async fn pub_ticket_reply(
         s2.with_store(|s| {
             let (space, c) = desk_by_slug(s, &slug)?;
             check_pow(s, &slug, &r.stamp, &r.nonce, c.pow_bits)?;
-            let id: String = s
-                .conn()
-                .query_row(
-                    "SELECT id FROM srv_tickets WHERE token = ?1 AND space = ?2",
-                    params![token, space],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .context("not found")?;
+            let id = ticket_by_token(s, &token, Some(&space))?.context("not found")?;
             customer_reply_to(&s2, s, &id, &r.body)
         })
     })
