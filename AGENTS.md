@@ -67,12 +67,17 @@ where to start and which tests cover it.
   routes, actions and MCP tools) are never edited by hand. Regenerate with
   `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs`;
   without the variable the test fails when they are stale.
+  `docs/reference/openapi.json` (OpenAPI 3.1, made from the server's
+  source) is regenerated with
+  `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`;
+  `docs/reference/openapi-X.Y.Z.json` are frozen releases: never edit them.
   `docs/spec/vectors.json` is regenerated with
   `cargo run -p blastfurnace-conformance -- --vectors > docs/spec/vectors.json`.
 
 ## Don't load
 
 `target/`, `target-agents/`, `Cargo.lock`, `docs/spec/vectors.json`,
+`docs/reference/openapi*.json` (query with `jq`),
 `web/blastfurnace.wasm`, `crates/blastfurnace-ffi/blastfurnace.h` (unless
 changing the C API), the inline HTML pages in `crates/blastfurnace-server/src/`
 (`*.html`), and `CHANGELOG.md` beyond `[Unreleased]`. Search with `grep`
