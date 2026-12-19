@@ -10,5 +10,5 @@ set -eu
 cd "$(dirname "$0")/.."
 RUSTFLAGS='--cfg getrandom_backend="custom"' \
   cargo build -p blastfurnace-wasm --target wasm32-unknown-unknown --release "$@"
-cp target/wasm32-unknown-unknown/release/blastfurnace_wasm.wasm web/blastfurnace.wasm
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/blastfurnace_wasm.wasm" web/blastfurnace.wasm
 ls -l web/blastfurnace.wasm

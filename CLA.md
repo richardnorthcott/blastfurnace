@@ -60,6 +60,6 @@ warranties or conditions of any kind. You are not expected to support them.
 
 ## 7. How to sign
 
-On your first pull request a bot links to this agreement and asks you to
-post a comment saying you agree. Companies sign once for all their
+On your first pull request a maintainer links to this agreement and asks
+you to post a comment saying you agree, and records it. Companies sign once for all their
 employees by writing to Enfour.

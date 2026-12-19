@@ -15,32 +15,109 @@ Blastfurnace follows [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATC
 
 All crates in the workspace share one version.
 
+## Where releases are built
+
+On a maintainer's Mac. Nothing runs on GitHub Actions or any other hosted
+or paid service: there are no workflows in `.github/`, and checks and
+builds run locally (`scripts/check.sh`, `scripts/release.sh`). GitHub
+only hosts the code, the release files and Dependabot's update pull
+requests, which are free; each such pull request is checked with
+`scripts/check.sh` before it is merged.
+
+`scripts/release.sh` needs, already installed (it never installs
+anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
+`reuse` for the licence check (`pip install "reuse[charset-normalizer]"`;
+`scripts/check.sh` skips it, with a note, when it's missing), and `gh` to
+publish. For each platform:
+
+| Target | Needs |
+| --- | --- |
+| `aarch64-apple-darwin` | Xcode's command line tools (the Mac's own target) |
+| `x86_64-apple-darwin` | `rustup target add x86_64-apple-darwin` |
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | the Rust target and a C cross toolchain: `cargo-zigbuild` with `zig`, or a linker set in `CARGO_TARGET_<TRIPLE>_LINKER`. Without one the script skips the target and says how to build it (or build on a Linux machine, or in a local Docker container, and package `target/release/` the same way) |
+
 ## Making a release
 
-1. Make sure `main` is green in CI.
+1. Run `scripts/release.sh --dry-run`. It builds nothing; it shows which
+   targets this Mac can build, writes the release notes it would use to
+   `dist/notes-vX.Y.Z.md`, and warns about uncommitted changes or a
+   missing tag.
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a new heading
-   with the version and date, and set `version` in the root `Cargo.toml`.
-3. Commit as "Release x.y.z" and tag it with a signed, annotated tag:
+   `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in the root `Cargo.toml`
+   (then `cargo check` so `Cargo.lock` follows). Before 1.0, also go
+   through `docs/release/1.0-CHECK.md` (or the newest such check) and
+   clear its blockers.
+3. Commit as "Release X.Y.Z" and tag it with a signed, annotated tag:
 
    ```bash
    git tag -s vX.Y.Z -m "Blastfurnace X.Y.Z"
    ```
 
-4. Push the commit and the tag to GitHub (and to the Gitea mirror).
-5. The `Release` workflow builds the server and CLI for macOS and Linux
-   (Apple silicon, Intel, x86-64 and Arm Linux) and publishes them, with
-   SHA-256 sums and build provenance, as a GitHub release whose notes come
-   from the changelog entry. Each archive has the web client's WebAssembly
-   in `web/`, and the release also carries it on its own as
-   `blastfurnace-web-vX.Y.Z.wasm`. Add any security advisory to the notes.
-6. Update the Homebrew formula in `richardnorthcott/homebrew-tap` through a
-   pull request: set `url` to the tag's source archive and `sha256` to its
-   checksum, and the `web` resource to the release's
-   `blastfurnace-web-vX.Y.Z.wasm` and its checksum (Homebrew's Rust can't
-   build WebAssembly, so the formula installs the released module into
-   `share/blastfurnace/web`, where the server looks for it). The tap's CI
-   builds bottles; label the pull request `pr-pull` to publish them.
-   `packaging/homebrew/blastfurnace.rb` keeps a copy.
+4. Run `scripts/release.sh` on the tagged commit. It runs
+   `scripts/check.sh` (skip it with `--skip-check` if you just ran it),
+   builds the web client's WebAssembly and then
+   `cargo build --locked --release` of `blastfurnace-server` and
+   `blastfurnace-cli` for each target it can, with `-j2` (`JOBS` changes
+   it; `CARGO_TARGET_DIR` is honoured). It writes to `dist/` (ignored by
+   git):
+   - `blastfurnace-vX.Y.Z-<target>.tar.gz`, each with both programs,
+     `LICENSE`, `LICENSES/`, `README.md`, `CHANGELOG.md` and
+     `web/blastfurnace.wasm`, and its `.sha256`;
+   - `blastfurnace-web-vX.Y.Z.wasm` and its `.sha256` (the module is the
+     same on every platform; the Homebrew formula installs it);
+   - `SHA256SUMS` for all of them;
+   - `notes-vX.Y.Z.md`, the changelog's section for the version.
 
-Builds use `Cargo.lock` as committed (`cargo build --locked`) so anyone can
-rebuild a release from its tag.
+   It doesn't tag, push or publish anything. It ends by printing the
+   commands for the rest.
+5. Push the commit and the tag to GitHub (and to the Gitea mirror).
+6. Publish with the `gh release create` command the script printed: the
+   archives, their sums, the WebAssembly module and `SHA256SUMS`, titled
+   "Blastfurnace X.Y.Z", notes from the changelog, `--prerelease` for
+   0.x. Add any security advisory to the notes. Optionally sign the sums
+   and upload the signature too:
+
+   ```bash
+   gpg --armor --detach-sign dist/SHA256SUMS   # or: ssh-keygen -Y sign -n file -f <key> dist/SHA256SUMS
+   gh release upload vX.Y.Z dist/SHA256SUMS.asc
+   ```
+
+   There is no hosted build provenance (that needed GitHub Actions): the
+   signed tag, `Cargo.lock` and the published sums are what make a build
+   checkable, since anyone can rebuild a release from its tag with
+   `cargo build --locked --release`.
+7. Update the Homebrew formula (below).
+
+## Homebrew
+
+The formula in `richardnorthcott/homebrew-tap` builds from the source
+archive of the tag; `packaging/homebrew/blastfurnace.rb` keeps a copy. The
+tap has no CI either. On the Mac:
+
+1. In the formula set `url` to
+   `https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/vX.Y.Z.tar.gz`
+   and `sha256` to that archive's checksum
+   (`curl -sL <url> | shasum -a 256`), and the `web` resource to the
+   release's `blastfurnace-web-vX.Y.Z.wasm` with the checksum from its
+   `.sha256` (Homebrew's Rust can't build WebAssembly, so the formula
+   installs the released module into `share/blastfurnace/web`, where the
+   server looks for it). Copy the result to
+   `packaging/homebrew/blastfurnace.rb` here.
+2. Check it locally:
+
+   ```bash
+   brew install --build-from-source ./Formula/blastfurnace.rb
+   brew test blastfurnace
+   brew audit --strict blastfurnace
+   ```
+
+3. Commit and push to the tap.
+
+Bottles are optional. Without them `brew install` builds from source,
+which needs Rust and takes some minutes. To offer them, build them
+locally (`brew install --build-bottle`, then `brew bottle --json
+blastfurnace`), upload the bottle files to the GitHub release, and add the
+`bottle do … end` block `brew bottle --merge --write` makes, with
+`root_url` set to the release's download address. Each bottle is built on
+the macOS version and architecture it is for, so a Mac that isn't there
+simply gets a source build.

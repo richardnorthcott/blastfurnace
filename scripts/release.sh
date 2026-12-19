@@ -1,0 +1,199 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+#
+# Builds a release on this Mac: nothing runs on GitHub Actions or any
+# other paid service. It runs scripts/check.sh, builds the server and the
+# CLI for every target whose toolchain is already here, builds the web
+# client's WebAssembly, and puts archives, SHA-256 sums and release notes
+# in dist/. It doesn't tag, push or publish: at the end it prints the
+# `gh release create` command to run yourself. See docs/RELEASING.md.
+#
+#   scripts/release.sh               check, build and package
+#   scripts/release.sh --dry-run     say what it would do; build nothing
+#   scripts/release.sh --skip-check  don't run scripts/check.sh first
+#
+# JOBS (default 2) sets cargo's -j; CARGO_TARGET_DIR is honoured. It never
+# installs anything: a target that isn't installed is skipped and the
+# command to add it is printed.
+set -eu
+cd "$(dirname "$0")/.."
+
+DRY=0
+CHECK=1
+for a in "$@"; do
+    case "$a" in
+        --dry-run) DRY=1 ;;
+        --skip-check) CHECK=0 ;;
+        -h | --help)
+            sed -n '5,/^set -eu/p' "$0" | sed -e '/^set -eu/d' -e 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "unknown option: $a (try --help)" >&2
+            exit 2
+            ;;
+    esac
+done
+
+JOBS="${JOBS:-2}"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+DIST=dist
+VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+[ -n "$VERSION" ] || { echo "no version in Cargo.toml's [workspace.package]" >&2; exit 1; }
+TAG="v$VERSION"
+
+step() { printf '\n== %s\n' "$*"; }
+# Runs a command, or only shows it with --dry-run.
+run() {
+    if [ "$DRY" = 1 ]; then
+        echo "would run: $*"
+    else
+        echo "+ $*"
+        "$@"
+    fi
+}
+
+step "Blastfurnace $VERSION ($TAG)"
+if [ "$DRY" = 1 ]; then
+    echo "Dry run: nothing is built; release notes are written to $DIST/."
+fi
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "warning: the working tree has uncommitted changes; a release is built from a clean, tagged commit."
+fi
+head_tag=$(git describe --tags --exact-match 2>/dev/null || true)
+if [ "$head_tag" != "$TAG" ]; then
+    echo "warning: HEAD isn't tagged $TAG. Tag it yourself once this looks right:"
+    echo "  git tag -s $TAG -m \"Blastfurnace $VERSION\""
+fi
+
+if [ "$CHECK" = 1 ]; then
+    step "scripts/check.sh"
+    run env JOBS="$JOBS" scripts/check.sh
+fi
+
+step "targets"
+installed=$(rustup target list --installed 2>/dev/null || true)
+has_target() { printf '%s\n' "$installed" | grep -qx "$1"; }
+# A Linux target needs, beyond the Rust target, a C cross toolchain for
+# SQLCipher and aws-lc: a linker set in CARGO_TARGET_<TRIPLE>_LINKER, or
+# cargo-zigbuild with zig.
+linux_ready() {
+    var="CARGO_TARGET_$(echo "$1" | tr 'a-z-' 'A-Z_')_LINKER"
+    eval "linker=\${$var:-}"
+    if [ -n "$linker" ] && command -v "$linker" >/dev/null 2>&1; then
+        echo cargo
+    elif command -v cargo-zigbuild >/dev/null 2>&1 && command -v zig >/dev/null 2>&1; then
+        echo zigbuild
+    fi
+}
+TARGETS=""
+for t in aarch64-apple-darwin x86_64-apple-darwin; do
+    if has_target "$t"; then
+        TARGETS="$TARGETS $t:cargo"
+        echo "build:  $t"
+    else
+        echo "skip:   $t (not installed; add it with: rustup target add $t)"
+    fi
+done
+for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+    how=""
+    has_target "$t" && how=$(linux_ready "$t")
+    if [ -n "$how" ]; then
+        TARGETS="$TARGETS $t:$how"
+        echo "build:  $t (with $how)"
+    else
+        echo "skip:   $t (no cross toolchain here)"
+        LINUX_SKIPPED=1
+    fi
+done
+if [ "${LINUX_SKIPPED:-0}" = 1 ]; then
+    cat <<EOF
+        To build Linux binaries, either install a cross toolchain once:
+          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+          brew install zig && cargo install --locked cargo-zigbuild
+        and run this again, or build on a Linux machine (or a local Docker
+        container: docker run --rm -v "\$PWD":/src -w /src rust:1 sh -c
+        'apt-get update && apt-get install -y libssl-dev pkg-config &&
+        cargo build --locked --release -p blastfurnace-server -p blastfurnace-cli')
+        and package target/release/ the same way.
+EOF
+fi
+[ -n "$TARGETS" ] || { echo "no target to build" >&2; exit 1; }
+
+step "web client's WebAssembly"
+if has_target wasm32-unknown-unknown; then
+    run env CARGO_BUILD_JOBS="$JOBS" scripts/build-web.sh --locked
+else
+    echo "The wasm32-unknown-unknown target isn't installed: rustup target add wasm32-unknown-unknown" >&2
+    [ "$DRY" = 1 ] || exit 1
+fi
+
+step "build"
+for tm in $TARGETS; do
+    t=${tm%%:*}
+    how=${tm#*:}
+    if [ "$how" = zigbuild ]; then
+        run cargo zigbuild -j "$JOBS" --locked --release --target "$t" -p blastfurnace-server -p blastfurnace-cli
+    else
+        run cargo build -j "$JOBS" --locked --release --target "$t" -p blastfurnace-server -p blastfurnace-cli
+    fi
+done
+
+step "package into $DIST/"
+run mkdir -p "$DIST"
+for tm in $TARGETS; do
+    t=${tm%%:*}
+    name="blastfurnace-$TAG-$t"
+    bin="$TARGET_DIR/$t/release"
+    if [ "$DRY" = 1 ]; then
+        echo "would pack: $DIST/$name.tar.gz ($bin/blastfurnace-server, $bin/blastfurnace, LICENSE, LICENSES, README.md, CHANGELOG.md, web/blastfurnace.wasm) and its .sha256"
+        continue
+    fi
+    stage="$DIST/$name"
+    rm -rf "$stage"
+    mkdir -p "$stage/web"
+    cp "$bin/blastfurnace-server" "$bin/blastfurnace" "$stage/"
+    cp -R LICENSE LICENSES README.md CHANGELOG.md "$stage/"
+    cp web/blastfurnace.wasm "$stage/web/"
+    tar -C "$DIST" -czf "$DIST/$name.tar.gz" "$name"
+    rm -rf "$stage"
+    (cd "$DIST" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+    echo "packed: $DIST/$name.tar.gz"
+done
+# The module is the same on every platform: one copy on its own, for
+# installers that build from source (the Homebrew formula).
+web="blastfurnace-web-$TAG.wasm"
+if [ "$DRY" = 1 ]; then
+    echo "would copy: $DIST/$web and its .sha256, then write $DIST/SHA256SUMS"
+else
+    cp web/blastfurnace.wasm "$DIST/$web"
+    (cd "$DIST" && shasum -a 256 "$web" > "$web.sha256")
+    (cd "$DIST" && shasum -a 256 blastfurnace-*.tar.gz "$web" > SHA256SUMS)
+    echo "sums:   $DIST/SHA256SUMS"
+fi
+
+step "release notes"
+mkdir -p "$DIST"
+notes="$DIST/notes-$TAG.md"
+awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## \[/ {exit} f' CHANGELOG.md > "$notes"
+if [ ! -s "$notes" ]; then
+    echo "warning: CHANGELOG.md has no \"## [$VERSION]\" section yet; using [Unreleased] for now."
+    echo "Move [Unreleased] under \"## [$VERSION] - $(date +%Y-%m-%d)\" before releasing."
+    awk 'index($0, "## [Unreleased]") == 1 {f=1; next} f && /^## \[/ {exit} f' CHANGELOG.md > "$notes"
+fi
+echo "wrote:  $notes ($(wc -l < "$notes" | tr -d ' ') lines)"
+
+step "next steps (not run)"
+pre=""
+case "$TAG" in v0.*) pre=" --prerelease" ;; esac
+cat <<EOF
+1. Check the archives (tar -tzf $DIST/*.tar.gz) and the notes ($notes).
+2. If not done yet, tag and push the tag yourself:
+     git tag -s $TAG -m "Blastfurnace $VERSION" && git push origin $TAG
+3. Publish the release with the files in $DIST/:
+     gh release create $TAG $DIST/blastfurnace-$TAG-*.tar.gz $DIST/blastfurnace-$TAG-*.tar.gz.sha256 \\
+       $DIST/$web $DIST/$web.sha256 $DIST/SHA256SUMS \\
+       --title "Blastfurnace $VERSION" --notes-file $notes$pre
+4. Update the Homebrew formula (docs/RELEASING.md).
+EOF
