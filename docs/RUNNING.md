@@ -83,7 +83,7 @@ reach", or `PUT /v1/admin/settings {"values": {"outbound_lan_allow":
 IPv4, /7 for IPv6), up to 100, separated by commas. It is empty by
 default. A host listed by name or address, or an address written in a
 listed range, may also use plain `http://`; a name that only resolves into
-a listed range still needs `https://`. Everything else private stays
+a listed range still needs `https://`, and so do workflow `call_url` steps. Everything else private stays
 refused. Changes apply at once and go in the audit log
 (`setting_changed`). Federation partners on your network are listed in
 federation `hosts` instead.

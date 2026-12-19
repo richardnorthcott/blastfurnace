@@ -921,7 +921,7 @@ All notable changes are recorded here. The format follows
 - **`outbound_lan_allow`**, an admin setting (Settings ▸ Network,
   `PUT /v1/admin/settings`), lists private hosts, `host:port`s and
   ranges (CIDR) that webhooks, `notify_url`s and workflow `call_url`s may
-  reach (plain `http://` too, for hosts listed by name or address). Empty
+  reach (plain `http://` too for webhooks and `notify_url`s). Empty
   by default; changes are audit-logged.
 - **The Counter's ticket tokens are stored as SHA-256 hashes** and looked
   up by hash. New tokens are an HMAC of the ticket's id under the desk

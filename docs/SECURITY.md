@@ -1214,7 +1214,7 @@ audit-logged as `setting_changed`) lists names, addresses, `host:port`s
 and ranges (CIDR, no wider than /8 for IPv4 or /7 for IPv6) that
 webhooks, notify addresses and workflow calls may reach; a host listed
 by name or address, or an address written in a listed range, may also
-use plain `http://`. **Federation `hosts`** does the same for
+use plain `http://` (workflow calls stay `https://` only). **Federation `hosts`** does the same for
 discovery: partners found by domain, fork links without a domain, the
 address a partner's well-known document names and hub answers reach a
 private network only when the host (or the domain) is listed there;

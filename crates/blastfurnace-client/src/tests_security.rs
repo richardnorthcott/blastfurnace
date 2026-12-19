@@ -4,7 +4,7 @@
 //! End to end: findings of the security review of 2026-12-18
 //! (docs/security/REVIEW-2026-12-18.md) stay fixed.
 
-use crate::tests::{client, ok, start_server};
+use crate::tests::{client, err, ok, start_server};
 use hmac::{Hmac, Mac};
 use serde_json::json;
 use sha2::Sha256;
@@ -97,4 +97,69 @@ fn space_hook_replays_are_caught_in_any_spelling() {
     assert_eq!(deliver(&format!("sha256={}", sig.to_uppercase())), 409);
     assert_eq!(deliver(&sig), 409);
     assert_eq!(deliver(&format!(" sha256={sig} ")), 409);
+}
+
+/// `outbound_lan_allow`: a private notify address is refused by default,
+/// taken once a server admin lists it, and others stay refused; the
+/// change is in the audit log and only admins make it.
+#[test]
+fn lan_targets_need_the_admins_list() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": PW}),
+        );
+    }
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Help"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    let setup = |to: &str| json!({"action": "counter_setup", "space": space, "slug": "help", "name": "Help", "notify_url": to});
+    let value = || {
+        ok(&aiko, json!({"action": "admin_settings"}))["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["key"] == "outbound_lan_allow")
+            .unwrap()["value"]
+            .clone()
+    };
+    let set = |list: &str| json!({"action": "set_admin_settings", "values": {"outbound_lan_allow": list}});
+
+    let refused = |to: &str| {
+        let e = err(&aiko, setup(to));
+        assert!(
+            e["error"].as_str().unwrap().contains("notify address"),
+            "{to}: {e}"
+        );
+    };
+
+    assert_eq!(value(), "");
+    refused("http://10.20.0.5:5678/hook");
+    err(&ken, set("10.20.0.0/16"));
+    err(&aiko, set("0.0.0.0/0"));
+    assert_eq!(value(), "");
+
+    let r = ok(&aiko, set("10.20.0.0/16, N8N.lan:5678"));
+    assert_eq!(r["restart_needed"], false);
+    assert_eq!(value(), "10.20.0.0/16, n8n.lan:5678");
+    ok(&aiko, setup("http://10.20.0.5:5678/hook"));
+    ok(&aiko, setup("http://n8n.lan:5678/hook"));
+    refused("http://n8n.lan:80/hook");
+    refused("https://10.21.0.5/hook");
+    refused("https://169.254.169.254/latest/meta-data/");
+    let audit = ok(&aiko, json!({"action": "admin_audit"})).to_string();
+    assert!(audit.contains("outbound_lan_allow"), "{audit}");
+
+    ok(&aiko, set(""));
+    refused("http://10.20.0.5:5678/hook");
 }
