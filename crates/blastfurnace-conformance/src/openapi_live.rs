@@ -74,7 +74,27 @@ fn sample(spec: &Value, limit: usize) -> Vec<(String, String)> {
             rest.push(item);
         }
     }
-    core.extend(rest);
+    // The rest a few from each area in turn, so the sample spans them.
+    let area = |p: &str| {
+        p.split('/')
+            .filter(|s| !s.is_empty())
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut areas: std::collections::BTreeMap<String, Vec<(String, String)>> = Default::default();
+    for item in rest {
+        areas.entry(area(&item.0)).or_default().push(item);
+    }
+    let mut round = 0;
+    while core.len() < limit && areas.values().any(|v| v.len() > round) {
+        for v in areas.values() {
+            if let Some(item) = v.get(round) {
+                core.push(item.clone());
+            }
+        }
+        round += 1;
+    }
     core.truncate(limit);
     core
 }
@@ -127,10 +147,14 @@ pub fn check(base: &str, spec: &Value, limit: usize) -> Result<Outcome> {
         let at = format!("GET {path}");
         let (anon, _) = get(&path, None)?;
         if auth != "public" && anon != 401 {
-            out.problems.push(format!("{at}: described as {auth} but answered {anon} without a sign-in"));
+            out.problems.push(format!(
+                "{at}: described as {auth} but answered {anon} without a sign-in"
+            ));
         }
         if auth == "public" && anon == 401 {
-            out.problems.push(format!("{at}: described as public but answered 401 without a sign-in"));
+            out.problems.push(format!(
+                "{at}: described as public but answered 401 without a sign-in"
+            ));
         }
         let (code, text) = get(&path, Some(&token))?;
         let body: Option<Value> = serde_json::from_str(&text).ok();
@@ -139,23 +163,31 @@ pub fn check(base: &str, spec: &Value, limit: usize) -> Result<Outcome> {
             continue;
         }
         let Some(body) = body else {
-            out.problems.push(format!("{at}: answered {code} with something that isn't JSON"));
+            out.problems.push(format!(
+                "{at}: answered {code} with something that isn't JSON"
+            ));
             continue;
         };
         if code != 200 {
             if body["error"].is_string() {
-                out.unavailable.push(format!("{at}: {code} {}", body["error"].as_str().unwrap_or("")));
+                out.unavailable.push(format!(
+                    "{at}: {code} {}",
+                    body["error"].as_str().unwrap_or("")
+                ));
             } else {
-                out.problems.push(format!("{at}: answered {code} without an error message"));
+                out.problems
+                    .push(format!("{at}: answered {code} without an error message"));
             }
             continue;
         }
-        let schema = &spec["paths"][&path]["get"]["responses"]["200"]["content"]["application/json"]["schema"];
+        let schema = &spec["paths"][&path]["get"]["responses"]["200"]["content"]
+            ["application/json"]["schema"];
         if let (Some(props), Some(obj)) = (schema["properties"].as_object(), body.as_object()) {
             for (k, s) in props {
                 if let (Some(t), Some(v)) = (s["type"].as_str(), obj.get(k)) {
                     if !type_ok(t, v) && !v.is_null() {
-                        out.problems.push(format!("{at}: `{k}` should be {t}, got {v}"));
+                        out.problems
+                            .push(format!("{at}: `{k}` should be {t}, got {v}"));
                     }
                 }
             }

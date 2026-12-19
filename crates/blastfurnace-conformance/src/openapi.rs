@@ -96,7 +96,9 @@ fn skip_lit(s: &str, i: usize) -> usize {
             }
             let close = format!("\"{}", "#".repeat(hashes));
             let from = i + 2 + hashes;
-            s[from..].find(&close).map_or(s.len(), |e| from + e + close.len())
+            s[from..]
+                .find(&close)
+                .map_or(s.len(), |e| from + e + close.len())
         }
         b'"' => {
             let mut j = i + 1;
@@ -200,7 +202,10 @@ fn ty_parts(t: &str) -> (String, Vec<String>) {
             let name = name.rsplit("::").next().unwrap_or(name).trim();
             (name.to_string(), split_top(&t[lt + 1..t.len() - 1]))
         }
-        _ => (t.rsplit("::").next().unwrap_or(t).trim().to_string(), vec![]),
+        _ => (
+            t.rsplit("::").next().unwrap_or(t).trim().to_string(),
+            vec![],
+        ),
     }
 }
 
@@ -209,7 +214,11 @@ fn doc_above(code: &str, at: usize) -> String {
     let mut doc = Vec::new();
     for l in code[..at].lines().rev() {
         let l = l.trim();
-        if l.starts_with("#[") || l.starts_with("#![") || l.ends_with(")]") || l.ends_with(',') && !l.starts_with("///") {
+        if l.starts_with("#[")
+            || l.starts_with("#![")
+            || l.ends_with(")]")
+            || l.ends_with(',') && !l.starts_with("///")
+        {
             continue;
         }
         match l.strip_prefix("///") {
@@ -383,7 +392,10 @@ impl Source {
                             let rest = &f.code[i + kw.len()..];
                             let n = rest.bytes().take_while(|c| is_ident(*c)).count();
                             if n > 0 {
-                                types.entry(rest[..n].to_string()).or_default().push((fi, i));
+                                types
+                                    .entry(rest[..n].to_string())
+                                    .or_default()
+                                    .push((fi, i));
                             }
                         }
                     }
@@ -422,7 +434,11 @@ impl Source {
             let here = &self.files[fi].module;
             let candidates = [
                 q.to_string(),
-                if here == "lib" { q.to_string() } else { format!("{here}::{q}") },
+                if here == "lib" {
+                    q.to_string()
+                } else {
+                    format!("{here}::{q}")
+                },
             ];
             for c in candidates {
                 if let Some(m) = self.file_of_module(&c) {
@@ -437,10 +453,15 @@ impl Source {
         }
         for l in self.files[fi].code.lines() {
             let l = l.trim();
-            let Some(u) = l.strip_prefix("use crate::").or_else(|| l.strip_prefix("pub(crate) use crate::")) else {
+            let Some(u) = l
+                .strip_prefix("use crate::")
+                .or_else(|| l.strip_prefix("pub(crate) use crate::"))
+            else {
                 continue;
             };
-            let words: Vec<&str> = u.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+            let words: Vec<&str> = u
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .collect();
             if !words.contains(&name) {
                 continue;
             }
@@ -448,7 +469,11 @@ impl Source {
                 .split("::")
                 .take_while(|w| !w.starts_with('{') && *w != name && !w.ends_with(';'))
                 .collect();
-            let m = if module_path.is_empty() { "lib".to_string() } else { module_path.join("::") };
+            let m = if module_path.is_empty() {
+                "lib".to_string()
+            } else {
+                module_path.join("::")
+            };
             if let Some(m) = self.file_of_module(&m) {
                 if let Some(d) = defs.iter().find(|d| d.0 == m) {
                     return Some(*d);
@@ -566,9 +591,14 @@ impl<'a> Schemas<'a> {
         // Placeholder, so a type that refers to itself ends.
         self.components.insert(cname.clone(), json!({}));
         let schema = self.describe(def);
-        let typed = schema.get("x-blastfurnace-shape").is_none_or(|s| s != "loose");
+        let typed = schema
+            .get("x-blastfurnace-shape")
+            .is_none_or(|s| s != "loose");
         self.components.insert(cname.clone(), schema);
-        (json!({"$ref": format!("#/components/schemas/{cname}")}), typed)
+        (
+            json!({"$ref": format!("#/components/schemas/{cname}")}),
+            typed,
+        )
     }
 
     fn describe(&mut self, (fi, at): (usize, usize)) -> Value {
@@ -597,7 +627,9 @@ impl<'a> Schemas<'a> {
                 let close = matching(code, head_end).unwrap_or(head_end);
                 let inner = split_top(&code[head_end + 1..close]);
                 if inner.len() == 1 {
-                    let t = inner[0].trim_start_matches("pub(crate) ").trim_start_matches("pub ");
+                    let t = inner[0]
+                        .trim_start_matches("pub(crate) ")
+                        .trim_start_matches("pub ");
                     let (s, _) = self.of(t, fi);
                     return s;
                 }
@@ -620,9 +652,13 @@ impl<'a> Schemas<'a> {
                 if v.contains('(') || v.contains('{') {
                     unit = false;
                 }
-                let n: String = v.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                let n: String = v
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
                 names.push(
-                    serde_value(&v_attrs, "rename").unwrap_or_else(|| rename(&n, rule.as_deref(), true)),
+                    serde_value(&v_attrs, "rename")
+                        .unwrap_or_else(|| rename(&n, rule.as_deref(), true)),
                 );
             }
             if unit && !serde_has(&attrs, "untagged") {
@@ -784,7 +820,10 @@ fn response_keys(body: &str) -> BTreeMap<String, Value> {
     for (i, _) in body.match_indices("json!(") {
         let before = body[..i].trim_end();
         let open = i + "json!(".len();
-        let Some(brace) = body[open..].find(|c: char| !c.is_whitespace()).map(|o| open + o) else {
+        let Some(brace) = body[open..]
+            .find(|c: char| !c.is_whitespace())
+            .map(|o| open + o)
+        else {
             continue;
         };
         if body.as_bytes()[brace] != b'{' {
@@ -857,12 +896,15 @@ fn auth_marks(body: &str, called: &BTreeSet<String>) -> BTreeSet<&'static str> {
     if names.contains("auth") {
         out.insert("bearer");
     }
-    if names.contains("app_auth") || names.contains("bearer") || body.contains("get(\"authorization\")") {
+    if names.contains("app_auth")
+        || names.contains("bearer")
+        || body.contains("get(\"authorization\")")
+    {
         out.insert("token");
     }
     if ["verify", "verify_max", "signed"]
-            .iter()
-            .any(|v| body.contains(&format!("{v}(srv")) || body.contains(&format!("{v}(&srv")))
+        .iter()
+        .any(|v| body.contains(&format!("{v}(srv")) || body.contains(&format!("{v}(&srv")))
     {
         out.insert("server-signature");
     }
@@ -870,8 +912,7 @@ fn auth_marks(body: &str, called: &BTreeSet<String>) -> BTreeSet<&'static str> {
         let h = body[at + 1..].split('"').next().unwrap_or("");
         if h.starts_with("x-counter-") {
             out.insert("counter-token");
-        } else if h.contains("signature") || h.contains("secret") || h.ends_with("-token")
-        {
+        } else if h.contains("signature") || h.contains("secret") || h.ends_with("-token") {
             out.insert("webhook-signature");
         }
     }
@@ -919,7 +960,9 @@ fn helper_keys(src: &Source, fi: usize, body: &str) -> BTreeMap<String, Value> {
         if !src.fns.contains_key(short) {
             continue;
         }
-        let Some(f) = src.func(fi, &callee) else { continue };
+        let Some(f) = src.func(fi, &callee) else {
+            continue;
+        };
         if !(f.ret.ends_with("Value>") || f.ret == "Value" || f.ret.contains("Json<Value>")) {
             continue;
         }
@@ -943,7 +986,9 @@ struct Route {
     file: usize,
 }
 
-const METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options", "any"];
+const METHODS: &[&str] = &[
+    "get", "post", "put", "patch", "delete", "head", "options", "any",
+];
 
 fn routes(src: &Source) -> Vec<Route> {
     let mut out = Vec::new();
@@ -1018,8 +1063,12 @@ fn described_in(root: &Path) -> HashMap<String, (String, String)> {
     let text = std::fs::read_to_string(root.join(HTTP_API)).unwrap_or_default();
     let mut out = HashMap::new();
     for l in text.lines() {
-        let Some(rest) = l.strip_prefix("| `") else { continue };
-        let Some((path, rest)) = rest.split_once('`') else { continue };
+        let Some(rest) = l.strip_prefix("| `") else {
+            continue;
+        };
+        let Some((path, rest)) = rest.split_once('`') else {
+            continue;
+        };
         let cells: Vec<&str> = rest.split(" | ").collect();
         let Some(desc) = cells.get(2) else { continue };
         if let Some(open) = desc.find("](") {
@@ -1093,9 +1142,18 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             let short = handler.rsplit("::").next().unwrap_or(&handler);
             op.insert(
                 "operationId".into(),
-                json!(format!("{method}_{}", path.trim_matches('/').replace(['/', '.', '-'], "_").replace(['{', '}'], ""))),
+                json!(format!(
+                    "{method}_{}",
+                    path.trim_matches('/')
+                        .replace(['/', '.', '-'], "_")
+                        .replace(['{', '}'], "")
+                )),
             );
-            let func = if handler.is_empty() { None } else { src.func(r.file, &handler) };
+            let func = if handler.is_empty() {
+                None
+            } else {
+                src.func(r.file, &handler)
+            };
             if func.is_none() {
                 cov.unresolved_handlers += 1;
             }
@@ -1112,7 +1170,10 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                 }
             }
             if let Some((label, url)) = docs.get(&r.path) {
-                op.insert("externalDocs".into(), json!({"description": label, "url": url}));
+                op.insert(
+                    "externalDocs".into(),
+                    json!({"description": label, "url": url}),
+                );
             }
             op.insert(
                 "x-blastfurnace-handler".into(),
@@ -1124,21 +1185,23 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             } else {
                 BTreeSet::new()
             };
-            let auth = if path.starts_with("/v1/admin/") || path == "/v1/admin" || marks.contains("admin") {
-                "admin"
-            } else if marks.contains("bearer") {
-                "bearer"
-            } else if marks.contains("token") {
-                "token"
-            } else if marks.contains("server-signature") {
-                "server-signature"
-            } else if marks.contains("webhook-signature") {
-                "webhook-signature"
-            } else if marks.contains("counter-token") {
-                "counter-token"
-            } else {
-                "public"
-            };
+            let auth =
+                if path.starts_with("/v1/admin/") || path == "/v1/admin" || marks.contains("admin")
+                {
+                    "admin"
+                } else if marks.contains("bearer") {
+                    "bearer"
+                } else if marks.contains("token") {
+                    "token"
+                } else if marks.contains("server-signature") {
+                    "server-signature"
+                } else if marks.contains("webhook-signature") {
+                    "webhook-signature"
+                } else if marks.contains("counter-token") {
+                    "counter-token"
+                } else {
+                    "public"
+                };
             *cov.by_auth.entry(auth.to_string()).or_default() += 1;
             op.insert("x-blastfurnace-auth".into(), json!(auth));
             op.insert(
@@ -1158,7 +1221,9 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             let mut free_query = false;
             if let Some(f) = &func {
                 for p in split_top(&f.params) {
-                    let Some((_, ty)) = p.split_once(':') else { continue };
+                    let Some((_, ty)) = p.split_once(':') else {
+                        continue;
+                    };
                     let ty = ty.trim();
                     let (outer, args) = ty_parts(ty);
                     let (outer, args, optional) = if outer == "Option" {
@@ -1205,7 +1270,8 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                                 .and_then(|r| r.rsplit('/').next())
                                 .and_then(|n| schemas.components.get(n))
                                 .cloned();
-                            let Some(obj) = resolved.filter(|o| o.get("properties").is_some()) else {
+                            let Some(obj) = resolved.filter(|o| o.get("properties").is_some())
+                            else {
                                 free_query = true;
                                 continue;
                             };
@@ -1223,13 +1289,21 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                             }
                         }
                         "Bytes" | "Body" | "String" if body.is_none() => {
-                            let ct = if outer == "String" { "text/plain" } else { "application/octet-stream" };
+                            let ct = if outer == "String" {
+                                "text/plain"
+                            } else {
+                                "application/octet-stream"
+                            };
                             cov.bodies += 1;
-                            body = Some(json!({"required": true, "content": {ct: {"schema": {"x-blastfurnace-shape": "loose"}}}}));
+                            body = Some(
+                                json!({"required": true, "content": {ct: {"schema": {"x-blastfurnace-shape": "loose"}}}}),
+                            );
                         }
                         "Multipart" => {
                             cov.bodies += 1;
-                            body = Some(json!({"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "x-blastfurnace-shape": "loose"}}}}));
+                            body = Some(
+                                json!({"required": true, "content": {"multipart/form-data": {"schema": {"type": "object", "x-blastfurnace-shape": "loose"}}}}),
+                            );
                         }
                         "Path" => {
                             // Path parameters come from the route's path; a
@@ -1266,9 +1340,8 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             let ret_name = ty_parts(&ret).0;
             let mut ok = Map::new();
             ok.insert("description".into(), json!("Success"));
-            let json_answer = ret.contains("ApiResult")
-                || ret.contains("Json<")
-                || ret_name == "ApiResult";
+            let json_answer =
+                ret.contains("ApiResult") || ret.contains("Json<") || ret_name == "ApiResult";
             if json_answer {
                 cov.json_responses += 1;
                 let mut keys = func
@@ -1286,11 +1359,20 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
                     cov.responses_keyed += 1;
                     json!({"type": "object", "properties": keys, "x-blastfurnace-shape": "keys"})
                 };
-                ok.insert("content".into(), json!({"application/json": {"schema": schema}}));
+                ok.insert(
+                    "content".into(),
+                    json!({"application/json": {"schema": schema}}),
+                );
             } else if ret.contains("Html<") {
-                ok.insert("content".into(), json!({"text/html": {"schema": {"type": "string"}}}));
+                ok.insert(
+                    "content".into(),
+                    json!({"text/html": {"schema": {"type": "string"}}}),
+                );
             } else if ret == "String" || ret == "&'static str" {
-                ok.insert("content".into(), json!({"text/plain": {"schema": {"type": "string"}}}));
+                ok.insert(
+                    "content".into(),
+                    json!({"text/plain": {"schema": {"type": "string"}}}),
+                );
             } else {
                 ok.insert(
                     "description".into(),
@@ -1300,9 +1382,15 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             let mut responses = Map::new();
             responses.insert("200".into(), Value::Object(ok));
             if auth != "public" {
-                responses.insert("401".into(), json!({"$ref": "#/components/responses/Error"}));
+                responses.insert(
+                    "401".into(),
+                    json!({"$ref": "#/components/responses/Error"}),
+                );
             }
-            responses.insert("4XX".into(), json!({"$ref": "#/components/responses/Error"}));
+            responses.insert(
+                "4XX".into(),
+                json!({"$ref": "#/components/responses/Error"}),
+            );
             op.insert("responses".into(), Value::Object(responses));
             entry.insert(method, Value::Object(op));
         }
@@ -1390,10 +1478,19 @@ mod tests {
     fn literals_and_brackets() {
         let s = r#"f("a)", '(', 'x, r"(", b) + 1"#;
         assert_eq!(matching(s, 1), Some(s.len() - 5));
-        assert_eq!(split_top("a: Vec<u8, X>, b: (u8, u8)"), vec!["a: Vec<u8, X>", "b: (u8, u8)"]);
-        assert_eq!(ty_parts("axum::Json<Vec<Foo>>"), ("Json".into(), vec!["Vec<Foo>".into()]));
+        assert_eq!(
+            split_top("a: Vec<u8, X>, b: (u8, u8)"),
+            vec!["a: Vec<u8, X>", "b: (u8, u8)"]
+        );
+        assert_eq!(
+            ty_parts("axum::Json<Vec<Foo>>"),
+            ("Json".into(), vec!["Vec<Foo>".into()])
+        );
         assert_eq!(rename("client_id", Some("camelCase"), false), "clientId");
-        assert_eq!(rename("NeedsReview", Some("snake_case"), true), "needs_review");
+        assert_eq!(
+            rename("NeedsReview", Some("snake_case"), true),
+            "needs_review"
+        );
     }
 
     #[test]
@@ -1401,7 +1498,10 @@ mod tests {
         let body = r#"{ if x { return Err(Json(json!({"error": "no"}))) }
             Ok(Json(json!({ "ok": true, "id": id, "n": 3, "name": format!("x{y}"), "nested": {"a": 1} }))) }"#;
         let k = response_keys(body);
-        assert_eq!(k.keys().cloned().collect::<Vec<_>>(), ["id", "n", "name", "nested", "ok"]);
+        assert_eq!(
+            k.keys().cloned().collect::<Vec<_>>(),
+            ["id", "n", "name", "nested", "ok"]
+        );
         assert_eq!(k["ok"], json!({"type": "boolean"}));
         assert_eq!(k["id"], json!({}));
     }

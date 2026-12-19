@@ -174,7 +174,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        return match openapi_live::check(&server, &spec, 40) {
+        return match openapi_live::check(&server, &spec, 80) {
             Ok(o) => {
                 for c in &o.checked {
                     println!("ok    {c}");

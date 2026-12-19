@@ -61,7 +61,11 @@ fn openapi_doesnt_break_the_previous_release() {
     // --allow-breaking. From 1.0 they fail every check.
     let pre_1 = version.starts_with("0.");
     if pre_1 || std::env::var_os("BLASTFURNACE_ALLOW_BREAKING").is_some() {
-        println!("{} breaking change(s) from {prev}, allowed:\n{}", found.len(), found.join("\n"));
+        println!(
+            "{} breaking change(s) from {prev}, allowed:\n{}",
+            found.len(),
+            found.join("\n")
+        );
         return;
     }
     assert!(
@@ -112,12 +116,16 @@ fn start_server() -> (String, tempfile::TempDir) {
 #[test]
 fn reference_server_answers_as_described() {
     let (url, _dir) = start_server();
-    let o = openapi_live::check(&url, &generated(), 40).unwrap();
+    let o = openapi_live::check(&url, &generated(), 80).unwrap();
     println!(
         "checked:\n  {}\nunavailable:\n  {}",
         o.checked.join("\n  "),
         o.unavailable.join("\n  ")
     );
     assert!(o.problems.is_empty(), "{}", o.problems.join("\n"));
-    assert!(o.checked.len() >= 20, "only {} routes checked", o.checked.len());
+    assert!(
+        o.checked.len() >= 20,
+        "only {} routes checked",
+        o.checked.len()
+    );
 }

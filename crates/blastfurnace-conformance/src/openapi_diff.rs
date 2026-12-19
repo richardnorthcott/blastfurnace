@@ -18,7 +18,9 @@
 //!   content type changed;
 //! - auth tightened: a route that was `public` now needs a sign-in, a
 //!   `bearer` route now needs `admin`, or any other change of how it is
-//!   signed in to (loosening, such as `admin` to `bearer`, is fine).
+//!   signed in to (loosening, such as `admin` to `bearer`, is fine; so
+//!   is a `public` route that took a secret `token` parameter, and still
+//!   does, now also reading it from a header).
 //!
 //! Everything else (new paths, methods, optional parameters and fields,
 //! new response fields) is additive and passes. Types compare only where
@@ -64,7 +66,12 @@ fn ty(s: &Value) -> Option<String> {
 fn required(s: &Value) -> BTreeSet<String> {
     s["required"]
         .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -102,7 +109,16 @@ fn schema_diff(
         }
     }
     if let (Some(oa), Some(na)) = (o.get("items"), n.get("items")) {
-        schema_diff(old_spec, oa, new_spec, na, dir, &format!("{at}[]"), depth + 1, out);
+        schema_diff(
+            old_spec,
+            oa,
+            new_spec,
+            na,
+            dir,
+            &format!("{at}[]"),
+            depth + 1,
+            out,
+        );
     }
     if dir == Dir::Request {
         if let (Some(oe), Some(ne)) = (o["enum"].as_array(), n["enum"].as_array()) {
@@ -151,7 +167,16 @@ fn schema_diff(
     }
     for (k, ov) in op {
         if let Some(nv) = np.get(k) {
-            schema_diff(old_spec, ov, new_spec, nv, dir, &format!("{at}.{k}"), depth + 1, out);
+            schema_diff(
+                old_spec,
+                ov,
+                new_spec,
+                nv,
+                dir,
+                &format!("{at}.{k}"),
+                depth + 1,
+                out,
+            );
         }
     }
 }
@@ -184,7 +209,15 @@ pub fn breaking(old: &Value, new: &Value) -> Vec<String> {
             let at = format!("{m} {path}");
             // Auth.
             let (oa, na) = (auth(o), auth(n));
-            if oa != na && na != "public" && !(oa == "admin" && na == "bearer") {
+            // A public route that took a secret as a `token` parameter and
+            // still does (now also from a header) isn't tightened.
+            let has_token = |op: &Value| {
+                op["parameters"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|p| p["name"] == "token"))
+            };
+            let same_secret = oa == "public" && has_token(o) && has_token(n);
+            if oa != na && na != "public" && !(oa == "admin" && na == "bearer") && !same_secret {
                 out.push(format!("{at}: auth tightened from {oa} to {na}"));
             }
             // Query parameters (path ones follow the path).
@@ -231,7 +264,8 @@ pub fn breaking(old: &Value, new: &Value) -> Vec<String> {
                 if nb["required"] == true && ob["required"] != true {
                     out.push(format!("{at}: request body is now required"));
                 }
-                if let (Some(oc), Some(nc)) = (ob["content"].as_object(), nb["content"].as_object()) {
+                if let (Some(oc), Some(nc)) = (ob["content"].as_object(), nb["content"].as_object())
+                {
                     for (ct, ov) in oc {
                         match nc.get(ct) {
                             None => out.push(format!("{at}: request body no longer takes {ct}")),
@@ -283,14 +317,20 @@ pub fn version_key(v: &str) -> Vec<u64> {
 }
 
 /// The newest `openapi-<version>.json` in `dir` older than `current`.
-pub fn previous_release(dir: &std::path::Path, current: &str) -> Option<(String, std::path::PathBuf)> {
+pub fn previous_release(
+    dir: &std::path::Path,
+    current: &str,
+) -> Option<(String, std::path::PathBuf)> {
     let cur = version_key(current);
     std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            let v = name.strip_prefix("openapi-")?.strip_suffix(".json")?.to_string();
+            let v = name
+                .strip_prefix("openapi-")?
+                .strip_suffix(".json")?
+                .to_string();
             (version_key(&v) < cur).then(|| (v, e.path()))
         })
         .max_by_key(|(v, _)| version_key(v))
@@ -338,7 +378,8 @@ mod tests {
         assert!(breaking(&old, &old).is_empty());
         let mut new = base();
         new["paths"]["/v1/y"] = json!({"get": op("admin", Value::Null, json!({}))});
-        new["paths"]["/v1/x/{id}"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["more"] = json!({"type": "string"});
+        new["paths"]["/v1/x/{id}"]["post"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["properties"]["more"] = json!({"type": "string"});
         new["components"]["schemas"]["m.Req"]["properties"]["c"] = json!({"type": "string"});
         // Renaming the parameter isn't a change.
         let x = new["paths"]["/v1/x/{id}"].take();
