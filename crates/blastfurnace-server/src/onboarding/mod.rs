@@ -216,7 +216,7 @@ pub fn well_known(s: &Store) -> Result<Value> {
 /// The signed-in person. Agents, and devices the server signs for
 /// (connectors, integrations, space hooks, apps), are refused, as are
 /// admin keys: letting people in is a person's own act.
-pub(crate) async fn person(srv: &Shared, h: &HeaderMap) -> Result<Authed, ApiError> {
+pub(crate) async fn in_person(srv: &Shared, h: &HeaderMap) -> Result<Authed, ApiError> {
     let a = auth(srv, h).await?;
     let (s2, account, device) = (srv.clone(), a.account.clone(), a.device.clone());
     let ok = blocking(move || {
@@ -505,7 +505,7 @@ struct SettingsB {
 
 /// A server admin in person: an admin key doesn't decide who gets in.
 async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
-    let a = person(srv, h).await?;
+    let a = in_person(srv, h).await?;
     let (s2, account) = (srv.clone(), a.account.clone());
     if !blocking(move || s2.with_store(|s| db::is_admin(s, &account))).await? {
         return Err(ApiError(
@@ -586,7 +586,7 @@ fn identity(s: &Store, account: &str) -> Result<Value> {
 
 /// Your own linked address and Git accounts. Nobody else but server admins sees them.
 async fn r_identity(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || srv.with_store(|s| identity(s, &a.account))).await?,
     ))
@@ -599,7 +599,7 @@ struct LinkB {
 
 /// Links the address or Git account a ticket proves to your account.
 async fn r_link(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<LinkB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
@@ -624,7 +624,7 @@ struct UnlinkB {
 
 /// Unlinks your address, or the Git account at `host`.
 async fn r_unlink(State(srv): State<Shared>, h: HeaderMap, Query(b): Query<UnlinkB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {

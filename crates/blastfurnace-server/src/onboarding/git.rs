@@ -399,7 +399,7 @@ fn people_access(s: &Store, me: &str, b: &PeopleB) -> Result<(Host, String, Stri
 /// Lists a repository's collaborators, to invite them.
 async fn r_people(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PeopleB>) -> ApiResult {
     use crate::forge_write::gitlab_project as enc;
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     limit(&srv, "git-people", &a.account, 20, 10)?;
     let s2 = srv.clone();
     let ((host, path, token), lan) =

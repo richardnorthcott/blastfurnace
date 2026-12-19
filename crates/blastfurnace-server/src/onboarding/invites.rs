@@ -916,7 +916,7 @@ pub fn page_body(v: &Value) -> String {
 
 /// Invites people by mail; answers each one's state and link.
 async fn r_send(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<SendB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     let s2 = srv.clone();
     let v = blocking(move || s2.with_store(|s| send(&s2, s, &a.account, &b))).await?;
     crate::mail::wake();
@@ -925,7 +925,7 @@ async fn r_send(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<SendB>) -
 
 /// Makes an invite link to hand round.
 async fn r_link(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<LinkB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || srv.with_store(|s| make_link(&srv, s, &a.account, &b))).await?,
     ))
@@ -940,7 +940,7 @@ struct ListQ {
 
 /// Your invites and what became of them.
 async fn r_list(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || srv.with_store(|s| list(s, &a.account, q.all))).await?,
     ))
@@ -948,7 +948,7 @@ async fn r_list(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>)
 
 /// Revokes an invite of yours (server admins: anyone's).
 async fn r_revoke(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     blocking(move || srv.with_store(|s| revoke(s, &a.account, &id))).await?;
     Ok(Json(json!({"ok": true})))
 }
@@ -985,7 +985,7 @@ fn named(s: &Store, me: &str, b: &AcceptB) -> Result<Option<Invite>> {
 
 /// Uses an invite with the account you're signed in to: joins its spaces.
 async fn r_accept(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<AcceptB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     limit(&srv, "invite-accept", &a.account, 30, 10)?;
     let s2 = srv.clone();
     let v = blocking(move || {

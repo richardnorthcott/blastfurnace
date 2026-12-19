@@ -370,7 +370,7 @@ fn new_view(s: &Store, r: &Row) -> Result<Value> {
 
 /// Starts pairing a new device from this one: a code to type or scan there.
 async fn r_start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     limit(&srv, "pair-start", &a.account, 20, 10)?;
     Ok(Json(
         blocking(move || srv.with_store(|s| start(s, &a, &b))).await?,
@@ -379,7 +379,7 @@ async fn r_start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>)
 
 /// How a pairing this device started stands.
 async fn r_get(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || srv.with_store(|s| Ok(old_view(&mine(s, &a, &id)?)))).await?,
     ))
@@ -392,7 +392,7 @@ async fn r_reveal(
     Path(id): Path<String>,
     Json(b): Json<NonceB>,
 ) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
@@ -411,7 +411,7 @@ async fn r_decide(
     Path(id): Path<String>,
     Json(b): Json<DecideB>,
 ) -> ApiResult {
-    let a = person(&srv, &h).await?;
+    let a = in_person(&srv, &h).await?;
     let s2 = srv.clone();
     let v = blocking(move || s2.with_store(|s| decide(s, &a, &id, &b))).await?;
     srv.notify();
