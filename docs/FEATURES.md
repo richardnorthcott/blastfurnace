@@ -477,8 +477,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `meetings`.
 - **Running the server from an app.** Health, every setting (marked when
   it needs a restart), logs and admin keys for a supervisor, for Smithy's
-  Server tab, Syrup and the admin demo app. Features `admin.health`,
+  Server tab and Syrup. Features `admin.health`,
   `admin.settings`, `admin.logs`, `admin.keys`.
+- **Dashboard.** The server draws its own status page at `/dashboard` for
+  server admins: alerts, people, agents and their runs, queues,
+  connectors, federation, certificates, storage, AI spend, the audit log
+  and charts of the last 7 days, in light and dark and on a phone, with a
+  few admin actions. Apps read the same numbers in one document
+  (`admin_dashboard`) or open the page through a link that works once and
+  only reads (`dashboard_link`). Feature `dashboard`.
 - **Claude and ChatGPT projects.** Add `<server>/mcp?space=<id>` as a
   connector in a Claude or ChatGPT project and sign in once: the project
   reads, searches, posts and takes runs in that workspace as you, through

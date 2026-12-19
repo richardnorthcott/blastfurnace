@@ -314,6 +314,40 @@ instead of a person's session:
 blastfurnace-server --data /var/lib/blastfurnace admin-key --name "Syrup agent"
 ```
 
+### The dashboard
+
+Open `/dashboard` on the server (say, http://127.0.0.1:8640/dashboard) and
+sign in as a server admin. It shows what needs attention, people, agents,
+queues, connectors, federation, certificates, storage, AI spend and the
+last 7 days, refreshed every 10 seconds, and lets you change settings,
+make an invite, sync federation and revoke admin keys. Signing in with a
+password needs the web client's WebAssembly, like `/web`. Smithy can show
+the same dashboard (`admin_dashboard`, `dashboard_link`).
+
+It is served wherever the server is, on every address it listens on. It
+tells a visitor nothing before they sign in, but a page for admins needn't
+be reachable by everyone:
+
+- Keep `--listen` on 127.0.0.1 (the default) or serve on your tailnet
+  (`--tailscale`), and reach the dashboard there.
+- Behind a public proxy, let only your own network reach `/dashboard`,
+  `/v1/admin/` and `/v1/dashboard/`. In nginx:
+
+  ```nginx
+  location ~ ^/(dashboard|v1/admin|v1/dashboard)(/|$) {
+      allow 10.0.0.0/8;
+      deny all;
+      proxy_pass http://127.0.0.1:8640;
+  }
+  ```
+
+  Smithy's server settings use `/v1/admin/` too, so admins then need that
+  network for them as well.
+- Never serve it over plain HTTP beyond this machine: passwords and
+  session tokens would travel in the clear.
+- Turn the page off with the setting "Dashboard page" (`dashboard_page`)
+  if you don't use it. Apps still read the numbers through the API.
+
 ### Meeting notes
 
 A space admin connects Granola (an API key from Settings, API keys;

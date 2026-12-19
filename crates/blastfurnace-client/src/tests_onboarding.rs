@@ -1302,8 +1302,27 @@ fn agents_and_connectors_let_nobody_in() {
     ] {
         refused(&err(&bot, b), "only a person");
     }
-    let access = connector_token(&sv.url, "aiko", PW);
     let http = reqwest::blocking::Client::new();
+    // An admin key runs the server; it doesn't decide who gets in.
+    let key = ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "agent"}),
+    )["key"]
+        .clone();
+    for (p, want) in [
+        ("/v1/admin/health", 200),
+        ("/v1/admin/signup", 403),
+        ("/v1/admin/emails", 403),
+        ("/v1/invites", 403),
+    ] {
+        let r = http
+            .get(format!("{}{p}", sv.url))
+            .bearer_auth(key.as_str().unwrap())
+            .send()
+            .unwrap();
+        assert_eq!(r.status().as_u16(), want, "{p}");
+    }
+    let access = connector_token(&sv.url, "aiko", PW);
     let v: Value = http
         .post(format!("{}/mcp", sv.url))
         .bearer_auth(&access)

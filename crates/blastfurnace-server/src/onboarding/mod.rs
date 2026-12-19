@@ -503,8 +503,9 @@ struct SettingsB {
     git: Option<Vec<git::Host>>,
 }
 
+/// A server admin in person: an admin key doesn't decide who gets in.
 async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
-    let a = auth(srv, h).await?;
+    let a = person(srv, h).await?;
     let (s2, account) = (srv.clone(), a.account.clone());
     if !blocking(move || s2.with_store(|s| db::is_admin(s, &account))).await? {
         return Err(ApiError(

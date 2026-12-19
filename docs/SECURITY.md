@@ -126,6 +126,42 @@ when revoked or when that person is no longer an admin. The program that
 writes anchors to a chain runs on the server's machine, so it is only set
 there: `PUT /v1/admin/anchor` keeps the existing command.
 
+## The dashboard (`/dashboard`)
+
+- **Who sees it.** The page itself is the same on every server and says
+  nothing about this one. The numbers come from `GET /v1/admin/dashboard`,
+  which checks the caller is a server admin on every request. Admin actions
+  on the page use the ordinary admin routes with the admin's own session;
+  the page has no rights of its own.
+- **What's in it.** No secrets, message text, customers' data or audit
+  details. Stored errors can quote a private address or a reply, so only a
+  code and fixed words come out. Names of connectors, partner domains,
+  admins' and members' handles in the latest audit entries, and the
+  server's addresses are in it.
+- **XSS.** Names in the document are written by members and other servers.
+  The page only ever sets text, the policy allows no inline script or style
+  and no other origin, and Trusted Types with no policy make the browser
+  refuse HTML from strings. Alert links are followed only to the page's own
+  sections.
+- **CSRF and clickjacking.** There are no cookies: each request carries a
+  bearer token another site can't add. The page can't be framed
+  (`frame-ancestors 'none'`, `X-Frame-Options: DENY`), and each admin
+  action asks first.
+- **Links for apps.** A link's code is 256 random bits, kept hashed in
+  memory, used once within a minute, and in the URL's fragment, so it isn't
+  in access logs or a `Referer`; the page removes it from the address. It
+  gives a read-only session: a `bfdash_` token reads the dashboard document
+  and every other route refuses it. It lasts an hour at most and ends with
+  the admin's role, with the session it was made from, or with the page
+  being turned off. Making and opening a link are in the audit log. Whoever
+  gets an unused link within its minute sees the dashboard, so apps open it
+  at once and never show or store it. Agents and admin keys can't make one.
+- **What's left.** The token of a link's session is in the tab's
+  `sessionStorage`, readable by the program showing the page. A stolen
+  admin session can do what that admin can, here as anywhere. Put
+  `/dashboard` and `/v1/admin/` behind your own network when the server is
+  public ([Running](RUNNING.md#the-dashboard)).
+
 ## Connectors (`/mcp`)
 
 Claude, ChatGPT and other MCP clients sign in with OAuth 2.1: dynamic

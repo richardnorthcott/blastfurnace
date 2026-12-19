@@ -109,6 +109,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter.sdk", 1),
     ("counter.sla", 1),
     ("counter.widget", 1),
+    ("dashboard", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -645,6 +646,8 @@ mod tests_avatars;
 mod tests_checks;
 #[cfg(test)]
 mod tests_counter;
+#[cfg(test)]
+mod tests_dashboard;
 #[cfg(test)]
 mod tests_e2ee;
 #[cfg(test)]

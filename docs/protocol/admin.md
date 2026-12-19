@@ -1,6 +1,6 @@
 # Running the server from an app
 
-Health, settings, logs and admin keys.
+Health, the dashboard, settings, logs and admin keys.
 Part of the [protocol reference](README.md).
 
 ## Running the server from an app (`admin.*`)
@@ -11,6 +11,9 @@ item.
 | Route | Feature | |
 |---|---|---|
 | `GET /v1/admin/health` | `admin.health` | `{status, checks: [{id, label, value, status: ok\|warning\|error\|off, detail?}]}` |
+| `GET /v1/admin/dashboard[?history=false]` | `dashboard` | the server's state in one document ([below](#the-dashboard-dashboard)) |
+| `POST /v1/admin/dashboard/link {embed?}` | `dashboard` | `{url, path, expires_in, read_only}`: a link that opens the page once |
+| `POST /v1/dashboard/session {code}` | `dashboard` | `{token, expires_at, read_only}`: what the page exchanges a link's code for (not signed in) |
 | `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?, help?, restart, flag?, min?, max?, step?}]}` (min/max/step on numbers) |
 | `PUT /v1/admin/settings {values}` | `admin.settings` | `{restart_needed}` |
 | `GET /v1/admin/logs?level&since&limit` | `admin.logs` | `[{at, level, target, message}]`, newest last |
@@ -30,8 +33,74 @@ admin-key --name …`) acts as the admin who made it, reaches `/v1/admin/`
 only, can't make other keys, and stops when revoked or when that person
 stops being an admin.
 
-Client actions: `admin_health`, `admin_settings`, `set_admin_settings`,
+Client actions: `admin_health`, `admin_dashboard`, `dashboard_link`, `admin_settings`, `set_admin_settings`,
 `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
 `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
 `revoke_admin_key`.
 
+## The dashboard (`dashboard`)
+
+`GET /v1/admin/dashboard` answers a server admin, an admin key or a
+read-only dashboard session with one document, made from the same
+measurements as `/v1/admin/health`. It is cheap enough to ask for every 10
+seconds. `null` means the server can't measure that or keeps no record of
+it, never zero. Times are Unix milliseconds.
+
+| Member | |
+|---|---|
+| `format`, `at` | `1`; when it was made |
+| `state` | `ok`, `warn` or `critical`: the level of the worst alert |
+| `alerts` | `[{level: ok\|warn\|critical, code, message, link}]`, worst first; one `ok` entry (`all_well`) when there is nothing to say. `link` is a section of the page, such as `#queues`, or null |
+| `server` | `{name, version, protocol, public_url, uptime_seconds, memory_peak_bytes, cpu_seconds}` |
+| `storage` | `{data_bytes, database_bytes, log_bytes, disk_free_bytes}`, at most a minute old |
+| `network` | `{listeners: [url] or null, certificates: [{name, expires_at, days_left}], tailscale: {on, wanted} or null, bonjour: {on, wanted} or null, discovery_peers}` |
+| `counts` | `{people, agents, devices: {total, active_24h}, spaces: {total}}` |
+| `events` | `{last_hour, last_24h}` |
+| `runs` | `{queued, running, failed_24h, by_state: {state: n}}` |
+| `queues` | `[{id, label, waiting, failed_24h, oldest_at}]` for `push`, `email`, `channels`, `webhooks` (bot app deliveries), `schedules`, `federation`, `buzz`. Push wake-ups aren't queued, so `push` has `devices` and `last_at` instead |
+| `connectors` | `{total, failing, ai_apps, items: [{kind, label, name, state: ok\|error\|sign_in\|pending\|off, last_success_at, error: {code, message} or null}]}`: at most 100 items, those with problems first; `ai_apps` counts people's Claude and ChatGPT connectors |
+| `federation` | `{on, peers: [{domain, spaces, state: ok\|error\|pending, last_sync_at, waiting, error}]}` |
+| `ai` | `{on, provider, model, month_start, spend: [{currency, amount}], tokens_in, tokens_out, unpriced_calls}` for this calendar month (UTC) |
+| `audit` | `{entries, intact, checked_at, recent: [{seq, at, actor, action}]}`: the chain is checked again every 10 minutes |
+| `problems` | `{errors_1h, warnings_1h}` in the server's log |
+| `history` | `{step_ms, hours, samples: [{at, events, people, runs_done, runs_failed, problems, waiting, data_bytes, disk_free_bytes}]}`: an hour each for 7 days, oldest first. An hour the server wasn't running for is missing. Left out with `?history=false` |
+| `viewer` | `{read_only, expires_at}`: how this request was signed in |
+
+It never has secrets, message text or customers' data in it. A stored
+error can quote any of those, so errors of connectors and partners are one
+of `sign_in`, `unreachable`, `rate_limited`, `not_found`, `their_error` and
+`failed` with fixed words, and audit entries come without their details
+(`actor` is null when it isn't an account here). Readers ignore members
+they don't know; new ones may be added.
+
+Alert codes: `disk_low`, `certificate_expiring`, `certificate_expired`,
+`certificate_unreadable`, `tailscale_down`, `audit_broken`, `runs_failed`,
+`queue_stuck` (something due has waited 15 minutes; critical after 2
+hours), `queue_failed`, `connector_failing`, `connector_signed_out`,
+`federation_failing`, `log_problems`, `all_well`.
+
+### The page, and showing it in an app
+
+The server draws the document itself at `/dashboard`. An admin signs in
+there with the browser's own device key, as in the web client, and can
+also change settings, make an invite, sync federation and revoke admin
+keys, through the same routes as any app. The setting `dashboard_page`
+(on) turns the page, its links and their sessions off; the API stays.
+
+An app has two ways to show it:
+
+- **Draw it natively** from `admin_dashboard`.
+- **Open the page in a web view.** Ask for a link with `dashboard_link
+  {embed: true}` and open its `url`:
+  `<server>/dashboard?embed=1#link=<code>`. `embed=1` hides the page's own
+  header. The page must be a web view's main page; it refuses to be framed.
+
+A link works once, within 60 seconds. Its code is in the URL's fragment,
+which is never sent to a server, so it reaches no log. The page takes it
+out of the address, exchanges it at `POST /v1/dashboard/session` and gets
+a token (`bfdash_…`) that can `GET /v1/admin/dashboard` and nothing else.
+The session lasts an hour at most, and ends sooner when the admin loses the
+role, signs out where the link was made, changes their password or turns
+the page off, or when the server restarts. The page then says the view has
+ended: the app asks for a new link. Only a person makes links: admin keys
+and agents are refused, and `dashboard_link` isn't offered over MCP.

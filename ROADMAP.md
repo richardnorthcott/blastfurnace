@@ -26,12 +26,19 @@ Small apps for macOS and iOS (SwiftUI), Windows, Linux and the web
 (Tauri), and Android, that show every protocol function plainly, as a
 starting point for anyone writing a client.
 
-### A server admin app
+### A multi-platform dashboard viewer
 
-A separate demo app for whoever runs a server, built after Smithy 1.0:
-the server's health (uptime, database and log size, listeners and
-certificates, federation and DHT peers, agent runs, connectors such as
-forges, Basecamp and MCP servers, recent audit entries) and every server
-setting (name, registration and invites, the server's AI, the secret
-firewall, log retention and escrow, signposts). It uses only the public
-admin API, so it also shows how to build one.
+An app for macOS, iOS, Windows, Linux and Android for people who look
+after servers. The server's built-in dashboard (`/dashboard`, also shown in
+Smithy) covers looking at one server; this covers the rest: several
+servers at once, side by side, and their alerts as notifications while
+the app is closed. It reads the same dashboard API
+(`GET /v1/admin/dashboard`) and changes settings through the public admin
+API, so it also shows how to build one.
+
+## Ideas, not designed yet
+
+- **Guilds.** A level above a team: a guild that people ("smiths") from
+  many teams and servers can belong to. What a guild is for, who runs
+  one and how it relates to spaces, communities and federation are all
+  open.
