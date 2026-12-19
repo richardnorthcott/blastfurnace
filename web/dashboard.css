@@ -54,8 +54,8 @@ section { min-width: 0; scroll-margin-top: 4em; }
 #alert-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5em; }
 #alert-list li { display: flex; gap: .7em; align-items: baseline; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .6em .8em; }
 
-#tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7em; margin: 0; }
-#tiles div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .7em .9em; display: grid; }
+#tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: .7em; margin: 0; }
+#tiles div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .7em .9em; display: grid; align-content: start; }
 #tiles dt { color: var(--muted); font-size: .9em; }
 #tiles dd { margin: 0; }
 #tiles dd.big { font-size: 1.6rem; font-weight: 600; line-height: 1.25; }

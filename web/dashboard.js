@@ -304,7 +304,7 @@ function draw(d, withHistory) {
     tile("People active today", num(c.people.active_24h), `of ${num(c.people.total)}`),
     tile("Agents active today", num(c.agents.active_24h), `of ${num(c.agents.total)}`),
     tile("Devices seen today", num(c.devices.active_24h), `of ${num(c.devices.total)}`),
-    tile("Events in the last hour", num(d.events.last_hour), `${num(d.events.last_24h)} in a day`),
+    tile("Events in the last hour", num(d.events.last_hour), `${num(d.events.last_24h)} in the last day`),
     tile("Agent runs now", num(d.runs.running), `${num(d.runs.queued)} queued, ${num(d.runs.failed_24h)} failed today`),
     tile("Waiting to go out", num(queued), "in all queues"),
     tile("AI spend this month", money(d.ai.spend), d.ai.unpriced_calls ? `${num(d.ai.unpriced_calls)} calls have no price` : "by this server's records"),
@@ -552,8 +552,9 @@ $("make-invite").addEventListener("click", (e) => act(e.target, "Create an invit
 
 $("fed-sync").addEventListener("click", (e) => act(e.target, "Sync with partners now?",
   "The server sends what is waiting and fetches what is new. Nothing is lost if a partner is away.", "Sync", async () => {
-    await api("POST", "/v1/admin/federation/sync");
-    return "Synced with partners.";
+    const r = await api("POST", "/v1/admin/federation/sync");
+    const failed = new Set((r.errors || []).map((x) => x.link)).size;
+    return failed ? `The sync ran, but ${failed === 1 ? "1 partner link" : `${num(failed)} partner links`} failed. See Federation above.` : "Synced with partners.";
   }));
 
 function showKeys(keys) {
