@@ -1819,6 +1819,7 @@ fn floor_pause_is_kept_and_reviews_requeue() {
                 verdict,
                 note: None,
                 request_comment: rc.map(Into::into),
+                at: None,
             },
         )
     };

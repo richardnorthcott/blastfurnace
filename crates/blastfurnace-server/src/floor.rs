@@ -98,6 +98,8 @@ struct ReviewB {
     verdict: String,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    at: Option<blastfurnace_proto::ReviewAt>,
 }
 
 async fn review(
@@ -110,7 +112,7 @@ async fn review(
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
-                s.plan_run_review(&a.account, &run, &b.verdict, b.note.as_deref())
+                s.plan_run_review(&a.account, &run, &b.verdict, b.note.as_deref(), b.at)
                     .map(signable)
             })
         })

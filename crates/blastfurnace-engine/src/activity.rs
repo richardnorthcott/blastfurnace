@@ -437,7 +437,7 @@ impl Store {
             let post_id = match kind.as_str() {
                 "comment_create" | "post_create" | "post_edit" | "post_set_state" | "task_set"
                 | "run_set" => op["post"].as_str().map(str::to_string),
-                "run_review" | "run_artifacts" => self
+                "run_review" | "run_artifacts" | "run_check" => self
                     .conn
                     .query_row(
                         "SELECT post FROM runs WHERE id = ?1",
@@ -504,6 +504,15 @@ impl Store {
                     },
                 ),
                 "run_artifacts" => ("run", format!("shared what it made on “{title}”")),
+                "run_check" => (
+                    "run",
+                    match op["status"].as_str().unwrap_or("") {
+                        "running" => format!("is checking the work on “{title}”"),
+                        "pass" => format!("checked the work on “{title}”: passed"),
+                        "fail" | "error" => format!("checked the work on “{title}”: failed"),
+                        _ => format!("checked the work on “{title}”"),
+                    },
+                ),
                 "post_set_state" => (
                     "resolved",
                     match op["state"].as_str().unwrap_or("") {

@@ -13,7 +13,7 @@
 use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    new_id, CommentKind, Op, PostType, ReviewVerdict, Role, RunArtifact, RunState, RunStep,
+    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunState, RunStep,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,8 @@ pub struct FloorRun {
     pub review: Option<FloorReview>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<RunArtifact>,
+    /// The run's checks at a glance (feature `run.checks`).
+    pub checks_summary: crate::ChecksSummary,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +86,10 @@ pub struct FloorReview {
     pub by: Option<Person>,
     pub note: Option<String>,
     pub at: Option<i64>,
+    /// With sent_back: the check, evidence and moment it points at, and
+    /// the app link to it (feature `run.checks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<Value>,
 }
 
 /// Ops for the caller to sign, in order, in `space`, and what to answer.
@@ -179,6 +185,7 @@ type RawRun = (
         Option<String>,
         Option<i64>,
         String,
+        Option<String>,
     ),
 );
 
@@ -199,7 +206,7 @@ impl Store {
             "SELECT r.id, r.post, p.title, r.space, s.name, r.agent, r.requested_by, r.state,
                     r.steps, r.summary, r.request_comment, r.result_comment, r.node, n.name,
                     n.runners, r.created_at, r.updated_at, r.seq,
-                    r.review, r.review_by, r.review_note, r.review_at, r.artifacts
+                    r.review, r.review_by, r.review_note, r.review_at, r.artifacts, r.review_point
              FROM runs r
              JOIN members m ON m.space = r.space AND m.account = ?1
              JOIN posts p ON p.id = r.post
@@ -240,7 +247,7 @@ impl Store {
                             r.get(13)?,
                         ),
                         (r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?),
-                        (r.get(18)?, r.get(19)?, r.get(20)?, r.get(21)?, r.get(22)?),
+                        (r.get(18)?, r.get(19)?, r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?),
                     ))
                 },
             )?
@@ -253,7 +260,7 @@ impl Store {
             (id, post, post_title, space, space_name, agent, by, state),
             (steps, summary, request_comment, result_comment, node, node_name),
             (runners, started_at, updated_at, seq),
-            (review, review_by, review_note, review_at, artifacts),
+            (review, review_by, review_note, review_at, artifacts, point),
         ) = raw;
         let pending = state == "done" && review.is_none() && result_comment.is_some();
         let review = if pending {
@@ -262,6 +269,7 @@ impl Store {
                 by: None,
                 note: None,
                 at: None,
+                point: None,
             })
         } else {
             match review {
@@ -270,6 +278,14 @@ impl Store {
                     by: review_by.map(|b| self.person(&b)).transpose()?,
                     note: review_note,
                     at: review_at,
+                    point: point
+                        .as_deref()
+                        .and_then(|p| serde_json::from_str::<blastfurnace_proto::ReviewAt>(p).ok())
+                        .map(|p| {
+                            let mut v = json!(p);
+                            v["link"] = json!(p.link(&id));
+                            v
+                        }),
                 }),
                 None => None,
             }
@@ -312,6 +328,7 @@ impl Store {
         }
         arts.extend(self.run_file_artifacts(&id)?);
         let agent = self.person(&agent)?;
+        let checks_summary = self.checks_summary(&id)?;
         Ok(FloorRun {
             state: shown_state(&state, pending),
             runner: runner_for(&runners, &agent.handle),
@@ -333,6 +350,7 @@ impl Store {
             seq,
             review,
             artifacts: arts,
+            checks_summary,
         })
     }
 
@@ -628,6 +646,7 @@ impl Store {
         run: &str,
         verdict: &str,
         note: Option<&str>,
+        at: Option<ReviewAt>,
     ) -> Result<FloorPlan> {
         let r = self
             .run(run)?
@@ -647,6 +666,56 @@ impl Store {
             "invalid: only a finished run with a result can be reviewed"
         );
         let note = note.map(str::trim).filter(|n| !n.is_empty());
+        let at = at.filter(|a| !a.is_empty());
+        // Where the reviewer points: a check on this run, a piece of its
+        // evidence and a moment in it (feature `run.checks`).
+        let mut pointer = String::new();
+        if let Some(a) = &at {
+            ensure!(
+                matches!(verdict, "send_back" | "sent_back"),
+                "invalid: at points at a moment only when sending the run back"
+            );
+            ensure!(
+                a.check.is_some() || a.evidence.is_none(),
+                "invalid: at.evidence needs at.check"
+            );
+            let mut label = String::from("Look here");
+            if let Some(c) = &a.check {
+                let checks = self.run_checks(viewer, run)?;
+                let ck = checks
+                    .checks
+                    .iter()
+                    .find(|x| x.id == *c)
+                    .ok_or_else(|| anyhow!("not found: no check {c} on this run"))?;
+                label = ck.name.clone();
+                if let Some(i) = a.evidence {
+                    let e = ck
+                        .evidence
+                        .get(i as usize)
+                        .ok_or_else(|| anyhow!("not found: the check has no evidence {i}"))?;
+                    if !e.title.is_empty() {
+                        label = format!("{label}: {}", e.title);
+                    }
+                    if let (Some(t), Some(d)) = (a.t_ms, e.duration_ms) {
+                        ensure!(t <= d, "invalid: at.t_ms is past the end of the recording");
+                    }
+                }
+            }
+            if let Some(t) = a.t_ms {
+                let secs = t / 1000;
+                label = format!(
+                    "{label} at {}:{:02}.{:03}",
+                    secs / 60,
+                    secs % 60,
+                    t % 1000
+                );
+            }
+            let label: String = label
+                .chars()
+                .map(|c| if matches!(c, '[' | ']') { ' ' } else { c })
+                .collect();
+            pointer = format!("\n\n[{label}]({})", a.link(&r.id));
+        }
         let mut ops = Vec::new();
         let (verdict, request_comment, state) = match verdict {
             "accept" | "accepted" => (ReviewVerdict::Accepted, None, "done"),
@@ -657,7 +726,7 @@ impl Store {
                     post: r.post.clone(),
                     parent: r.result_comment.clone(),
                     body: format!(
-                        "@{} {}",
+                        "@{} {}{pointer}",
                         r.agent.handle,
                         note.unwrap_or("Please take another look.")
                     ),
@@ -674,6 +743,7 @@ impl Store {
             verdict,
             note: note.map(str::to_string),
             request_comment: request_comment.clone(),
+            at: at.clone(),
         });
         Ok(FloorPlan {
             space,
@@ -683,6 +753,7 @@ impl Store {
                 "state": state,
                 "review": serde_json::to_value(verdict)?,
                 "request_comment": request_comment,
+                "at": at.as_ref().map(|a| json!({"check": a.check, "evidence": a.evidence, "t_ms": a.t_ms, "link": a.link(&r.id)})),
             }),
         })
     }

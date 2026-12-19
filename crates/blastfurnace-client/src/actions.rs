@@ -1825,7 +1825,11 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "run_review" => {
             let sess = c.require_session()?;
-            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str()))?;
+            let at: Option<blastfurnace_proto::ReviewAt> = match r.get("at").filter(|v| !v.is_null()) {
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: at is {{check?, evidence?, t_ms?}}: {e}"))?),
+                None => None,
+            };
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str(), at))?;
             c.submit_plan(plan)
         }
         "share" => {
