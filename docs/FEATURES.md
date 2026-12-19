@@ -523,7 +523,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   and their comments follow; finishing one in the tool resolves the post.
   From the post, members comment, change the status (to one of the tool's
   own), assign and set the due date, written back with the connection's
-  token (`tool_action`, `tool_statuses`, `tool_people`). Feature `tongs`.
+  token (`tool_action`, `tool_statuses`, `tool_people`). Jira and Linear
+  issues are also tasks: Jira's sprints and Linear's cycles become sprints,
+  epics and Linear projects epics, sub-issues children, and fields,
+  estimates and workflow states the space's own fields and statuses.
+  Feature `tongs`.
 - **Works with T3 Code.** Connect a T3 Code environment (the app that
   runs coding agents on your own machine) to a space and sign in once.
   Each thread becomes a post with a card (state, model, branch, pull

@@ -877,6 +877,23 @@ All notable changes are recorded here. The format follows
   category), with its custom fields (found from `GET /rest/api/3/field`).
   Jira's ids are linked to ours, so later syncs update them; a post's
   existing task is kept.
+- **Linear fills them too.** A followed Linear issue becomes a task on its
+  post: its cycle a sprint, its project an epic (on a post of its own,
+  with a `linear_project` card), its parent issue the task's parent, its
+  workflow state a custom status, its estimate a number field in points
+  (never a time). An issue with both a parent issue and a project goes
+  under the parent issue and names its project in a field. Renamed and
+  finished cycles and projects follow without an issue changing, and long
+  lists (comments, teams, people) are read to their end. Importing from
+  Jira's or Linear's API, or Linear's CSV, places tasks the same way, and
+  a connection made later goes on with the same sprints, epics and fields.
+- Project tools (Tongs): an answer that says we ask too much is waited for
+  (`Retry-After`, Linear's rate-limit headers), and a long limit rests the
+  connection. Where @furnace isn't an agent, Jira and Linear issues still
+  come, with their tasks; the sprint and fields are kept as labels and the
+  connection says why, where before the sync failed. A sync keeps values in
+  the space's own task fields, and writes nothing for an item that didn't
+  change.
 - Basecamp (`basecamp`): `connect_basecamp` signs in with OAuth
   (Launchpad); every 5 minutes to-dos, messages and comments arrive as
   posts and comments signed by @furnace, completions resolve and reopen

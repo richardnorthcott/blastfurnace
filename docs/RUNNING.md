@@ -482,7 +482,10 @@ A space admin makes a token in the tool, lists what it can follow with
 token is made:
 
 - **Linear**: Settings, Account, Security & access, Personal API keys.
-  `project` is a team's key, name or id.
+  `project` is a team's key, name or id. Cycles, projects, sub-issues,
+  estimates and workflow states come along (see
+  [protocol/integrations.md](protocol/integrations.md#project-tools-tongs)).
+  The key's request budget is its person's, shared with their other tools.
 - **Jira Cloud**: id.atlassian.com, Security, Create and manage API tokens.
   Also give `email` (the account's) and `site` (`acme.atlassian.net`).
   `project` is a project key.
@@ -501,6 +504,11 @@ Blastfurnace show as theirs in the tool, signed with the member's name. A
 bot or service account keeps that tidy. Tokens are kept encrypted in the
 server's database and never shown again; disconnect and connect again to
 change one.
+
+@furnace must be an agent (or admin) of the space to make Jira's and
+Linear's sprints, fields and statuses; `connect_tool` adds it as one. In a
+space where it's only a member they are kept as labels, and
+`tool_connections` says so in `error`.
 
 ### Importing history (the Smelter)
 
@@ -552,7 +560,9 @@ Where to get each export, and how sure we are of its format:
 - **Linear**: Settings, Import/Export, Export CSV. Headers are *verified
   against Linear's documentation*; it has no comments, so use the API
   (`token`, `project` = team) for those. `ID` is the identifier
-  (`ENG-12`), which a Linear connection made later recognises.
+  (`ENG-12`), which a Linear connection made later recognises. `Cycle
+  Number`, `Cycle Start`, `Cycle End`, `Estimate`, `Project ID` and `Parent
+  issue` place the tasks; that `Team` is the team's name is *our reading*.
 - **ClickUp**: Settings, Workspace, Import/Export, Export (or a List
   view's export, all columns). `Task ID`, `Task Name`, `Task Content`,
   `Status`, `Date Created`, `Due Date`, `Assignees` (`[a,b]`), `Tags`,

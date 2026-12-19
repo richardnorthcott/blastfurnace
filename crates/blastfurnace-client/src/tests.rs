@@ -2223,6 +2223,10 @@ fn linear_issues_become_posts_and_write_back() {
                 .cloned()
                 .collect();
             json!({"issues": {"nodes": nodes, "pageInfo": {"hasNextPage": false, "endCursor": null}}})
+        } else if q.contains("projects(") {
+            json!({"projects": {"nodes": []}})
+        } else if q.contains("cycles(") {
+            json!({"cycles": {"nodes": []}})
         } else if q.contains("commentCreate") {
             let i = find(&s, v["i"]["issueId"].as_str().unwrap()).unwrap();
             let b = v["i"]["body"].clone();
