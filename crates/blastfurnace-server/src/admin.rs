@@ -699,6 +699,7 @@ const FIELDS: &[Field] = &[
     Field { key: "bonjour", label: "Announce on the local network", group: "Network", kind: "bool", restart: true, help: "Bonjour (mDNS), so apps nearby find the server.", options: &[] },
     Field { key: "https_listen", label: "Also serve HTTPS at", group: "Network", kind: "text", restart: true, help: "address:port, such as 0.0.0.0:443, to open the server to the web. Needs a certificate given at start.", options: &[] },
     Field { key: "pq_only", label: "Post-quantum TLS only", group: "Network", kind: "bool", restart: true, help: "Refuse TLS clients that don't use post-quantum key exchange.", options: &[] },
+    Field { key: "outbound_lan_allow", label: "Private hosts webhooks may reach", group: "Network", kind: "text", restart: false, help: "Webhooks, notify addresses and workflow calls reach only the internet unless their host is listed here: names, host:port or address ranges such as 10.0.0.0/8, separated by commas. Listed hosts may also use plain http (not workflow calls). Empty: none.", options: &[] },
     Field { key: "dht_peers", label: "Discovery peers", group: "Discovery", kind: "text", restart: true, help: "Blastfurnace nodes to join the discovery table through, separated by commas.", options: &[] },
     Field { key: "signpost", label: "Publish a DHT signpost", group: "Discovery", kind: "bool", restart: true, help: "Makes this server's address public on BitTorrent's DHT. Off unless you mean it.", options: &[] },
     Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest file or request the server takes. 1 to 1024.", options: &[] },
@@ -757,6 +758,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "dht_peers" => pick(key, json!(srv.config.dht_peers.join(", "))),
         "signpost" => pick(key, json!(srv.config.signpost)),
         "link_schemes" => json!(crate::integrations::link_schemes(s).join(", ")),
+        "outbound_lan_allow" => json!(crate::outbound::Lan::of(s).to_text()),
         "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
@@ -859,7 +861,12 @@ pub fn set_settings(
             }
             _ => {
                 let t = as_text(v)?;
-                ensure!(t.len() <= 500, "invalid: {k} is too long");
+                let max = if k == crate::outbound::LAN_SETTING {
+                    4000
+                } else {
+                    500
+                };
+                ensure!(t.len() <= max, "invalid: {k} is too long");
                 json!(t)
             }
         };
@@ -890,6 +897,10 @@ pub fn set_settings(
             "link_schemes" => {
                 let list = crate::integrations::parse_schemes(clean.as_str().unwrap_or(""))?;
                 saved.insert(k.clone(), json!(list.join(", ")));
+            }
+            "outbound_lan_allow" => {
+                let lan = crate::outbound::Lan::parse(clean.as_str().unwrap_or(""))?;
+                saved.insert(k.clone(), json!(lan.to_text()));
             }
             "upload_limit_mb" => {
                 let n = clean.as_i64().unwrap_or(4);

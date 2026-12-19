@@ -268,6 +268,7 @@ fn send_link(
 ) -> Result<()> {
     if !c.notify_url.is_empty() {
         super::notify(
+            s,
             c,
             json!({ "event": "customer_link", "to": email, "link": url }),
         );
@@ -309,16 +310,21 @@ pub async fn pub_mine(
             let email = check_customer(s, &space, &token)?
                 .context("unauthorized: that link has expired or isn't for this desk; ask for a new one")?;
             let mut q = s.conn().prepare(
-                "SELECT number, subject, status, kind, created_at, updated_at, token, public FROM srv_tickets
+                "SELECT number, subject, status, kind, created_at, updated_at, id, public FROM srv_tickets
                  WHERE space = ?1 AND email = ?2 ORDER BY created_at DESC LIMIT 200",
             )?;
-            let v: Vec<Value> = q
+            let mut v: Vec<Value> = q
                 .query_map(params![space, email], |r| {
                     Ok(json!({ "number": r.get::<_, i64>(0)?, "subject": r.get::<_, String>(1)?, "status": r.get::<_, String>(2)?,
                                "kind": r.get::<_, String>(3)?, "created_at": r.get::<_, i64>(4)?, "updated_at": r.get::<_, i64>(5)?,
                                "token": r.get::<_, String>(6)?, "public": r.get::<_, bool>(7)? }))
                 })?
                 .collect::<Result<_, _>>()?;
+            // Each ticket's token is made again from its id; only its hash is kept.
+            for t in &mut v {
+                let id = t["token"].as_str().unwrap_or("").to_string();
+                t["token"] = json!(super::ticket_token_of(s, &id)?);
+            }
             Ok(json!({ "email": email, "tickets": v }))
         })
     })

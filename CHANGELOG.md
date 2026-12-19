@@ -948,6 +948,23 @@ All notable changes are recorded here. The format follows
   signature is written; SFU webhook tokens must expire; answers from
   peers, hubs and partner servers are capped while they are read. See
   docs/security/REVIEW-2026-12-18.md.
+- **Federation and hub discovery stay off private networks** unless the
+  admin lists the host in federation `hosts`: partners found by domain,
+  fork links without a domain, the address a partner names for itself,
+  hub answers and requests to partners are looked up, checked and pinned
+  like webhooks, and hub listings pointing into a private network are
+  left out. Discovery errors no longer carry the connection's own error.
+- **`outbound_lan_allow`**, an admin setting (Settings ▸ Network,
+  `PUT /v1/admin/settings`), lists private hosts, `host:port`s and
+  ranges (CIDR) that webhooks, `notify_url`s and workflow `call_url`s may
+  reach (plain `http://` too for webhooks and `notify_url`s). Empty
+  by default; changes are audit-logged.
+- **The Counter's ticket tokens are stored as SHA-256 hashes** and looked
+  up by hash. New tokens are an HMAC of the ticket's id under the desk
+  key, so later mail and a customer's list can carry them without the
+  server keeping them. Existing tickets are upgraded in place when the
+  server starts (`srv_tickets.token` becomes `token_hash`, the old
+  token's hash goes in `legacy_hash`), so links already sent keep working.
 - **Dependency advisories.** OpenMLS moves from 0.8 to the 0.10.0-rc.3
   release candidate (openmls_libcrux_crypto 0.5.0-rc.3 and the
   0.7.0-rc.3 helper crates), which clears the twelve advisories in the

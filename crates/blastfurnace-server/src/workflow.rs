@@ -846,8 +846,12 @@ impl Server {
                     let url = f("url");
                     let body = self.with_store(|s| Ok(crate::guard::outbound(s, &f("body"))))?;
                     let payload = json!({ "workflow": row.name, "event": ev, "text": body });
-                    let payload =
-                        self.with_store(|s| Ok(crate::guard::outbound(s, &payload.to_string())))?;
+                    let (payload, lan) = self.with_store(|s| {
+                        Ok((
+                            crate::guard::outbound(s, &payload.to_string()),
+                            crate::outbound::Lan::of(s),
+                        ))
+                    })?;
                     if let Ok(h) = tokio::runtime::Handle::try_current() {
                         h.spawn(async move {
                             // Never into the server's own network.
@@ -856,6 +860,7 @@ impl Server {
                                 &[("content-type", "application/json".into())],
                                 payload.into_bytes(),
                                 Duration::from_secs(10),
+                                &lan,
                             )
                             .await;
                         });

@@ -306,27 +306,13 @@ pub fn mail_reply(
     if !cfg.mail || ready(srv, s)?.is_none() {
         return Ok(None);
     }
-    let (space, number, post, email, subject, token): (
-        String,
-        i64,
-        String,
-        String,
-        String,
-        String,
-    ) = s.conn().query_row(
-        "SELECT space, number, post, email, subject, token FROM srv_tickets WHERE id = ?1",
-        [ticket],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-            ))
-        },
-    )?;
+    let (space, number, post, email, subject): (String, i64, String, String, String) =
+        s.conn().query_row(
+            "SELECT space, number, post, email, subject FROM srv_tickets WHERE id = ?1",
+            [ticket],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+    let token = super::ticket_token_of(s, ticket)?;
     let link = super::sdk::follow_url(&srv.config.public_url, slug, "t", &token);
     let text = format!(
         "{body}\n\n— {who}, {}\n\nReply to this email to answer, or follow your ticket at {link}",
