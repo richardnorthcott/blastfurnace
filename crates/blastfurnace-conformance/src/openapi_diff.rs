@@ -19,8 +19,8 @@
 //! - auth tightened: a route that was `public` now needs a sign-in, a
 //!   `bearer` route now needs `admin`, or any other change of how it is
 //!   signed in to (loosening, such as `admin` to `bearer`, is fine; so
-//!   is a `public` route that took a secret `token` parameter, and still
-//!   does, now also reading it from a header).
+//!   is a `public` route that took a secret `token` parameter or body
+//!   field, and still does, now also reading it from a header).
 //!
 //! Everything else (new paths, methods, optional parameters and fields,
 //! new response fields) is additive and passes. Types compare only where
@@ -211,12 +211,20 @@ pub fn breaking(old: &Value, new: &Value) -> Vec<String> {
             let (oa, na) = (auth(o), auth(n));
             // A public route that took a secret as a `token` parameter and
             // still does (now also from a header) isn't tightened.
-            let has_token = |op: &Value| {
-                op["parameters"]
+            let has_token = |spec: &Value, op: &Value| {
+                let in_params = op["parameters"]
                     .as_array()
-                    .is_some_and(|a| a.iter().any(|p| p["name"] == "token"))
+                    .is_some_and(|a| a.iter().any(|p| p["name"] == "token"));
+                let in_body = op["requestBody"]["content"].as_object().is_some_and(|c| {
+                    c.values().any(|m| {
+                        deref(spec, &m["schema"])["properties"]
+                            .get("token")
+                            .is_some()
+                    })
+                });
+                in_params || in_body
             };
-            let same_secret = oa == "public" && has_token(o) && has_token(n);
+            let same_secret = oa == "public" && has_token(old, o) && has_token(new, n);
             if oa != na && na != "public" && !(oa == "admin" && na == "bearer") && !same_secret {
                 out.push(format!("{at}: auth tightened from {oa} to {na}"));
             }
@@ -424,6 +432,23 @@ mod tests {
         let mut gone = base();
         gone["paths"].as_object_mut().unwrap().clear();
         assert_eq!(breaking(&old, &gone), ["/v1/x/{id}: removed"]);
+    }
+
+    #[test]
+    fn a_secret_token_read_from_a_header_too_isnt_tightened() {
+        let old = base();
+        let mut new = base();
+        let get = &mut new["paths"]["/v1/x/{id}"]["get"];
+        get["x-blastfurnace-auth"] = json!("counter-token");
+        assert_eq!(
+            breaking(&old, &new),
+            ["GET /v1/x/{id}: auth tightened from public to counter-token"]
+        );
+        let token = json!([{"name": "token", "in": "query", "required": false, "schema": {"type": "string"}}]);
+        let mut old = old;
+        old["paths"]["/v1/x/{id}"]["get"]["parameters"] = token.clone();
+        new["paths"]["/v1/x/{id}"]["get"]["parameters"] = token;
+        assert!(breaking(&old, &new).is_empty());
     }
 
     #[test]
