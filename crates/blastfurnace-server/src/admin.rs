@@ -624,6 +624,31 @@ pub fn upload_limit_bytes(s: &Store) -> usize {
     mb as usize * 1024 * 1024
 }
 
+/// `--video-limit-mb` given at start (0: none), which wins over the setting.
+static VIDEO_LIMIT_FLAG: AtomicI64 = AtomicI64::new(0);
+
+/// Sets the video limit from a command-line flag (MB; 0 clears it).
+pub fn set_video_limit_flag(mb: i64) {
+    VIDEO_LIMIT_FLAG.store(mb.clamp(0, 16_384), Ordering::Relaxed);
+}
+
+/// The largest video (MP4, QuickTime or WebM) an upload may be, in bytes:
+/// `--video-limit-mb`, else the `video_limit_mb` setting, else 500 MB.
+/// Read on every upload, so a change applies at once.
+pub fn video_limit_bytes(s: &Store) -> u64 {
+    let flag = VIDEO_LIMIT_FLAG.load(Ordering::Relaxed);
+    let mb = if flag > 0 {
+        flag
+    } else {
+        saved(s)
+            .get("video_limit_mb")
+            .and_then(Value::as_i64)
+            .unwrap_or(500)
+            .clamp(1, 16_384)
+    };
+    mb as u64 * 1024 * 1024
+}
+
 /// Loads the saved limits; called when the server starts.
 pub fn load_limits(s: &Store) {
     let saved = saved(s);
@@ -677,6 +702,7 @@ const FIELDS: &[Field] = &[
     Field { key: "dht_peers", label: "Discovery peers", group: "Discovery", kind: "text", restart: true, help: "Blastfurnace nodes to join the discovery table through, separated by commas.", options: &[] },
     Field { key: "signpost", label: "Publish a DHT signpost", group: "Discovery", kind: "bool", restart: true, help: "Makes this server's address public on BitTorrent's DHT. Off unless you mean it.", options: &[] },
     Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest file or request the server takes. 1 to 1024.", options: &[] },
+    Field { key: "video_limit_mb", label: "Largest video (MB)", group: "Limits", kind: "number", restart: false, help: "The biggest screen recording (MP4, QuickTime or WebM) an upload may be; uploads stream to disk, so this needs disk, not memory. 1 to 16384.", options: &[] },
     Field { key: "sign_in_attempts", label: "Sign-in attempts per address", group: "Limits", kind: "number", restart: false, help: "Allowed every 5 minutes from one address before it has to wait.", options: &[] },
     Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
     Field { key: "unfurls_per_hour", label: "Link previews per person per hour", group: "Limits", kind: "number", restart: false, help: "Pages the server fetches for one person's link previews in an hour; previews already cached don't count.", options: &[] },
@@ -694,6 +720,7 @@ fn range(key: &str) -> (i64, i64) {
     match key {
         "tailscale_port" => (1, 65_535),
         "upload_limit_mb" => (1, 1024),
+        "video_limit_mb" => (1, 16_384),
         "sign_in_attempts" => (1, 10_000),
         "ai_asks_per_hour" => (1, 100_000),
         "unfurls_per_hour" => (1, 100_000),
@@ -733,6 +760,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
+        "video_limit_mb" => json!(video_limit_bytes(s) / (1024 * 1024)),
         "sign_in_attempts" => json!(sign_in_attempts()),
         "ai_asks_per_hour" => json!(ai_asks_per_hour()),
         "unfurls_per_hour" => json!(unfurls_per_hour()),
@@ -866,6 +894,14 @@ pub fn set_settings(
             "upload_limit_mb" => {
                 let n = clean.as_i64().unwrap_or(4);
                 ensure!((1..=1024).contains(&n), "invalid: uploads are 1 to 1024 MB");
+            }
+            "video_limit_mb" => {
+                let n = clean.as_i64().context("invalid: a number is needed")?;
+                ensure!(
+                    (1..=16_384).contains(&n),
+                    "invalid: videos are 1 to 16384 MB"
+                );
+                saved.insert(k.clone(), json!(n));
             }
             "sign_in_attempts" | "ai_asks_per_hour" | "unfurls_per_hour" | "digest_hour" => {
                 let n = clean.as_i64().context("invalid: a number is needed")?;

@@ -90,7 +90,11 @@ impl Store {
 
     /// Whether `account` may read the file: it is on a post or comment in
     /// a space they belong to.
+    /// Evidence on a run's checks counts too (feature `run.checks`).
     pub fn file_readable(&self, account: &str, file: &str) -> Result<bool> {
+        if self.check_file_readable(account, file)? {
+            return Ok(true);
+        }
         Ok(self.attachments(None, None, Some(file))?.iter().any(|a| {
             self.conn
                 .query_row(
@@ -104,6 +108,9 @@ impl Store {
 
     /// Whether any attach event ever named the file (live or not).
     pub fn file_ever_attached(&self, file: &str) -> Result<bool> {
+        if self.check_ever_named_file(file)? {
+            return Ok(true);
+        }
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM events WHERE kind = 'attach'
                  AND json_extract(json, '$.event.op.file.id') = ?1)",

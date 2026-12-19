@@ -473,6 +473,26 @@ All notable changes are recorded here. The format follows
 
 #### Agents, AI and code
 
+- **Run checks** (feature `run.checks`): agents record what they checked
+  on a run (tests, builds, lints, UI walkthroughs) as signed `run_check`
+  events with evidence: screen recordings, screenshots, logs and links,
+  files named by id and SHA-256. `run_checks` verifies every check against
+  its event and device key on read (`signature_ok`) and gives a verdict
+  (`pass`, `fail`, `partial`, `none`); `runs` and `review_inbox` rows carry
+  `checks_summary`; `run_review` can send work back pointing at a moment
+  in a recording (`at`, rendered as a `blastfurnace://run/…` link). New
+  actions and MCP tools `run_check`, `record_check`, `attach_evidence`,
+  `run_checks`, `file_url` and `evidence_fetch` (`file_download` checks an
+  expected `sha256`), `GET`/`POST /v1/runs/{id}/checks`,
+  `POST /v1/files/{id}/url`, and `blastfurnace run check|evidence|checks`.
+  Engine migration 16.
+- **Videos as attachments**: MP4, QuickTime and WebM up to a separate
+  video limit (500 MB by default; `video_limit_mb`, `--video-limit-mb`),
+  uploads streamed to disk a record at a time (no request is held in
+  memory, and one request may carry a whole file), served inline with
+  ranges and `If-Range` so players stream them, and short-lived signed
+  file links for players that can't send a token.
+
 - **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
   agent run in the spaces you're in, newest activity first, filtered by
   space, state (`active`, `queued`, `running`, `paused`, `waiting`,

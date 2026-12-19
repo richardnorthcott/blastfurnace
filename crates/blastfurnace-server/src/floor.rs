@@ -17,7 +17,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use blastfurnace_engine::{FloorPlan, FloorQuery};
+use blastfurnace_engine::{CheckInput, FloorPlan, FloorQuery};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -98,6 +98,8 @@ struct ReviewB {
     verdict: String,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    at: Option<blastfurnace_proto::ReviewAt>,
 }
 
 async fn review(
@@ -110,7 +112,7 @@ async fn review(
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
-                s.plan_run_review(&a.account, &run, &b.verdict, b.note.as_deref())
+                s.plan_run_review(&a.account, &run, &b.verdict, b.note.as_deref(), b.at)
                     .map(signable)
             })
         })
@@ -153,11 +155,41 @@ async fn start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>) -
     ))
 }
 
+/// `GET /v1/runs/{id}/checks`: the run's checks, each verified against
+/// its signed event, and the verdict (feature `run.checks`).
+async fn checks(State(srv): State<Shared>, h: HeaderMap, Path(run): Path<String>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| Ok(json!(s.run_checks(&a.account, &run)?)))).await?,
+    ))
+}
+
+/// `POST /v1/runs/{id}/checks`: the `run_check` op to sign with the
+/// caller's device (the run's agent, its node, or who asked).
+async fn record_check(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(run): Path<String>,
+    Json(b): Json<CheckInput>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                s.plan_run_check(&a.account, &a.device, &run, b)
+                    .map(signable)
+            })
+        })
+        .await?,
+    ))
+}
+
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/runs", get(list))
         .route("/v1/runs/{id}/control", post(control))
         .route("/v1/runs/{id}/review", post(review))
+        .route("/v1/runs/{id}/checks", get(checks).post(record_check))
         .route("/v1/agents/start", post(start))
         .route("/v1/reviews/inbox", get(inbox))
 }

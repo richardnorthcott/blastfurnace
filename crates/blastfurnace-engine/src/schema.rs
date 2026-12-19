@@ -525,6 +525,37 @@ ALTER TABLE tasks ADD COLUMN repeat TEXT;
 ALTER TABLE tasks ADD COLUMN repeat_of TEXT;
 ALTER TABLE tasks ADD COLUMN occurrence INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 16: run checks (`run.checks`): each check as applied (`record`, the
+    // op's JSON) with the event that signed it, the files its evidence
+    // names (members of the run's space may read them), and where a
+    // send-back review points.
+    r#"
+CREATE TABLE run_checks(
+    id TEXT PRIMARY KEY,
+    run TEXT NOT NULL,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    record TEXT NOT NULL,
+    event TEXT NOT NULL,
+    author TEXT NOT NULL,
+    device TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX run_checks_run ON run_checks(run, seq);
+CREATE TABLE run_check_files(
+    file TEXT NOT NULL,
+    check_id TEXT NOT NULL,
+    run TEXT NOT NULL,
+    space TEXT NOT NULL,
+    PRIMARY KEY(file, check_id)
+);
+CREATE INDEX run_check_files_check ON run_check_files(check_id);
+ALTER TABLE runs ADD COLUMN review_point TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

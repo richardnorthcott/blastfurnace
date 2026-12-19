@@ -19,6 +19,7 @@ pub mod apps;
 pub mod avatar;
 pub mod canonical;
 pub mod capabilities;
+pub mod checks;
 pub mod dht;
 pub mod e2ee;
 pub mod federation;
@@ -42,6 +43,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use checks::{CheckCounts, CheckEvidence, EvidenceMarker};
 pub use files::FileRef;
 pub use keys::{DeviceKey, PublicDeviceKey};
 
@@ -283,6 +285,43 @@ pub enum RunState {
 pub enum ReviewVerdict {
     Accepted,
     SentBack,
+}
+
+/// Where in a run's checks a review points (feature `run.checks`): a
+/// check, a piece of its evidence (an index, from 0) and a moment in it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReviewAt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub t_ms: Option<u64>,
+}
+
+impl ReviewAt {
+    pub fn is_empty(&self) -> bool {
+        self.check.is_none() && self.evidence.is_none() && self.t_ms.is_none()
+    }
+
+    /// The app link to the moment: `blastfurnace://run/<run>?check=…&evidence=…&t=…`.
+    pub fn link(&self, run: &str) -> String {
+        let mut q = vec![];
+        if let Some(c) = &self.check {
+            q.push(format!("check={c}"));
+        }
+        if let Some(e) = self.evidence {
+            q.push(format!("evidence={e}"));
+        }
+        if let Some(t) = self.t_ms {
+            q.push(format!("t={t}"));
+        }
+        if q.is_empty() {
+            format!("blastfurnace://run/{run}")
+        } else {
+            format!("blastfurnace://run/{run}?{}", q.join("&"))
+        }
+    }
 }
 
 /// Something a run made (feature `floor`): a plan, a screenshot, a
@@ -636,6 +675,35 @@ pub enum Op {
         /// With `sent_back`: the new ask, a comment on the run's post.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_comment: Option<String>,
+        /// With `sent_back`: the moment the reviewer points at, a check,
+        /// a piece of its evidence and a time in it (feature `run.checks`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<ReviewAt>,
+    },
+    /// Record a check on a run, or change one (by `check`): a test, build,
+    /// lint or UI walkthrough and its evidence (feature `run.checks`). By
+    /// the run's agent, its node or who asked for it.
+    RunCheck {
+        run: String,
+        /// The check's id (`k_…`); the same id again changes it.
+        check: String,
+        name: String,
+        /// test, build, lint, typecheck, ui, e2e, manual, ci or other.
+        check_kind: String,
+        /// running, pass, fail, skipped or error.
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finished_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts: Option<CheckCounts>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<CheckEvidence>,
     },
     /// What a run made, added to what it reported before (feature `floor`).
     RunArtifacts {
@@ -1015,6 +1083,21 @@ impl Op {
                 .chain(summary.iter_mut())
                 .collect(),
             Op::RunReview { note, .. } => note.iter_mut().collect(),
+            Op::RunCheck {
+                name,
+                summary,
+                command,
+                evidence,
+                ..
+            } => std::iter::once(name)
+                .chain(summary.iter_mut())
+                .chain(command.iter_mut())
+                .chain(evidence.iter_mut().flat_map(|e| {
+                    std::iter::once(&mut e.title)
+                        .chain(e.device.iter_mut())
+                        .chain(e.markers.iter_mut().map(|m| &mut m.label))
+                }))
+                .collect(),
             Op::RunArtifacts { artifacts, .. } => {
                 artifacts.iter_mut().map(|a| &mut a.title).collect()
             }
@@ -1080,6 +1163,7 @@ impl Op {
             Op::NodeSet { .. } => "node_set",
             Op::RunReview { .. } => "run_review",
             Op::RunArtifacts { .. } => "run_artifacts",
+            Op::RunCheck { .. } => "run_check",
             Op::ListSet { .. } => "list_set",
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
@@ -1110,6 +1194,7 @@ impl Op {
                 | Op::RunSet { .. }
                 | Op::RunReview { .. }
                 | Op::RunArtifacts { .. }
+                | Op::RunCheck { .. }
                 | Op::ListSet { .. }
                 | Op::ListItemSet { .. }
                 | Op::TimeSet { .. }
@@ -1134,6 +1219,13 @@ impl Op {
                 for a in artifacts {
                     if a.url.is_some() {
                         a.url = Some(e2ee::SEALED_URL.into());
+                    }
+                }
+            }
+            Op::RunCheck { evidence, .. } => {
+                for e in evidence {
+                    if e.url.is_some() {
+                        e.url = Some(e2ee::SEALED_URL.into());
                     }
                 }
             }
@@ -1465,15 +1557,51 @@ impl Op {
                 verdict,
                 note,
                 request_comment,
+                at,
             } => {
                 check_id(run)?;
                 request_comment.as_deref().map(check_id).transpose()?;
+                if let Some(a) = at {
+                    ensure!(
+                        *verdict == ReviewVerdict::SentBack && !a.is_empty(),
+                        "a review points at a moment only when it sends the run back"
+                    );
+                    a.check.as_deref().map(check_id).transpose()?;
+                    ensure!(
+                        a.evidence
+                            .is_none_or(|e| (e as usize) < checks::MAX_EVIDENCE),
+                        "no such evidence"
+                    );
+                }
                 ensure!(
                     (*verdict == ReviewVerdict::SentBack) == request_comment.is_some(),
                     "sending a run back needs its new request comment, and only then"
                 );
                 body(note.as_deref().unwrap_or(""))
             }
+            Op::RunCheck {
+                run,
+                check,
+                name,
+                check_kind,
+                status,
+                summary,
+                command,
+                started_at,
+                finished_at,
+                evidence,
+                ..
+            } => checks::validate_check(
+                run,
+                check,
+                name,
+                check_kind,
+                status,
+                summary.as_deref(),
+                command.as_deref(),
+                (*started_at, *finished_at),
+                evidence,
+            ),
             Op::RunArtifacts { run, artifacts } => {
                 check_id(run)?;
                 ensure!(
