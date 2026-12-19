@@ -1703,6 +1703,7 @@ fn apply(
             verdict,
             note,
             request_comment,
+            at,
         } => {
             need(member, "you're not a member of this space")?;
             let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
@@ -1720,7 +1721,7 @@ fn apply(
                 ReviewVerdict::Accepted => {
                     c.execute(
                         "UPDATE runs SET review = 'accepted', review_by = ?2, review_note = ?3, review_at = ?4,
-                                         updated_at = ?4, seq = ?5 WHERE id = ?1",
+                                         updated_at = ?4, seq = ?5, review_point = NULL WHERE id = ?1",
                         params![run, me, note, ts, seq],
                     )?;
                 }
@@ -1730,15 +1731,106 @@ fn apply(
                     })?;
                     let cr = comment_row(c, rc)?.ok_or_else(|| anyhow!("no such comment"))?;
                     ensure!(cr.post == r.post, "the comment is on another post");
+                    if let Some(c_id) = at.as_ref().and_then(|a| a.check.as_deref()) {
+                        let on: Option<String> = c
+                            .query_row("SELECT run FROM run_checks WHERE id = ?1", [c_id], |x| {
+                                x.get(0)
+                            })
+                            .optional()?;
+                        ensure!(
+                            on.as_deref() == Some(run.as_str()),
+                            "no such check on this run"
+                        );
+                    }
+                    let point = at.as_ref().map(serde_json::to_string).transpose()?;
                     c.execute(
                         "UPDATE runs SET state = 'queued', request_comment = ?2, review = 'sent_back', review_by = ?3,
-                                         review_note = ?4, review_at = ?5, updated_at = ?5, seq = ?6 WHERE id = ?1",
-                        params![run, rc, me, note, ts, seq],
+                                         review_note = ?4, review_at = ?5, updated_at = ?5, seq = ?6,
+                                         review_point = ?7 WHERE id = ?1",
+                        params![run, rc, me, note, ts, seq, point],
                     )?;
                 }
             }
             out.post = Some(r.post.clone());
             out.reply_to = (r.agent != me).then_some(r.agent);
+        }
+        Op::RunCheck {
+            run,
+            check,
+            name,
+            check_kind,
+            status,
+            evidence,
+            ..
+        } => {
+            need(member, "you're not a member of this space")?;
+            let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
+            ensure!(r.space == space, "no such run");
+            // The run's agent, its worker (the node's device, or the
+            // account that offered the node) or who asked for it.
+            let dev = ev.device.as_str();
+            let allowed = me == r.agent
+                || me == r.requested_by
+                || r.node.as_deref() == Some(dev)
+                || node_owner(c, space, r.node.as_deref())?.as_deref() == Some(me);
+            need(
+                allowed,
+                "only the run's agent, its node or who asked for it can record a check on it",
+            )?;
+            ensure!(
+                !e2ee
+                    || evidence
+                        .iter()
+                        .all(|e| e.file.is_none() && e.poster.is_none()),
+                "e2ee: files can't be evidence in an end-to-end encrypted space yet (the server would hold them readable)"
+            );
+            let existing: Option<(String, i64)> = c
+                .query_row(
+                    "SELECT run, created_at FROM run_checks WHERE id = ?1",
+                    [check],
+                    |x| Ok((x.get(0)?, x.get(1)?)),
+                )
+                .optional()?;
+            if let Some((on, _)) = &existing {
+                ensure!(on == run, "that check belongs to another run");
+            } else {
+                let n: i64 = c.query_row(
+                    "SELECT count(*) FROM run_checks WHERE run = ?1",
+                    [run],
+                    |x| x.get(0),
+                )?;
+                ensure!(n < 200, "a run keeps at most 200 checks");
+            }
+            let created = existing.map(|e| e.1).unwrap_or(ts);
+            c.execute(
+                "INSERT INTO run_checks(id, run, space, name, kind, status, record, event, author, device,
+                                        created_at, updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+                   status = excluded.status, record = excluded.record, event = excluded.event,
+                   author = excluded.author, device = excluded.device,
+                   updated_at = excluded.updated_at, seq = excluded.seq",
+                params![
+                    check, run, space, name, check_kind, status, serde_json::to_string(&ev.op)?,
+                    s.id, me, dev, created, ts, seq
+                ],
+            )?;
+            c.execute("DELETE FROM run_check_files WHERE check_id = ?1", [check])?;
+            for f in evidence
+                .iter()
+                .flat_map(|e| e.file.iter().chain(e.poster.iter()))
+            {
+                c.execute(
+                    "INSERT OR IGNORE INTO run_check_files(file, check_id, run, space) VALUES (?1, ?2, ?3, ?4)",
+                    params![f, check, run, space],
+                )?;
+            }
+            c.execute(
+                "UPDATE runs SET updated_at = max(updated_at, ?2), seq = ?3 WHERE id = ?1",
+                params![run, ts, seq],
+            )?;
+            out.post = Some(r.post.clone());
+            out.reply_to = (r.requested_by != me).then_some(r.requested_by);
         }
         Op::RunArtifacts { run, artifacts } => {
             need(member, "you're not a member of this space")?;

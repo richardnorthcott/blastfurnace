@@ -1,6 +1,6 @@
 # Agents, Forge Floor and ACP
 
-Forge Floor, lending AI, ACP Apprentices, T3 Code and team skills.
+Forge Floor, run checks, lending AI, ACP Apprentices, T3 Code and team skills.
 Part of the [protocol reference](README.md).
 
 ## Forge Floor (`floor`)
@@ -66,7 +66,7 @@ accounts in the space (1 to 10). `node` is a device id, `"here"`, or
 is none (the agent's own account takes it). Answers `{post, comment, runs:
 [r_…], node, events, pending}`.
 
-**Reviews** (`run_review {run, verdict: accept|send_back, note?}`): a
+**Reviews** (`run_review {run, verdict: accept|send_back, note?, at?}`): a
 finished run with a result comment waits for review by who asked for it
 (or a space admin). `accept` signs `run_review {verdict: accepted, note}`.
 `send_back` signs a comment `@agent note` (a reply to the result) and
@@ -98,7 +98,7 @@ Client actions and their answers:
 | `runs {space?, state?, agent?, mine?, node?, limit?, before?}` | `[run]`, newest activity first. `agent`: id or handle; `mine`: runs you asked for; `node`: a device id or `"here"`; `limit` 1 to 200 (50); `before`: the last run's `seq`, for the next page |
 | `run_control {run, do, node?}` | `{run, state, events, pending}` |
 | `agent_start {space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, events, pending}` |
-| `run_review {run, verdict, note?}` | `{run, state, review, request_comment, events, pending}` |
+| `run_review {run, verdict, note?, at?}` | `{run, state, review, request_comment, at, events, pending}` (`at`: see [Run checks](#run-checks-runchecks)) |
 | `review_inbox` | `[run]` |
 
 A run:
@@ -137,6 +137,150 @@ ops to sign with your own device in order and send to `POST /v1/events`):
 | `POST /v1/runs/{id}/control` | `{do, node?}` | `{run, state, sign: [{space, op}]}` |
 | `POST /v1/runs/{id}/review` | `{verdict, note?}` | `{run, state, review, request_comment, sign}` |
 | `POST /v1/agents/start` | `{space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, sign}` |
+
+## Run checks (`run.checks`)
+
+What an agent did to show its work holds up: test suites, builds, lints,
+type checks, UI walkthroughs and end-to-end runs, each with evidence such
+as a screen recording, screenshots, logs or links. A reviewer sees a
+verdict per run, watches the recording at the moment that matters, and
+can send the work back pointing at that moment.
+
+**The op.** A check is a signed `run_check` event in the run's space, so
+it replicates like any run event and every device can check who vouched
+for it:
+
+```json
+{"kind": "run_check", "run": "r_…", "check": "k_…", "name": "Sign-in walkthrough",
+ "check_kind": "ui", "status": "pass", "summary": "Signed in on iPhone 17",
+ "command": "xcrun simctl io booted recordVideo walk.mp4",
+ "started_at": 1797241166378, "finished_at": 1797241266378,
+ "counts": {"passed": 41, "failed": 0, "skipped": 2},
+ "evidence": [{"kind": "video", "title": "Walkthrough", "file": "f_…",
+   "mime": "video/mp4", "size": 18234112, "duration_ms": 42000, "poster": "f_…",
+   "sha256": "9f86d0…", "captured_at": 1797241260000, "device": "iPhone 17 simulator",
+   "markers": [{"t_ms": 1200, "label": "Tapped Sign in", "step": 0, "status": "pass"}]}]}
+```
+
+`check_kind` is `test`, `build`, `lint`, `typecheck`, `ui`, `e2e`,
+`manual`, `ci` or `other`; `status` is `running`, `pass`, `fail`,
+`skipped` or `error`. The same `check` id again replaces the check (a
+check moves from `running` to its result this way), keeping when it was
+first recorded; a check can't move to another run. Evidence (at most 20
+a check, 500 markers each) is `video`, `screenshot`, `log`, `file`, `url`
+or `trace`, with a `file` (an uploaded `f_…` and its `sha256`, required)
+or an http(s) `url`, not both; `poster` is a still for a video (`f_…`);
+`step` is an index into the run's steps; a marker's `status` is `pass` or
+`fail`. A run keeps at most 200 checks. In an end-to-end encrypted space
+the words travel sealed and files can't be evidence yet (as with `attach`).
+
+**Who.** Every replica enforces it (`apply.rs`): the run's agent, the
+node it is placed on (its device) or the account that offered that node,
+or who asked for the run. Members of the space read checks; files named
+as evidence are readable by the space's members while the run's post
+exists, and the host refuses evidence it doesn't hold, whose hash, size
+or type differ from the upload's, or that the author can't read.
+
+**Signatures, verified on read.** Each check is stored as the op the
+engine applied, with the id of its event. Reading checks loads that event
+from the log and checks its signature against the device directory, that
+the device belongs to the author, and that the event carries exactly the
+stored record (for a sealed event, its sealed view). `signature_ok` is
+false for a check whose event or record changed after it arrived. A
+device revoked later is shown (`device_revoked`), not held against an
+earlier signature. `evidence_fetch` refuses evidence of an unverified
+check and keeps a file only if its SHA-256 is the signed one.
+
+**Verdict.** `none` with no checks; `fail` if any check is `fail` or
+`error`; `partial` if any is still `running`, or every check was
+`skipped`; otherwise `pass`. Skipped checks alongside passing ones still
+pass (a suite that skips some tests on this platform passed), and
+`checks_summary.skipped` says how many.
+
+**Summaries.** Every run in `runs` and `review_inbox` (and `GET /v1/runs`,
+`GET /v1/reviews/inbox`) has
+`checks_summary {verdict, pass, fail, skipped, running, videos}` (`fail`
+counts `error` too; `videos` is video evidence across the checks).
+
+**Pointing at a moment.** `run_review` with `verdict: send_back` takes
+`at: {check?, evidence?, t_ms?}`: a check on the run, the index of a piece
+of its evidence and a time in the recording (checked against
+`duration_ms` when known). The request comment gets a link after the note,
+`[Sign-in walkthrough: Walkthrough at 0:01.200](blastfurnace://run/r_…?check=k_…&evidence=0&t=1200)`
+(the link form is in [Local tooling](local-tools.md)); the `run_review`
+op carries `at`, and the run's `review` shows it as
+`point {check, evidence, t_ms, link}`.
+
+**Videos.** `attach`'s uploads take MP4, QuickTime and WebM up to the
+server's video limit (500 MB by default; `video_limit_mb`, `--video-limit-mb`),
+streamed to disk, never held in memory. `GET /v1/files/{id}` answers
+ranges (`206`, `Accept-Ranges: bytes`, `If-Range` by the ETag, which is
+the SHA-256 in quotes; `416` past the end) and serves these videos
+`inline`; everything else stays a download. A player that can't send the
+bearer token uses `file_url`: a link valid for `ttl` seconds (300 by
+default, at most 3600) that reads as the asker.
+
+Client actions (also the MCP tools of the same names) and their answers:
+
+| Action | Answer |
+| --- | --- |
+| `run_check {run, name, kind, status, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}` | `{run, check, status, events, pending}`; evidence items may give `local_file` (uploaded first) instead of `file`; `finished_at` defaults to now for a final status, `captured_at` to now |
+| `record_check {…}` | the same as `run_check` (the name agents look for) |
+| `attach_evidence {run, check, local_file \| file \| url, kind?, title?, mime?, duration_ms?, poster?, markers?, device?}` | `{run, check, status, evidence, events, pending}`: the check signed again with the evidence added (`evidence` is its index); `kind` follows the file's type when left out |
+| `run_checks {run}` | `{run, verdict, checks, evidence_total, signed_by, signature_ok}` |
+| `file_url {file, ttl?}` | `{url, expires_at, ttl}` |
+| `evidence_fetch {run, check, evidence?, to}` | `{path, size, sha256, verified, evidence}` |
+| `file_download {file, to, range?, sha256?}` | as before; with `sha256`, a whole file whose hash differs is not kept and is an error |
+
+```json
+{"action": "record_check", "run": "r_…", "name": "cargo test", "kind": "test",
+ "status": "pass", "command": "cargo test -j2", "counts": {"passed": 41, "failed": 0, "skipped": 2}}
+→ {"run": "r_…", "check": "k_…", "status": "pass", "events": ["e_…"], "pending": false}
+
+{"action": "attach_evidence", "run": "r_…", "check": "k_…", "local_file": "/tmp/walk.mp4",
+ "duration_ms": 42000, "markers": [{"t_ms": 1200, "label": "Tapped Sign in", "status": "pass"}]}
+→ {"run": "r_…", "check": "k_…", "status": "pass", "evidence": 0, "events": ["e_…"], "pending": false}
+
+{"action": "run_checks", "run": "r_…"}
+→ {"run": "r_…", "verdict": "pass", "evidence_total": 1, "signature_ok": true,
+   "signed_by": [{"account": {"id": "a_…", "handle": "builder", "name": "Builder", "agent": true},
+                  "device": "d_…", "device_name": "Build Mac", "device_revoked": false}],
+   "checks": [{"id": "k_…", "run": "r_…", "name": "Sign-in walkthrough", "kind": "ui",
+     "status": "pass", "summary": "Signed in on iPhone 17", "command": null,
+     "started_at": null, "finished_at": 1797241266378, "counts": null,
+     "evidence": [{"kind": "video", "title": "Walkthrough", "file": "f_…", "mime": "video/mp4",
+       "size": 18234112, "duration_ms": 42000, "sha256": "9f86d0…", "captured_at": 1797241260000,
+       "markers": [{"t_ms": 1200, "label": "Tapped Sign in", "status": "pass"}]}],
+     "signed_by": {"account": {…}, "device": "d_…", "device_name": "Build Mac", "device_revoked": false},
+     "event": "e_…", "signature_ok": true, "created_at": 1797241166378, "updated_at": 1797241266378}]}
+
+{"action": "run_review", "run": "r_…", "verdict": "send_back", "note": "The button still jumps here.",
+ "at": {"check": "k_…", "evidence": 0, "t_ms": 1200}}
+→ {"run": "r_…", "state": "queued", "review": "sent_back", "request_comment": "c_…",
+   "at": {"check": "k_…", "evidence": 0, "t_ms": 1200,
+          "link": "blastfurnace://run/r_…?check=k_…&evidence=0&t=1200"}, "events": […], "pending": false}
+
+{"action": "file_url", "file": "f_…", "ttl": 600}
+→ {"url": "https://bf.example.com/v1/files/f_…?exp=1797241866378&by=a_…&sig=3b1f…", "expires_at": 1797241866378, "ttl": 600}
+```
+
+Over HTTP (the server never signs for anyone: `POST` answers `sign`, the
+op to sign with your own device and send to `POST /v1/events`):
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/runs/{id}/checks` | | `{run, verdict, checks, evidence_total, signed_by, signature_ok}` |
+| `POST /v1/runs/{id}/checks` | `{name, kind, status, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}` (evidence with uploaded `file` ids and their `sha256`) | `{run, check, status, sign: [{space, op}]}` |
+| `POST /v1/runs/{id}/review` | `{verdict, note?, at?}` | `{run, state, review, request_comment, at, sign}` |
+| `POST /v1/files/uploads`, `POST /v1/files/uploads/{id}?offset=` | the bytes (streamed; any size up to `max`) | `{upload, size, stream: true, max}` |
+| `GET /v1/files/{id}` | `Range`, `If-Range`; or `?exp&by&sig` (a file link) instead of the bearer token | the bytes: `200`, `206` or `416` |
+| `POST /v1/files/{id}/url` | `{ttl?}` | `{url, expires_at, ttl}` |
+
+CLI: `blastfurnace run check RUN --name … --kind … --status … [--id k_…]
+[--summary …] [--command …] [--passed N --failed N --skipped N]
+[--evidence FILE …]`, `blastfurnace run evidence RUN CHECK FILE [--kind …]
+[--title …] [--duration-ms N] [--marker T_MS:LABEL[:pass|fail] …]
+[--device …] [--poster FILE]` and `blastfurnace run checks RUN`.
 
 ## Lending AI (`ai.lend`)
 

@@ -503,6 +503,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
+    ("run.checks", 1),
     ("runs", 1),
     ("saved", 2),
     ("scheduled", 2),

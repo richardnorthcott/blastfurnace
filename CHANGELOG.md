@@ -34,6 +34,22 @@ All notable changes are recorded here. The format follows
   can't go stale: the server's HTTP routes (`docs/reference/http-api.md`),
   the client actions (`docs/reference/actions.md`) and the MCP tools of
   `blastfurnace mcp` and `/mcp` (`docs/reference/mcp.md`).
+- **An OpenAPI 3.1 description of the HTTP API**,
+  `docs/reference/openapi.json`, made from the server's Rust source by
+  `blastfurnace-conformance --openapi`: every route and method, path and
+  query parameters, request bodies typed from their `Json<…>` structs and
+  serde attributes, the keys of each JSON answer, and how each route is
+  signed in to (`x-blastfurnace-auth`). It says which bodies are typed
+  and which are loose; `scripts/check.sh` fails when it is stale.
+  `scripts/release.sh` freezes it per release as
+  `docs/reference/openapi-X.Y.Z.json` and, before building, stops when
+  the API breaks against the previous release (removed routes or answer
+  fields, new required parameters or fields, changed types, tightened
+  auth) unless given `--allow-breaking`
+  (`blastfurnace-conformance --openapi-diff OLD NEW`). A live check calls
+  a sample of the described routes on a test server
+  (`--server URL --openapi-live SPEC`). `docs/reference/openapi-0.5.0.json`
+  is the 0.5.0 release's API, made from the `v0.5.0` tag.
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry
   `via: {kind: connector | integration | space_hook, name}` next to
@@ -489,6 +505,26 @@ All notable changes are recorded here. The format follows
 
 #### Agents, AI and code
 
+- **Run checks** (feature `run.checks`): agents record what they checked
+  on a run (tests, builds, lints, UI walkthroughs) as signed `run_check`
+  events with evidence: screen recordings, screenshots, logs and links,
+  files named by id and SHA-256. `run_checks` verifies every check against
+  its event and device key on read (`signature_ok`) and gives a verdict
+  (`pass`, `fail`, `partial`, `none`); `runs` and `review_inbox` rows carry
+  `checks_summary`; `run_review` can send work back pointing at a moment
+  in a recording (`at`, rendered as a `blastfurnace://run/…` link). New
+  actions and MCP tools `run_check`, `record_check`, `attach_evidence`,
+  `run_checks`, `file_url` and `evidence_fetch` (`file_download` checks an
+  expected `sha256`), `GET`/`POST /v1/runs/{id}/checks`,
+  `POST /v1/files/{id}/url`, and `blastfurnace run check|evidence|checks`.
+  Engine migration 16.
+- **Videos as attachments**: MP4, QuickTime and WebM up to a separate
+  video limit (500 MB by default; `video_limit_mb`, `--video-limit-mb`),
+  uploads streamed to disk a record at a time (no request is held in
+  memory, and one request may carry a whole file), served inline with
+  ranges and `If-Range` so players stream them, and short-lived signed
+  file links for players that can't send a token.
+
 - **Forge Floor** (feature `floor`): an agent manager. `runs` lists every
   agent run in the spaces you're in, newest activity first, filtered by
   space, state (`active`, `queued`, `running`, `paused`, `waiting`,
@@ -928,6 +964,23 @@ All notable changes are recorded here. The format follows
   signature is written; SFU webhook tokens must expire; answers from
   peers, hubs and partner servers are capped while they are read. See
   docs/security/REVIEW-2026-12-18.md.
+- **Federation and hub discovery stay off private networks** unless the
+  admin lists the host in federation `hosts`: partners found by domain,
+  fork links without a domain, the address a partner names for itself,
+  hub answers and requests to partners are looked up, checked and pinned
+  like webhooks, and hub listings pointing into a private network are
+  left out. Discovery errors no longer carry the connection's own error.
+- **`outbound_lan_allow`**, an admin setting (Settings ▸ Network,
+  `PUT /v1/admin/settings`), lists private hosts, `host:port`s and
+  ranges (CIDR) that webhooks, `notify_url`s and workflow `call_url`s may
+  reach (plain `http://` too for webhooks and `notify_url`s). Empty
+  by default; changes are audit-logged.
+- **The Counter's ticket tokens are stored as SHA-256 hashes** and looked
+  up by hash. New tokens are an HMAC of the ticket's id under the desk
+  key, so later mail and a customer's list can carry them without the
+  server keeping them. Existing tickets are upgraded in place when the
+  server starts (`srv_tickets.token` becomes `token_hash`, the old
+  token's hash goes in `legacy_hash`), so links already sent keep working.
 - **Dependency advisories.** OpenMLS moves from 0.8 to the 0.10.0-rc.3
   release candidate (openmls_libcrux_crypto 0.5.0-rc.3 and the
   0.7.0-rc.3 helper crates), which clears the twelve advisories in the

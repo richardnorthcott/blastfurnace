@@ -505,12 +505,50 @@ fn repin(s: &Store, domain: &str, k: &PublicDeviceKey) -> Result<()> {
 /// JSON, is the largest thing one sends).
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 
-fn http() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_default()
+/// The hosts the admin listed in `hosts` (their domains, and the host and
+/// port of each address): discovery and requests may reach these on a
+/// private network (security review item 8).
+pub fn listed_hosts(st: &Settings) -> crate::outbound::Lan {
+    crate::outbound::Lan::from_urls(
+        st.hosts.keys().map(String::as_str),
+        st.hosts.values().map(String::as_str),
+    )
+}
+
+/// A client for a partner's address, after the outbound checks
+/// ([`crate::outbound`]): the name is looked up once and refused if it
+/// points into a private network, unless the admin listed the host in
+/// `hosts`; the connection goes to the checked address, without redirects
+/// or a proxy. The error never carries the underlying connection error.
+async fn client_for(srv: &Shared, url: &str, timeout: Duration) -> Result<reqwest::Client> {
+    ensure!(url_ok(url), "invalid: {url} isn't https");
+    let lan = srv.with_store(|s| Ok(listed_hosts(&settings(s))))?;
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| anyhow!("invalid: {url} isn't an address"))?;
+    crate::outbound::client(&parsed, cfg!(debug_assertions), &lan, timeout)
+        .await
+        .map_err(|e| {
+            let e = e.to_string();
+            if e.starts_with("unreachable:") {
+                anyhow!("unreachable: {url}'s name didn't resolve")
+            } else {
+                anyhow!("forbidden: {url} is on a private network; a server admin can list it in federation hosts")
+            }
+        })
+}
+
+/// Whether discovery may reach `url` (see [`client_for`]).
+pub async fn reachable(srv: &Shared, url: &str) -> Result<()> {
+    client_for(srv, url, Duration::from_secs(1))
+        .await
+        .map(|_| ())
+}
+
+/// Whether a listed address (a hub listing's) may be offered: an address
+/// that is private as written is left out unless the admin listed it.
+pub fn listable(st: &Settings, url: &str) -> bool {
+    url_ok(url)
+        && crate::outbound::check_url(url, cfg!(debug_assertions), &listed_hosts(st)).is_ok()
 }
 
 /// Reserved names (RFC 6761) are never looked up in DNS.
@@ -520,20 +558,31 @@ fn special_use(domain: &str) -> bool {
         .any(|t| domain.ends_with(t))
 }
 
-/// Read a server's federation record from its well-known document.
-async fn probe(url: &str) -> Result<(Value, Value)> {
-    ensure!(url_ok(url), "invalid: {url} isn't https");
-    let r = http()
+/// Read a server's federation record from its well-known document. The
+/// address goes through [`client_for`]'s checks; errors say what failed
+/// (`forbidden:` a private network, `not found:` no record), never the
+/// connection's own error.
+async fn probe(srv: &Shared, url: &str) -> Result<(Value, Value)> {
+    let c = client_for(srv, url, Duration::from_secs(8)).await?;
+    let gone = || anyhow!("not found: {url} didn't answer as a Blastfurnace server");
+    let r = c
         .get(format!(
             "{}/.well-known/blastfurnace",
             url.trim_end_matches('/')
         ))
-        .timeout(Duration::from_secs(8))
         .send()
-        .await?
-        .error_for_status()?;
-    let v: Value = serde_json::from_slice(&crate::outbound::read_capped(r, 256 * 1024).await?)?;
-    let f = v.get("federation").cloned().context("no federation")?;
+        .await
+        .map_err(|_| gone())?
+        .error_for_status()
+        .map_err(|_| gone())?;
+    let b = crate::outbound::read_capped(r, 256 * 1024)
+        .await
+        .map_err(|_| gone())?;
+    let v: Value = serde_json::from_slice(&b).map_err(|_| gone())?;
+    let f = v
+        .get("federation")
+        .cloned()
+        .with_context(|| format!("not found: {url} doesn't offer federation"))?;
     Ok((v, f))
 }
 
@@ -565,10 +614,11 @@ async fn discover_direct(srv: &Shared, target: &str) -> Result<Peer> {
             .with_context(|| format!("not found: no record for {target} in the discovery table"))?;
         rec.verify(now_ms())?;
         for u in &rec.endpoints {
-            if let Ok((_, f)) = probe(u).await {
+            if let Ok((_, f)) = probe(srv, u).await {
                 if f["company"].as_str() == Some(target.as_str()) {
                     let domain = f["domain"].as_str().unwrap_or("").to_string();
                     let mut p = peer_from(&domain, u, &f)?;
+                    reachable(srv, &p.url).await?;
                     p.verified = true;
                     return Ok(p);
                 }
@@ -610,14 +660,16 @@ async fn discover_direct(srv: &Shared, target: &str) -> Result<Peer> {
         if !url_ok(&u) {
             continue;
         }
-        match probe(&u).await {
+        match probe(srv, &u).await {
             Ok((_, f)) if f["domain"].as_str() == Some(target.as_str()) => {
                 let mut p = peer_from(&target, &u, &f)?;
+                // The address it names for itself is checked too.
+                reachable(srv, &p.url).await?;
                 p.verified = dns_company.is_some() && dns_company == p.company;
                 return Ok(p);
             }
             Ok(_) => last = anyhow!("not found: {u} serves another domain"),
-            Err(e) => last = anyhow!("not found: {u}: {e}"),
+            Err(e) => last = e,
         }
     }
     Err(last)
@@ -720,7 +772,13 @@ async fn send_direct(
         now_ms() / 1000,
         &nonce,
     );
-    let c = http();
+    let c = match client_for(srv, peer_url, Duration::from_secs(15)).await {
+        Ok(c) => c,
+        Err(e) if e.to_string().starts_with("unreachable:") => {
+            return Ok(Err(anyhow!("offline: {e}")))
+        }
+        Err(e) => return Err(e),
+    };
     let req = match method {
         "GET" => c.get(&target),
         _ => c
@@ -734,7 +792,7 @@ async fn send_direct(
     .header(httpsig::FROM_HEADER, h.from);
     let r = match req.send().await {
         Ok(r) => r,
-        Err(e) => return Ok(Err(anyhow!("offline: {e}"))),
+        Err(_) => return Ok(Err(anyhow!("offline: {peer_url} didn't answer"))),
     };
     let status = r.status();
     let v: Value = crate::outbound::json_capped(r, MAX_ANSWER).await;
@@ -854,7 +912,9 @@ pub async fn verify_max(
         Some(p) if p.key_id == keyid => PublicDeviceKey::from_b64(&p.key)?,
         Some(p) => {
             // A new key: only through rotations signed by the pinned one.
-            let (_, f) = probe(&p.url).await.context("forbidden: unknown key")?;
+            let (_, f) = probe(srv, &p.url)
+                .await
+                .map_err(|_| anyhow!("forbidden: unknown key"))?;
             let rots: Vec<Rotation> =
                 serde_json::from_value(f["rotations"].clone()).unwrap_or_default();
             let k = fed::follow_rotations(&PublicDeviceKey::from_b64(&p.key)?, &rots, &keyid)
@@ -1199,10 +1259,12 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::Delete { target }
         | Op::GoalLink { target, .. }
         | Op::Attach { target, .. } => on(target)?,
-        Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } => match s.run(run)? {
-            Some(r) => post_visible(s, &r.post, from, 0)?,
-            None => false,
-        },
+        Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } | Op::RunCheck { run, .. } => {
+            match s.run(run)? {
+                Some(r) => post_visible(s, &r.post, from, 0)?,
+                None => false,
+            }
+        }
         // The encrypted group's history is structure: every copy needs
         // every commit to follow the epochs.
         Op::MlsCommit { .. } => true,
@@ -1925,3 +1987,128 @@ pub fn host_accept(s: &Store, from: &str, body: &Value) -> Result<(Link, String)
 /// The role a partner's delegate gets: it adds and removes its company's
 /// people (and only them, see [`host_guard`]).
 pub const DELEGATE_ROLE: Role = Role::Admin;
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    fn server(dir: &std::path::Path, name: &str) -> Shared {
+        let store = Store::open(&dir.join(format!("{name}.db")), &[9u8; 32]).unwrap();
+        crate::Server::new(
+            store,
+            crate::Config {
+                name: name.into(),
+                open_registration: true,
+                public_url: "http://127.0.0.1".into(),
+                memory_vault: None,
+                library_vault: None,
+                dht_peers: vec![],
+                data_dir: None,
+                signpost: false,
+                signpost_keys: vec![],
+            },
+        )
+        .unwrap()
+    }
+
+    fn set(srv: &Shared, f: impl FnOnce(&mut Settings)) {
+        srv.with_store(|s| {
+            let mut st = settings(s);
+            f(&mut st);
+            save_settings(s, &st)
+        })
+        .unwrap();
+    }
+
+    /// Security review item 8: discovery doesn't reach a private network
+    /// (a loopback port marked private stands in for a release build's
+    /// LAN) unless the admin lists the host in `hosts`, and its errors
+    /// never carry the connection's own error.
+    #[test]
+    fn discovery_stays_off_private_networks_unless_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let b = server(dir.path(), "b");
+        let l = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = l.local_addr().unwrap().port();
+        let burl = format!("http://127.0.0.1:{port}");
+        set(&b, |st| {
+            st.enabled = true;
+            st.domain = "b.test".into();
+            st.url = burl.clone();
+        });
+        rt.spawn(crate::serve(b.clone(), l, None));
+        crate::outbound::treat_loopback_port_as_private_for_tests(port);
+        let a = server(dir.path(), "a");
+        set(&a, |st| {
+            st.enabled = true;
+            st.domain = "a.test".into();
+            st.url = "http://127.0.0.1:9".into();
+        });
+        rt.block_on(async {
+            // A fork link without a domain probes the address it names.
+            let e = probe(&a, &burl).await.unwrap_err().to_string();
+            assert!(
+                e.starts_with("forbidden:") && e.contains("private network"),
+                "{e}"
+            );
+            assert!(discover(&a, "b.test").await.is_err());
+            assert!(reachable(&a, &burl).await.is_err());
+
+            // Listed in `hosts`: found, and reachable by that address.
+            set(&a, |st| {
+                st.hosts.insert("b.test".into(), burl.clone());
+            });
+            let p = discover(&a, "b.test").await.unwrap();
+            assert_eq!(
+                (p.domain.as_str(), p.url.as_str()),
+                ("b.test", burl.as_str())
+            );
+            assert!(probe(&a, &burl).await.is_ok());
+            assert!(reachable(&a, &format!("{burl}/v1/federation"))
+                .await
+                .is_ok());
+
+            // Another port on that machine isn't listed.
+            let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let oport = other.local_addr().unwrap().port();
+            drop(other);
+            crate::outbound::treat_loopback_port_as_private_for_tests(oport);
+            let e = probe(&a, &format!("http://127.0.0.1:{oport}"))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(e.starts_with("forbidden:"), "{e}");
+
+            // A server that doesn't answer: said so, without the
+            // connection's error.
+            let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let gport = gone.local_addr().unwrap().port();
+            drop(gone);
+            let e = probe(&a, &format!("http://127.0.0.1:{gport}"))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(e.starts_with("not found:"), "{e}");
+            assert!(!e.to_lowercase().contains("connect"), "{e}");
+            assert!(!e.to_lowercase().contains("refused"), "{e}");
+        });
+        // Hub listings: an address private as written is left out unless
+        // listed.
+        let mut st = Settings::default();
+        assert!(listable(&st, "https://hub-listed.example.com/join/x"));
+        assert!(!listable(&st, "https://10.0.0.5/join/x"));
+        assert!(!listable(&st, "https://intranet/join/x"));
+        st.hosts
+            .insert("c.example.com".into(), "https://10.0.0.5".into());
+        assert!(listable(&st, "https://10.0.0.5/join/x"));
+        assert!(!listable(&st, "https://10.0.0.6/join/x"));
+        rt.shutdown_timeout(Duration::from_secs(2));
+    }
+}

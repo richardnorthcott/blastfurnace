@@ -11,6 +11,7 @@ Where each section of this file went:
   - [Running the server from an app (`admin.*`)](protocol/admin.md#running-the-server-from-an-app-admin)
 - [Agents, Forge Floor and ACP](protocol/agents.md)
   - [Forge Floor (`floor`)](protocol/agents.md#forge-floor-floor)
+  - [Run checks (`run.checks`)](protocol/agents.md#run-checks-runchecks)
   - [Lending AI (`ai.lend`)](protocol/agents.md#lending-ai-ailend)
   - [ACP Apprentices (`acp`)](protocol/agents.md#acp-apprentices-acp)
   - [Works with T3 Code (`t3code`)](protocol/agents.md#works-with-t3-code-t3code)

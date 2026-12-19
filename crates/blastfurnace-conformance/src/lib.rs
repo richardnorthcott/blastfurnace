@@ -13,6 +13,9 @@
 //! invite codes.
 
 mod checks;
+pub mod openapi;
+pub mod openapi_diff;
+pub mod openapi_live;
 pub mod vectors;
 
 use serde_json::{json, Value};

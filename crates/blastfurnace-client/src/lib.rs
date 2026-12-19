@@ -20,6 +20,7 @@ mod attach;
 mod avatars;
 mod cards;
 mod chat;
+mod checks;
 mod communities;
 pub mod discover;
 mod e2ee;
@@ -157,6 +158,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
+    ("run.checks", 1),
     ("runs", 1),
     ("saved", 2),
     ("scheduled", 2),
@@ -634,6 +636,8 @@ mod tests_acp;
 mod tests_ai_lend;
 #[cfg(test)]
 mod tests_avatars;
+#[cfg(test)]
+mod tests_checks;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

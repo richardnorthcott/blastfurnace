@@ -654,6 +654,8 @@ pub async fn discover(srv: &Shared, domain: &str) -> Result<Option<Peer>> {
     };
     let url = p.base_url();
     ensure!(fed::url_ok(&url), "invalid: {url} isn't https");
+    // Not into a private network unless the admin listed it (review item 8).
+    fed::reachable(srv, &url).await?;
     Ok(Some(Peer {
         domain: p.domain.clone(),
         url,

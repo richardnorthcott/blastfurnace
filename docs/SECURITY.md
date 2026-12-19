@@ -422,10 +422,49 @@ uses it, within seconds. Attaching needs the uploader (or someone who can
 already read the file), and the event's hash, size and type must be the
 upload's. Names are cut to their last path part, without control
 characters or text-direction marks, at most 255 bytes. Downloads are
-always `Content-Disposition: attachment` with `nosniff` and
+`Content-Disposition: attachment` with `nosniff`,
+`Cross-Origin-Resource-Policy: same-origin` and
 `Content-Security-Policy: default-src 'none'; sandbox`, and HTML, SVG,
 XML and scripts go out as `application/octet-stream`, so nothing uploaded
-renders or runs from the server's origin. A file whose bytes are markup
+renders or runs from the server's origin. The one exception is video of
+a type a player plays (`video/mp4`, `video/quicktime`, `video/webm`),
+which goes out `inline` so it can stream, still with `nosniff`, the
+sandbox and `default-src 'none'; media-src 'self'`: a browser shows it in
+its own player and runs nothing. Bytes that are markup can't be kept
+under a video type (they are refused like a fake image). Requests stream
+to disk a 1 MiB record at a time, so a big upload costs disk, not memory;
+videos are capped by `video_limit_mb` (500 MB by default), other files by
+`upload_limit_mb`.
+
+**File links.** `POST /v1/files/{id}/url {ttl?}` gives someone who may
+read a file a link that works without the bearer token, for players such
+as AVPlayer that can't send headers: `/v1/files/{id}?exp=…&by=…&sig=…`,
+where `sig` is an HMAC-SHA-256 (under a key derived from the server's file
+key) of the file id, the account and the expiry. It lasts 5 minutes by
+default and an hour at most; a changed id, account or expiry, or a late
+use, gets 401. The link reads as that account, whose right to read the
+file is checked again on every use (leaving the space ends it before the
+link expires; signing out does not). Anyone holding the link can read that one file until then,
+so apps keep it in memory, never in logs or history; it carries no token
+and opens nothing else. The server's logs don't record query strings.
+
+**Run check evidence** (feature `run.checks`). A check names its evidence
+files by id and SHA-256 inside a signed `run_check` event, so the agent's
+(or worker's) device signature covers the exact bytes. The host refuses a
+check whose files weren't uploaded, whose hash, size or type differ from
+the upload's, or that its author can't read; members of the run's space
+may then read them, and they go with the run's post. Each read of a check
+verifies its event against the device directory and that the event
+carries exactly the stored record (`signature_ok`), so a record changed on
+a device or server after it arrived shows as unverified; `evidence_fetch`
+refuses an unverified check and keeps a download only if its SHA-256 is
+the signed one. Only the run's agent, the node it runs on (or that
+node's owner) and who asked for the run may record checks. In an
+encrypted space the signature covers the sealed event, and the check on
+read compares only its unsealed members (kind, status, times, counts):
+words changed in a device's own database after unsealing don't show.
+
+A file whose bytes are markup
 but that says it's an image, plain text or PDF is refused. The server
 never opens a file beyond reading an image's size from its header; the
 text an agent reads (`file_download` with `text`) is the first 256 KiB of
@@ -753,8 +792,14 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   tokens never leave the frame. No cookies are set anywhere in the desk.
   The public API answers CORS only for the listed origins, never with
   credentials.
-- Customer tokens. A ticket token (32 random bytes) reads and answers one
-  ticket. A customer token, mailed to an address on request, lists that
+- Customer tokens. A ticket token reads and answers one ticket. It is an
+  HMAC-SHA256 of the ticket's id with a key kept in the encrypted
+  database (so later mail and a customer's list can carry it again), and
+  only its SHA-256 is stored, like session tokens; a ticket is found by
+  that hash, so a copy of the tickets table, a backup of it or a log
+  doesn't give working links. Tokens made before 0.9 (32 random bytes,
+  stored as they were) were replaced in place by their SHA-256 when the
+  server's tables were upgraded, so links already mailed keep working. A customer token, mailed to an address on request, lists that
   address's tickets at one desk: a stored random id plus an HMAC-SHA256
   over the id, the desk and the address with a key kept in the encrypted
   database, good for 30 days; it is checked in constant time. Asking for
@@ -1185,7 +1230,8 @@ server, never through the hub.
 ## Outbound requests
 
 Requests to addresses that people or apps give the server (app webhooks,
-community and Counter `notify_url`s, workflow `call_url` steps), and the
+community and Counter `notify_url`s, workflow `call_url` steps),
+federation and hub discovery, requests to partner servers, and the
 server's own Gravatar fetches, go through one guard (`outbound.rs`). The address is checked when it is
 saved: `https://` only, no user name or password, no name that is never
 on the internet (`localhost`, a name without a dot, `*.local`,
@@ -1201,6 +1247,20 @@ read from peers, hubs and partner servers are capped in size while they
 are read (1 MiB for directory listings, 256 KiB for well-known and hub
 documents, 8 MiB for hub answers, 64 MiB for partner servers).
 
+Two lists let private hosts through, both empty unless an admin fills
+them in. **`outbound_lan_allow`** (an admin setting, Settings ▸ Network;
+audit-logged as `setting_changed`) lists names, addresses, `host:port`s
+and ranges (CIDR, no wider than /8 for IPv4 or /7 for IPv6) that
+webhooks, notify addresses and workflow calls may reach; a host listed
+by name or address, or an address written in a listed range, may also
+use plain `http://` (workflow calls stay `https://` only). **Federation `hosts`** does the same for
+discovery: partners found by domain, fork links without a domain, the
+address a partner's well-known document names and hub answers reach a
+private network only when the host (or the domain) is listed there;
+hub listings pointing into a private network are left out otherwise.
+Discovery errors say "private network", "didn't answer" or "doesn't
+offer federation", never the connection's own error.
+
 Addresses only server admins set (messaging channels' `send_url` and
 Matrix `homeserver`, the LiveKit URL, the hub's address) may be on a
 private network: an admin running their own relay or SFU there is the
@@ -1211,19 +1271,14 @@ only); see "Link previews".
 
 Severities as in the review (docs/security/REVIEW-2026-12-18.md).
 
-- **Federation and hub discovery reach any `https://` host** (medium).
-  Finding a partner by domain and a fork link without a domain fetch
-  addresses a person names, without the private-network
-  check above (partners on a company's own network are a real use), and
-  a failed fork link names the connection error. To do: the same check
-  unless the admin lists the host in federation `hosts`.
 - **Project mail's webhook has no replay window** (low). `/v1/mail/inbound`
   and `/v1/mail/status` are signed over the body, without a timestamp, so
   a captured request can be sent again; mail is de-duplicated by
   `Message-ID` and delivery reports are idempotent.
-- **The Counter's ticket tokens are stored as they are** (low), not
-  hashed like session, app and integration tokens; anyone who reads the
-  database can read those tickets.
+- **Ticket tokens can be made again from the desk key** (low). The
+  key that makes them is in the same encrypted database, so someone who
+  has all of it (who could read the tickets anyway) can also make their
+  links.
 - **Discord data packages make DMs with the people they name** (low).
   The direct messages in a person's own package become DM spaces with the
   accounts its people match, holding posts marked as imported and signed

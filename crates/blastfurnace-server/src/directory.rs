@@ -503,7 +503,7 @@ pub fn check_template(t: &Value) -> Result<()> {
         }
     }
     st = serde_json::from_value(cur).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
-    st.check()?;
+    st.check(None)?;
     let posts = t["posts"].as_array().cloned().unwrap_or_default();
     ensure!(posts.len() <= 20, "invalid: at most 20 starter posts");
     for p in &posts {

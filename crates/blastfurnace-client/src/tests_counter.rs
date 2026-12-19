@@ -1138,3 +1138,102 @@ fn counter_sla_and_reports() {
     let e = err(&ken, json!({"action": "desk_report_csv", "space": space}));
     assert_eq!(e["code"], "forbidden", "{e}");
 }
+
+/// Ticket tokens are kept as SHA-256 hashes (security review item 11):
+/// new ones are stored hashed, the database never holds the token, and a
+/// ticket from before the
+/// change (its token stored as it was) keeps its link after the server's
+/// tables are upgraded in place.
+#[test]
+fn ticket_tokens_are_kept_hashed() {
+    let (url, srv, _sd) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space) = setup_space(&url, &dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "counter_setup", "space": space, "slug": "vault", "name": "Vault", "pow_bits": 8}),
+    );
+    let desk = Desk::new(&url, "vault");
+    let read = |token: &str| {
+        desk.call("GET", "/ticket", None, &[("x-counter-token", token)], None)
+            .0
+    };
+    let t = desk.ok_write(
+        "/tickets",
+        json!({"name": "Mia Lane", "email": "mia@example.org", "subject": "Locked out", "body": "My key stopped working."}),
+        &[],
+    );
+    let token = t["token"].as_str().unwrap().to_string();
+    let ticket = t["ticket"].as_str().unwrap_or("").to_string();
+    assert_eq!(read(&token), 200);
+    let sha = |t: &str| hex::encode(sha2::Sha256::digest(t.as_bytes()));
+    let row = |srv: &blastfurnace_server::Shared| {
+        srv.with_store(|s| {
+            Ok(s.conn().query_row(
+                "SELECT id, token_hash, coalesce(legacy_hash, ''), id || number || post || token_hash || coalesce(legacy_hash, '') || name || email || subject FROM srv_tickets WHERE space = ?1",
+                [&space],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            )?)
+        })
+        .unwrap()
+    };
+    let (id, hash, legacy, all) = row(&srv);
+    if !ticket.is_empty() {
+        assert_eq!(id, ticket);
+    }
+    assert_eq!(hash, sha(&token), "stored as its SHA-256");
+    assert!(legacy.is_empty());
+    assert!(!all.contains(&token), "the token itself isn't stored");
+
+    // A ticket from before: its token was kept as it was, in `token`.
+    let old = "OldRawTicketToken-kept-as-it-was-before-0point9";
+    srv.with_store(|s| {
+        s.conn().execute_batch(&format!(
+            "DROP INDEX IF EXISTS srv_tickets_legacy;
+             ALTER TABLE srv_tickets DROP COLUMN legacy_hash;
+             ALTER TABLE srv_tickets RENAME COLUMN token_hash TO token;
+             UPDATE srv_tickets SET token = '{old}' WHERE id = '{id}';"
+        ))?;
+        blastfurnace_server::db::migrate(s)
+    })
+    .unwrap();
+    let (_, hash, legacy, all) = row(&srv);
+    assert_eq!(legacy, sha(old), "the old token's hash is kept");
+    assert_eq!(hash, sha(&token), "and the ticket's own token");
+    assert!(!all.contains(old) && !all.contains(&token));
+    // The link already sent keeps working, and so does the new token.
+    assert_eq!(read(old), 200);
+    assert_eq!(read(&token), 200);
+    let (code, _) = desk.write(
+        "/ticket",
+        json!({"body": "Still locked out."}),
+        &[("x-counter-token", old)],
+    );
+    assert_eq!(code, 200);
+    assert_eq!(read("OldRawTicketToken-kept-as-it-was-before-0point8"), 404);
+    // Running the upgrade again changes nothing.
+    srv.with_store(|s| blastfurnace_server::db::migrate(s))
+        .unwrap();
+    assert_eq!(row(&srv).2, sha(old));
+    assert_eq!(read(old), 200);
+
+    // Opening a second ticket after the upgrade: hashed too.
+    let t2 = desk.ok_write(
+        "/tickets",
+        json!({"name": "Mia Lane", "email": "mia@example.org", "subject": "Second", "body": "Another one."}),
+        &[],
+    );
+    let token2 = t2["token"].as_str().unwrap().to_string();
+    assert_ne!(token2, token);
+    assert_eq!(read(&token2), 200);
+    let n: i64 = srv
+        .with_store(|s| {
+            Ok(s.conn().query_row(
+                "SELECT count(*) FROM srv_tickets WHERE token_hash = ?1 OR instr(token_hash, ?2) > 0",
+                [sha(&token2), token2.clone()],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(n, 1, "only its hash");
+}

@@ -82,8 +82,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
     ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request)"),
-    ("run_review", "{run, verdict: accept|send_back, note?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again"),
+    ("run_review", "{run, verdict: accept|send_back, note?, at?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link"),
     ("review_inbox", "Finished runs you asked for that wait for your review"),
+    ("run_check", "{run, name, kind: test|build|lint|typecheck|ui|e2e|manual|ci|other, status: running|pass|fail|skipped|error, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}: record a check on a run you're the agent, node or asker of, as a signed event; the same id again changes it (running, then pass). counts is [passed, failed, skipped] as an object; evidence is a list of [kind?: video|screenshot|log|file|url|trace, title?, local_file or file (f_ id) or url, mime?, duration_ms?, poster?, markers?: list of t_ms, label, step?, status?: pass|fail; captured_at?, device?]; a local_file is uploaded first and its sha256 signed -> {run, check, status, events}"),
+    ("record_check", "{run, name, kind, status, id?, summary?, command?, counts?, evidence?}: the same as run_check: record test results, a build or a UI walkthrough on your run, with evidence (local_file paths are uploaded) -> {run, check, status, events}"),
+    ("attach_evidence", "{run, check, local_file?, file?, url?, kind?: video|screenshot|log|file|url|trace, title?, mime?, duration_ms?, poster?, markers?, device?}: add a screen recording, screenshot, log or link to a check already recorded (one of local_file, file as an f_ id, or url); the check is signed again with it. markers: [t_ms, label, step?, status?] objects -> {run, check, evidence (its index), events}"),
+    ("run_checks", "{run}: a run's checks, each verified against its signed event -> {run, verdict: pass|fail|partial|none, checks: [id, name, kind, status, summary, command, started_at, finished_at, counts, evidence, signed_by, event, signature_ok], evidence_total, signed_by, signature_ok}"),
+    ("file_url", "{file, ttl?}: a short-lived link to a file you may read that works without signing in (for a video player); ttl in seconds, 300 by default, at most 3600 -> {url, expires_at, ttl}"),
+    ("evidence_fetch", "{run, check, to, evidence?}: save a check's evidence file (evidence: its index, 0 by default) to a path or folder on this device; its SHA-256 must be the one the signed check states, else nothing is kept -> {path, size, sha256, verified, evidence}"),
     ("ai_offer_set", "{offer?, node?: device id|\"here\", runner?, label?, to?: {people: [@handle|id], groups: [@group], spaces: [space id]}, limits?: {runs_per_day?, max_concurrent?, max_minutes?, spend_cap_usd?, spaces?, repos?, tools?: ask_lender|read_only|allow_edits}, approve?: auto|ask, agent?, expires_at?, paused?, exclusive?}: lend the AI on one of your nodes (feature ai.lend); fields left out keep (new: ask, 10 a day, 1 at a time, 30 minutes); secrets stay on the node -> the offer"),
     ("ai_offers", "Offers of AI: {mine: your offers with who they're for and today's usage, available: live offers you may borrow, each with the spaces you can use it in}"),
     ("ai_offer_revoke", "{offer, pause?, running?: stop|finish}: withdraw an offer (or pause it: resume with ai_offer_set paused: false); waiting requests are cancelled; runs under way stop or finish (default finish) -> {offer, status, cancelled, events}"),
@@ -919,7 +925,7 @@ impl Client {
 
     /// Signs and sends a Forge Floor plan's ops in order; answers the plan's
     /// own answer with the events sent.
-    fn submit_plan(&self, plan: blastfurnace_engine::FloorPlan) -> Result<Value> {
+    pub(crate) fn submit_plan(&self, plan: blastfurnace_engine::FloorPlan) -> Result<Value> {
         let mut events = Vec::new();
         let mut pending = false;
         for op in plan.ops {
@@ -985,6 +991,7 @@ pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("agent_transcripts", None),
     ("code_workspace_read", None),
     ("desk_report_csv", Some("to_file")),
+    ("evidence_fetch", Some("to")),
     ("file_download", Some("to")),
     ("jj_changes", None),
     ("jj_publish", None),
@@ -1286,6 +1293,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             v["attachments"] = json!(c.with_store(|st| st.attachments(None, Some(post), None))?);
             Ok(v)
         }
+        "run_check" | "record_check" | "attach_evidence" | "run_checks" | "file_url" | "evidence_fetch" => crate::checks::action(c, action, r),
         "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" => {
             crate::attach::action(c, action, r)
         }
@@ -1831,7 +1839,11 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "run_review" => {
             let sess = c.require_session()?;
-            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str()))?;
+            let at: Option<blastfurnace_proto::ReviewAt> = match r.get("at").filter(|v| !v.is_null()) {
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: at is {{check?, evidence?, t_ms?}}: {e}"))?),
+                None => None,
+            };
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str(), at))?;
             c.submit_plan(plan)
         }
         "share" => {

@@ -69,6 +69,25 @@ cargo build --release -j2 -p blastfurnace-server
   announcement carries the public URL, so devices on the network still
   need a way to reach that address (Tailscale, or a public name).
 
+### Webhooks to your own network
+
+App webhooks, community and Counter `notify_url`s and workflow
+`call_url` steps reach only public internet addresses over `https://`:
+anyone can make a space, an app or a community, so the server never sends
+into its own network for them. To let them reach a service on your
+network (an automation server, a mailer), list it in the admin setting
+`outbound_lan_allow` (Settings ▸ Network ▸ "Private hosts webhooks may
+reach", or `PUT /v1/admin/settings {"values": {"outbound_lan_allow":
+"10.20.0.0/16, n8n.lan:5678, 192.168.1.20"}}`): host names, addresses,
+`host:port` (`[v6]:port`) and address ranges (CIDR, at most /8 wide for
+IPv4, /7 for IPv6), up to 100, separated by commas. It is empty by
+default. A host listed by name or address, or an address written in a
+listed range, may also use plain `http://`; a name that only resolves into
+a listed range still needs `https://`, and so do workflow `call_url` steps. Everything else private stays
+refused. Changes apply at once and go in the audit log
+(`setting_changed`). Federation partners on your network are listed in
+federation `hosts` instead.
+
 Accounts from the command line (the password comes from
 `BLASTFURNACE_PASSWORD` or the first line of standard input):
 
@@ -228,6 +247,30 @@ by OAuth, register Blastfurnace as an app with the provider (read-only scopes),
 with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
+
+### Uploads and screen recordings
+
+Files go up in pieces and are encrypted as they reach the disk; a request
+body is cut into 1 MiB records as it arrives, so no upload is held in
+memory, however large. Ordinary files are capped by `upload_limit_mb`
+(4 MB unless changed). Videos (MP4, QuickTime and WebM, such as an
+agent's screen recording of a UI check) are capped separately, 500 MB by
+default:
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace serve --video-limit-mb 200
+```
+
+The flag (or `BLASTFURNACE_VIDEO_LIMIT_MB`) wins over the `video_limit_mb`
+setting, which an admin changes from Smithy's Server tab or with
+`admin_settings_set` and which applies at once. An upload may grow to the
+larger of the two limits before it finishes; finishing refuses a video
+over the video limit and any other file over the upload limit, and
+deletes it. Big videos need disk for the upload and the stored copy
+(twice the size, briefly), not memory. Videos are served in ranges
+(`206`, `If-Range`) so players stream them, and `POST /v1/files/{id}/url`
+makes a link that works for up to an hour without signing in, for players
+that can't send a token (see [Security](SECURITY.md#attached-files)).
 
 ### Running it from an app
 
@@ -895,6 +938,16 @@ with the key in `key` there (or `BLASTFURNACE_KEY`).
 
 Agents use the CLI the same way: sign in as an agent account, then
 report with `run` (steps can be plain strings or `{text, state}`).
+
+They record what they checked on a run, with evidence, as signed checks
+(feature `run.checks`):
+
+```bash
+blastfurnace run check r_… --name "cargo test" --kind test --status pass --passed 41 --skipped 2
+blastfurnace run check r_… --name "Sign-in walkthrough" --kind ui --status pass --evidence ./walk.mp4
+blastfurnace run evidence r_… k_… ./after.png --title "Signed in" --marker 1200:Tapped-Sign-in:pass
+blastfurnace run checks r_…
+```
 
 ### Team skills
 

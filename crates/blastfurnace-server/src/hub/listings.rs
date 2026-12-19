@@ -318,6 +318,7 @@ pub async fn search(srv: &Shared, kind: &str, f: &HashMap<String, String>) -> Re
     )
     .await?;
     let out = srv.with_store(|s| {
+        let fst = fed::settings(s);
         let mut out = vec![];
         for hit in body["results"]
             .as_array()
@@ -337,6 +338,10 @@ pub async fn search(srv: &Shared, kind: &str, f: &HashMap<String, String>) -> Re
                 || l.domain == me
                 || l.verify(&k, now_ms()).is_err()
                 || !fed::url_ok(&l.url)
+                // Nothing that points into a private network unless the
+                // admin listed it (security review item 8).
+                || !fed::listable(&fst, &l.url)
+                || !fed::listable(&fst, &p.base_url())
             {
                 continue;
             }

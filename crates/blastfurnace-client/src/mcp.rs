@@ -152,12 +152,21 @@ fn schema(about: &str) -> Value {
             }
             let ty = match name {
                 "limit" | "days" | "until" | "due" | "priority" | "wait" | "progress"
-                | "lag_days" => "integer",
+                | "lag_days" | "ttl" | "duration_ms" | "started_at" | "finished_at" | "t_ms" => {
+                    "integer"
+                }
+                // Lists and objects (run checks' evidence, markers and
+                // counts, a review's at; evidence is an index elsewhere).
+                "evidence" | "markers" | "counts" | "at" => "",
                 "on" | "all_day" | "no_bump" | "team" | "accepting" | "move" | "mine"
                 | "include_closed" | "exempt_dms" | "milestone" | "shared" | "remove" => "boolean",
                 _ => "string",
             };
-            let mut p = json!({"type": ty});
+            let mut p = if ty.is_empty() {
+                json!({})
+            } else {
+                json!({"type": ty})
+            };
             if !rest.is_empty() {
                 p["description"] = json!(rest);
             }

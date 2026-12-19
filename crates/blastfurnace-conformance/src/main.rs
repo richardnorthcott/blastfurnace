@@ -4,7 +4,8 @@
 //! `blastfurnace-conformance --server <url>`: check a Blastfurnace server
 //! against the protocol spec, over HTTP, as any client would.
 
-use blastfurnace_conformance::{run, vectors, Options};
+use blastfurnace_conformance::{openapi, openapi_diff, openapi_live, run, vectors, Options};
+use serde_json::Value;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -15,6 +16,9 @@ Usage:
   blastfurnace-conformance --server <url> [--invite <code>]... [--peer <url>] [--json] [--timeout <seconds>] [--rate-limits]
   blastfurnace-conformance --vectors
   blastfurnace-conformance --check-vectors <file>
+  blastfurnace-conformance --openapi [--root <dir>]
+  blastfurnace-conformance --openapi-diff <old.json> <new.json>
+  blastfurnace-conformance --server <url> --openapi-live <spec.json>
 
   --server <url>        The server to check, such as http://127.0.0.1:8640.
                         It makes accounts, spaces and posts: use a test server.
@@ -36,6 +40,15 @@ Usage:
                         uses up the limit for your address for some minutes.
   --vectors             Print the spec's test vectors (docs/spec/vectors.json).
   --check-vectors <f>   Check a test vector file with the reference code.
+  --openapi             Print the server's OpenAPI description
+                        (docs/reference/openapi.json), made from the Rust
+                        source of the repository at --root (default: .).
+  --openapi-diff <old> <new>
+                        List the breaking changes from one OpenAPI
+                        description to another; exit 1 if there are any.
+  --openapi-live <f>    With --server: call a sample of the GET routes the
+                        description gives and check auth, status and the
+                        answers' field types. Makes an account.
 
 Exit status: 0 when no check failed, 1 when one did, 2 for a usage error.
 ";
@@ -48,6 +61,9 @@ fn main() -> ExitCode {
     let mut rate_limits = false;
     let mut peer = None;
     let mut timeout = 30u64;
+    let mut root = String::from(".");
+    let mut want_openapi = false;
+    let mut live = None;
     let mut i = 0;
     let value = |i: usize| args.get(i + 1).cloned();
     while i < args.len() {
@@ -81,6 +97,37 @@ fn main() -> ExitCode {
                 Some(t) => timeout = t,
                 None => return usage("--timeout needs a number of seconds"),
             },
+            "--root" => match take() {
+                Some(v) => root = v,
+                None => return usage("--root needs a directory"),
+            },
+            "--openapi" => want_openapi = true,
+            "--openapi-live" => match take() {
+                Some(v) => live = Some(v),
+                None => return usage("--openapi-live needs a file"),
+            },
+            "--openapi-diff" => {
+                let (Some(old), Some(new)) = (args.get(i + 1), args.get(i + 2)) else {
+                    return usage("--openapi-diff needs two files");
+                };
+                let (old_spec, new_spec) = match (read_json(old), read_json(new)) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(e), _) | (_, Err(e)) => {
+                        eprintln!("{e:#}");
+                        return ExitCode::from(2);
+                    }
+                };
+                let found = openapi_diff::breaking(&old_spec, &new_spec);
+                if found.is_empty() {
+                    println!("{new}: no breaking changes from {old}");
+                    return ExitCode::SUCCESS;
+                }
+                println!("{} breaking change(s) from {old} to {new}:", found.len());
+                for f in found {
+                    println!("  {f}");
+                }
+                return ExitCode::from(1);
+            }
             "--vectors" => {
                 println!(
                     "{}",
@@ -111,9 +158,45 @@ fn main() -> ExitCode {
         }
         i += 1;
     }
+    if want_openapi {
+        let (spec, _) = openapi::generate(std::path::Path::new(&root), env!("CARGO_PKG_VERSION"));
+        print!("{}", openapi::to_text(&spec));
+        return ExitCode::SUCCESS;
+    }
     let Some(server) = server.filter(|s| !s.is_empty()) else {
         return usage("--server is required");
     };
+    if let Some(file) = live {
+        let spec = match read_json(&file) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{e:#}");
+                return ExitCode::from(2);
+            }
+        };
+        return match openapi_live::check(&server, &spec, 80) {
+            Ok(o) => {
+                for c in &o.checked {
+                    println!("ok    {c}");
+                }
+                for u in &o.unavailable {
+                    println!("skip  {u}");
+                }
+                for p in &o.problems {
+                    println!("FAIL  {p}");
+                }
+                if o.problems.is_empty() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let mut opts = Options::new(&server);
     opts.invites = invites;
     opts.rate_limits = rate_limits;
@@ -133,6 +216,11 @@ fn main() -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+fn read_json(path: &str) -> anyhow::Result<Value> {
+    let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))
 }
 
 fn usage(msg: &str) -> ExitCode {

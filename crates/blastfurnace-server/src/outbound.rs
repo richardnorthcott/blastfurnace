@@ -15,12 +15,243 @@
 //! address only (so a name can't change its answer in between), follows
 //! no redirects, uses no proxy and gives up after a time.
 //!
+//! A server admin may let some private hosts through ([`Lan`], the
+//! setting `outbound_lan_allow`): names, `host:port`s and address ranges
+//! (CIDR) on the company's own network, such as a mailer or an automation
+//! server. Those may also be plain `http://`. The list is empty unless an
+//! admin fills it in. Federation discovery uses the same checks with the
+//! hosts listed in its own `hosts` setting instead.
+//!
 //! Debug builds (tests, local development) also reach loopback addresses,
 //! and plain `http://` to them.
 
 use anyhow::{bail, ensure, Context, Result};
+use blastfurnace_engine::Store;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
+
+/// The admin setting that lists private hosts the server may send to.
+pub const LAN_SETTING: &str = "outbound_lan_allow";
+
+/// Private hosts and ranges a server admin lets requests reach. Empty
+/// (nothing) unless an admin lists some.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lan {
+    rules: Vec<LanRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LanRule {
+    /// A name or an address, on any port or on one.
+    Host(String, Option<u16>),
+    /// An address range.
+    Net(IpAddr, u8),
+}
+
+/// An address as one family: IPv4 inside IPv6 is IPv4.
+fn plain(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    }
+}
+
+fn in_net(ip: IpAddr, net: IpAddr, bits: u8) -> bool {
+    match (plain(ip), net) {
+        (IpAddr::V4(a), IpAddr::V4(n)) => {
+            let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (IpAddr::V6(a), IpAddr::V6(n)) => {
+            let mask = u128::MAX.checked_shl(128 - u32::from(bits)).unwrap_or(0);
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    }
+}
+
+/// A host as written in a URL or a list: lower case, without brackets or
+/// a trailing dot.
+fn clean_host(h: &str) -> String {
+    h.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+impl Lan {
+    /// Reads a list: entries separated by commas or spaces, each a host
+    /// name, an address, `host:port` (`[v6]:port`) or a range
+    /// (`10.0.0.0/8`, `fd00::/8`).
+    pub fn parse(text: &str) -> Result<Lan> {
+        let mut rules = vec![];
+        for e in text
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|e| !e.is_empty())
+        {
+            let bad = || anyhow::anyhow!("invalid: {e:?} isn't a host, host:port or address range");
+            ensure!(
+                e.len() <= 260 && !e.contains("://") && !e.contains('@'),
+                bad()
+            );
+            if let Some((a, b)) = e.split_once('/') {
+                let ip: IpAddr = a.parse().map_err(|_| bad())?;
+                let ip = plain(ip);
+                let bits: u8 = b.parse().map_err(|_| bad())?;
+                let (min, max) = if ip.is_ipv4() { (8, 32) } else { (7, 128) };
+                ensure!(
+                    (min..=max).contains(&bits),
+                    "invalid: {e:?}: a range is at most /{min} wide"
+                );
+                rules.push(LanRule::Net(ip, bits));
+                continue;
+            }
+            if let Ok(ip) = clean_host(e).parse::<IpAddr>() {
+                if !e.starts_with('[') || e.ends_with(']') {
+                    rules.push(LanRule::Host(plain(ip).to_string(), None));
+                    continue;
+                }
+            }
+            let (host, port) = match e.rsplit_once(':') {
+                Some((h, p)) if !h.contains(':') || (h.starts_with('[') && h.ends_with(']')) => (
+                    h,
+                    Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(bad)?),
+                ),
+                _ => (e, None),
+            };
+            let host = clean_host(host);
+            let host = match host.parse::<IpAddr>() {
+                Ok(ip) => plain(ip).to_string(),
+                Err(_) => {
+                    ensure!(
+                        !host.is_empty()
+                            && host.len() <= 253
+                            && host
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)),
+                        bad()
+                    );
+                    host
+                }
+            };
+            rules.push(LanRule::Host(host, port));
+        }
+        ensure!(rules.len() <= 100, "invalid: list at most 100 hosts");
+        rules.dedup();
+        Ok(Lan { rules })
+    }
+
+    /// The list as the admin setting keeps it.
+    pub fn to_text(&self) -> String {
+        self.rules
+            .iter()
+            .map(|r| match r {
+                LanRule::Net(ip, bits) => format!("{ip}/{bits}"),
+                LanRule::Host(h, None) => h.clone(),
+                LanRule::Host(h, Some(p)) if h.contains(':') => format!("[{h}]:{p}"),
+                LanRule::Host(h, Some(p)) => format!("{h}:{p}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The admin's list (setting `outbound_lan_allow`); empty when unset.
+    pub fn of(s: &Store) -> Lan {
+        crate::admin::saved(s)
+            .get(LAN_SETTING)
+            .and_then(|v| v.as_str())
+            .and_then(|t| Lan::parse(t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Hosts listed by name or address only (federation's `hosts`: each
+    /// partner's domain and the host and port of its address).
+    pub fn from_urls<'a>(
+        domains: impl IntoIterator<Item = &'a str>,
+        urls: impl IntoIterator<Item = &'a str>,
+    ) -> Lan {
+        let mut rules = vec![];
+        for d in domains {
+            let d = clean_host(d);
+            if !d.is_empty() {
+                rules.push(LanRule::Host(d, None));
+            }
+        }
+        for u in urls {
+            if let Ok(url) = reqwest::Url::parse(u.trim()) {
+                let h = clean_host(url.host_str().unwrap_or(""));
+                let h = h
+                    .parse::<IpAddr>()
+                    .map(|ip| plain(ip).to_string())
+                    .unwrap_or(h);
+                if !h.is_empty() {
+                    rules.push(LanRule::Host(h, url.port_or_known_default()));
+                }
+            }
+        }
+        Lan { rules }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    /// Whether the host (a name or an address) and port are listed as
+    /// such.
+    fn names(&self, host: &str, port: u16) -> bool {
+        let host = clean_host(host);
+        let host = host
+            .parse::<IpAddr>()
+            .map(|ip| plain(ip).to_string())
+            .unwrap_or(host);
+        self.rules.iter().any(|r| match r {
+            LanRule::Host(h, p) => *h == host && p.is_none_or(|p| p == port),
+            LanRule::Net(..) => false,
+        })
+    }
+
+    /// Whether this address (and port) is listed, as an address or in a
+    /// range.
+    fn covers(&self, ip: IpAddr, port: u16) -> bool {
+        let ip = plain(ip);
+        self.rules.iter().any(|r| match r {
+            LanRule::Host(h, p) => {
+                h.parse::<IpAddr>().is_ok_and(|a| a == ip) && p.is_none_or(|p| p == port)
+            }
+            LanRule::Net(n, bits) => in_net(ip, *n, *bits),
+        })
+    }
+}
+
+#[cfg(debug_assertions)]
+static PRIVATE_TEST_PORTS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests only (debug builds): treat this loopback port as a private
+/// network, as a release build treats every loopback address, so tests can
+/// see a refusal (and an admin's list letting it through).
+#[cfg(debug_assertions)]
+pub fn treat_loopback_port_as_private_for_tests(port: u16) {
+    if let Ok(mut p) = PRIVATE_TEST_PORTS.lock() {
+        p.push(port);
+    }
+}
+
+fn private_for_tests(ip: IpAddr, port: u16) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        plain(ip).is_loopback()
+            && PRIVATE_TEST_PORTS
+                .lock()
+                .map(|p| p.contains(&port))
+                .unwrap_or(false)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (ip, port);
+        false
+    }
+}
 
 /// Whether the server may send to this address.
 pub fn allowed_ip(ip: IpAddr, dev: bool) -> bool {
@@ -33,6 +264,11 @@ pub fn allowed_ip(ip: IpAddr, dev: bool) -> bool {
     crate::unfurl::public_ip(ip) || (dev && loopback)
 }
 
+/// [`allowed_ip`] for an address and port, or listed by the admin.
+fn allowed_addr(ip: IpAddr, port: u16, dev: bool, lan: &Lan) -> bool {
+    (allowed_ip(ip, dev) && !private_for_tests(ip, port)) || lan.covers(ip, port)
+}
+
 /// A name that is never on the internet.
 fn private_name(host: &str) -> bool {
     host == "localhost"
@@ -43,49 +279,45 @@ fn private_name(host: &str) -> bool {
 }
 
 /// Checks an address before it is kept: https on the internet (in debug
-/// builds, also http and https to this machine). Answers it parsed.
-pub fn check_url(u: &str, dev: bool) -> Result<reqwest::Url> {
+/// builds, also http and https to this machine; and whatever `lan`
+/// lists, over http too). Answers it parsed.
+pub fn check_url(u: &str, dev: bool, lan: &Lan) -> Result<reqwest::Url> {
     let bad = || anyhow::anyhow!("invalid: {u:?} must be an https:// address on the internet");
     let url = reqwest::Url::parse(u.trim()).map_err(|_| bad())?;
     ensure!(
         url.username().is_empty() && url.password().is_none(),
         "invalid: {u:?} must not carry a user name or password"
     );
-    let host = url
-        .host_str()
-        .unwrap_or("")
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
+    let host = clean_host(url.host_str().unwrap_or(""));
     ensure!(!host.is_empty(), bad());
+    let port = url.port_or_known_default().unwrap_or(443);
+    let listed = lan.names(&host, port);
     let local = match host.parse::<IpAddr>() {
         Ok(ip) => {
-            if !allowed_ip(ip, dev) {
+            if listed || lan.covers(ip, port) {
+                true
+            } else if !allowed_addr(ip, port, dev, lan) {
                 bail!(bad());
+            } else {
+                !crate::unfurl::public_ip(ip)
             }
-            !crate::unfurl::public_ip(ip)
         }
+        Err(_) if listed => true,
         Err(_) if dev && host == "localhost" => true,
         Err(_) if private_name(&host) => bail!(bad()),
         Err(_) => false,
     };
     match url.scheme() {
         "https" => Ok(url),
-        "http" if dev && local => Ok(url),
+        "http" if local => Ok(url),
         _ => Err(bad()),
     }
 }
 
 /// The checked address to connect to for `url`, or why not.
-pub async fn resolve(url: &reqwest::Url, dev: bool) -> Result<Option<SocketAddr>> {
-    let url = check_url(url.as_str(), dev)?;
-    let host = url
-        .host_str()
-        .unwrap_or("")
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
+pub async fn resolve(url: &reqwest::Url, dev: bool, lan: &Lan) -> Result<Option<SocketAddr>> {
+    let url = check_url(url.as_str(), dev, lan)?;
+    let host = clean_host(url.host_str().unwrap_or(""));
     let port = url.port_or_known_default().unwrap_or(443);
     if host.parse::<IpAddr>().is_ok() {
         // Checked above; nothing to look up or pin.
@@ -100,34 +332,49 @@ pub async fn resolve(url: &reqwest::Url, dev: bool) -> Result<Option<SocketAddr>
     .context("unreachable: the name didn't resolve")?
     .collect();
     ensure!(!found.is_empty(), "unreachable: the name has no address");
-    for a in &found {
-        ensure!(
-            allowed_ip(a.ip(), dev),
-            "forbidden: that address points into a private network"
-        );
+    if !lan.names(&host, port) {
+        for a in &found {
+            ensure!(
+                allowed_addr(a.ip(), port, dev, lan),
+                "forbidden: that address points into a private network"
+            );
+        }
     }
     Ok(Some(found[0]))
 }
 
-/// POSTs `body` to an address someone gave the server, with these
-/// headers; answers the HTTP status. See the module's notes.
-pub async fn post(
-    url: &str,
-    headers: &[(&str, String)],
-    body: Vec<u8>,
+/// A client for one checked address: pinned to the address [`resolve`]
+/// found, no redirects, no proxy.
+pub async fn client(
+    url: &reqwest::Url,
+    dev: bool,
+    lan: &Lan,
     timeout: Duration,
-) -> Result<u16> {
-    let dev = cfg!(debug_assertions);
-    let parsed = check_url(url, dev)?;
+) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .connect_timeout(Duration::from_secs(5))
         .timeout(timeout);
-    if let Some(addr) = resolve(&parsed, dev).await? {
-        b = b.resolve(parsed.host_str().unwrap_or(""), addr);
+    if let Some(addr) = resolve(url, dev, lan).await? {
+        b = b.resolve(url.host_str().unwrap_or(""), addr);
     }
-    let mut req = b.build()?.post(parsed);
+    Ok(b.build()?)
+}
+
+/// POSTs `body` to an address someone gave the server, with these
+/// headers; answers the HTTP status. `lan` is the admin's list
+/// ([`Lan::of`]). See the module's notes.
+pub async fn post(
+    url: &str,
+    headers: &[(&str, String)],
+    body: Vec<u8>,
+    timeout: Duration,
+    lan: &Lan,
+) -> Result<u16> {
+    let dev = cfg!(debug_assertions);
+    let parsed = check_url(url, dev, lan)?;
+    let mut req = client(&parsed, dev, lan, timeout).await?.post(parsed);
     for (k, v) in headers {
         req = req.header(*k, v);
     }
@@ -136,20 +383,17 @@ pub async fn post(
 }
 
 /// GETs an address the server chose (a picture from Gravatar), with the
-/// same checks as [`post`]; answers the status and at most `max` bytes of
-/// the body (more is an error).
+/// same checks as [`post`] and no private hosts; answers the status and
+/// at most `max` bytes of the body (more is an error).
 pub async fn get(url: &str, timeout: Duration, max: usize) -> Result<(u16, Vec<u8>)> {
     let dev = cfg!(debug_assertions);
-    let parsed = check_url(url, dev)?;
-    let mut b = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(timeout);
-    if let Some(addr) = resolve(&parsed, dev).await? {
-        b = b.resolve(parsed.host_str().unwrap_or(""), addr);
-    }
-    let r = b.build()?.get(parsed).send().await?;
+    let lan = Lan::default();
+    let parsed = check_url(url, dev, &lan)?;
+    let r = client(&parsed, dev, &lan, timeout)
+        .await?
+        .get(parsed)
+        .send()
+        .await?;
     let status = r.status().as_u16();
     Ok((status, read_capped(r, max).await?))
 }
@@ -184,6 +428,10 @@ pub async fn json_capped(r: reqwest::Response, max: usize) -> serde_json::Value 
 mod tests {
     use super::*;
 
+    fn none() -> Lan {
+        Lan::default()
+    }
+
     #[test]
     fn refuses_private_addresses_in_release() {
         for bad in [
@@ -207,31 +455,147 @@ mod tests {
             "https://intranet/",
             "https://user:pw@example.com/",
         ] {
-            assert!(check_url(bad, false).is_err(), "{bad}");
+            assert!(check_url(bad, false, &none()).is_err(), "{bad}");
         }
         for good in [
             "https://hooks.example.com/x",
             "https://93.184.216.34:8443/x",
         ] {
-            assert!(check_url(good, false).is_ok(), "{good}");
+            assert!(check_url(good, false, &none()).is_ok(), "{good}");
         }
     }
 
     #[test]
     fn debug_builds_reach_this_machine_only() {
-        assert!(check_url("http://127.0.0.1:9000/x", true).is_ok());
-        assert!(check_url("http://localhost:9000/x", true).is_ok());
-        assert!(check_url("https://[::1]:9000/x", true).is_ok());
-        assert!(check_url("http://10.0.0.5/x", true).is_err());
-        assert!(check_url("https://192.168.1.1/x", true).is_err());
-        assert!(check_url("http://example.com/x", true).is_err());
+        assert!(check_url("http://127.0.0.1:9000/x", true, &none()).is_ok());
+        assert!(check_url("http://localhost:9000/x", true, &none()).is_ok());
+        assert!(check_url("https://[::1]:9000/x", true, &none()).is_ok());
+        assert!(check_url("http://10.0.0.5/x", true, &none()).is_err());
+        assert!(check_url("https://192.168.1.1/x", true, &none()).is_err());
+        assert!(check_url("http://example.com/x", true, &none()).is_err());
     }
 
     #[tokio::test]
     async fn a_trailing_dot_does_not_hide_a_name() {
         let u = reqwest::Url::parse("https://localhost.:9/").unwrap();
-        assert!(resolve(&u, false).await.is_err());
+        assert!(resolve(&u, false, &none()).await.is_err());
         let u = reqwest::Url::parse("https://metadata.google.internal./").unwrap();
-        assert!(resolve(&u, false).await.is_err());
+        assert!(resolve(&u, false, &none()).await.is_err());
+    }
+
+    /// The admin's list (`outbound_lan_allow`) lets exactly what it names
+    /// through, in release builds; everything else private stays refused.
+    #[test]
+    fn the_admin_list_lets_named_lan_hosts_through() {
+        let lan = Lan::parse("10.1.0.0/16, n8n.lan:5678 192.168.1.20, [fd00::7]:8443").unwrap();
+        assert_eq!(
+            lan.to_text(),
+            "10.1.0.0/16, n8n.lan:5678, 192.168.1.20, [fd00::7]:8443"
+        );
+        assert_eq!(Lan::parse(&lan.to_text()).unwrap(), lan);
+        for good in [
+            "https://10.1.2.3/hook",
+            "http://10.1.2.3:8080/hook",
+            "https://[::ffff:10.1.9.9]/hook",
+            "http://n8n.lan:5678/webhook/x",
+            "https://192.168.1.20/x",
+            "http://192.168.1.20:9000/x",
+            "https://[fd00::7]:8443/x",
+            // Public addresses are as before.
+            "https://hooks.example.com/x",
+        ] {
+            assert!(check_url(good, false, &lan).is_ok(), "{good}");
+        }
+        for bad in [
+            // Off by default.
+            "https://10.1.2.3/hook",
+            "http://n8n.lan:5678/webhook/x",
+        ] {
+            assert!(check_url(bad, false, &none()).is_err(), "{bad}");
+        }
+        for bad in [
+            // Not listed: other ranges, other ports, other names.
+            "https://10.2.0.1/hook",
+            "https://192.168.1.21/x",
+            "http://n8n.lan:5679/webhook/x",
+            "https://n8n.lan/webhook/x",
+            "https://[fd00::7]/x",
+            "https://127.0.0.1/x",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://metadata.google.internal/",
+            // Plain http stays for the internet's addresses refused.
+            "http://hooks.example.com/x",
+        ] {
+            assert!(check_url(bad, false, &lan).is_err(), "{bad}");
+        }
+        for bad in [
+            "0.0.0.0/0",
+            "::/0",
+            "10.0.0.0/7",
+            "https://10.0.0.1/",
+            "user@host",
+            "host:0",
+            "host:99999",
+            "ho st/8",
+            "a/b/c",
+        ] {
+            assert!(Lan::parse(bad).is_err(), "{bad}");
+        }
+        assert!(Lan::parse("").unwrap().is_empty());
+    }
+
+    /// A listed range reaches a name that resolves into it; a name that
+    /// resolves to an unlisted private address is refused.
+    #[tokio::test]
+    async fn names_are_checked_against_the_list_when_sent() {
+        // `localhost` resolves to loopback without DNS.
+        let lan = Lan::parse("127.0.0.0/8, ::1/128").unwrap();
+        let u = reqwest::Url::parse("https://127.0.0.1:9/").unwrap();
+        assert!(resolve(&u, false, &lan).await.is_ok());
+        assert!(resolve(&u, false, &none()).await.is_err());
+        let named = Lan::parse("localhost:9").unwrap();
+        let u = reqwest::Url::parse("http://localhost:9/").unwrap();
+        assert!(resolve(&u, false, &named).await.is_ok());
+        let u = reqwest::Url::parse("http://localhost:10/").unwrap();
+        assert!(resolve(&u, false, &named).await.is_err());
+    }
+
+    /// Delivery: refused by default, sent when listed, and an unlisted
+    /// private host is still refused. A loopback port marked private
+    /// stands in for a release build's LAN host.
+    #[tokio::test]
+    async fn lan_webhooks_go_only_where_the_admin_lists() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        treat_loopback_port_as_private_for_tests(port);
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut b = [0u8; 4096];
+                let _ = c.read(&mut b).await;
+                let _ = c
+                    .write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/hook");
+        let send = |lan: Lan| {
+            let url = url.clone();
+            async move { post(&url, &[], b"{}".to_vec(), Duration::from_secs(5), &lan).await }
+        };
+        assert!(send(none()).await.is_err());
+        assert!(
+            send(Lan::parse(&format!("127.0.0.1:{}", port + 1)).unwrap())
+                .await
+                .is_err()
+        );
+        assert!(send(Lan::parse("10.0.0.0/8").unwrap()).await.is_err());
+        assert_eq!(
+            send(Lan::parse(&format!("127.0.0.1:{port}")).unwrap())
+                .await
+                .unwrap(),
+            204
+        );
+        assert_eq!(send(Lan::parse("127.0.0.0/8").unwrap()).await.unwrap(), 204);
     }
 }
