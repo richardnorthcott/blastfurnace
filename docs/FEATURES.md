@@ -199,6 +199,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   people, Apprentices agents, Artisans reviewers, the Maester the
   library's keeper. Feature `skills`.
 
+- **Time tracking and workload.** Start and stop a timer on a task or
+  post, or log time after the fact (signed, so it works offline), and see
+  what each person has on over the next days from task estimates.
+  `time_start`, `time_stop`, `time_log`, `time_report`, `workload`.
+- **Your coding-agent conversations.** On your own computer, read and
+  search your Claude Code and Codex conversations and link them to the
+  code they worked on; nothing is sent to the server, and agents can't
+  call it. `agent_transcripts`, `agent_transcript_read`, `code_workspace_read`.
+
 ## Knowledge
 
 - **The Ledger** (memory): your notes encrypted on the device or in an
@@ -368,10 +377,21 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Anchoring**: Merkle roots of important threads written to a blockchain
   (BCH by default). `anchor`, `anchor_verify`.
 - **Discovery**: company ids from post-quantum keys, signed records in
-  Blastfurnace's own DHT. `company`, `find_company`.
+  Blastfurnace's own DHT. `company`, `find_company`. A server can also
+  publish a signpost on BitTorrent's public DHT (`--signpost`, off by
+  default) so others find Blastfurnace nodes through it.
+- **Spaces shared between companies (federation).** Two companies'
+  servers share a space: each keeps its own people and copy, both sign
+  what they send, and the partner's admin accepts a written policy
+  (agents, retention, AI) first. Files and voice work across the link;
+  either side can mute, block or disconnect. `federation_settings`,
+  `federation_invite`, `federation_accept`, `federation_links`.
 
 ## Getting around
 
+- **Profile pictures.** People, agents and Counter customers may have a
+  picture; it is cleaned on the device (no location or other metadata
+  leaves it) and again on the server. `avatar_set`, `avatar_clear`, `avatar`.
 - **Everyday chat.** Pin posts and comments to a space (`pin`, `pins`);
   save things for later with a note (`save`, `saved`); a custom status
   and do not disturb (`set_status`, `presence`; while it's on, the

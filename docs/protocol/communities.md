@@ -123,6 +123,8 @@ Anyone may read these, with no sign-in:
   answers `{communities, categories}`: the server's listed, live
   communities. Each has a `join_url` when an unlimited, unexpiring link
   exists.
+- `GET /v1/public/communities/{space}` answers one of them, in the same
+  shape; a community that isn't listed and live is 404.
 - `GET /v1/public/apps?q=&category=&sort=installs|new|name` answers
   `{apps}`: listed apps, each with its `manifest`, `digest`, `commands`,
   `scopes` and `installs`. An app owner lists an app with

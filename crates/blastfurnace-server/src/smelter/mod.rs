@@ -1902,7 +1902,7 @@ pub async fn import(srv: &Shared, actor: &str, req: Req) -> Result<Value> {
     let cancel = Arc::new(AtomicBool::new(false));
     cancels()
         .lock()
-        .expect("smelter cancels")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(job.clone(), cancel.clone());
     let (srv2, j2, a2) = (srv.clone(), job.clone(), actor.to_string());
     tokio::spawn(async move {
@@ -1923,7 +1923,10 @@ pub async fn import(srv: &Shared, actor: &str, req: Req) -> Result<Value> {
                 Ok(())
             });
         }
-        cancels().lock().expect("smelter cancels").remove(&j2);
+        cancels()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&j2);
         srv2.notify();
     });
     Ok(json!({"job": job, "state": "queued"}))
@@ -2087,7 +2090,11 @@ pub fn cancel(srv: &Shared, account: &str, id: &str) -> Result<Value> {
         matches!(state, "queued" | "running"),
         "invalid: that import is {state}"
     );
-    if let Some(c) = cancels().lock().expect("smelter cancels").get(id) {
+    if let Some(c) = cancels()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(id)
+    {
         c.store(true, Ordering::SeqCst);
     }
     if state == "queued" {

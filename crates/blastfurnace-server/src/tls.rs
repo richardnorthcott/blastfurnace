@@ -10,7 +10,7 @@
 
 use anyhow::{bail, Context, Result};
 use axum::Router;
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -143,7 +143,13 @@ pub async fn serve_tls(
                     app.clone().oneshot(req.map(axum::body::Body::new))
                 },
             );
-            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+            // A client gets 30 seconds to send a request's headers, so
+            // slow, half-sent requests can't hold connections open.
+            let mut http = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            http.http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout(std::time::Duration::from_secs(30));
+            let _ = http
                 .serve_connection_with_upgrades(TokioIo::new(stream), svc)
                 .await;
         });

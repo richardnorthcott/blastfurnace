@@ -181,7 +181,10 @@ impl Server {
 
     /// Sign-in attempts per address per 5 minutes (20 unless an admin changed it).
     fn rate_ok(&self, ip: IpAddr) -> bool {
-        let mut m = self.limiter.lock().expect("limiter lock");
+        let mut m = self
+            .limiter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
         m.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(300));
         let e = m.entry(ip).or_insert((now, 0));
