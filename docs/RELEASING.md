@@ -38,7 +38,7 @@ publish. For each platform:
 
 ## Making a release
 
-1. Run `scripts/release.sh --dry-run`. It builds nothing; it shows which
+1. Run `scripts/release.sh --dry-run`. It builds no release; it shows which
    targets this Mac can build, writes the release notes it would use to
    `dist/notes-vX.Y.Z.md`, and warns about uncommitted changes or a
    missing tag. It also checks the HTTP API against the previous

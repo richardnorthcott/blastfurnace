@@ -1109,6 +1109,7 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
     let mut paths: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     let mut cov = Coverage::default();
     let mut tags = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     for r in routes(&src) {
         let (path, names) = openapi_path(&r.path);
         let file = &src.files[r.file];
@@ -1140,15 +1141,17 @@ pub fn generate(root: &Path, version: &str) -> (Value, Coverage) {
             let mut op = Map::new();
             op.insert("tags".into(), json!([tag]));
             let short = handler.rsplit("::").next().unwrap_or(&handler);
-            op.insert(
-                "operationId".into(),
-                json!(format!(
-                    "{method}_{}",
-                    path.trim_matches('/')
-                        .replace(['/', '.', '-'], "_")
-                        .replace(['{', '}'], "")
-                )),
+            // Unique, as OpenAPI requires: `/web` and `/web/` would share one.
+            let mut id = format!(
+                "{method}_{}",
+                path.trim_matches('/')
+                    .replace(['/', '.', '-'], "_")
+                    .replace(['{', '}'], "")
             );
+            while !ids.insert(id.clone()) {
+                id.push('_');
+            }
+            op.insert("operationId".into(), json!(id));
             let func = if handler.is_empty() {
                 None
             } else {

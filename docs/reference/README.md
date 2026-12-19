@@ -62,7 +62,9 @@ request field, or an optional one made required; a request body made
 required; a request or answer field's type changed; an answer field
 removed; a content type changed; auth tightened (`public` to signed in,
 `bearer` to `admin`). Additions (paths, methods, optional parameters and
-fields, answer fields) pass. Paths compare by shape, so renaming a path
+fields, answer fields) pass. Loose parts can't be compared: if an answer
+that listed its keys becomes loose, or a `json!` type isn't a literal,
+the check says nothing about it, so read the diff of `openapi.json` too. Paths compare by shape, so renaming a path
 parameter isn't a change.
 
 `cargo test -p blastfurnace-conformance --test openapi` also runs the

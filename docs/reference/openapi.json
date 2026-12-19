@@ -31479,7 +31479,7 @@
           "description": "HTTP API",
           "url": "../protocol/basics.md#http-api"
         },
-        "operationId": "get_web",
+        "operationId": "get_web_",
         "responses": {
           "200": {
             "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
