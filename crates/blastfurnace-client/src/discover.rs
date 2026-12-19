@@ -36,7 +36,8 @@ pub struct Found {
     pub url: String,
     pub company: Option<String>,
     pub software: Option<String>,
-    /// dns, well_known, dht_name, local (Bonjour/mDNS) or tailnet.
+    /// dns, well_known, dht_name, local (Bonjour/mDNS), tailnet, or repo
+    /// (named by a Git repository's `.blastfurnace.json`).
     pub how: &'static str,
     pub verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -470,7 +471,10 @@ fn http() -> reqwest::blocking::Client {
 }
 
 /// A server's well-known document and signed company record, if it is one.
-fn probe(h: &reqwest::blocking::Client, url: &str) -> Option<(Value, Option<CompanyRecord>)> {
+pub(crate) fn probe(
+    h: &reqwest::blocking::Client,
+    url: &str,
+) -> Option<(Value, Option<CompanyRecord>)> {
     let url = url.trim_end_matches('/');
     let wk: Value = h
         .get(format!("{url}/.well-known/blastfurnace"))
@@ -831,6 +835,15 @@ pub fn find_with_hub(
 /// The `find_server` action.
 pub fn action(r: &Value, known: &[String]) -> Result<Value> {
     let q = r["query"].as_str().unwrap_or("");
+    // A repository asked for as one: say why when it names no server.
+    if let Some(p) = r["path"].as_str() {
+        return Ok(json!([crate::git_server::from_checkout(p)?]));
+    }
+    if let Some(t) = r["repo"].as_str() {
+        let repo = crate::git_server::parse(t)
+            .context("invalid: repo is a Git address such as https://git.example.com/team/app")?;
+        return Ok(json!([crate::git_server::from_repo(&repo)?]));
+    }
     let via: Vec<String> = r["via"]
         .as_array()
         .map(|a| {
@@ -844,7 +857,18 @@ pub fn action(r: &Value, known: &[String]) -> Result<Value> {
         (None, None) => None,
         _ => anyhow::bail!("invalid: hub is {{url, key}}"),
     };
-    Ok(json!(find_with_hub(&SystemDns, q, &via, known, hub)))
+    let repo = crate::git_server::parse(q);
+    // An https address with a path may be a page of a server as well.
+    let mut out = match &repo {
+        Some(_) if !q.trim().starts_with("http") => vec![],
+        _ => find_with_hub(&SystemDns, q, &via, known, hub),
+    };
+    if let Some(f) = repo.and_then(|x| crate::git_server::from_repo(&x).ok()) {
+        if !out.iter().any(|x| x.url == f.url) {
+            out.push(f);
+        }
+    }
+    Ok(json!(out))
 }
 
 #[cfg(test)]

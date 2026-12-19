@@ -62,7 +62,7 @@ fn split_link(r: &Value) -> Result<(Option<String>, String)> {
 }
 
 /// Adds `account` to `space` with `role` unless they're there already.
-fn ensure_member(c: &Client, space: &str, account: &str, role: Role) -> Result<()> {
+pub(crate) fn ensure_member(c: &Client, space: &str, account: &str, role: Role) -> Result<()> {
     let have = c.with_store(|st| st.role(space, account))?;
     let ok = have
         .as_deref()

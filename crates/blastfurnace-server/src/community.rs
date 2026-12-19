@@ -921,6 +921,21 @@ pub fn note_registered(s: &Store, account: &str, code: &str) -> Result<()> {
     Ok(())
 }
 
+/// Marks an account made from an invite by someone who isn't a server
+/// admin, as [`note_registered`] does for a join link.
+pub fn note_lightweight(s: &Store, account: &str, space: &str) -> Result<()> {
+    s.conn().execute(
+        "INSERT OR IGNORE INTO srv_community_accounts(account, space, created_at) VALUES (?1, ?2, ?3)",
+        params![account, space, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Whether the community takes people without checking them first.
+pub fn joins_freely(s: &Store, space: &str) -> Result<bool> {
+    Ok(load(s, space)?.is_none_or(|c| c.settings.verification == "none"))
+}
+
 pub fn is_link_guest(s: &Store, account: &str) -> Result<bool> {
     Ok(s.conn()
         .query_row(
@@ -934,6 +949,10 @@ pub fn is_link_guest(s: &Store, account: &str) -> Result<bool> {
 
 /// What a join link leads to, for anyone holding it (the join page).
 pub fn link_info(srv: &crate::Server, s: &Store, code: &str) -> Result<Value> {
+    // An invite's link has the same form (feature `invites` 2).
+    if let Some(v) = crate::onboarding::invites::info(srv, s, code)? {
+        return Ok(v);
+    }
     let l = live_link(s, code)?;
     let c = load(s, &l.space)?.context("not found")?;
     let mut v = info(srv, s, &c, None)?;
@@ -2422,6 +2441,7 @@ async fn r_join_page(
         Err(e) => e.0,
     };
     let body = match r {
+        Ok(v) if v["kind"] == "invite" => crate::onboarding::invites::page_body(&v),
         Ok(v) => {
             let server = srv.config.public_url.trim_end_matches('/');
             let app_link = format!(

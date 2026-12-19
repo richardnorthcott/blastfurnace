@@ -1,0 +1,252 @@
+# Getting started: sign-in by email, invites, pairing and Git
+
+How a person gets onto a server, and how they bring others. Everything here
+is optional for a server; `GET /.well-known/blastfurnace` says, before
+anyone has signed in, which ways this one offers now:
+
+```json
+{
+  "features": { "invites": 2, "pairing": 1, "signin.email": 1, "signup.git": 1 },
+  "onboarding": {
+    "email": true,
+    "pairing": true,
+    "invite_links": true,
+    "git": [{ "host": "git.example.com", "kind": "gitea", "url": "https://git.example.com",
+              "scopes": ["read:user", "read:organization", "read:repository"],
+              "token_url": "https://git.example.com/user/settings/applications" }]
+  }
+}
+```
+
+A server leaves `signin.email` out while it can't send mail, and
+`signup.git` out while its admin has listed no Git host. The document never
+says which domains, organizations or repositories may register.
+
+Only people use these. Every call that needs a session refuses agent
+accounts, admin keys, and devices the server signs for (connectors,
+integrations, hooks, apps) with 403; the client core marks the actions
+person-only, so MCP tools don't include them.
+
+## Tickets
+
+Proving an address or a Git account gives a **ticket**: a secret that works
+once, for 15 minutes, on the server that made it. It answers "who is this",
+and stands in for an invite when registering:
+
+- **`POST /v1/register`** takes `ticket` beside `invite`. It is enough when
+  the address or Git account meets the admin's rule (below), or when an
+  invite was mailed to the address. The new account is linked to what the
+  ticket proves, and joins the spaces of those invites. Not for agents.
+- **`POST /v1/login`** takes `ticket` and `link`. `handle` may then be left
+  out if the ticket leads to one account. **The password is still needed**:
+  five wrong ones end the ticket. With `link: true` the address or Git
+  account is linked to the account once the password was right.
+
+**A ticket alone never signs in to an existing account or adds a device.**
+Signing in takes the password, or pairing with a device already signed in.
+If a mailed code were enough, whoever took over a mailbox would get the
+account's history at once and could ask to be let into encrypted spaces.
+Someone who forgot the password pairs a new device, or asks a server admin
+to set one.
+
+**An address is never linked by itself.** The ticket's answer lists only
+accounts whose owner linked the address: when making the account, with the
+password, or while signed in. The list is there so an app can say "sign in
+as aiko" to the person who typed the code.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/account/identity` | Your linked address and Git accounts: `{email: {email, verified_at} \| null, git: [{host, login, linked_at}]}`. Only you and server admins see them; they aren't in the directory |
+| `POST /v1/account/identity` | `{ticket}`: link what it proves to your account. An account has one address; a Git account belongs to one account |
+| `DELETE /v1/account/identity?host=` | Unlink the Git account at `host`, or without it the address |
+| `GET /v1/admin/emails` | Everyone's linked addresses (server admins) |
+| `GET`, `PUT /v1/admin/signup` | `{domains: ["example.com"], git: [{host or url, kind, orgs, repos}]}`: who may register without an invite (server admins). Both lists are empty until an admin fills them. A domain matches exactly, not its subdomains; a Git host needs at least one organization or repository; one address or Git account makes one account |
+
+## Signing in with an email address (`signin.email`)
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/signin/email` | `{email}` → `{sent: true, flow, digits: 8, expires_at}`: mails a code |
+| `POST /v1/signin/email/verify` | `{email, code, flow}` → `{ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from: {handle, name}, role, expires_at}], may_register}` |
+
+The answer to the first call is the same for every address, and so is the
+work behind it: the server doesn't look for an account, and the mail leaves
+after the answer. What the address leads to is only in the second answer.
+
+A code has 8 digits, works once, for 10 minutes, and allows 5 tries. It is
+bound to the address and to `flow`, a secret only the asking app has, so
+nobody else can try it or use up its tries. Server and app keep neither in
+the clear: the server stores a hash of `flow` and an HMAC of the code, and
+doesn't put the mail in its outbox. A wrong code, flow or address, and an
+expired one, all answer the same 403.
+
+Limits, all 429 and counted alike for known and unknown addresses: 3 codes
+to an address in 15 minutes and 10 a day, whoever asks; 10 starts and 30
+tries from a network (an IPv4 address or an IPv6 /64) in 15 minutes; 300
+codes from a server in an hour. Mail to an address that bounced or
+complained isn't sent; the answer doesn't say so.
+
+Client actions: `email_start {server, email}` (keeps `flow` in the
+library), `email_verify {server, email, code}`, then `register` or
+`sign_in` with the `ticket`; `identity`, `identity_link`,
+`identity_unlink`, `account_emails`, `signup_settings`.
+
+## Invites (`invites` 2)
+
+Version 1 is `POST /v1/admin/invites`, a bare one-time code. Version 2
+adds mail, links, spaces, and a list:
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/invites` | `{people: [{email, name?}], spaces?, role?, note?, days?}` → `{people: [{email, state, link, app_link, invite, expires_at}], queued, mail}`: up to 300 people at once; 14 days unless `days` (1 to 30) |
+| `POST /v1/invites/link` | `{spaces?, role?, days?, uses?}` → `{invite, link, app_link, spaces, role, uses, expires_at}`: 7 days and one use unless given (up to 1,000 uses) |
+| `GET /v1/invites?all=` | Yours, or everyone's (server admins): `{invites: [{id, email, name, spaces, role, state, uses, max_uses, from, created_at, expires_at}]}`, `state` one of `open`, `queued`, `sent`, `failed`, `bounced`, `accepted`, `expired`, `revoked` |
+| `DELETE /v1/invites/{id}` | Revoke one of yours (server admins: anyone's); mail not yet sent isn't |
+| `POST /v1/invites/accept` | `{code}` from a link, or `{invite}`, the id of one mailed to your linked address → `{joined, join}` |
+| `GET /join/{code}`, `GET /v1/public/join/{code}` | The page behind the link, and the same as JSON (`kind: "invite"`), as for a community's join link |
+| `GET`, `POST /v1/invites/stop/{token}` | The stop link in the mail |
+
+`state` in the answer to a send is `queued`, or why no mail goes: `link`
+(this server has no mail), `suppressed` (mail to the address bounced, or
+its holder stopped invitations), `limited` (3 invitations to one address in
+a week) or `invalid`. **It never says that an address has an account**; the
+sender always gets the link, to hand over another way.
+
+**Who may invite** follows the rules that already hold. Server admins
+bring people onto the server. Whoever holds `invite.create` in a community
+brings them into that community, with the lightweight account its join
+links make. For each space the sender must be allowed to add people
+(`manage.members`, or `invite.create` in a community), and the role is
+`guest` or `member`, never more. All this is checked again when the invite
+is used: an invite from someone who lost the right, or whose account was
+switched off, stops working.
+
+**@furnace adds the person to the spaces** when they accept, so it must be
+an admin there (the client's `add_furnace: true` does that, with the
+sender's own signature). In an open space where it isn't, `join` lists the
+space and the person's own device joins. End-to-end encrypted spaces are
+refused: only a member's device can add someone to one. A community that
+checks who joins takes no invite links, only its own join links.
+
+**The link** is `https://<server>/join/<code>`; its page opens the app with
+`blastfurnace://join?server=<address>&invite=<code>` (percent-encoded). A
+link is a bearer secret: whoever has it can use it. So using one never
+proves the address it was mailed to; only a code does.
+
+The mail is plain text: who invites, to which server and spaces (a secret
+space isn't named, nor behind the link), the note with each line quoted, the link, and a stop
+link with `List-Unsubscribe` and one-click unsubscribing (RFC 8058). No
+password or other credential. The note is at most 500 characters, without
+control characters, and goes through the prompt firewall's redaction. The
+text is deleted from the outbox once the mail has gone. A sender may mail
+500 people a day, a server 2,000.
+
+Client actions: `invites_send`, `invite_link`, `invites`, `invite_revoke`,
+`invite_accept {url | server + code | invite, handle?, name?, password?}`
+(makes the account when signed out; takes a community's join link too).
+
+## Pairing a device (`pairing`)
+
+A device that is signed in lets a new one into the account. The new device
+makes its own key; **no private key is ever sent**.
+
+1. The old device picks a random 32-byte nonce *Na* and sends its
+   **commitment**. It shows a code (10 characters without 0, 1, I and O;
+   once, 5 minutes) and the same as a QR code:
+   `blastfurnace://pair?server=<address>&code=<code>&k=<its device id>`.
+2. The new device takes the code with its own public key. It gets the old
+   device's public key (which must have the id `k`, if it scanned) and the
+   commitment, and only then sends its own nonce *Nb*.
+3. The old device opens the commitment by sending *Na*; the new one checks it.
+4. Both show the **number** (`123 456`). A person compares them.
+5. If they match, the old device signs an **approval** with its device key.
+   The server checks it, adds the new device, and hands it a session. The
+   new device takes the session only with that approval, after checking the
+   signature itself.
+
+With `len(x)` the 8-byte big-endian length of `x`, and keys and nonces as
+raw bytes:
+
+```text
+commitment = SHA-256("blastfurnace-pair-commit-v1" ‖ 0x00 ‖ len(old key) ‖ old key ‖ len(Na) ‖ Na)
+digest     = SHA-256("blastfurnace-pair-number-v1" ‖ 0x00 ‖ len(pair id) ‖ pair id ‖ len(old key) ‖ old key
+                     ‖ len(new key) ‖ new key ‖ len(Na) ‖ Na ‖ len(Nb) ‖ Nb)
+number     = the first 8 bytes of digest, big-endian, modulo 1,000,000, as six digits
+```
+
+The number covers both keys and both nonces, so a server (or anyone
+between) that swaps a key makes the two screens differ. The commitment
+keeps it from trying nonces until they agree: it has to choose before it
+knows the other side's, which leaves one chance in a million per attempt,
+in front of two people looking.
+
+The approval is the canonical JSON of `{v: 1, pair, account, by, device,
+number, ts}`, signed with the context `blastfurnace-pair-v1`: `by` is the
+old device's id, `device` the new one's public key. A session token alone
+can't approve.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/pair` | Old device: `{commitment}` → `{pair, code, expires_at}` |
+| `GET /v1/pair/{id}` | Old device: `{state, expires_at, new_public?, new_name?, new_nonce?}` |
+| `POST /v1/pair/{id}/reveal` | Old device: `{nonce}`, once the state is `answered` |
+| `POST /v1/pair/{id}/decide` | Old device: `{approve: true, approval, sig}` or `{approve: false}` |
+| `POST /v1/signin/pair` | New device: `{code, device: {public, name?}}` → `{pair, claim, commitment, old_public, account, expires_at}`; `claim` is its secret for the next two |
+| `POST /v1/signin/pair/nonce` | New device: `{pair, claim, nonce}` |
+| `POST /v1/signin/pair/status` | New device: `{pair, claim}` → `{state, expires_at, old_nonce?}`, and once, when approved, `{approval, sig, session: {token, account, device, admin}}` |
+
+States: `waiting`, `claimed`, `answered`, `ready`, `approved`, `done`,
+`rejected`, `expired`. A network may try 10 codes in 15 minutes. A paired
+device is like one signed in with the password: it reads ordinary spaces'
+history, and an encrypted space from when a member's device adds it.
+
+Client actions: `pair_start` on the old device, `pair_claim {url | server +
+code}` on the new one, `pair_status {wait?}` on both, then `pair_approve
+{number}` (the number the person compared; another is refused) or
+`pair_reject`.
+
+## Signing up with a Git account (`signup.git`)
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/signin/git` | `{host, token}` → a ticket's answer, with `git: {host, login, name}` |
+| `POST /v1/git/people` | `{repo, token?}` → `{repo, people: [{login, name, email}]}`: a repository's collaborators, to invite |
+
+`host` is one the admin listed: GitHub, GitHub Enterprise, Gitea, Forgejo
+or GitLab. The person makes a token with the scopes in `onboarding.git`,
+which only read. The server asks the forge who the token belongs to, and
+whether they are in a listed organization (a GitLab group's members; on
+GitHub an active membership) or may write to a listed repository. Then it
+drops the token: it isn't stored or logged, and no error repeats it.
+
+A Git account is known by the forge's number for it, so someone who takes
+over a freed user name is someone else. The forge's word about mail
+addresses isn't used: the ticket shows no invites and links no address.
+
+`git_people` is for server admins, and for people who may add members to a
+space connected to that repository. It asks with the given token, else
+their linked token for the forge (`forge_token`), else the connection's.
+
+Client actions: `git_verify {server, host, token}`, `git_people {repo,
+token?}`.
+
+## A repository that names its server
+
+A team can put `.blastfurnace.json` at the root of a repository's default
+branch:
+
+```json
+{ "server": "https://blastfurnace.example.com" }
+```
+
+`find_server` then takes the repository's address (`https://host/owner/repo`,
+`git@host:owner/repo`, `ssh://…`, `host/owner/repo`) as `query` or `repo`,
+or `path`, a checkout on the same computer (only there: a connector can't
+use it). The result has `how: "repo"`, is **never `verified`**, and says in
+`note` where the name came from: anyone who can change a repository can
+name any server in it. An app shows the note and asks; nothing is joined.
+
+The file is fetched without credentials over https from the forge's raw
+address: at most 16 KiB, no redirects, and only from public addresses; the
+server it names must be public and https too. A private repository answers
+"not found"; give the checkout's path instead.

@@ -305,11 +305,27 @@ impl Client {
 
     /// Sign in (or create an account with `register`).
     pub(crate) fn sign_in(&self, server: &str, body: Value, register: bool) -> Result<Session> {
-        let server = normalize_server(server)?;
-        let info = self.server_info(&server)?;
-        // Check we can talk before sending a password.
+        Ok(self.sign_in_full(server, body, register)?.0)
+    }
+
+    /// Checks we can talk to a server, before sending it anything that
+    /// matters.
+    pub(crate) fn check_server(&self, server: &str) -> Result<(Value, Capabilities)> {
+        let info = self.server_info(server)?;
         let caps = Capabilities::from_json(&info)?;
         negotiate(&client_capabilities(), &caps)?;
+        Ok((info, caps))
+    }
+
+    /// [`Client::sign_in`], with the server's whole answer too.
+    pub(crate) fn sign_in_full(
+        &self,
+        server: &str,
+        body: Value,
+        register: bool,
+    ) -> Result<(Session, Value)> {
+        let server = normalize_server(server)?;
+        self.check_server(&server)?;
         let key = self.device_key()?;
         let mut body = body;
         body["device"] = json!({ "public": key.public().to_b64(), "name": device_name() });
@@ -324,6 +340,16 @@ impl Client {
                 .json(&body)
                 .timeout(Duration::from_secs(30)),
         )?;
+        let sess = self.keep_session(&server, &r)?;
+        Ok((sess, r))
+    }
+
+    /// Keeps the session a server answered a sign-in (or a pairing) with,
+    /// if it is for this device.
+    pub(crate) fn keep_session(&self, server: &str, r: &Value) -> Result<Session> {
+        let server = server.to_string();
+        let (info, caps) = self.check_server(&server)?;
+        let key = self.device_key()?;
         let account: AccountInfo = serde_json::from_value(r["account"].clone())?;
         let sess = Session {
             server: server.clone(),
@@ -808,7 +834,7 @@ impl Client {
     }
 }
 
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     let host = std::process::Command::new("scutil")
         .args(["--get", "ComputerName"])
         .output()

@@ -256,6 +256,7 @@ pub(super) fn record(s: &Store, reports: &[Report]) -> Result<Value> {
         }
         match r.kind.as_str() {
             "bounced" if r.hard => {
+                crate::onboarding::invites::suppress(s, &to, "bounced")?;
                 let why = [r.code.as_str(), r.detail.as_str()]
                     .iter()
                     .filter(|x| !x.is_empty())
@@ -272,12 +273,14 @@ pub(super) fn record(s: &Store, reports: &[Report]) -> Result<Value> {
                 }
             }
             "delivered" => {
+                crate::onboarding::invites::delivered(s, &to)?;
                 s.conn().execute(
                     "UPDATE srv_mail_stakeholders SET bouncing_at = NULL, bounce_reason = NULL WHERE email = ?1",
                     [&to],
                 )?;
             }
             "complained" => {
+                crate::onboarding::invites::suppress(s, &to, "complained")?;
                 unsubscribe::by_address(s, &to, "complaint")?;
             }
             _ => {}

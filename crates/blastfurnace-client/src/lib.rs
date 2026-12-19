@@ -25,12 +25,14 @@ mod communities;
 pub mod discover;
 mod e2ee;
 mod everyday;
+pub mod git_server;
 pub mod jj;
 pub mod locks;
 pub mod logs;
 pub mod mcp;
 mod moderation;
 mod net;
+mod onboarding;
 mod projects;
 mod readsync;
 pub mod search;
@@ -135,7 +137,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("goals", 1),
     ("hub", 2),
     ("integrations", 1),
-    ("invites", 1),
+    ("invites", 2),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),
@@ -149,6 +151,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("mute", 1),
     ("nodes", 1),
     ("noise", 1),
+    ("pairing", 1),
     ("pins", 1),
     ("polls", 1),
     ("portfolios", 1),
@@ -164,6 +167,8 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
+    ("signin.email", 1),
+    ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 2),
@@ -653,6 +658,8 @@ mod tests_flux;
 mod tests_mail;
 #[cfg(test)]
 mod tests_noise;
+#[cfg(test)]
+mod tests_onboarding;
 #[cfg(test)]
 mod tests_parity;
 #[cfg(test)]

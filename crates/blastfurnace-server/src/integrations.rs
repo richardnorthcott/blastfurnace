@@ -272,6 +272,12 @@ pub fn sync_via(s: &Store) -> Result<()> {
     s.set_device_via(&list)
 }
 
+/// Whether the server signs for this device (a connector, an integration,
+/// a space hook or an app), so no person sits at it.
+pub(crate) fn is_via(s: &Store, device: &str) -> Result<bool> {
+    Ok(via_devices(s)?.contains_key(device))
+}
+
 /// Device id to `{kind, name}` for every device the server signs for.
 fn via_devices(s: &Store) -> Result<HashMap<String, Value>> {
     let mut via: HashMap<String, Value> = HashMap::new();

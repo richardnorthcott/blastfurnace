@@ -316,8 +316,8 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /.well-known/blastfurnace` | What the server is: protocol versions, software version, features (see below), name, registration policy |
-| `POST /v1/register` | handle, name, password, invite?, device key → token |
-| `POST /v1/login` | handle, password, device key → token |
+| `POST /v1/register` | handle, name, password, invite?, ticket?, device key → token (see [Getting started](onboarding.md#tickets)) |
+| `POST /v1/login` | handle, password, ticket?, link?, device key → token |
 | `POST /v1/logout` | End this token |
 | `GET /v1/me` | The signed-in account |
 | `POST /v1/password` | Change password (ends every session) |
@@ -487,6 +487,9 @@ a company name through the table, starting from `via`, servers the device
 already knows and `BLASTFURNACE_SEEDS`. Domains are also tried on port
 8640, the server's default. With `hub: {url, key}`, a hub the app trusts is
 asked last (see [Hub](federation.md#hub-hub)).
+
+A Git repository can name its team's server in `.blastfurnace.json`; see
+[A repository that names its server](onboarding.md#a-repository-that-names-its-server).
 
 ### Nearby servers
 

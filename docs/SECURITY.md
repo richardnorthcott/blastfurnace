@@ -64,13 +64,58 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - Sessions: random bearer tokens, stored only as SHA-256, 90-day sliding
   expiry. Changing a password signs out every device.
 - Registration: the first account becomes the admin; after that only by
-  one-time invite (7 days) unless the server runs with
+  invite, or by an address or Git account the admin's rules let in (next
+  section; none until an admin sets them), unless the server runs with
   `--open-registration`.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes;
   changing a password counts too, since it checks the old one. Every
   limit answers 429 with `Retry-After`.
 - Every account and security change goes into an **audit log** whose
   entries are hash-chained; `blastfurnace-server audit-verify` checks the chain.
+
+## Getting in: email, invites, pairing and Git
+
+[protocol/onboarding.md](protocol/onboarding.md) has the flows. What they
+hold to:
+
+- **A mailbox is not a key to an account.** A mailed code gives a ticket
+  that proves the address. It can make a new account where the admin's rule
+  or an invite allows one. For an existing account it only says which
+  handle to sign in as: the password is still needed, as before, or pairing
+  with a device already signed in. There is no reset by mail. So taking
+  over a mailbox opens no account, no history and no encrypted space. The
+  price: someone with neither password nor device asks a server admin.
+- **An address is linked only by the account's owner**, never matched to an
+  existing account by itself. Linked addresses are shown to that person and
+  to server admins, and aren't in the directory.
+- **Asking for a code tells a stranger nothing.** The server doesn't look
+  for an account at that point and mails after it has answered, so answer,
+  status and timing don't depend on it. Limits count every address alike.
+- **Codes, tickets, invite links and pairing codes** are random, kept
+  hashed (codes as an HMAC), short-lived, used once and limited in tries.
+  A code is tied to the app that asked for it, so a stranger can't burn it.
+  Mail is limited per address (whoever asks), per network and for the whole
+  server, and not sent to addresses that bounced, complained or opted out.
+- **Invites give nothing the sender couldn't**: rights are checked when
+  sending and again when used, and the role is at most member. The sender
+  never learns whether an address has an account. An invite link is a
+  bearer secret, so using it doesn't prove the address it went to.
+- **Pairing trusts the two devices, not the server.** Both compute the
+  number from both keys and two nonces, one committed to beforehand; the
+  approval is signed by the old device and checked by the new one. A
+  server that swaps a key shows different numbers. What this can't stop: a
+  server could always list a device of its own in the directory. Others
+  would see it there, and it still couldn't sign as your devices or read
+  an encrypted space it wasn't added to.
+- **Git tokens** go only to hosts the admin listed, through the same
+  checked connection as other outbound requests (address pinned, no
+  redirects), are used for a few reads and dropped: not stored, logged or
+  echoed. Accounts are matched by the forge's user number, not the name. A
+  listed host is trusted to say who is in an organization.
+- **`.blastfurnace.json`** is untrusted: https only, 16 KiB, no redirects,
+  public addresses only, always shown as unverified, never joined.
+- **No agents.** Agent accounts, connectors, integration tokens and admin
+  keys are refused, by the server as well as by the MCP tool list.
 
 ## Admin keys
 

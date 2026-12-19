@@ -971,6 +971,15 @@ impl Row {
     }
 }
 
+/// Whether the email channel is on and can send: a relay and a from
+/// address. Asked often (every sync answer), so it makes no HTTP client.
+pub(crate) fn email_sends(s: &Store) -> Result<bool> {
+    Ok(load(s, Kind::Email)?.is_some_and(|r| {
+        let has = |k: &str, what: &str| r.cfg[k].as_str().is_some_and(|v| v.contains(what));
+        r.enabled && (has("send_url", "://") || has("base", "://")) && has("from", "@")
+    }))
+}
+
 /// The email channel for project mail (`crate::mail`): its adapter and
 /// inbound secret, or None when it isn't set up or is switched off.
 pub(crate) fn email_channel(srv: &Server, s: &Store) -> Result<Option<(email::Email, String)>> {

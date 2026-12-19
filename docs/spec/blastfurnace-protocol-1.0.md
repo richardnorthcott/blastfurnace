@@ -253,6 +253,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
+| `blastfurnace-pair-v1` | the canonical bytes of a device pairing's approval | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
@@ -288,6 +289,10 @@ received.
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
+| `blastfurnace-pair-commit-v1` | hashed into the old device's pairing commitment | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
+| `blastfurnace-pair-number-v1` | hashed into the number both devices show | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
+| `blastfurnace-signin-code-v1` | the reference server's HMAC label for emailed sign-in codes (any unforgeable form will do) | [protocol/onboarding.md](../protocol/onboarding.md#signing-in-with-an-email-address-signinemail) |
+| `blastfurnace-invite-stop-v1` | the reference server's HMAC label for an invite's stop link (any unforgeable form will do) | [protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2) |
 | `blastfurnace-mail-token-v1` | the reference server's HMAC label for reply tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 | `blastfurnace-mail-unsubscribe-v1` | the reference server's HMAC label for unsubscribe tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 
@@ -1393,8 +1398,9 @@ docs/protocol/, for features this version doesn't specify) describes works.
 
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
-`federation`, `files.attachments`, `forge.merge`, `hub`, `mail`,
-`saved`, `scheduled`, `search`, `smelter` and `voice` (version 2).
+`federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
+`mail`, `saved`, `scheduled`, `search`, `smelter` and `voice` (version
+2).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1415,7 +1421,7 @@ the core ops whether or not it does.
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
-| `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
+| `invites` | `POST /v1/admin/invites`; version 2 adds mailed invites and links ([protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2)) | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
 | `view` | Server-built views for clients without a replica | [§8.7](#87-views) |
@@ -1460,12 +1466,12 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `forge.queue`, `forge.radicle`, `forge.releases`, `forge.review`,
 `forge.stacks`, `forge.swarms`, `forge.write`, `forms`, `integrations`,
 `keywords`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
-`memory`, `mute`, `noise`, `pins`, `portfolios`, `receipts`,
-`recurring`, `reminders`, `saved`, `scheduled`, `search`, `slack`,
-`smelter`, `space_export`, `spend`, `sprints`, `status`, `t3code`,
-`time`, `tongs`, `tools`, `translate`, `unfurl`, `usergroups`,
-`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
-`workload`.
+`memory`, `mute`, `noise`, `pairing`, `pins`, `portfolios`, `receipts`,
+`recurring`, `reminders`, `saved`, `scheduled`, `search`,
+`signin.email`, `signup.git`, `slack`, `smelter`, `space_export`,
+`spend`, `sprints`, `status`, `t3code`, `time`, `tongs`, `tools`,
+`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
@@ -1561,11 +1567,15 @@ already that account's), so every event the device signs can be checked.
   unique on the server. `furnace` is reserved.
 - `name` (optional, default the handle), `invite` (optional), `agent`
   (optional, default false: an account for a bot).
+- `ticket` (optional, features `signin.email` and `signup.git`): proof of a
+  mail address or Git account, which can stand in for an invite. The answer
+  may then also say which spaces were joined, in `spaces`
+  ([protocol/onboarding.md](../protocol/onboarding.md#tickets)).
 - The server MUST refuse a malformed device key, and a key that already
   belongs to another account.
 - Registration is allowed for the first account on the server, when
-  registration is open, or with a valid, unused, unexpired invite;
-  otherwise 403. The first account becomes the server's admin.
+  registration is open, with a valid, unused, unexpired invite, or with a
+  ticket the server's rules accept; otherwise 403. The first account becomes the server's admin.
 - Password rules are the server's; the reference server needs at least 10
   characters.
 
@@ -1573,7 +1583,9 @@ Answer: `{"token", "account": {id, handle, name, agent}, "device": "d_…", "adm
 
 **`POST /v1/login`** (no token): `{handle, password, device: {public, name?}}`;
 the same answer. Wrong credentials: 401. A device key that belongs to
-another account, or that was revoked: refused (4xx).
+another account, or that was revoked: refused (4xx). It MAY carry a
+`ticket`, which says whose account it is; a server MUST still check the
+password ([protocol/onboarding.md](../protocol/onboarding.md#tickets)).
 
 **`POST /v1/logout`**: ends the session of the token sent. Answer `{"ok": true}`.
 
@@ -1677,6 +1689,8 @@ admin makes so). Non-admins get 403.
 
 - *Feature `invites`*: **`POST /v1/admin/invites`** answers
   `{"code", "expires_in_days"}`: a one-time code for `POST /v1/register`.
+  Version 2 adds invites by mail and link
+  ([protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2)).
 - *Feature `audit`*: **`GET /v1/admin/audit`** answers the server's audit
   log, a hash chain in which each entry's hash covers the previous one.
 

@@ -330,6 +330,11 @@ fn request(args: &[String]) -> Result<Value> {
             return Ok(r);
         }
     }
+    if matches!(first.as_str(), "join" | "pair" | "invite" | "email" | "git") {
+        if let Some(r) = onboarding_request(first, &args[1..])? {
+            return Ok(r);
+        }
+    }
     let mut m = Map::new();
     m.insert("action".into(), json!(first));
     for a in &args[1..] {
@@ -339,12 +344,150 @@ fn request(args: &[String]) -> Result<Value> {
         m.insert(k.to_string(), parse_value(v));
     }
     // Read a password from the environment rather than the command line.
-    if matches!(first.as_str(), "sign_in" | "register") && !m.contains_key("password") {
+    if matches!(first.as_str(), "sign_in" | "register" | "invite_accept")
+        && !m.contains_key("password")
+    {
         if let Ok(p) = std::env::var("BLASTFURNACE_PASSWORD") {
             m.insert("password".into(), json!(p));
         }
     }
     Ok(Value::Object(m))
+}
+
+/// Getting in, and bringing people in, as client actions:
+///
+///     blastfurnace join URL [--handle H] [--name N]
+///     blastfurnace pair start | claim URL | claim SERVER CODE | status [--wait N] | approve "123 456" | reject
+///     blastfurnace invite send EMAIL… [--spaces a,b] [--role guest|member] [--note T] [--days N] [--add-furnace]
+///     blastfurnace invite link [--spaces a,b] [--role …] [--days N] [--uses N] [--add-furnace]
+///     blastfurnace invite list [--all] | revoke ID
+///     blastfurnace email start SERVER EMAIL | verify SERVER EMAIL CODE
+///     blastfurnace git verify SERVER HOST | people REPO
+///
+/// The password comes from `BLASTFURNACE_PASSWORD` and a Git token from
+/// `BLASTFURNACE_GIT_TOKEN`, never the command line. The plain actions
+/// (`blastfurnace join space=…`, `blastfurnace invite`) stay.
+fn onboarding_request(first: &str, args: &[String]) -> Result<Option<Value>> {
+    let mut m = Map::new();
+    let mut pos: Vec<String> = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let Some(flag) = a.strip_prefix("--") else {
+            pos.push(a.clone());
+            continue;
+        };
+        let (k, inline) = match flag.split_once('=') {
+            Some((k, v)) => (k, Some(v.to_string())),
+            None => (flag, None),
+        };
+        let k = k.replace('-', "_");
+        if k == "all" || k == "add_furnace" {
+            m.insert(k, json!(true));
+            continue;
+        }
+        let v = match inline {
+            Some(v) => v,
+            None => it
+                .next()
+                .with_context(|| format!("--{} needs a value", k.replace('_', "-")))?
+                .clone(),
+        };
+        let v = match k.as_str() {
+            "spaces" => json!(v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()),
+            "days" | "uses" | "wait" => json!(v
+                .parse::<u64>()
+                .with_context(|| format!("--{k} needs a number"))?),
+            // Text stays text, even when it looks like a number.
+            _ => json!(v),
+        };
+        m.insert(k, v);
+    }
+    let words: Vec<&str> = pos.iter().map(String::as_str).collect();
+    let mut set = |k: &str, v: Value| {
+        m.insert(k.into(), v);
+    };
+    let action = match (first, words.as_slice()) {
+        ("join", [url]) if url.contains("://") => {
+            set("url", json!(url));
+            if let Ok(p) = std::env::var("BLASTFURNACE_PASSWORD") {
+                set("password", json!(p));
+            }
+            "invite_accept"
+        }
+        ("pair", ["start"]) => "pair_start",
+        ("pair", ["claim", url]) if url.contains("://") => {
+            set("url", json!(url));
+            "pair_claim"
+        }
+        ("pair", ["claim", server, code]) => {
+            set("server", json!(server));
+            set("code", json!(code));
+            "pair_claim"
+        }
+        ("pair", ["status"]) => "pair_status",
+        // `123 456` with or without quotes.
+        ("pair", ["approve", n @ ..]) if !n.is_empty() => {
+            set("number", json!(n.join(" ")));
+            "pair_approve"
+        }
+        ("pair", ["reject"]) => "pair_reject",
+        ("invite", ["send", people @ ..]) if !people.is_empty() => {
+            set(
+                "people",
+                json!(people
+                    .iter()
+                    .map(|e| json!({"email": e}))
+                    .collect::<Vec<_>>()),
+            );
+            "invites_send"
+        }
+        ("invite", ["link"]) => "invite_link",
+        ("invite", ["list"]) => "invites",
+        ("invite", ["revoke", id]) => {
+            set("invite", json!(id));
+            "invite_revoke"
+        }
+        ("email", ["start", server, email]) => {
+            set("server", json!(server));
+            set("email", json!(email));
+            "email_start"
+        }
+        ("email", ["verify", server, email, code @ ..]) if !code.is_empty() => {
+            set("server", json!(server));
+            set("email", json!(email));
+            set("code", json!(code.join("")));
+            "email_verify"
+        }
+        ("git", ["verify", server, host]) => {
+            set("server", json!(server));
+            set("host", json!(host));
+            set(
+                "token",
+                json!(std::env::var("BLASTFURNACE_GIT_TOKEN")
+                    .context("put the token in BLASTFURNACE_GIT_TOKEN")?),
+            );
+            "git_verify"
+        }
+        ("git", ["people", repo]) => {
+            set("repo", json!(repo));
+            if let Ok(t) = std::env::var("BLASTFURNACE_GIT_TOKEN") {
+                set("token", json!(t));
+            }
+            "git_people"
+        }
+        ("pair", _) => bail!("usage: blastfurnace pair start | claim URL | claim SERVER CODE | status [--wait N] | approve NUMBER | reject"),
+        ("email", _) => bail!("usage: blastfurnace email start SERVER EMAIL | verify SERVER EMAIL CODE"),
+        ("git", _) => bail!("usage: blastfurnace git verify SERVER HOST | people REPO"),
+        ("invite", ["send" | "revoke", ..]) => bail!("usage: blastfurnace invite send EMAIL… | link | list | revoke ID"),
+        // `join space=…` and `invite`.
+        _ => return Ok(None),
+    };
+    m.insert("action".into(), json!(action));
+    Ok(Some(Value::Object(m)))
 }
 
 /// `blastfurnace skills sync|list|publish|pull …` as client actions:
@@ -666,5 +809,64 @@ mod tests {
         ] {
             assert!(request(&args(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn onboarding_commands() {
+        let r = |a: &[&str]| request(&args(a));
+        assert_eq!(
+            r(&[
+                "invite",
+                "send",
+                "ken@example.com",
+                "mei@example.com",
+                "--spaces",
+                "s_1,s_2",
+                "--days=3",
+                "--note",
+                "42",
+                "--add-furnace"
+            ])
+            .unwrap(),
+            json!({"action": "invites_send", "people": [{"email": "ken@example.com"}, {"email": "mei@example.com"}],
+                "spaces": ["s_1", "s_2"], "days": 3, "note": "42", "add_furnace": true})
+        );
+        assert_eq!(
+            r(&["invite", "link", "--uses", "5"]).unwrap(),
+            json!({"action": "invite_link", "uses": 5})
+        );
+        assert_eq!(
+            r(&["pair", "claim", "https://bf.example.com", "ABCDE-FGHJK"]).unwrap(),
+            json!({"action": "pair_claim", "server": "https://bf.example.com", "code": "ABCDE-FGHJK"})
+        );
+        assert_eq!(
+            r(&["pair", "approve", "012", "345"]).unwrap(),
+            json!({"action": "pair_approve", "number": "012 345"})
+        );
+        // A code keeps its leading zeros.
+        assert_eq!(
+            r(&[
+                "email",
+                "verify",
+                "https://bf.example.com",
+                "ken@example.com",
+                "0012",
+                "3456"
+            ])
+            .unwrap()["code"],
+            "00123456"
+        );
+        assert_eq!(
+            r(&["join", "https://bf.example.com/join/abc", "--handle", "ken"]).unwrap()["action"],
+            "invite_accept"
+        );
+        assert!(r(&["pair"]).is_err());
+        assert!(r(&["invite", "send"]).is_err());
+        // The plain actions still work.
+        assert_eq!(r(&["invite"]).unwrap(), json!({"action": "invite"}));
+        assert_eq!(
+            r(&["join", "space=s_1"]).unwrap(),
+            json!({"action": "join", "space": "s_1"})
+        );
     }
 }

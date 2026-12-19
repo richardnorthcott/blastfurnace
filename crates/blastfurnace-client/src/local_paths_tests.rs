@@ -209,6 +209,8 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ),
         // Saving a file you may read to a path on the server's disk.
         ("file_download", json!({"file": "f_x", "to": p(&landing)})),
+        // A checkout's .blastfurnace.json.
+        ("find_server", json!({"path": p(&disk)})),
         (
             "evidence_fetch",
             json!({"run": "r_x", "check": "k_x", "evidence": 0, "to": p(&landing)}),
