@@ -93,6 +93,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 #settings details { border-top: 1px solid var(--line); padding-top: .6em; }
 #settings form { display: grid; gap: .3em; padding: .7em 0; max-width: 560px; }
 #settings .control { display: flex; gap: .6em; align-items: center; }
+#settings .control button { flex: none; white-space: nowrap; }
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; width: min(440px, 92vw); }
 dialog::backdrop { background: #0008; }
 dialog form { display: grid; gap: .9em; }
