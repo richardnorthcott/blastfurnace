@@ -14,6 +14,8 @@
 //!   language to translate into (`translate_to`) and whether to do it by
 //!   itself (`auto_translate`).
 //!
+//! - **Noise**: how much reaches you (feature `noise`, `super::noise`).
+//!
 //! Devices fetch them with `GET /v1/personal?since=REV` on every sync, as
 //! they do read state: the answer is short when nothing changed. Only you
 //! see your own.
@@ -67,7 +69,7 @@ const MAX_MUTES: i64 = 2_000;
 /// Folders per person, at most.
 const MAX_FOLDERS: i64 = 100;
 
-fn bump(s: &Store, account: &str) -> Result<i64> {
+pub(crate) fn bump(s: &Store, account: &str) -> Result<i64> {
     s.conn().execute(
         "INSERT INTO srv_personal_rev(account, rev) VALUES (?1, 1)
          ON CONFLICT(account) DO UPDATE SET rev = rev + 1",
@@ -457,6 +459,7 @@ pub fn personal(s: &Store, account: &str, since: i64) -> Result<Value> {
         "mutes": mutes(s, account)?,
         "folders": folders(s, account)?,
         "prefs": prefs_json(&prefs(s, account)?),
+        "noise": super::noise::get_json(s, account)?,
     }))
 }
 

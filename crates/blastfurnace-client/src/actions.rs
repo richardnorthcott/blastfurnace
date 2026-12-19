@@ -268,6 +268,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out"),
     ("mute", "{target: space or post, until? (ms) | in_minutes?, mentions?: true}: mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute)"),
     ("unmute", "{target}: end a mute"),
+    ("noise_get", "Reduce noise: your setting, the same on every device -> {level: all|less|essential, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source id: mute|digest|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts} (feature noise)"),
+    ("noise_set", "{level?: all|less|essential, until? (ms; after it, back to the level before) | in_minutes?, agents?: all|results|failures, bots?: all|digest|off, reactions?: bool, threads_i_follow_only?: bool}: how much reaches you in Needs you, push and email; less folds agent progress, bots and reactions; essential keeps only direct mentions, work given to you, approvals and reviews waiting on you, failures of your runs and SLA breaches. Giving level resets the parts not given"),
+    ("noise_suggestions", "{days?: 14}: what to quiet, ranked by how much it posts against how often you open or reply (only your own reads count; only you see yours) -> [{target, kind: space|post|agent|bot|person|workflow, name, volume, opened, replied, score, suggest: mute|digest|results_only|unfollow, reason}]"),
+    ("noise_apply", "{items: [{target, kind, action}]}: apply suggestions in one batch (mutes, follows, or rules per agent, bot, person or workflow) -> {id, applied}; noise_undo reverts it"),
+    ("noise_undo", "{id}: revert a noise_apply batch exactly -> {id, undone}"),
+    ("noise_digest", "{since? (ms; default a day ago)}: what you missed: what your noise setting folded or hidden, by kind and by space with its top posts -> {since, until, total, groups: [{kind: agent_progress|bot|reaction|hidden, count}], spaces: [{space, name, count, top: [{post, title, count}]}]}"),
     ("mutes", "Your mutes in force: [{target, kind: space|post, name, until, mentions, muted_at}]"),
     ("folders", "Your own folders of spaces, in order (only you see them): [{id, name, position, spaces}] (feature folders)"),
     ("folder", "{id?, name?, spaces?: [space ids, in order], position?}: make a folder of yours (no id) or change one; a space is in one folder at a time"),
@@ -3714,6 +3720,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             crate::chat::action(c, a, r)
         }
         a @ ("mute" | "unmute" | "mutes" | "folders" | "folder" | "folder_delete" | "personal"
+        | "noise_get" | "noise_set" | "noise_suggestions" | "noise_apply" | "noise_undo" | "noise_digest"
         | "personal_prefs" | "categories" | "category" | "space_category" | "receipts"
         | "receipts_set" | "translate" | "translate_set" | "space_export" | "space_exports"
         | "space_export_download") => crate::everyday::action(c, a, r),

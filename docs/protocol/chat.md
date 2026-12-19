@@ -359,3 +359,87 @@ and mention records. Only posts, comments, tasks and runs pass these
 filters, and the Library, team memory and calendar aren't searched with
 them. An unknown `has:` or `is:` value is an ordinary word.
 
+## Reduce noise (`noise`)
+
+Server-kept like `mute`, none an op. A person's own setting for how much
+reaches them; only they see or change it, and it applies on every device,
+to push wake-ups and to deliveries off the app (Tuyeres: email and
+messaging apps). The rules are one function, `blastfurnace_proto::noise`,
+which the server and every client run, so Needs you works the same
+offline.
+
+| Route | |
+|---|---|
+| `GET /v1/noise` | `{level, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source: mute\|digest\|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts: [ids]}` |
+| `PUT /v1/noise {level?, until?, agents?, bots?, reactions?, threads_i_follow_only?}` | change it; `level` resets the parts not given; `until` (ms, to come) makes it last until then, and `previous` is what comes back after; a timed level on a timed level goes back to the first one's `previous`, and changing only a part leaves a timed level timed |
+| `GET /v1/noise/suggestions?days=14` | `[{target, kind: space\|post\|agent\|bot\|person\|workflow, name, volume, opened, replied, score, suggest: mute\|digest\|results_only\|unfollow, reason}]`, best first, at most 30 |
+| `POST /v1/noise/apply {items: [{target, kind, action}]}` | `{id, applied}`; all or nothing |
+| `POST /v1/noise/undo {id}` | `{id, undone}`; a batch of yours, once |
+| `GET /v1/noise/digest?since=` | `{since, until, total, groups: [{kind: agent_progress\|bot\|reaction\|hidden, count}], spaces: [{space, name, count, top: [{post, title, count}]}]}`; `since` defaults to a day ago |
+
+`GET /v1/personal` carries it as `noise`; devices keep it in their
+library (meta `noise`, and `noise_bots` from `bot_accounts`).
+
+**Levels.** `all` changes nothing. `less` defaults to `agents: results`
+(an agent's progress folds, its results show), `bots: digest` (bots'
+posts fold into the daily digest) and `reactions: false` (reactions
+fold); each can be set. `essential` keeps only essential things and
+ignores the parts. `threads_i_follow_only` hides what happens in threads
+you don't follow or take part in.
+
+**Classification.** Each thing is a signal from a source (person, agent,
+or bot: @furnace and bot apps):
+
+- Essential, shown at every level and past every rule: a direct mention
+  of you by a person or an agent, a task given to you, a run waiting for
+  your approval, a finished run waiting for your review, a failure of a
+  run you asked for, a missed SLA target (`sla` card, state breached) and
+  your own reminders.
+- A rule for the source (`rules`, set by `noise_apply`): `mute` hides,
+  `digest` folds (bots, agents) or hides (people), `results_only` folds an
+  agent's progress. A workflow's rule matches what it wrote (the server
+  records each workflow's events in `srv_workflow_outputs`; clients see
+  them as @furnace's).
+- At `essential`, everything else is hidden. With
+  `threads_i_follow_only`, so is what's in threads you don't follow.
+- Reactions follow `reactions`; digests and bots' posts (and a bot's
+  mention of you) follow `bots`; agents' progress and results follow
+  `agents`; the rest shows.
+
+A verdict is show, fold (`agent_progress`, `bot`, `reaction`) or hide.
+Only show raises Needs you or agent reports, wakes a device or goes out
+by email or a messaging app; folded and hidden things go into the digest.
+Feed rows (`feed`, and the cards in `lanes`' Following and Everything
+else) carry `noise: {fold}` or `noise: {hide: true}`, worked out from the
+row's latest activity; `activity` rows carry it too (reactions fold).
+A row that's in your Needs you or agent reports, or whose latest activity
+is yours, is never marked; once you've read it, it is classified like any
+other.
+Mutes (`mute`) still apply as before.
+
+**Suggestions** come from the last `days` (1 to 90): `volume` is what
+others wrote there (posts and comments), `opened` how many of those
+threads you read since (your read marks, `readstate`), `replied` how often
+you wrote in them. `score` is `volume × (1 − min(1, (opened + 2 ×
+replied) / volume))`; sources under 3 items, or already muted, are left
+out.
+
+**Privacy.** Suggestions count only the caller's own read marks and
+writing; no route takes another person, and nothing reads anyone else's
+read marks. Read marks themselves stay as `readstate` keeps them: only
+you see your own.
+
+**Apply and undo.** `space` and `post`: `mute` or `digest` (a mute that
+lets direct mentions through, so the space's activity reaches you only in
+the digest); `post`: `unfollow` (read state, synced to your devices);
+`agent`: `mute`, `digest`, `results_only`; `bot`, `person`, `workflow`:
+`mute`, `digest`. Each item notes what it replaced (a mute's `until` and
+`mentions`, whether you followed, a rule), and undo puts that back, last
+first.
+
+**Digest.** Once a day at the person's digest hour, the Bellows digest
+(@furnace's direct message, and the `digest` delivery) adds "What you
+missed" for anyone whose setting folds or hides things: counts by kind and
+the busiest threads of the top spaces. Past digests aren't counted. At
+`essential` the direct message is still posted, but doesn't go out by
+email or a messaging app.

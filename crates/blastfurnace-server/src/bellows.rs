@@ -905,9 +905,12 @@ impl Server {
     /// Sends each person who has digest nudges waiting their daily digest,
     /// once their local clock reaches their digest hour. Returns how many went.
     pub fn send_digests(&self, s: &mut Store, now: i64) -> Result<i64> {
+        // People with nudges waiting, and people whose Reduce noise setting
+        // folds or hides things (their "what you missed").
         let accounts: Vec<String> = {
             let mut q = s.conn().prepare(
-                "SELECT DISTINCT account FROM srv_nudges WHERE delivered = 'digest' AND done = 0 AND not_me = 0",
+                "SELECT DISTINCT account FROM srv_nudges WHERE delivered = 'digest' AND done = 0 AND not_me = 0
+                 UNION SELECT account FROM srv_noise",
             )?;
             let v = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
             v
@@ -931,7 +934,12 @@ impl Server {
             if last.is_some_and(|d| d >= day) {
                 continue;
             }
-            if let Some(body) = digest_body(s, &account, now)? {
+            let missed = crate::everyday::noise::digest_text(s, &account, now - 86_400_000)?;
+            let body = match (digest_body(s, &account, now)?, missed) {
+                (Some(b), Some(m)) => Some(format!("{b}\n{m}")),
+                (b, m) => b.or(m),
+            };
+            if let Some(body) = body {
                 let space = self.bot_dm(s, &account)?;
                 let date = blastfurnace_proto::time::format_ms(local_min * 60_000, "%A %-d %B")
                     .unwrap_or_default();
@@ -953,6 +961,14 @@ impl Server {
                     crate::report!("tuyeres: {e:#}");
                 }
                 sent += 1;
+            } else if !s
+                .conn()
+                .prepare("SELECT 1 FROM srv_nudges WHERE account = ?1 AND delivered = 'digest' AND done = 0 AND not_me = 0")?
+                .exists([&account])?
+            {
+                // Here only for a noise setting, with nothing to say yet:
+                // today's digest is still to come.
+                continue;
             }
             s.conn().execute(
                 "UPDATE srv_nudges SET delivered = 'digest_sent' WHERE account = ?1 AND delivered = 'digest'",

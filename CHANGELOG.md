@@ -350,6 +350,22 @@ All notable changes are recorded here. The format follows
 
 #### Chat, communities and calls
 
+- **Reduce noise** (feature `noise`): one setting for how much reaches
+  you, kept by the server and the same on every device, in push wake-ups
+  and in email and messaging deliveries (`noise_get`, `noise_set`). Levels
+  `all`, `less` (agent progress, bots and reactions fold) and `essential`
+  (only direct mentions, work given to you, approvals and reviews waiting
+  on you, failures of your runs and SLA breaches), for good or `until` a
+  time, with `agents`, `bots`, `reactions` and `threads_i_follow_only`.
+  The classification is one function in `blastfurnace_proto::noise`, used
+  by the server and by every client for Needs you, agent reports and the
+  `noise` marks on feed rows and activity, offline too. `noise_suggestions`
+  ranks spaces, threads, agents, bots, people and workflows by volume
+  against your own opens and replies (only yours count, and only you see
+  them); `noise_apply` mutes, folds into the digest, keeps an agent's
+  results only or unfollows in one batch, and `noise_undo` reverts it
+  exactly; `noise_digest` (and the daily Bellows digest) says what you
+  missed. Workflows' outputs are recorded so one workflow can be muted.
 - **Everyday chat** (see [docs/PARITY.md](docs/PARITY.md) for how
   Blastfurnace lines up with Slack and Discord). Pins (`pin`, `pins`,
   feature `pins`); saved items with notes (`save`, `saved`; feature `saved`);

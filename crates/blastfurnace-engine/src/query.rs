@@ -8,6 +8,7 @@
 
 use crate::Store;
 use anyhow::{anyhow, ensure, Result};
+use blastfurnace_proto::noise::{Item, Signal, Source};
 use blastfurnace_proto::text::{self, CodeBlock, DiffLine};
 use blastfurnace_proto::{AccountInfo, PostType};
 use rusqlite::{params, OptionalExtension, Row};
@@ -154,6 +155,10 @@ pub struct PostCard {
     /// A server-driven card (feature `cards`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<serde_json::Value>,
+    /// `{hide?: true, fold?: agent_progress|bot|reaction}` under the
+    /// viewer's noise settings (feature `noise`); absent when it shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<blastfurnace_proto::noise::Mark>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -715,6 +720,7 @@ impl Store {
             .optional()?
             .flatten();
         Ok(PostCard {
+            noise: None,
             card: card.and_then(|c| serde_json::from_str(&c).ok()),
             via: self.via_at(via, &raw.author, raw.seq)?,
             author: self.person(&raw.author)?,
@@ -871,8 +877,27 @@ impl Store {
             )?
             .collect::<Result<_, _>>()?;
         let via = self.via()?;
+        let noise = self.noise()?;
+        // What Needs you or agent reports shows is never hidden or folded
+        // here: a row only knows its latest activity, not your mention.
+        let wanted: HashSet<String> = if noise.is_off() {
+            HashSet::new()
+        } else {
+            let l = self.lanes(viewer)?;
+            l.needs_you
+                .into_iter()
+                .chain(l.agent_reports)
+                .map(|i| i.card.id)
+                .collect()
+        };
         raws.into_iter()
-            .map(|r| self.card(viewer, r, &via))
+            .map(|r| {
+                let mut c = self.card(viewer, r, &via)?;
+                if !wanted.contains(&c.id) {
+                    c.noise = noise.card_mark(self, viewer, &c);
+                }
+                Ok(c)
+            })
             .collect()
     }
 
@@ -1390,20 +1415,27 @@ impl Store {
                 .filter_map(|(p, sp)| mutes.of(&sp, &p).map(|m| (p, m)))
                 .collect()
         };
-        let mut reasons: HashMap<String, (Vec<String>, i64)> = HashMap::new();
-        let mut add = |post: String, why: String, weight: i64| {
-            // Muted: only direct mentions, and only when the mute lets them.
-            if let Some(m) = muted.get(&post) {
-                if !(*m && why.ends_with("mentioned you")) {
-                    return;
+        // Reduce noise (feature `noise`): each reason is classified with
+        // the post's card, below.
+        let noise = self.noise()?;
+        type Reason = (String, i64, Signal, Option<String>);
+        let mut reasons: HashMap<String, Vec<Reason>> = HashMap::new();
+        let mut add =
+            |post: String, why: String, weight: i64, signal: Signal, author: Option<String>| {
+                // Muted: only direct mentions, and only when the mute lets them.
+                if let Some(m) = muted.get(&post) {
+                    if !(*m && why.ends_with("mentioned you")) {
+                        return;
+                    }
                 }
-            }
-            let e = reasons.entry(post).or_insert((Vec::new(), 0));
-            if !e.0.contains(&why) {
-                e.0.push(why);
-                e.1 += weight;
-            }
-        };
+                let e = reasons.entry(post).or_default();
+                if !e
+                    .iter()
+                    .any(|r| r.0 == why && r.2 == signal && r.3 == author)
+                {
+                    e.push((why, weight, signal, author));
+                }
+            };
         let unread_join = "JOIN posts p ON p.id = x.post AND p.deleted = 0
              JOIN members m ON m.space = p.space AND m.account = ?1
              LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
@@ -1413,24 +1445,39 @@ impl Store {
         // whole space (@here, @channel, @everyone).
         {
             let sql = format!(
-                "SELECT DISTINCT x.post, a.name, x.handle FROM mentions x LEFT JOIN accounts a ON a.id = x.author {unread_join}
+                "SELECT DISTINCT x.post, a.name, x.handle, x.author,
+                        EXISTS(SELECT 1 FROM comments c WHERE c.id = x.source
+                               AND c.card LIKE '%\"kind\":\"sla\"%' AND c.card LIKE '%\"breached\"%')
+                 FROM mentions x LEFT JOIN accounts a ON a.id = x.author {unread_join}
                  AND (x.handle = ?2 OR x.handle IN ('here', 'channel', 'everyone')
                       OR x.handle IN (SELECT value FROM json_each(coalesce(
                           (SELECT v FROM meta WHERE k = 'mention_groups' AND json_valid(v)), '[]'))))
                  AND x.author != ?1 AND x.seq > coalesce(r.seen_seq, 0)"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>, String)> = st
+            #[allow(clippy::type_complexity)]
+            let rows: Vec<(String, Option<String>, String, String, bool)> = st
                 .query_map(params![viewer, handle, now], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
                 .collect::<Result<_, _>>()?;
-            for (post, who, h) in rows {
+            for (post, who, h, author, sla) in rows {
                 let who = who.unwrap_or_else(|| "Someone".into());
                 if h == handle {
-                    add(post, format!("{who} mentioned you"), 30);
+                    let sig = if sla {
+                        Signal::SlaBreach
+                    } else {
+                        Signal::Mention
+                    };
+                    add(post, format!("{who} mentioned you"), 30, sig, Some(author));
                 } else {
-                    add(post, format!("{who} mentioned @{h}"), 20);
+                    add(
+                        post,
+                        format!("{who} mentioned @{h}"),
+                        20,
+                        Signal::GroupMention,
+                        Some(author),
+                    );
                 }
             }
         }
@@ -1438,7 +1485,7 @@ impl Store {
         {
             let kw = "json_each(coalesce((SELECT v FROM meta WHERE k = 'keywords' AND json_valid(v)), '[]')) k";
             let sql = format!(
-                "SELECT DISTINCT x.id, k.value FROM posts x JOIN {kw}
+                "SELECT DISTINCT x.id, k.value, x.author FROM posts x JOIN {kw}
                  JOIN posts p ON p.id = x.id AND p.deleted = 0
                  JOIN members m ON m.space = p.space AND m.account = ?1
                  LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
@@ -1446,40 +1493,32 @@ impl Store {
                    AND x.seq > coalesce(r.seen_seq, 0)
                    AND instr(lower(x.title || ' ' || x.body), lower(k.value)) > 0
                  UNION
-                 SELECT DISTINCT x.post, k.value FROM comments x JOIN {kw} {unread_join}
+                 SELECT DISTINCT x.post, k.value, x.author FROM comments x JOIN {kw} {unread_join}
                    AND x.author != ?1 AND x.deleted = 0 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2
                    AND instr(lower(x.body), lower(k.value)) > 0"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, String)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let rows: Vec<(String, String, String)> = st
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
-            for (post, word) in rows {
-                add(post, format!("mentions \"{word}\""), 10);
+            for (post, word, author) in rows {
+                add(
+                    post,
+                    format!("mentions \"{word}\""),
+                    10,
+                    Signal::Keyword,
+                    Some(author),
+                );
             }
         }
         // Replies to your comments, or to your post.
         {
             let sql = format!(
-                "SELECT DISTINCT x.post, a.name FROM comments x JOIN comments par ON par.id = x.parent
+                "SELECT DISTINCT x.post, a.name, x.author FROM comments x JOIN comments par ON par.id = x.parent
                  LEFT JOIN accounts a ON a.id = x.author {unread_join}
                  AND par.author = ?1 AND x.author != ?1 AND x.deleted = 0 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
-            );
-            let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?;
-            for (post, who) in rows {
-                add(
-                    post,
-                    format!("{} replied to you", who.unwrap_or_else(|| "Someone".into())),
-                    25,
-                );
-            }
-            let sql = format!(
-                "SELECT DISTINCT x.post, a.name, p.post_type FROM comments x LEFT JOIN accounts a ON a.id = x.author {unread_join}
-                 AND x.parent IS NULL AND p.author = ?1 AND x.author != ?1 AND x.deleted = 0
-                 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;
             let rows: Vec<(String, Option<String>, String)> = st
@@ -1487,7 +1526,27 @@ impl Store {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })?
                 .collect::<Result<_, _>>()?;
-            for (post, who, pt) in rows {
+            for (post, who, author) in rows {
+                add(
+                    post,
+                    format!("{} replied to you", who.unwrap_or_else(|| "Someone".into())),
+                    25,
+                    Signal::Reply,
+                    Some(author),
+                );
+            }
+            let sql = format!(
+                "SELECT DISTINCT x.post, a.name, p.post_type, x.author FROM comments x LEFT JOIN accounts a ON a.id = x.author {unread_join}
+                 AND x.parent IS NULL AND p.author = ?1 AND x.author != ?1 AND x.deleted = 0
+                 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
+            );
+            let mut st = self.conn.prepare(&sql)?;
+            let rows: Vec<(String, Option<String>, String, String)> = st
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (post, who, pt, author) in rows {
                 let w = if pt == "question" { 30 } else { 15 };
                 add(
                     post,
@@ -1496,20 +1555,24 @@ impl Store {
                         who.unwrap_or_else(|| "Someone".into())
                     ),
                     w,
+                    Signal::Reply,
+                    Some(author),
                 );
             }
         }
         // Runs waiting for your approval.
         {
             let sql = format!(
-                "SELECT x.post, a.name FROM runs x LEFT JOIN accounts a ON a.id = x.agent {unread_join}
+                "SELECT x.post, a.name, x.agent FROM runs x LEFT JOIN accounts a ON a.id = x.agent {unread_join}
                  AND x.state = 'needs_approval' AND (x.requested_by = ?1 OR p.author = ?1) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let rows: Vec<(String, Option<String>, String)> = st
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
-            for (post, who) in rows {
+            for (post, who, agent) in rows {
                 add(
                     post,
                     format!(
@@ -1517,21 +1580,25 @@ impl Store {
                         who.unwrap_or_else(|| "An agent".into())
                     ),
                     50,
+                    Signal::Approval,
+                    Some(agent),
                 );
             }
         }
         // Tasks given to you that you haven't seen.
         {
             let sql = format!(
-                "SELECT x.post, a.name FROM tasks x LEFT JOIN accounts a ON a.id = x.created_by {unread_join}
+                "SELECT x.post, a.name, x.created_by FROM tasks x LEFT JOIN accounts a ON a.id = x.created_by {unread_join}
                  AND x.owner = ?1 AND x.created_by != ?1 AND x.status IN ('todo', 'doing')
                  AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let rows: Vec<(String, Option<String>, String)> = st
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
-            for (post, who) in rows {
+            for (post, who, by) in rows {
                 add(
                     post,
                     format!(
@@ -1539,13 +1606,37 @@ impl Store {
                         who.unwrap_or_else(|| "Someone".into())
                     ),
                     20,
+                    Signal::Assigned,
+                    Some(by),
                 );
             }
         }
 
         let mut needs_you = Vec::new();
-        for (post, (why, w)) in reasons {
+        for (post, rs) in reasons {
             let card = self.card(viewer, self.raw_post(&post)?, &via)?;
+            // Only what notifies under the viewer's noise settings.
+            let (mut why, mut w) = (Vec::new(), 0);
+            for (text, weight, signal, author) in rs {
+                let item = Item {
+                    signal,
+                    source: author
+                        .as_deref()
+                        .map_or(Source::Person, |a| noise.source(self, a)),
+                    author: author.as_deref(),
+                    workflow: None,
+                    followed: card.followed,
+                };
+                // The same words can carry two signals (a bot's mention, and
+                // its SLA breach): each is judged, and said once.
+                if (noise.is_off() || noise.verdict(&item).notifies()) && !why.contains(&text) {
+                    why.push(text);
+                    w += weight;
+                }
+            }
+            if why.is_empty() {
+                continue;
+            }
             let score = w + PostType::weight(
                 serde_json::from_value(serde_json::Value::String(card.post_type.clone()))
                     .unwrap_or_default(),
@@ -1568,16 +1659,34 @@ impl Store {
         let mut agent_reports = Vec::new();
         {
             let sql = format!(
-                "SELECT DISTINCT x.post, a.name, x.state FROM runs x LEFT JOIN accounts a ON a.id = x.agent {unread_join}
+                "SELECT DISTINCT x.post, a.name, x.state, x.agent,
+                        x.state = 'done' AND x.review IS NULL AND x.result_comment IS NOT NULL
+                 FROM runs x LEFT JOIN accounts a ON a.id = x.agent {unread_join}
                  AND x.state IN ('done', 'failed') AND x.requested_by = ?1 AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;
-            let rows: Vec<(String, Option<String>, String)> = st
+            #[allow(clippy::type_complexity)]
+            let rows: Vec<(String, Option<String>, String, String, bool)> = st
                 .query_map(params![viewer, handle, now], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
                 })?
                 .collect::<Result<_, _>>()?;
-            for (post, who, state) in rows {
+            for (post, who, state, agent, review) in rows {
+                let signal = match (state.as_str(), review) {
+                    ("failed", _) => Signal::RunFailed,
+                    (_, true) => Signal::Review,
+                    _ => Signal::RunResult,
+                };
+                let item = Item {
+                    signal,
+                    source: noise.source(self, &agent),
+                    author: Some(agent.as_str()),
+                    workflow: None,
+                    followed: true,
+                };
+                if !noise.is_off() && !noise.verdict(&item).notifies() {
+                    continue;
+                }
                 if taken.contains(&post)
                     || muted.contains_key(&post)
                     || agent_reports.iter().any(|i: &LaneItem| i.card.id == post)
@@ -1627,7 +1736,12 @@ impl Store {
                 if done.contains(&raw.id) || muted.contains_key(&raw.id) {
                     continue;
                 }
-                let card = self.card(viewer, raw, &via)?;
+                let mut card = self.card(viewer, raw, &via)?;
+                // Hidden under the noise settings: left out; folded: marked.
+                card.noise = noise.card_mark(self, viewer, &card);
+                if card.noise.is_some_and(|m| m.hide) {
+                    continue;
+                }
                 if card.followed {
                     following.push(LaneItem {
                         score: card.activity_seq,

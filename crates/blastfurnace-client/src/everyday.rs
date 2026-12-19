@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Enfour, Inc.
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
-//! More everyday chat: mutes, folders and your own settings (kept in step
+//! More everyday chat: mutes, folders, Reduce noise and your own settings (kept in step
 //! on every device), server categories, read receipts, translation, space
 //! exports, and scheduled messages in encrypted spaces (held on this
 //! device). See docs/PARITY.md and `blastfurnace_server::everyday`.
@@ -71,6 +71,57 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             refresh_personal(c, true)?;
             Ok(v)
         }
+        "noise_get" => {
+            let v = c.get(&sess, "/v1/noise", T)?;
+            keep_noise(c, &v)?;
+            Ok(v)
+        }
+        "noise_set" => {
+            let mut b = json!({});
+            for k in [
+                "level",
+                "agents",
+                "bots",
+                "reactions",
+                "threads_i_follow_only",
+                "until",
+            ] {
+                if let Some(v) = r.get(k) {
+                    b[k] = v.clone();
+                }
+            }
+            if let Some(m) = r["in_minutes"].as_f64() {
+                b["until"] = json!(now_ms() + (m * 60_000.0) as i64);
+            }
+            let v = c.put(&sess, "/v1/noise", &b)?;
+            keep_noise(c, &v)?;
+            refresh_personal(c, true)?;
+            Ok(v)
+        }
+        "noise_suggestions" => {
+            let days = r["days"].as_i64().unwrap_or(14);
+            c.get(&sess, &format!("/v1/noise/suggestions?days={days}"), T)
+        }
+        "noise_apply" => {
+            let items = r
+                .get("items")
+                .filter(|v| v.is_array())
+                .ok_or_else(|| anyhow!("invalid: give items: [{{target, kind, action}}]"))?;
+            let v = c.post(&sess, "/v1/noise/apply", &json!({"items": items}))?;
+            refresh_personal(c, true)?;
+            let _ = c.sync_readstate(&sess);
+            Ok(v)
+        }
+        "noise_undo" => {
+            let v = c.post(&sess, "/v1/noise/undo", &json!({"id": st(r, "id")?}))?;
+            refresh_personal(c, true)?;
+            let _ = c.sync_readstate(&sess);
+            Ok(v)
+        }
+        "noise_digest" => match r["since"].as_i64() {
+            Some(t) => c.get(&sess, &format!("/v1/noise/digest?since={t}"), T),
+            None => c.get(&sess, "/v1/noise/digest", T),
+        },
         "categories" => c.get(&sess, "/v1/categories", T),
         "category" => {
             let mut b = json!({});
@@ -199,8 +250,23 @@ pub(crate) fn refresh_personal(c: &Client, force: bool) -> Result<Value> {
             s.meta_set("personal_prefs", &v["prefs"].to_string())?;
             s.meta_set("personal_rev", &v["rev"].as_i64().unwrap_or(0).to_string())
         })?;
+        if v["noise"].is_object() {
+            keep_noise(c, &v["noise"])?;
+        }
     }
     Ok(v)
+}
+
+/// Keeps the noise settings (feature `noise`) in the library, where Needs
+/// you and the feed read them, offline too: meta `noise` and `noise_bots`.
+fn keep_noise(c: &Client, v: &Value) -> Result<()> {
+    c.with_store(|s| {
+        s.meta_set(blastfurnace_engine::NOISE_KEY, &v.to_string())?;
+        s.meta_set(
+            blastfurnace_engine::NOISE_BOTS_KEY,
+            &v["bot_accounts"].to_string(),
+        )
+    })
 }
 
 /// Marks each space with the folder of yours it's in (`folder`), from the

@@ -147,6 +147,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("moderation", 1),
     ("mute", 1),
     ("nodes", 1),
+    ("noise", 1),
     ("pins", 1),
     ("polls", 1),
     ("portfolios", 1),
@@ -647,6 +648,8 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_noise;
 #[cfg(test)]
 mod tests_parity;
 #[cfg(test)]

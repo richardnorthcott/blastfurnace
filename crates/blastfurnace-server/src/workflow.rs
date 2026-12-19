@@ -608,7 +608,9 @@ impl Server {
     pub(crate) fn wf_apply(&self, s: &mut Store, space: &str, op: Op) -> Result<()> {
         let ev = Event::new(space, &self.bot.account, &self.bot.key.public().id(), op)
             .sign(&self.bot.key);
-        s.host_apply(&ev)?;
+        let a = s.host_apply(&ev)?;
+        // Which workflow wrote it, if one runs (feature `noise`).
+        crate::everyday::noise::note_output(s, a.seq, space)?;
         Ok(())
     }
 
@@ -892,7 +894,7 @@ impl Server {
         if recent >= 60 {
             return Ok(json!({ "skipped": "ran 60 times this hour" }));
         }
-        let (ok, log) = self.run_steps(row, ev);
+        let (ok, log) = crate::everyday::noise::as_workflow(&row.id, || self.run_steps(row, ev));
         self.with_store(|s| {
             s.conn().execute(
                 "INSERT INTO srv_workflow_runs(id, workflow, at, trigger, ok, log) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

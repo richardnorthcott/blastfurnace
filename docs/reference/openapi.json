@@ -346,6 +346,20 @@
         },
         "type": "object"
       },
+      "attachments.DownloadQ": {
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "exp": {
+            "type": "integer"
+          },
+          "sig": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "attachments.Finish": {
         "properties": {
           "mime": {
@@ -1561,6 +1575,66 @@
         ],
         "type": "object"
       },
+      "everyday.noise.ApplyB": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/everyday.noise.ApplyItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "everyday.noise.ApplyItem": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "kind",
+          "target"
+        ],
+        "type": "object"
+      },
+      "everyday.noise.DaysQ": {
+        "properties": {
+          "days": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "everyday.noise.SinceQ": {
+        "properties": {
+          "since": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "everyday.noise.UndoB": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "everyday.personal.FolderReq": {
         "properties": {
           "id": {
@@ -1747,6 +1821,9 @@
       },
       "floor.ReviewB": {
         "properties": {
+          "at": {
+            "description": "Rust type `blastfurnace_proto::ReviewAt`, not described here"
+          },
           "note": {
             "type": "string"
           },
@@ -4028,7 +4105,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 531 operations on 425 paths. Of 240 request bodies, 136 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 106 query extractors, 96 are typed. Answers are built with `json!`, so 334 of 490 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 540 operations on 432 paths. Of 245 request bodies, 138 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 109 query extractors, 99 are typed. Answers are built with `json!`, so 337 of 499 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -15690,6 +15767,7 @@
     },
     "/v1/files/uploads": {
       "post": {
+        "description": "`POST /v1/files/uploads`: starts an upload with the body (streamed in, up to the server's limit). With `name`, it is finished at once.",
         "externalDocs": {
           "description": "8.8 Other feature APIs",
           "url": "../spec/blastfurnace-protocol-1.0.md#88-other-feature-apis"
@@ -15736,8 +15814,11 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "file": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -15755,6 +15836,7 @@
             "bearer": []
           }
         ],
+        "summary": "`POST /v1/files/uploads`: starts an upload with the body (streamed in, up to the server's limit).",
         "tags": [
           "attachments"
         ],
@@ -15854,12 +15936,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "size": {},
-                    "upload": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -15877,6 +15955,7 @@
             "bearer": []
           }
         ],
+        "summary": "`POST /v1/files/uploads/{id}?offset=`: more of an upload, streamed in.",
         "tags": [
           "attachments"
         ],
@@ -16008,6 +16087,30 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exp",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sig",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -16319,6 +16422,70 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "attachments::text"
+      }
+    },
+    "/v1/files/{id}/url": {
+      "post": {
+        "externalDocs": {
+          "description": "Run checks (run.checks)",
+          "url": "../protocol/agents.md#run-checks-runchecks"
+        },
+        "operationId": "post_v1_files_id_url",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "ttl": {},
+                    "url": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/files/{id}/url {ttl?}` → `{url, expires_at, ttl}`: a link to a file the caller may read that works without the bearer token.",
+        "tags": [
+          "attachments"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "attachments::url_route"
       }
     },
     "/v1/firewall": {
@@ -21431,6 +21598,293 @@
         "x-blastfurnace-handler": "everyday::personal::mutes_put"
       }
     },
+    "/v1/noise": {
+      "get": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "get_v1_noise",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::noise_get"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "put_v1_noise",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::noise_put"
+      }
+    },
+    "/v1/noise/apply": {
+      "post": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "post_v1_noise_apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/everyday.noise.ApplyB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::apply_post"
+      }
+    },
+    "/v1/noise/digest": {
+      "get": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "get_v1_noise_digest",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "groups": {},
+                    "since": {},
+                    "spaces": {},
+                    "total": {},
+                    "until": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::digest_get"
+      }
+    },
+    "/v1/noise/suggestions": {
+      "get": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "get_v1_noise_suggestions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::suggestions_get"
+      }
+    },
+    "/v1/noise/undo": {
+      "post": {
+        "externalDocs": {
+          "description": "Reduce noise (noise)",
+          "url": "../protocol/chat.md#reduce-noise-noise"
+        },
+        "operationId": "post_v1_noise_undo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/everyday.noise.UndoB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "undone": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "everyday"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "everyday::noise::undo_post"
+      }
+    },
     "/v1/password": {
       "post": {
         "externalDocs": {
@@ -21550,6 +22004,7 @@
                     },
                     "folders": {},
                     "mutes": {},
+                    "noise": {},
                     "prefs": {},
                     "rev": {}
                   },
@@ -23750,6 +24205,113 @@
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "floor::list",
         "x-blastfurnace-query": "free-form"
+      }
+    },
+    "/v1/runs/{id}/checks": {
+      "get": {
+        "externalDocs": {
+          "description": "Run checks (run.checks)",
+          "url": "../protocol/agents.md#run-checks-runchecks"
+        },
+        "operationId": "get_v1_runs_id_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/runs/{id}/checks`: the run's checks, each verified against its signed event, and the verdict (feature `run.checks`).",
+        "tags": [
+          "floor"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "floor::checks"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Run checks (run.checks)",
+          "url": "../protocol/agents.md#run-checks-runchecks"
+        },
+        "operationId": "post_v1_runs_id_checks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Rust type `CheckInput`, not described here",
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/runs/{id}/checks`: the `run_check` op to sign with the caller's device (the run's agent, its node, or who asked).",
+        "tags": [
+          "floor"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "floor::record_check"
       }
     },
     "/v1/runs/{id}/control": {
