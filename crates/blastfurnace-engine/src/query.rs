@@ -8,8 +8,8 @@
 
 use crate::Store;
 use anyhow::{anyhow, ensure, Result};
-use blastfurnace_proto::text::{self, CodeBlock, DiffLine};
 use blastfurnace_proto::noise::{Item, Signal, Source};
+use blastfurnace_proto::text::{self, CodeBlock, DiffLine};
 use blastfurnace_proto::{AccountInfo, PostType};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
@@ -1406,18 +1406,19 @@ impl Store {
         let noise = self.noise()?;
         type Reason = (String, i64, Signal, Option<String>);
         let mut reasons: HashMap<String, Vec<Reason>> = HashMap::new();
-        let mut add = |post: String, why: String, weight: i64, signal: Signal, author: Option<String>| {
-            // Muted: only direct mentions, and only when the mute lets them.
-            if let Some(m) = muted.get(&post) {
-                if !(*m && why.ends_with("mentioned you")) {
-                    return;
+        let mut add =
+            |post: String, why: String, weight: i64, signal: Signal, author: Option<String>| {
+                // Muted: only direct mentions, and only when the mute lets them.
+                if let Some(m) = muted.get(&post) {
+                    if !(*m && why.ends_with("mentioned you")) {
+                        return;
+                    }
                 }
-            }
-            let e = reasons.entry(post).or_default();
-            if !e.iter().any(|r| r.0 == why) {
-                e.push((why, weight, signal, author));
-            }
-        };
+                let e = reasons.entry(post).or_default();
+                if !e.iter().any(|r| r.0 == why) {
+                    e.push((why, weight, signal, author));
+                }
+            };
         let unread_join = "JOIN posts p ON p.id = x.post AND p.deleted = 0
              JOIN members m ON m.space = p.space AND m.account = ?1
              LEFT JOIN readstate r ON r.post = p.id AND r.account = ?1
@@ -1446,10 +1447,20 @@ impl Store {
             for (post, who, h, author, sla) in rows {
                 let who = who.unwrap_or_else(|| "Someone".into());
                 if h == handle {
-                    let sig = if sla { Signal::SlaBreach } else { Signal::Mention };
+                    let sig = if sla {
+                        Signal::SlaBreach
+                    } else {
+                        Signal::Mention
+                    };
                     add(post, format!("{who} mentioned you"), 30, sig, Some(author));
                 } else {
-                    add(post, format!("{who} mentioned @{h}"), 20, Signal::GroupMention, Some(author));
+                    add(
+                        post,
+                        format!("{who} mentioned @{h}"),
+                        20,
+                        Signal::GroupMention,
+                        Some(author),
+                    );
                 }
             }
         }
@@ -1471,10 +1482,18 @@ impl Store {
             );
             let mut st = self.conn.prepare(&sql)?;
             let rows: Vec<(String, String, String)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
             for (post, word, author) in rows {
-                add(post, format!("mentions \"{word}\""), 10, Signal::Keyword, Some(author));
+                add(
+                    post,
+                    format!("mentions \"{word}\""),
+                    10,
+                    Signal::Keyword,
+                    Some(author),
+                );
             }
         }
         // Replies to your comments, or to your post.
@@ -1486,7 +1505,9 @@ impl Store {
             );
             let mut st = self.conn.prepare(&sql)?;
             let rows: Vec<(String, Option<String>, String)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
             for (post, who, author) in rows {
                 add(
@@ -1530,7 +1551,9 @@ impl Store {
             );
             let mut st = self.conn.prepare(&sql)?;
             let rows: Vec<(String, Option<String>, String)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
             for (post, who, agent) in rows {
                 add(
@@ -1554,7 +1577,9 @@ impl Store {
             );
             let mut st = self.conn.prepare(&sql)?;
             let rows: Vec<(String, Option<String>, String)> = st
-                .query_map(params![viewer, handle, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .query_map(params![viewer, handle, now], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect::<Result<_, _>>()?;
             for (post, who, by) in rows {
                 add(
@@ -1578,7 +1603,9 @@ impl Store {
             for (text, weight, signal, author) in rs {
                 let item = Item {
                     signal,
-                    source: author.as_deref().map_or(Source::Person, |a| noise.source(self, a)),
+                    source: author
+                        .as_deref()
+                        .map_or(Source::Person, |a| noise.source(self, a)),
                     author: author.as_deref(),
                     workflow: None,
                     followed: card.followed,

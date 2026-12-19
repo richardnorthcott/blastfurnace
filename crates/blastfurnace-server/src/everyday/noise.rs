@@ -103,9 +103,7 @@ pub fn bots(s: &Store) -> Result<Vec<String>> {
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     if let Ok(mut q) = s.conn().prepare("SELECT account FROM srv_apps") {
-        let v: Vec<String> = q
-            .query_map([], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
+        let v: Vec<String> = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         out.extend(v);
     }
     out.sort();
@@ -129,7 +127,8 @@ fn opt_enum<T: serde::de::DeserializeOwned>(b: &Value, k: &str, what: &str) -> R
     match b.get(k) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => Ok(Some(
-            serde_json::from_value(v.clone()).map_err(|_| anyhow::anyhow!("invalid: {k} is {what}"))?,
+            serde_json::from_value(v.clone())
+                .map_err(|_| anyhow::anyhow!("invalid: {k} is {what}"))?,
         )),
     }
 }
@@ -210,9 +209,11 @@ pub fn ctx(s: &Store, account: &str) -> Result<Option<Ctx>> {
     }
     let handle: String = s
         .conn()
-        .query_row("SELECT handle FROM accounts WHERE id = ?1", [account], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT handle FROM accounts WHERE id = ?1",
+            [account],
+            |r| r.get(0),
+        )
         .optional()?
         .unwrap_or_default();
     Ok(Some(Ctx {
@@ -285,7 +286,10 @@ pub fn notifies(
 
 fn card_breach(card: &Option<blastfurnace_proto::Card>) -> bool {
     card.as_ref().is_some_and(|c| {
-        c.kind == "sla" && c.fields.iter().any(|f| f.label == "State" && f.value == "breached")
+        c.kind == "sla"
+            && c.fields
+                .iter()
+                .any(|f| f.label == "State" && f.value == "breached")
     })
 }
 
@@ -420,7 +424,9 @@ fn classify_event(
     let v = if v.notifies() && signal != Signal::Mention {
         let space: Option<String> = s
             .conn()
-            .query_row("SELECT space FROM events WHERE seq = ?1", [seq], |r| r.get(0))
+            .query_row("SELECT space FROM events WHERE seq = ?1", [seq], |r| {
+                r.get(0)
+            })
             .optional()?;
         match (space, &post) {
             (Some(sp), Some(p)) if personal::muted(s, &c.account, &sp, p)?.is_some() => {
@@ -467,9 +473,11 @@ pub fn digest(s: &Store, account: &str, since: Option<i64>) -> Result<Value> {
     let st = settings(s, account)?;
     let handle: String = s
         .conn()
-        .query_row("SELECT handle FROM accounts WHERE id = ?1", [account], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT handle FROM accounts WHERE id = ?1",
+            [account],
+            |r| r.get(0),
+        )
         .optional()?
         .unwrap_or_default();
     let c = Ctx {
@@ -581,7 +589,11 @@ pub fn digest_text(s: &Store, account: &str, since: i64) -> Result<Option<String
         .collect();
     out.push_str(&format!(" ({}).\n", parts.join(", ")));
     for sp in d["spaces"].as_array().into_iter().flatten().take(5) {
-        out.push_str(&format!("\n**{}** ({})\n", sp["name"].as_str().unwrap_or(""), sp["count"]));
+        out.push_str(&format!(
+            "\n**{}** ({})\n",
+            sp["name"].as_str().unwrap_or(""),
+            sp["count"]
+        ));
         for p in sp["top"].as_array().into_iter().flatten() {
             out.push_str(&format!(
                 "- [{}](blastfurnace://post/{}) ({})\n",
@@ -666,7 +678,10 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
     }
     let tally = |posts: &HashSet<String>| -> (i64, i64) {
         let o = posts.iter().filter(|p| opened.contains(*p)).count() as i64;
-        let r: i64 = posts.iter().map(|p| mine.get(p).copied().unwrap_or(0)).sum();
+        let r: i64 = posts
+            .iter()
+            .map(|p| mine.get(p).copied().unwrap_or(0))
+            .sum();
         (o, r)
     };
     let mutes = personal::mutes(s, account)?;
@@ -683,7 +698,9 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
         let (o, r) = tally(posts);
         let name: String = s
             .conn()
-            .query_row("SELECT name FROM spaces WHERE id = ?1", [space], |x| x.get(0))
+            .query_row("SELECT name FROM spaces WHERE id = ?1", [space], |x| {
+                x.get(0)
+            })
             .unwrap_or_default();
         out.push(Tally {
             target: space.clone(),
@@ -706,7 +723,9 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
         };
         let name: String = s
             .conn()
-            .query_row("SELECT name FROM accounts WHERE id = ?1", [author], |x| x.get(0))
+            .query_row("SELECT name FROM accounts WHERE id = ?1", [author], |x| {
+                x.get(0)
+            })
             .unwrap_or_default();
         out.push(Tally {
             target: author.clone(),
@@ -726,7 +745,9 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
         let (o, r) = tally(&one);
         let name: String = s
             .conn()
-            .query_row("SELECT title FROM posts WHERE id = ?1", [post], |x| x.get(0))
+            .query_row("SELECT title FROM posts WHERE id = ?1", [post], |x| {
+                x.get(0)
+            })
             .unwrap_or_default();
         out.push(Tally {
             target: post.clone(),
@@ -746,7 +767,9 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
              LEFT JOIN srv_workflows w ON w.id = o.workflow
              WHERE o.at >= ?2 GROUP BY o.workflow",
         )?
-        .query_map(params![account, from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![account, from], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<Result<_, _>>()?;
     for (id, name, volume) in wf {
         if st.rules.contains_key(&id) {
@@ -792,9 +815,11 @@ pub fn suggestions(s: &Store, account: &str, days: i64) -> Result<Value> {
                 t.replied,
                 if t.replied == 1 { "" } else { "s" }
             );
-            Some(json!({"target": t.target, "kind": t.kind, "name": t.name, "volume": t.volume,
+            Some(
+                json!({"target": t.target, "kind": t.kind, "name": t.name, "volume": t.volume,
                         "opened": t.opened, "replied": t.replied, "score": score,
-                        "suggest": suggest, "reason": reason}))
+                        "suggest": suggest, "reason": reason}),
+            )
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -826,7 +851,8 @@ fn account_of(s: &Store, t: &str) -> Result<Option<String>> {
     {
         return Ok(Some(t.to_string()));
     }
-    Ok(s.account_by_handle(t.trim_start_matches('@'))?.map(|a| a.id))
+    Ok(s.account_by_handle(t.trim_start_matches('@'))?
+        .map(|a| a.id))
 }
 
 fn mute_row(s: &Store, account: &str, target: &str) -> Result<Value> {
@@ -849,7 +875,12 @@ fn restore_mute(s: &Store, account: &str, target: &str, prior: &Value) -> Result
     } else {
         s.conn().execute(
             "UPDATE srv_mutes SET until = ?3, mentions = ?4 WHERE account = ?1 AND target = ?2",
-            params![account, target, prior["until"].as_i64(), prior["mentions"].as_bool().unwrap_or(true)],
+            params![
+                account,
+                target,
+                prior["until"].as_i64(),
+                prior["mentions"].as_bool().unwrap_or(true)
+            ],
         )?;
     }
     personal::bump(s, account)?;
@@ -876,7 +907,10 @@ fn set_followed(s: &Store, account: &str, post: &str, on: bool) -> Result<()> {
 /// batch that `undo` reverts exactly.
 pub fn apply(s: &Store, account: &str, items: &[ApplyItem]) -> Result<Value> {
     ensure!(!items.is_empty(), "invalid: give items");
-    ensure!(items.len() <= MAX_ITEMS, "invalid: at most {MAX_ITEMS} items at once");
+    ensure!(
+        items.len() <= MAX_ITEMS,
+        "invalid: at most {MAX_ITEMS} items at once"
+    );
     // All or nothing.
     s.conn().execute_batch("SAVEPOINT noise_apply")?;
     match apply_all(s, account, items) {
@@ -968,14 +1002,23 @@ fn apply_all(s: &Store, account: &str, items: &[ApplyItem]) -> Result<Value> {
         }
         applied.push(json!({"target": t, "kind": it.kind, "action": it.action}));
     }
-    ensure!(st.rules.len() <= MAX_RULES, "invalid: at most {MAX_RULES} rules");
+    ensure!(
+        st.rules.len() <= MAX_RULES,
+        "invalid: at most {MAX_RULES} rules"
+    );
     if rules_changed {
         save(s, account, &st)?;
     }
     let id = new_id("nb");
     s.conn().execute(
         "INSERT INTO srv_noise_batches(id, account, items, undo, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, account, serde_json::to_string(&applied)?, serde_json::to_string(&undo)?, now_ms()],
+        params![
+            id,
+            account,
+            serde_json::to_string(&applied)?,
+            serde_json::to_string(&undo)?,
+            now_ms()
+        ],
     )?;
     Ok(json!({"id": id, "applied": applied}))
 }
@@ -1092,10 +1135,8 @@ async fn suggestions_get(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || {
-            srv.with_store(|s| suggestions(s, &a.account, q.days.unwrap_or(14)))
-        })
-        .await?,
+        blocking(move || srv.with_store(|s| suggestions(s, &a.account, q.days.unwrap_or(14))))
+            .await?,
     ))
 }
 

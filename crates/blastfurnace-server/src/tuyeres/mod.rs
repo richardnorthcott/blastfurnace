@@ -750,7 +750,9 @@ pub fn nudge(
     } else {
         blastfurnace_proto::noise::Signal::BotPost
     };
-    nudge_as(s, account, nudge, why, space, post, comment, reminder, signal)
+    nudge_as(
+        s, account, nudge, why, space, post, comment, reminder, signal,
+    )
 }
 
 /// As [`nudge`], saying what it is for the person's noise settings (an SLA

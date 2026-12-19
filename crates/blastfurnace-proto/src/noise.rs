@@ -349,10 +349,10 @@ pub fn classify_with(
                 Source::Person => Verdict::Hide,
             }
         }
-        Some(SourceAction::ResultsOnly) if item.source == Source::Agent => {
-            if item.signal != Signal::RunResult {
-                return Verdict::Fold(Fold::AgentProgress);
-            }
+        Some(SourceAction::ResultsOnly)
+            if item.source == Source::Agent && item.signal != Signal::RunResult =>
+        {
+            return Verdict::Fold(Fold::AgentProgress);
         }
         _ => {}
     }

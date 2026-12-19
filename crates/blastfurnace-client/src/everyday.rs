@@ -78,7 +78,14 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         }
         "noise_set" => {
             let mut b = json!({});
-            for k in ["level", "agents", "bots", "reactions", "threads_i_follow_only", "until"] {
+            for k in [
+                "level",
+                "agents",
+                "bots",
+                "reactions",
+                "threads_i_follow_only",
+                "until",
+            ] {
                 if let Some(v) = r.get(k) {
                     b[k] = v.clone();
                 }

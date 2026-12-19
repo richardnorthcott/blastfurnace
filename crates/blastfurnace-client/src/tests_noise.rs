@@ -58,7 +58,9 @@ fn register(c: &Client, url: &str, handle: &str, agent: bool) {
 }
 
 fn id(v: &Value, k: &str) -> String {
-    v[k].as_str().unwrap_or_else(|| panic!("no {k} in {v}")).to_string()
+    v[k].as_str()
+        .unwrap_or_else(|| panic!("no {k} in {v}"))
+        .to_string()
 }
 
 fn post(c: &Client, space: &str, title: &str) -> String {
@@ -186,10 +188,16 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
     assert_eq!(v["level"], "all", "{v}");
     assert_eq!(v["effective"]["bots"], "all");
     let n = needs(&aiko);
-    assert!(reasons(&n, &p1).iter().any(|r| r == "ken mentioned you"), "{n:?}");
+    assert!(
+        reasons(&n, &p1).iter().any(|r| r == "ken mentioned you"),
+        "{n:?}"
+    );
     let r2 = reasons(&n, &p2);
     assert!(r2.iter().any(|r| r == "ken gave you a task"), "{r2:?}");
-    assert!(r2.iter().any(|r| r == "builder answered your post"), "{r2:?}");
+    assert!(
+        r2.iter().any(|r| r == "builder answered your post"),
+        "{r2:?}"
+    );
     let rep = reports(&aiko);
     assert!(rep.contains(&p3) && rep.contains(&p4), "{rep:?}");
     assert!(feed_mark(&aiko, &space, &p2).is_null());
@@ -231,10 +239,7 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
     assert_eq!(n.len(), 2, "{n:?}");
     assert_eq!(reports(&aiko), vec![p3.clone()]);
     assert_eq!(feed_mark(&aiko, &space, &p4), json!({"hide": true}));
-    assert_eq!(
-        ok(&aiko, json!({"action": "needs_you_count"})),
-        json!(2)
-    );
+    assert_eq!(ok(&aiko, json!({"action": "needs_you_count"})), json!(2));
 
     // The same on another device of Aiko's, from the server.
     let aiko2 = client(&dir, "aiko-phone");
@@ -342,7 +347,10 @@ fn noise_applies_to_push_and_email() {
     };
     let before = last();
     comment(&ken, &p, "Kiln is warm");
-    assert_eq!(wakes(before), vec![("d_phone".to_string(), "h_phone".to_string())]);
+    assert_eq!(
+        wakes(before),
+        vec![("d_phone".to_string(), "h_phone".to_string())]
+    );
     ok(&aiko, json!({"action": "noise_set", "level": "less"}));
     let before = last();
     ok(&ken, json!({"action": "react", "target": p, "emoji": "🔥"}));
@@ -353,13 +361,21 @@ fn noise_applies_to_push_and_email() {
     assert!(wakes(before).is_empty(), "a plain comment at essential");
     let before = last();
     comment(&ken, &p, "@aiko the kiln is done");
-    assert_eq!(wakes(before).len(), 1, "a direct mention wakes at essential");
+    assert_eq!(
+        wakes(before).len(),
+        1,
+        "a direct mention wakes at essential"
+    );
     let before = last();
     ok(
         &ken,
         json!({"action": "task", "post": p, "title": "Unload the kiln", "owner": "aiko"}),
     );
-    assert_eq!(wakes(before).len(), 1, "work given to you wakes at essential");
+    assert_eq!(
+        wakes(before).len(),
+        1,
+        "work given to you wakes at essential"
+    );
 
     // Email: Aiko links her address on the email channel.
     let (relay, sent) = catcher();
@@ -369,13 +385,17 @@ fn noise_applies_to_push_and_email() {
     );
     let secret = id(&chan["show_once"], "inbound_secret");
     let code = id(
-        &ok(&aiko, json!({"action": "channel_link_code", "kind": "email"})),
+        &ok(
+            &aiko,
+            json!({"action": "channel_link_code", "kind": "email"}),
+        ),
         "code",
     );
     let hook = chan["webhook_url"].as_str().unwrap();
     let hook = format!("{url}{}", &hook[hook.find("/v1/").unwrap()..]);
-    let link = json!({"from": "Aiko <aiko@example.net>", "text": code, "message_id": "<l@example.net>"})
-        .to_string();
+    let link =
+        json!({"from": "Aiko <aiko@example.net>", "text": code, "message_id": "<l@example.net>"})
+            .to_string();
     let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     m.update(link.as_bytes());
     let r = reqwest::blocking::Client::new()
@@ -429,15 +449,37 @@ fn noise_applies_to_push_and_email() {
         .with_store(|s| {
             use blastfurnace_proto::noise::Signal;
             let sla = blastfurnace_server::tuyeres::nudge_as(
-                s, &me, "ng_1", "SLA missed", &space, Some(&p), None, false, Signal::SlaBreach,
+                s,
+                &me,
+                "ng_1",
+                "SLA missed",
+                &space,
+                Some(&p),
+                None,
+                false,
+                Signal::SlaBreach,
             )?;
             let nudge = blastfurnace_server::tuyeres::nudge(
-                s, &me, "ng_2", "This task went cold", &space, Some(&p), None, false,
+                s,
+                &me,
+                "ng_2",
+                "This task went cold",
+                &space,
+                Some(&p),
+                None,
+                false,
             )?;
             let digest =
                 blastfurnace_server::tuyeres::digest(s, &me, &space, &p, "Your digest", "…")?;
             let reminder = blastfurnace_server::tuyeres::nudge(
-                s, &me, "ng_3", "Check the kiln", &space, Some(&p), None, true,
+                s,
+                &me,
+                "ng_3",
+                "Check the kiln",
+                &space,
+                Some(&p),
+                None,
+                true,
             )?;
             Ok((sla, nudge, digest, reminder))
         })
@@ -449,7 +491,14 @@ fn noise_applies_to_push_and_email() {
         .with_store(|s| {
             Ok((
                 blastfurnace_server::tuyeres::nudge(
-                    s, &me, "ng_4", "This task went cold", &space, Some(&p), None, false,
+                    s,
+                    &me,
+                    "ng_4",
+                    "This task went cold",
+                    &space,
+                    Some(&p),
+                    None,
+                    false,
                 )?,
                 blastfurnace_server::tuyeres::digest(s, &me, &space, &p, "Your digest", "…")?,
             ))
@@ -461,7 +510,14 @@ fn noise_applies_to_push_and_email() {
     let nudge = srv
         .with_store(|s| {
             blastfurnace_server::tuyeres::nudge(
-                s, &me, "ng_5", "This task went cold", &space, Some(&p), None, false,
+                s,
+                &me,
+                "ng_5",
+                "This task went cold",
+                &space,
+                Some(&p),
+                None,
+                false,
             )
         })
         .unwrap();
@@ -486,7 +542,11 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
             ),
             "space",
         );
-        for (h, role) in [("ken", "member"), ("builder", "agent"), ("furnace", "agent")] {
+        for (h, role) in [
+            ("ken", "member"),
+            ("builder", "agent"),
+            ("furnace", "agent"),
+        ] {
             ok(
                 &aiko,
                 json!({"action": "add_member", "space": sp, "handle": h, "role": role}),
@@ -551,9 +611,15 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
     let b_id = id(&ok(&builder, json!({"action": "status"}))["account"], "id");
     let b = find(&b_id).unwrap_or_else(|| panic!("no builder in {sug}"));
-    assert_eq!((b["kind"].as_str(), b["suggest"].as_str()), (Some("agent"), Some("results_only")));
+    assert_eq!(
+        (b["kind"].as_str(), b["suggest"].as_str()),
+        (Some("agent"), Some("results_only"))
+    );
     let w = find(&wf).unwrap_or_else(|| panic!("no workflow in {sug}"));
-    assert_eq!((w["kind"].as_str(), w["volume"].as_i64()), (Some("workflow"), Some(3)));
+    assert_eq!(
+        (w["kind"].as_str(), w["volume"].as_i64()),
+        (Some("workflow"), Some(3))
+    );
     let t = find(&busy).unwrap_or_else(|| panic!("no thread in {sug}"));
     assert_eq!(t["suggest"], "unfollow");
     // Core is read and answered: if it shows at all, below Random.
@@ -589,7 +655,14 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     let batch = id(&a, "id");
     assert_eq!(a["applied"].as_array().unwrap().len(), 4);
     let mutes = ok(&aiko, json!({"action": "mutes"}));
-    assert!(mutes.as_array().unwrap().iter().any(|m| m["target"] == noisy), "{mutes}");
+    assert!(
+        mutes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["target"] == noisy),
+        "{mutes}"
+    );
     let g = ok(&aiko, json!({"action": "noise_get"}));
     assert_eq!(g["rules"][&b_id], "results_only", "{g}");
     assert_eq!(g["rules"][&wf], "mute");
@@ -623,8 +696,18 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
     let u = ok(&aiko, json!({"action": "noise_undo", "id": batch}));
     assert_eq!(u["undone"], 4);
     let mutes = ok(&aiko, json!({"action": "mutes"}));
-    assert!(!mutes.as_array().unwrap().iter().any(|m| m["target"] == noisy), "{mutes}");
-    assert_eq!(ok(&aiko, json!({"action": "noise_get"}))["rules"], rules_before);
+    assert!(
+        !mutes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["target"] == noisy),
+        "{mutes}"
+    );
+    assert_eq!(
+        ok(&aiko, json!({"action": "noise_get"}))["rules"],
+        rules_before
+    );
     assert!(followed(&aiko, &busy));
     let out: Value = serde_json::from_str(
         &aiko.call_json(&json!({"action": "noise_undo", "id": batch}).to_string()),
@@ -641,7 +724,10 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
         json!({"action": "workflow_run", "id": wf, "post": target}),
     );
     ok(&ken, json!({"action": "sync"}));
-    ok(&ken, json!({"action": "react", "target": busy, "emoji": "🎉"}));
+    ok(
+        &ken,
+        json!({"action": "react", "target": busy, "emoji": "🎉"}),
+    );
     let d = ok(&aiko, json!({"action": "noise_digest", "since": since}));
     let count = |k: &str| {
         d["groups"]

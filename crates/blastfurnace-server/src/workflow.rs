@@ -889,8 +889,7 @@ impl Server {
         if recent >= 60 {
             return Ok(json!({ "skipped": "ran 60 times this hour" }));
         }
-        let (ok, log) =
-            crate::everyday::noise::as_workflow(&row.id, || self.run_steps(row, ev));
+        let (ok, log) = crate::everyday::noise::as_workflow(&row.id, || self.run_steps(row, ev));
         self.with_store(|s| {
             s.conn().execute(
                 "INSERT INTO srv_workflow_runs(id, workflow, at, trigger, ok, log) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

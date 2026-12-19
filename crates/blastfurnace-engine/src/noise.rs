@@ -80,10 +80,7 @@ impl Noise {
             None => (card.author.id.as_str(), false),
         };
         let source = self.source(s, author);
-        let is_digest = card
-            .card
-            .as_ref()
-            .is_some_and(|c| c["kind"] == "digest");
+        let is_digest = card.card.as_ref().is_some_and(|c| c["kind"] == "digest");
         let signal = match source {
             _ if run => Signal::RunResult,
             Source::Bot if is_digest => Signal::BotDigest,
