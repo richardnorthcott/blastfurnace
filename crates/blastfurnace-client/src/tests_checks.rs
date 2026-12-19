@@ -13,11 +13,15 @@ use crate::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-/// A server with its own data folder; answers its address and the server.
-fn start() -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
+/// A server with its own data folder and saved admin settings (read at
+/// start); answers its address and the server.
+fn start_with(settings: Value) -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
+    store
+        .meta_set("admin_settings", &settings.to_string())
+        .unwrap();
     let srv = blastfurnace_server::Server::new(
         store,
         blastfurnace_server::Config {
@@ -48,6 +52,10 @@ fn start() -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
             .unwrap();
     });
     (format!("http://{addr}"), srv, dir)
+}
+
+fn start() -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
+    start_with(json!({}))
 }
 
 fn register(c: &Client, url: &str, handle: &str, agent: bool) {
@@ -225,7 +233,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
     let walk = &all["checks"][0];
     assert_eq!(walk["id"], check.as_str());
     assert_eq!(walk["signed_by"]["account"]["handle"], "builder");
-    assert_eq!(walk["finished_at"].is_i64(), true);
+    assert!(walk["finished_at"].is_i64());
     let ev = &walk["evidence"][0];
     assert_eq!(ev["kind"], "video");
     assert_eq!(ev["mime"], "video/mp4");
@@ -557,7 +565,8 @@ fn all_event(c: &Client, run: &str, check: &str) -> String {
 
 #[test]
 fn uploads_stream_in_one_request_and_report_the_limit() {
-    let (url, _srv, sd) = start();
+    // A 1 MB request limit: a request bigger than that still streams in.
+    let (url, _srv, sd) = start_with(json!({"upload_limit_mb": 1}));
     let dir = tempfile::tempdir().unwrap();
     let aiko = client(&dir, "aiko");
     register(&aiko, &url, "aiko", false);
@@ -619,6 +628,20 @@ fn uploads_stream_in_one_request_and_report_the_limit() {
         let b = std::fs::read(p.path()).unwrap();
         assert!(!b.windows(16).any(|w| w == &video[100..116]));
     }
+    // Past the upload limit, only a video is kept.
+    let notes = vec![b'x'; 1_200_000];
+    let one: Value = http
+        .post(format!("{url}/v1/files/uploads?name=notes.txt"))
+        .bearer_auth(&token)
+        .body(notes)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert!(
+        one["error"].as_str().unwrap_or("").contains("too big"),
+        "{one}"
+    );
     // The client's own upload takes the streaming path too.
     let files = tempfile::tempdir().unwrap();
     let p = files.path().join("big.webm");
