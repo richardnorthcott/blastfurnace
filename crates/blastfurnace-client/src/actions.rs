@@ -1039,6 +1039,21 @@ fn refuse_local(action: &str, r: &Value) -> Result<()> {
     if let Some(k) = LOCAL_KEYS.iter().find(|k| has(k)) {
         bail!("forbidden: {k} names a file on the server's machine; it works only on your own computer");
     }
+    // Evidence on a check is a list of objects (or one), each with its own
+    // file parameters.
+    let evidence = match r.get("evidence") {
+        Some(Value::Array(a)) => a.as_slice(),
+        Some(v) => std::slice::from_ref(v),
+        None => &[],
+    };
+    for k in LOCAL_KEYS {
+        if evidence
+            .iter()
+            .any(|e| e.get(k).is_some_and(|v| !v.is_null()))
+        {
+            bail!("forbidden: evidence {k} names a file on the server's machine; upload it and give its f_ id as file");
+        }
+    }
     Ok(())
 }
 

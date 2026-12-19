@@ -209,6 +209,20 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ),
         // Saving a file you may read to a path on the server's disk.
         ("file_download", json!({"file": "f_x", "to": p(&landing)})),
+        (
+            "evidence_fetch",
+            json!({"run": "r_x", "check": "k_x", "evidence": 0, "to": p(&landing)}),
+        ),
+        // Evidence files are named inside a list.
+        (
+            "record_check",
+            json!({"run": "r_x", "name": "t", "kind": "test", "status": "pass",
+                   "evidence": [{"local_file": p(&secret)}]}),
+        ),
+        (
+            "attach_evidence",
+            json!({"run": "r_x", "check": "k_x", "local_file": p(&secret)}),
+        ),
         ("memory_folder", json!({"folder": p(&vault)})),
         ("share", json!({"file": p(&secret), "space": studio})),
         ("skill_propose", json!({"dir": p(&skill)})),
