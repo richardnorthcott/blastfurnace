@@ -330,7 +330,13 @@ fn upload_state(srv: &Shared, account: &str, id: &str) -> Result<UpState> {
 }
 
 /// Seals `bytes` (at most a [`RECORD`]) as the upload's next record.
-fn upload_append(srv: &Shared, account: &str, id: &str, st: &mut UpState, bytes: &[u8]) -> Result<()> {
+fn upload_append(
+    srv: &Shared,
+    account: &str,
+    id: &str,
+    st: &mut UpState,
+    bytes: &[u8],
+) -> Result<()> {
     if bytes.is_empty() {
         return Ok(());
     }
@@ -445,7 +451,10 @@ async fn upload_stream(
             Some(Err(e)) => {
                 return Err(ApiError(
                     StatusCode::BAD_REQUEST,
-                    format!("invalid: the upload broke off ({e}); send it again from offset {}", st.size),
+                    format!(
+                        "invalid: the upload broke off ({e}); send it again from offset {}",
+                        st.size
+                    ),
                 ))
             }
             Some(Ok(f)) => {
@@ -1539,13 +1548,15 @@ pub const URL_TTL_DEFAULT: u64 = 300;
 
 /// The key file links are signed with, derived from the server's file key.
 fn url_key(s: &Store) -> Result<Vec<u8>> {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&master(s)?).map_err(|_| anyhow!("bad key"))?;
+    let mut m =
+        <Hmac<Sha256> as Mac>::new_from_slice(&master(s)?).map_err(|_| anyhow!("bad key"))?;
     m.update(b"blastfurnace-file-url-v1");
     Ok(m.finalize().into_bytes().to_vec())
 }
 
 fn url_mac(s: &Store, file: &str, account: &str, exp: i64) -> Result<Hmac<Sha256>> {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&url_key(s)?).map_err(|_| anyhow!("bad key"))?;
+    let mut m =
+        <Hmac<Sha256> as Mac>::new_from_slice(&url_key(s)?).map_err(|_| anyhow!("bad key"))?;
     m.update(format!("{file}\n{account}\n{exp}").as_bytes());
     Ok(m)
 }
@@ -1553,7 +1564,13 @@ fn url_mac(s: &Store, file: &str, account: &str, exp: i64) -> Result<Hmac<Sha256
 /// A link to the file that works without the bearer token until it
 /// expires, for players (AVPlayer) that can't send headers. It reads as
 /// `account`, who must still be able to read the file when it is used.
-pub fn signed_url(srv: &crate::Server, s: &Store, account: &str, file: &str, ttl: u64) -> Result<(String, i64)> {
+pub fn signed_url(
+    srv: &crate::Server,
+    s: &Store,
+    account: &str,
+    file: &str,
+    ttl: u64,
+) -> Result<(String, i64)> {
     let exp = now_ms() + (ttl.clamp(1, URL_TTL_MAX) * 1000) as i64;
     let sig = hex::encode(url_mac(s, file, account, exp)?.finalize().into_bytes());
     let base = srv.config.public_url.trim_end_matches('/');
@@ -1572,7 +1589,10 @@ fn check_signed(s: &Store, file: &str, q: &DownloadQ) -> Result<String> {
     url_mac(s, file, by, exp)?
         .verify_slice(&raw)
         .map_err(|_| anyhow!("unauthorized: that file link isn't good"))?;
-    ensure!(exp > now_ms(), "unauthorized: that file link has expired; ask for a new one");
+    ensure!(
+        exp > now_ms(),
+        "unauthorized: that file link has expired; ask for a new one"
+    );
     ensure!(
         exp <= now_ms() + (URL_TTL_MAX * 1000) as i64 + 60_000,
         "unauthorized: that file link isn't good"
@@ -2059,9 +2079,9 @@ pub(crate) async fn download_route(
     srv: State<Shared>,
     h: HeaderMap,
     id: Path<String>,
-    q: Option<Query<DownloadQ>>,
+    Query(q): Query<DownloadQ>,
 ) -> Result<Response, ApiError> {
-    download(srv, h, id, q.map(|q| q.0).unwrap_or_default()).await
+    download(srv, h, id, q).await
 }
 
 #[derive(Deserialize, Default)]
@@ -2077,14 +2097,17 @@ async fn url_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
-    body: Option<Json<UrlB>>,
+    body: Bytes,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    let b: UrlB = if body.iter().all(u8::is_ascii_whitespace) {
+        UrlB::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("invalid: {e}")))?
+    };
     fetch_remote(&srv, &a.account, &id).await?;
-    let ttl = body
-        .and_then(|b| b.0.ttl)
-        .unwrap_or(URL_TTL_DEFAULT)
-        .clamp(1, URL_TTL_MAX);
+    let ttl = b.ttl.unwrap_or(URL_TTL_DEFAULT).clamp(1, URL_TTL_MAX);
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || {

@@ -1199,12 +1199,12 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::Delete { target }
         | Op::GoalLink { target, .. }
         | Op::Attach { target, .. } => on(target)?,
-        Op::RunReview { run, .. }
-        | Op::RunArtifacts { run, .. }
-        | Op::RunCheck { run, .. } => match s.run(run)? {
-            Some(r) => post_visible(s, &r.post, from, 0)?,
-            None => false,
-        },
+        Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } | Op::RunCheck { run, .. } => {
+            match s.run(run)? {
+                Some(r) => post_visible(s, &r.post, from, 0)?,
+                None => false,
+            }
+        }
         // The encrypted group's history is structure: every copy needs
         // every commit to follow the epochs.
         Op::MlsCommit { .. } => true,

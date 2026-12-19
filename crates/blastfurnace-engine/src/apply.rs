@@ -1737,7 +1737,10 @@ fn apply(
                                 x.get(0)
                             })
                             .optional()?;
-                        ensure!(on.as_deref() == Some(run.as_str()), "no such check on this run");
+                        ensure!(
+                            on.as_deref() == Some(run.as_str()),
+                            "no such check on this run"
+                        );
                     }
                     let point = at.as_ref().map(serde_json::to_string).transpose()?;
                     c.execute(

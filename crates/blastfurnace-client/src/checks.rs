@@ -110,7 +110,10 @@ impl Client {
         let mut input = r.clone();
         let evidence: Vec<CheckEvidence> = match r.get("evidence") {
             None | Some(Value::Null) => vec![],
-            Some(Value::Array(a)) => a.iter().map(|e| self.evidence_from(e)).collect::<Result<_>>()?,
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|e| self.evidence_from(e))
+                .collect::<Result<_>>()?,
             Some(e) => vec![self.evidence_from(e)?],
         };
         input["evidence"] = json!(evidence);
@@ -122,7 +125,8 @@ impl Client {
         let input: CheckInput = serde_json::from_value(input).map_err(|e| {
             anyhow!("invalid: a check is {{run, name, kind, status, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}}: {e}")
         })?;
-        let plan = self.with_store(|st| st.plan_run_check(&sess.account, &sess.device, run, input))?;
+        let plan =
+            self.with_store(|st| st.plan_run_check(&sess.account, &sess.device, run, input))?;
         self.submit_plan(plan)
     }
 
@@ -160,7 +164,8 @@ impl Client {
             counts: c.counts,
             evidence,
         };
-        let plan = self.with_store(|st| st.plan_run_check(&sess.account, &sess.device, run, input))?;
+        let plan =
+            self.with_store(|st| st.plan_run_check(&sess.account, &sess.device, run, input))?;
         let mut out = self.submit_plan(plan)?;
         out["evidence"] = json!(index);
         Ok(out)
@@ -183,7 +188,11 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
             if let Some(t) = r["ttl"].as_u64() {
                 body["ttl"] = json!(t);
             }
-            c.post(&sess, &format!("/v1/files/{}/url", path_enc(s(r, "file")?)), &body)
+            c.post(
+                &sess,
+                &format!("/v1/files/{}/url", path_enc(s(r, "file")?)),
+                &body,
+            )
         }
         "evidence_fetch" => {
             let sess = c.require_session()?;
@@ -203,7 +212,10 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
             if !ck.signature_ok {
                 bail!("invalid: check {check}'s record doesn't match its signature; its evidence isn't fetched");
             }
-            let file = e.file.as_deref().context("invalid: that evidence is a link, not a file")?;
+            let file = e
+                .file
+                .as_deref()
+                .context("invalid: that evidence is a link, not a file")?;
             let mut out = c.file_download(&sess, file, s(r, "to")?, None, e.sha256.as_deref())?;
             out["evidence"] = json!(e);
             Ok(out)

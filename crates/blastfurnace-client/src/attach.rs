@@ -76,7 +76,10 @@ impl Client {
                 let left = total - sent;
                 let r = self.send(
                     self.http
-                        .post(self.url(&sess.server, &format!("/v1/files/uploads/{i}?offset={sent}")))
+                        .post(self.url(
+                            &sess.server,
+                            &format!("/v1/files/uploads/{i}?offset={sent}"),
+                        ))
                         .bearer_auth(&sess.token)
                         .header("content-type", "application/octet-stream")
                         .body(reqwest::blocking::Body::sized(g.take(left), left))
@@ -395,7 +398,13 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
                     Duration::from_secs(60),
                 );
             }
-            c.file_download(&sess, id, s(r, "to")?, r["range"].as_str(), r["sha256"].as_str())
+            c.file_download(
+                &sess,
+                id,
+                s(r, "to")?,
+                r["range"].as_str(),
+                r["sha256"].as_str(),
+            )
         }
         "attachments" => {
             let mut q = vec![];

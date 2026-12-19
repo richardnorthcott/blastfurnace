@@ -1568,7 +1568,8 @@ impl Op {
                     );
                     a.check.as_deref().map(check_id).transpose()?;
                     ensure!(
-                        a.evidence.is_none_or(|e| (e as usize) < checks::MAX_EVIDENCE),
+                        a.evidence
+                            .is_none_or(|e| (e as usize) < checks::MAX_EVIDENCE),
                         "no such evidence"
                     );
                 }

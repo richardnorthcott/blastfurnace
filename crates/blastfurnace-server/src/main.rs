@@ -337,10 +337,7 @@ fn main() -> Result<()> {
             }
             blastfurnace_server::admin::set_flags(&flagged);
             if let Some(mb) = video_limit_mb {
-                anyhow::ensure!(
-                    (1..=16_384).contains(&mb),
-                    "--video-limit-mb is 1 to 16384"
-                );
+                anyhow::ensure!((1..=16_384).contains(&mb), "--video-limit-mb is 1 to 16384");
                 blastfurnace_server::admin::set_video_limit_flag(mb);
             }
             let name = if name == "Blastfurnace" {

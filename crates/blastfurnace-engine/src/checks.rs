@@ -13,7 +13,9 @@
 
 use crate::{FloorPlan, Person, Store};
 use anyhow::{anyhow, ensure, Result};
-use blastfurnace_proto::{checks::verdict, CheckCounts, CheckEvidence, Op, PublicDeviceKey, Signed};
+use blastfurnace_proto::{
+    checks::verdict, CheckCounts, CheckEvidence, Op, PublicDeviceKey, Signed,
+};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -328,9 +330,9 @@ impl Store {
                 *h = h.to_ascii_lowercase();
             }
         }
-        let finished_at = input.finished_at.or_else(|| {
-            (input.status != "running").then_some(now)
-        });
+        let finished_at = input
+            .finished_at
+            .or_else(|| (input.status != "running").then_some(now));
         let op = Op::RunCheck {
             run: run.to_string(),
             check: check.clone(),

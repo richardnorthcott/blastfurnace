@@ -76,6 +76,11 @@ fn sha(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
 }
 
+fn checks(c: &Client, run: &str) -> Value {
+    ok(c, json!({"action": "sync"}));
+    ok(c, json!({"action": "run_checks", "run": run}))
+}
+
 fn summary(c: &Client, run: &str) -> Value {
     ok(c, json!({"action": "sync"}));
     let all = ok(c, json!({"action": "runs", "limit": 200}));
@@ -212,7 +217,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
     );
 
     // A member reads them, each verified against its signature.
-    let all = ok(&ken, json!({"action": "run_checks", "run": run}));
+    let all = checks(&ken, &run);
     assert_eq!(all["verdict"], "pass", "{all}");
     assert_eq!(all["signature_ok"], true);
     assert_eq!(all["checks"].as_array().unwrap().len(), 3);
@@ -321,7 +326,10 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
     assert_eq!(r.bytes().unwrap().as_ref(), &video[2990..]);
     let r = get(Some(&format!("bytes={}-", video.len())), None);
     assert_eq!(r.status().as_u16(), 416);
-    assert_eq!(r.headers()["content-range"], format!("bytes */{}", video.len()));
+    assert_eq!(
+        r.headers()["content-range"],
+        format!("bytes */{}", video.len())
+    );
     let etag = format!("\"{}\"", sha(&video));
     assert_eq!(get(Some("bytes=0-9"), Some(&etag)).status().as_u16(), 206);
     let r = get(Some("bytes=0-9"), Some("\"stale\""));
@@ -335,7 +343,10 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
         .unwrap()
         .trim_start_matches("http://127.0.0.1")
         .to_string();
-    assert!(path.starts_with(&format!("/v1/files/{file}?exp=")), "{path}");
+    assert!(
+        path.starts_with(&format!("/v1/files/{file}?exp=")),
+        "{path}"
+    );
     let r = http
         .get(format!("{url}{path}"))
         .header("range", "bytes=0-9")
@@ -346,7 +357,11 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
     // Changed, it's refused; so is the file without any token.
     let bad = path.replacen("sig=", "sig=00", 1);
     assert_eq!(
-        http.get(format!("{url}{bad}")).send().unwrap().status().as_u16(),
+        http.get(format!("{url}{bad}"))
+            .send()
+            .unwrap()
+            .status()
+            .as_u16(),
         401
     );
     let other_file = path.replacen(&file, "f_other", 1);
@@ -395,7 +410,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
         json!({"action": "attach_evidence", "run": run, "check": check, "local_file": ppath, "title": "Signed in"}),
     );
     assert_eq!(added["evidence"], 1);
-    let all = ok(&ken, json!({"action": "run_checks", "run": run}));
+    let all = checks(&ken, &run);
     assert_eq!(all["checks"][0]["evidence"][1]["kind"], "screenshot");
     assert_eq!(all["evidence_total"], 2);
 
@@ -471,9 +486,14 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
         .find(|c| c["id"] == back["request_comment"])
         .map(|c| c["body"].as_str().unwrap().to_string())
         .unwrap_or_default();
-    assert!(asked.starts_with("@builder The button still jumps here."), "{asked}");
     assert!(
-        asked.contains(&format!("[Sign-in walkthrough: Walkthrough at 0:01.200]({link})")),
+        asked.starts_with("@builder The button still jumps here."),
+        "{asked}"
+    );
+    assert!(
+        asked.contains(&format!(
+            "[Sign-in walkthrough: Walkthrough at 0:01.200]({link})"
+        )),
         "{asked}"
     );
     ok(&builder, json!({"action": "sync"}));
@@ -499,7 +519,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
         Ok(())
     })
     .unwrap();
-    let all = ok(&ken, json!({"action": "run_checks", "run": run}));
+    let all = checks(&ken, &run);
     assert_eq!(all["signature_ok"], false);
     assert_eq!(all["checks"][0]["signature_ok"], false);
     assert_eq!(all["checks"][1]["signature_ok"], true);
@@ -515,7 +535,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
         Ok(())
     })
     .unwrap();
-    let all = ok(&aiko, json!({"action": "run_checks", "run": run}));
+    let all = checks(&aiko, &run);
     assert_eq!(all["signature_ok"], false);
     assert_eq!(all["checks"][2]["signature_ok"], false);
     assert_eq!(all["checks"][0]["signature_ok"], true);
@@ -523,7 +543,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
 
 /// The event that signed a check, from a device's library.
 fn all_event(c: &Client, run: &str, check: &str) -> String {
-    let all = ok(c, json!({"action": "run_checks", "run": run}));
+    let all = checks(c, run);
     all["checks"]
         .as_array()
         .unwrap()

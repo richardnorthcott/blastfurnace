@@ -233,14 +233,21 @@ fn run_request(args: &[String]) -> Result<Option<Value>> {
                 m.insert(k, json!(v));
             }
             ("run_check", "started_at" | "finished_at") => {
-                m.insert(k, json!(v.parse::<i64>().context("a time is ms since 1970")?));
+                m.insert(
+                    k,
+                    json!(v.parse::<i64>().context("a time is ms since 1970")?),
+                );
             }
             ("run_check", "passed" | "failed" | "skipped") => {
                 counts.insert(k, json!(v.parse::<u64>().context("a count is a number")?));
             }
             ("run_check", "evidence") => evidence.push(json!({"local_file": path(&v)?})),
             ("attach_evidence", "kind" | "title" | "mime" | "device" | "poster" | "url") => {
-                let v = if k == "poster" && !v.starts_with("f_") { path(&v)? } else { v };
+                let v = if k == "poster" && !v.starts_with("f_") {
+                    path(&v)?
+                } else {
+                    v
+                };
                 m.insert(k, json!(v));
             }
             ("attach_evidence", "duration_ms") => {
@@ -577,8 +584,20 @@ mod tests {
             .to_string_lossy()
             .to_string();
         let r = request(&args(&[
-            "run", "check", "r_1", "--name", "Unit tests", "--kind", "test", "--status", "pass",
-            "--passed", "41", "--skipped=2", "--evidence", &vp,
+            "run",
+            "check",
+            "r_1",
+            "--name",
+            "Unit tests",
+            "--kind",
+            "test",
+            "--status",
+            "pass",
+            "--passed",
+            "41",
+            "--skipped=2",
+            "--evidence",
+            &vp,
         ]))
         .unwrap();
         assert_eq!(
@@ -588,7 +607,14 @@ mod tests {
                    "evidence": [{"local_file": vp}]})
         );
         let r = request(&args(&[
-            "run", "evidence", "r_1", "k_1", &vp, "--duration-ms", "4200", "--marker",
+            "run",
+            "evidence",
+            "r_1",
+            "k_1",
+            &vp,
+            "--duration-ms",
+            "4200",
+            "--marker",
             "1200:Signed in:pass",
         ]))
         .unwrap();

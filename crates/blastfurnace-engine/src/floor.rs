@@ -13,7 +13,8 @@
 use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunState, RunStep,
+    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunState,
+    RunStep,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -247,7 +248,14 @@ impl Store {
                             r.get(13)?,
                         ),
                         (r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?),
-                        (r.get(18)?, r.get(19)?, r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?),
+                        (
+                            r.get(18)?,
+                            r.get(19)?,
+                            r.get(20)?,
+                            r.get(21)?,
+                            r.get(22)?,
+                            r.get(23)?,
+                        ),
                     ))
                 },
             )?
@@ -703,12 +711,7 @@ impl Store {
             }
             if let Some(t) = a.t_ms {
                 let secs = t / 1000;
-                label = format!(
-                    "{label} at {}:{:02}.{:03}",
-                    secs / 60,
-                    secs % 60,
-                    t % 1000
-                );
+                label = format!("{label} at {}:{:02}.{:03}", secs / 60, secs % 60, t % 1000);
             }
             let label: String = label
                 .chars()

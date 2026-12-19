@@ -175,7 +175,10 @@ async fn record_check(
     let a = auth(&srv, &h).await?;
     Ok(Json(
         blocking(move || {
-            srv.with_store(|s| s.plan_run_check(&a.account, &a.device, &run, b).map(signable))
+            srv.with_store(|s| {
+                s.plan_run_check(&a.account, &a.device, &run, b)
+                    .map(signable)
+            })
         })
         .await?,
     ))
