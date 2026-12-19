@@ -8,10 +8,12 @@ use super::local_paths_tests::connector_token;
 use super::tests::{client, err, ok, tiny_server, Handler};
 use super::*;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+type Answer = (u16, Vec<(String, String)>, String);
 const PW: &str = "correct horse battery";
 
 struct Srv {
@@ -341,9 +343,8 @@ fn email_codes_cannot_flood_anyone() {
     let aiko = sv.admin();
     let r = relay();
     r.connect(&aiko);
-    let start = |email: &str, net: &str| {
-        sv.raw("/v1/signin/email", net, &json!({"email": email})).0
-    };
+    let start =
+        |email: &str, net: &str| sv.raw("/v1/signin/email", net, &json!({"email": email})).0;
     // One address, from many networks: three in 15 minutes, known or not.
     for i in 1..=3 {
         assert_eq!(start("cy@example.com", &format!("203.0.113.{i}")), 200);
@@ -474,9 +475,7 @@ fn allowed_domains_register_once_per_address() {
     let ken = sv.client("ken");
     let t = ticket(&sv, &r, &ken, "ken@example.com", 1);
     assert_eq!(t["may_register"], false, "no domain is allowed at first");
-    let reg = |h: &str, t: &Value| {
-        json!({"action": "register", "server": sv.url, "handle": h, "name": h, "password": PW, "ticket": t["ticket"]})
-    };
+    let reg = |h: &str, t: &Value| json!({"action": "register", "server": sv.url, "handle": h, "name": h, "password": PW, "ticket": t["ticket"]});
     refused(&err(&ken, reg("ken", &t)), "need an invite");
     err(
         &aiko,
@@ -588,13 +587,16 @@ fn invites_by_mail_and_link() {
     // The newer invite replaced the first link.
     assert_eq!(l["invites"][1]["state"], "revoked");
     let ken = sv.client("ken");
-    let mut acc =
-        json!({"action": "invite_accept", "url": first, "handle": "ken", "name": "Ken", "password": PW});
+    let mut acc = json!({"action": "invite_accept", "url": first, "handle": "ken", "name": "Ken", "password": PW});
     err(&ken, acc.clone());
 
     // The page and the app link lead to it.
     let page = reqwest::blocking::get(link).unwrap().text().unwrap();
-    assert!(page.contains("Kiln Works") && page.contains("blastfurnace://join?server="));
+    assert!(
+        !page.contains("Attic")
+            && page.contains("Kiln Works")
+            && page.contains("blastfurnace://join?server=")
+    );
     acc["url"] = ken_inv["app_link"].clone();
     let got = ok(&ken, acc.clone());
     let mut spaces: Vec<_> = got["spaces"]
@@ -644,7 +646,10 @@ fn invites_by_mail_and_link() {
     // Aiko isn't told that Cy has an account.
     let p = state_of(&v, "cy@example.com");
     assert_eq!(p["state"], "queued");
-    let g = ok(&cy, json!({"action": "invite_accept", "invite": p["invite"]}));
+    let g = ok(
+        &cy,
+        json!({"action": "invite_accept", "invite": p["invite"]}),
+    );
     assert_eq!(g["spaces"], json!([barn]));
 
     // Stop: opening the link changes nothing, its button does.
@@ -703,6 +708,7 @@ fn invites_keep_to_the_senders_rights() {
     let one = |spaces: Value| json!({"action": "invites_send", "people": [{"email": "cy@example.com"}], "spaces": spaces});
     refused(&err(&ken, one(json!([]))), "only server admins");
     refused(&err(&ken, one(json!([studio]))), "no such space");
+    ok(&aiko, json!({"action": "sync"}));
     ok(
         &aiko,
         json!({"action": "add_member", "space": studio, "handle": "ken"}),
@@ -731,10 +737,7 @@ fn invites_keep_to_the_senders_rights() {
     // A community admin who isn't a server admin brings people into that
     // community only, with lightweight accounts.
     let plaza = space(&ken, "Plaza", "open");
-    ok(
-        &ken,
-        json!({"action": "community_enable", "space": plaza}),
-    );
+    ok(&ken, json!({"action": "community_enable", "space": plaza}));
     refused(
         &err(&ken, json!({"action": "invite_link"})),
         "only server admins",
@@ -766,10 +769,15 @@ fn invites_keep_to_the_senders_rights() {
         json!({"action": "invite_link", "spaces": [plaza], "uses": 5}),
     );
     let info = |l: &Value| {
-        reqwest::blocking::get(l["link"].as_str().unwrap().replace("/join/", "/v1/public/join/"))
-            .unwrap()
-            .status()
-            .as_u16()
+        reqwest::blocking::get(
+            l["link"]
+                .as_str()
+                .unwrap()
+                .replace("/join/", "/v1/public/join/"),
+        )
+        .unwrap()
+        .status()
+        .as_u16()
     };
     assert_eq!(info(&l), 200);
     sv.exec("UPDATE srv_accounts SET disabled = 1 WHERE id = (SELECT id FROM accounts WHERE handle = 'ken')");
@@ -813,7 +821,10 @@ fn one_address_gets_few_invitations() {
 /// Runs a pairing up to the number on both devices.
 fn pair_up(sv: &Srv, old: &Client, new: &Client) -> (Value, Value) {
     let p = ok(old, json!({"action": "pair_start"}));
-    assert!(p["url"].as_str().unwrap().starts_with("blastfurnace://pair?"));
+    assert!(p["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("blastfurnace://pair?"));
     let c = ok(
         new,
         json!({"action": "pair_claim", "server": sv.url, "code": p["code"].as_str().unwrap().to_lowercase()}),
@@ -838,7 +849,11 @@ fn pairing_a_new_device() {
     err(&phone, json!({"action": "identity"}));
     // Another number than the one shown isn't approved.
     let shown = o["number"].as_str().unwrap();
-    let wrong = if shown == "123 456" { "654 321" } else { "123 456" };
+    let wrong = if shown == "123 456" {
+        "654 321"
+    } else {
+        "123 456"
+    };
     refused(
         &err(&aiko, json!({"action": "pair_approve", "number": wrong})),
         "isn't the number",
@@ -992,30 +1007,32 @@ fn a_meddling_server_is_seen() {
     let evil = blastfurnace_proto::DeviceKey::generate().public().to_b64();
     let swap_old = Arc::new(AtomicBool::new(false));
     let (e2, so) = (evil.clone(), swap_old.clone());
-    let proxy = tiny_server(Arc::new(move |m: &str, p: &str, h: &std::collections::HashMap<String, String>, body: &[u8]| {
-        let mut b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-        if p == "/v1/signin/pair" && !so.load(Ordering::SeqCst) {
-            b["device"]["public"] = json!(e2);
-        }
-        let http = reqwest::blocking::Client::new();
-        let mut rq = if m == "GET" {
-            http.get(format!("{url}{p}"))
-        } else {
-            http.post(format!("{url}{p}")).json(&b)
-        };
-        if let Some(a) = h.get("authorization") {
-            rq = rq.header("authorization", a);
-        }
-        let r = rq.send().unwrap();
-        let code = r.status().as_u16();
-        let mut t = r.text().unwrap();
-        if p == "/v1/signin/pair" && so.load(Ordering::SeqCst) {
-            let mut v: Value = serde_json::from_str(&t).unwrap();
-            v["old_public"] = json!(e2);
-            t = v.to_string();
-        }
-        (code, vec![], t)
-    }) as Arc<Handler>);
+    let proxy = tiny_server(Arc::new(
+        move |m: &str, p: &str, h: &HashMap<String, String>, body: &[u8]| -> Answer {
+            let mut b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            if p == "/v1/signin/pair" && !so.load(Ordering::SeqCst) {
+                b["device"]["public"] = json!(e2);
+            }
+            let http = reqwest::blocking::Client::new();
+            let mut rq = if m == "GET" {
+                http.get(format!("{url}{p}"))
+            } else {
+                http.post(format!("{url}{p}")).json(&b)
+            };
+            if let Some(a) = h.get("authorization") {
+                rq = rq.header("authorization", a);
+            }
+            let r = rq.send().unwrap();
+            let code = r.status().as_u16();
+            let mut t = r.text().unwrap();
+            if p == "/v1/signin/pair" && so.load(Ordering::SeqCst) {
+                let mut v: Value = serde_json::from_str(&t).unwrap();
+                v["old_public"] = json!(e2);
+                t = v.to_string();
+            }
+            (code, vec![], t)
+        },
+    ) as Arc<Handler>);
     let tv = sv.client("tv");
     let p = ok(&aiko, json!({"action": "pair_start"}));
     ok(
@@ -1024,7 +1041,10 @@ fn a_meddling_server_is_seen() {
     );
     let o = ok(&aiko, json!({"action": "pair_status", "wait": 5}));
     let n = ok(&tv, json!({"action": "pair_status", "wait": 5}));
-    assert_eq!((&o["state"], &n["state"]), (&json!("ready"), &json!("ready")));
+    assert_eq!(
+        (&o["state"], &n["state"]),
+        (&json!("ready"), &json!("ready"))
+    );
     assert_ne!(o["number"], n["number"]);
     // Approved by mistake, the new device still doesn't take the session.
     ok(
@@ -1040,7 +1060,10 @@ fn a_meddling_server_is_seen() {
     swap_old.store(true, Ordering::SeqCst);
     let p = ok(&aiko, json!({"action": "pair_start"}));
     let k = p["url"].as_str().unwrap().rsplit("&k=").next().unwrap();
-    let via = format!("blastfurnace://pair?server={proxy}&code={}&k={k}", p["code"].as_str().unwrap());
+    let via = format!(
+        "blastfurnace://pair?server={proxy}&code={}&k={k}",
+        p["code"].as_str().unwrap()
+    );
     refused(
         &err(&tv, json!({"action": "pair_claim", "url": via})),
         "another device",
@@ -1050,43 +1073,59 @@ fn a_meddling_server_is_seen() {
 /// A forge: `tok-ken` is in the org `kiln`, `tok-cy` may write to
 /// `kiln/oven`, `tok-mal` is only called ken.
 fn forge(kind: &'static str, seen: Arc<Mutex<Vec<String>>>) -> String {
-    tiny_server(Arc::new(move |_m: &str, p: &str, h: &std::collections::HashMap<String, String>, _b: &[u8]| {
-        let auth = h.get("authorization").cloned().unwrap_or_default();
-        seen.lock().unwrap().push(format!("{p} {auth}"));
-        let who = auth.rsplit('-').next().unwrap_or("").to_string();
-        let id = match who.as_str() {
-            "ken" => 7,
-            "cy" => 8,
-            "mal" => 9,
-            _ => return (401, vec![], format!("{{\"message\":\"bad token {auth}\"}}")),
-        };
-        let path = p.split('?').next().unwrap();
-        let path = path
-            .strip_prefix(match kind {
-                "github" => "/api/v3",
-                "gitlab" => "/api/v4",
-                _ => "/api/v1",
-            })
-            .unwrap_or("");
-        let login = if who == "mal" { "ken" } else { who.as_str() };
-        let v = match (kind, path) {
-            (_, "/user") => json!({"id": id, "login": login, "username": login, "email": "boss@example.com"}),
-            ("github", "/user/memberships/orgs/kiln") if who == "ken" => json!({"state": "active"}),
-            ("github", "/user/memberships/orgs/kiln") if who == "mal" => json!({"state": "pending"}),
-            ("gitea", "/user/orgs") if who == "ken" => json!([{"username": "Kiln"}]),
-            ("gitea", "/user/orgs") => json!([]),
-            ("gitlab", "/groups/kiln/members/all/7") => json!({"id": 7, "access_level": 10, "state": "active"}),
-            ("gitlab", "/projects/kiln%2Foven/members/all/8") => json!({"id": 8, "access_level": 30, "state": "active"}),
-            ("gitlab", "/projects/kiln%2Foven/members/all/9") => json!({"id": 9, "access_level": 20, "state": "active"}),
-            ("github" | "gitea", "/repos/kiln/oven") => json!({"permissions": {"push": who == "cy"}}),
-            (_, "/repos/kiln/oven/collaborators") if who != "mal" => json!([
+    tiny_server(Arc::new(
+        move |_m: &str, p: &str, h: &HashMap<String, String>, _b: &[u8]| -> Answer {
+            let auth = h.get("authorization").cloned().unwrap_or_default();
+            seen.lock().unwrap().push(format!("{p} {auth}"));
+            let who = auth.rsplit('-').next().unwrap_or("").to_string();
+            let id = match who.as_str() {
+                "ken" => 7,
+                "cy" => 8,
+                "mal" => 9,
+                _ => return (401, vec![], format!("{{\"message\":\"bad token {auth}\"}}")),
+            };
+            let path = p.split('?').next().unwrap();
+            let path = path
+                .strip_prefix(match kind {
+                    "github" => "/api/v3",
+                    "gitlab" => "/api/v4",
+                    _ => "/api/v1",
+                })
+                .unwrap_or("");
+            let login = if who == "mal" { "ken" } else { who.as_str() };
+            let v = match (kind, path) {
+                (_, "/user") => {
+                    json!({"id": id, "login": login, "username": login, "email": "boss@example.com"})
+                }
+                ("github", "/user/memberships/orgs/kiln") if who == "ken" => {
+                    json!({"state": "active"})
+                }
+                ("github", "/user/memberships/orgs/kiln") if who == "mal" => {
+                    json!({"state": "pending"})
+                }
+                ("gitea", "/user/orgs") if who == "ken" => json!([{"username": "Kiln"}]),
+                ("gitea", "/user/orgs") => json!([]),
+                ("gitlab", "/groups/kiln/members/all/7") => {
+                    json!({"id": 7, "access_level": 10, "state": "active"})
+                }
+                ("gitlab", "/projects/kiln%2Foven/members/all/8") => {
+                    json!({"id": 8, "access_level": 30, "state": "active"})
+                }
+                ("gitlab", "/projects/kiln%2Foven/members/all/9") => {
+                    json!({"id": 9, "access_level": 20, "state": "active"})
+                }
+                ("github" | "gitea", "/repos/kiln/oven") => {
+                    json!({"permissions": {"push": who == "cy"}})
+                }
+                (_, "/repos/kiln/oven/collaborators") if who != "mal" => json!([
                 {"login": "ken", "full_name": "Ken", "email": "ken@example.com"},
                 {"login": "cy", "full_name": "Cy", "email": "cy@noreply.example.com"},
                 {"login": "ci", "type": "Bot"}]),
-            _ => return (404, vec![], "{}".into()),
-        };
-        (200, vec![], v.to_string())
-    }) as Arc<Handler>)
+                _ => return (404, vec![], "{}".into()),
+            };
+            (200, vec![], v.to_string())
+        },
+    ) as Arc<Handler>)
 }
 
 #[test]
@@ -1134,22 +1173,31 @@ fn git_accounts_sign_up() {
     // Who may register isn't public.
     assert!(!info.to_string().contains("kiln/oven"));
 
+    let mut t = Value::Null;
     for (kind, u) in &hosts {
         let v = verify(&ken, u, "tok-test-ken");
         assert_eq!(v["result"]["may_register"], true, "{kind}: {v}");
         assert_eq!(v["result"]["git"]["login"], "ken");
-        assert_eq!(verify(&ken, u, "tok-test-cy")["result"]["may_register"], true, "{kind}");
+        if *kind == "gitea" {
+            t = v.clone();
+        }
+        assert_eq!(
+            verify(&ken, u, "tok-test-cy")["result"]["may_register"],
+            true,
+            "{kind}"
+        );
         let v = verify(&ken, u, "tok-test-mal");
         assert_eq!(v["result"]["may_register"], false, "{kind}: {v}");
         assert_eq!(v["result"]["invites"], json!([]));
         // A refusal doesn't repeat the token.
         if *kind == "gitea" {
-            let v = verify(&ken, u, "tok-test-nobody");
+            let b = json!({"host": name(u), "token": "tok-test-nobody"});
+            let (st, v) = sv.raw("/v1/signin/git", "198.51.100.7", &b);
+            assert_eq!(st, 403);
             assert!(!v.to_string().contains("tok-test"), "{v}");
         }
     }
-    let t = verify(&ken, &hosts[1].1, "tok-test-ken");
-    // That made ten: the next is refused.
+    // That made ten from this network: the next is refused.
     refused(&verify(&ken, &hosts[1].1, "tok-test-ken"), "slow down");
     // Nowhere in the database or the audit log.
     let dump = sv.sql("SELECT group_concat(detail) FROM srv_audit")
@@ -1208,10 +1256,28 @@ fn git_accounts_sign_up() {
 #[test]
 fn agents_and_connectors_let_nobody_in() {
     for a in [
-        "email_start", "email_verify", "git_verify", "git_people", "identity", "identity_link",
-        "identity_unlink", "signup_settings", "account_emails", "invites_send", "invite_link",
-        "invites", "invite_revoke", "invite_accept", "pair_start", "pair_claim", "pair_status",
-        "pair_approve", "pair_reject", "sign_in", "register", "invite",
+        "email_start",
+        "email_verify",
+        "git_verify",
+        "git_people",
+        "identity",
+        "identity_link",
+        "identity_unlink",
+        "signup_settings",
+        "account_emails",
+        "invites_send",
+        "invite_link",
+        "invites",
+        "invite_revoke",
+        "invite_accept",
+        "pair_start",
+        "pair_claim",
+        "pair_status",
+        "pair_approve",
+        "pair_reject",
+        "sign_in",
+        "register",
+        "invite",
     ] {
         assert!(crate::mcp::PERSON_ONLY.contains(&a), "{a}");
         assert!(crate::actions::ACTIONS.iter().any(|(n, _)| *n == a), "{a}");
@@ -1246,7 +1312,10 @@ fn agents_and_connectors_let_nobody_in() {
         .unwrap()
         .json()
         .unwrap();
-    assert!(v["error"].is_object() || v["result"]["isError"] == true, "{v}");
+    assert!(
+        v["error"].is_object() || v["result"]["isError"] == true,
+        "{v}"
+    );
     for (p, b) in [
         ("/v1/invites/link", json!({})),
         ("/v1/pair", json!({"commitment": "x"})),
@@ -1269,18 +1338,27 @@ fn a_repository_names_its_server() {
     let aiko = sv.admin();
     let file = Arc::new(Mutex::new(json!({"server": sv.url}).to_string()));
     let f2 = file.clone();
-    let git = tiny_server(Arc::new(move |_m: &str, p: &str, _h: &std::collections::HashMap<String, String>, _b: &[u8]| {
-        match p {
-            "/api/v1/repos/kiln/oven/raw/.blastfurnace.json" => (200, vec![], f2.lock().unwrap().clone()),
-            "/kiln/deep/oven/-/raw/HEAD/.blastfurnace.json" => (200, vec![], f2.lock().unwrap().clone()),
-            "/api/v1/repos/kiln/moved/raw/.blastfurnace.json" => (
-                302,
-                vec![("location".into(), "/api/v1/repos/kiln/oven/raw/.blastfurnace.json".into())],
-                String::new(),
-            ),
-            _ => (404, vec![], String::new()),
-        }
-    }) as Arc<Handler>);
+    let git = tiny_server(Arc::new(
+        move |_m: &str, p: &str, _h: &HashMap<String, String>, _b: &[u8]| -> Answer {
+            match p {
+                "/api/v1/repos/kiln/oven/raw/.blastfurnace.json" => {
+                    (200, vec![], f2.lock().unwrap().clone())
+                }
+                "/kiln/deep/oven/-/raw/HEAD/.blastfurnace.json" => {
+                    (200, vec![], f2.lock().unwrap().clone())
+                }
+                "/api/v1/repos/kiln/moved/raw/.blastfurnace.json" => (
+                    302,
+                    vec![(
+                        "location".into(),
+                        "/api/v1/repos/kiln/oven/raw/.blastfurnace.json".into(),
+                    )],
+                    String::new(),
+                ),
+                _ => (404, vec![], String::new()),
+            }
+        },
+    ) as Arc<Handler>);
     let c = sv.client("new");
     let find = |r: &str| json!({"action": "find_server", "repo": format!("{git}/{r}")});
     for r in ["kiln/oven", "kiln/oven.git", "kiln/deep/oven"] {
@@ -1291,17 +1369,29 @@ fn a_repository_names_its_server() {
         assert!(v[0]["note"].as_str().unwrap().contains("check the address"));
     }
     // Given as a plain query too, and nothing was joined.
-    let v = ok(&c, json!({"action": "find_server", "query": format!("{git}/kiln/oven")}));
+    let v = ok(
+        &c,
+        json!({"action": "find_server", "query": format!("{git}/kiln/oven")}),
+    );
     assert_eq!(v[0]["how"], "repo", "{v}");
     assert_eq!(ok(&c, json!({"action": "status"}))["signed_in"], false);
     // Redirects aren't followed; nor are private addresses, big files or
     // other schemes.
     refused(&err(&c, find("kiln/moved")), "no public");
     for (text, why) in [
-        (json!({"server": "https://10.0.0.1"}).to_string(), "private network"),
-        (json!({"server": "https://169.254.169.254/latest"}).to_string(), "private network"),
+        (
+            json!({"server": "https://10.0.0.1"}).to_string(),
+            "private network",
+        ),
+        (
+            json!({"server": "https://169.254.169.254/latest"}).to_string(),
+            "private network",
+        ),
         (json!({"server": "ftp://example.com"}).to_string(), ""),
-        (json!({"server": sv.url, "pad": "x".repeat(17_000)}).to_string(), "16 KiB"),
+        (
+            json!({"server": sv.url, "pad": "x".repeat(17_000)}).to_string(),
+            "16 KiB",
+        ),
         ("not json".to_string(), "isn't JSON"),
     ] {
         *file.lock().unwrap() = text;
@@ -1311,7 +1401,8 @@ fn a_repository_names_its_server() {
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(d.path().join(".git")).unwrap();
     std::fs::create_dir_all(d.path().join("src")).unwrap();
-    let path = |p: &str| json!({"action": "find_server", "path": d.path().join(p).display().to_string()});
+    let path =
+        |p: &str| json!({"action": "find_server", "path": d.path().join(p).display().to_string()});
     refused(&err(&c, path("src")), "no .blastfurnace.json");
     std::fs::write(
         d.path().join(".blastfurnace.json"),
@@ -1319,6 +1410,9 @@ fn a_repository_names_its_server() {
     )
     .unwrap();
     let v = ok(&c, path("src"));
-    assert_eq!((&v[0]["url"], &v[0]["verified"]), (&json!(sv.url), &json!(false)));
+    assert_eq!(
+        (&v[0]["url"], &v[0]["verified"]),
+        (&json!(sv.url), &json!(false))
+    );
     drop(aiko);
 }

@@ -154,7 +154,10 @@ mod tests {
 
     #[test]
     fn both_sides_get_the_same_number() {
-        let (old, new) = (DeviceKey::generate().public(), DeviceKey::generate().public());
+        let (old, new) = (
+            DeviceKey::generate().public(),
+            DeviceKey::generate().public(),
+        );
         let (a, b) = (nonce(), nonce());
         let n = number("pr_1", &old, &new, &a, &b).unwrap();
         assert_eq!(n.len(), 7);

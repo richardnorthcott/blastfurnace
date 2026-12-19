@@ -471,7 +471,10 @@ fn http() -> reqwest::blocking::Client {
 }
 
 /// A server's well-known document and signed company record, if it is one.
-pub(crate) fn probe(h: &reqwest::blocking::Client, url: &str) -> Option<(Value, Option<CompanyRecord>)> {
+pub(crate) fn probe(
+    h: &reqwest::blocking::Client,
+    url: &str,
+) -> Option<(Value, Option<CompanyRecord>)> {
     let url = url.trim_end_matches('/');
     let wk: Value = h
         .get(format!("{url}/.well-known/blastfurnace"))

@@ -441,6 +441,27 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   record; a name is looked up through the discovery table, and marked
   unverified unless DNS confirms it, since anyone can claim a name.
   Feature `discovery.names`.
+  A Git repository can name the server too, in `.blastfurnace.json`:
+  give its address, or the path of your checkout. That is always shown as
+  unverified.
+- **Start with your email address.** Type it, then the code you are mailed,
+  and see your accounts here and the invites waiting for you
+  (`email_start`, `email_verify`). Admins can let their own mail domains
+  register (`signup_settings`). The code says who you are; an existing
+  account still asks for its password. Feature `signin.email`.
+- **Invite people.** Up to 300 at once by mail, with a note and the spaces
+  they join (`invites_send`), or a link to hand round (`invite_link`); see
+  who accepted and revoke (`invites`, `invite_revoke`). Server admins
+  invite to the server, community admins to their community. Feature
+  `invites` 2.
+- **Pair a new device.** Scan a code from a device that is signed in,
+  compare the number on both screens, approve. The new device makes its own
+  key (`pair_start`, `pair_claim`, `pair_status`, `pair_approve`). Feature
+  `pairing`.
+- **Sign up with Git.** A token from GitHub, GitLab, Gitea or Forgejo shows
+  you are in an organization, or may write to a repository, that the admin
+  listed (`git_verify`); admins can list a repository's people to invite
+  (`git_people`). Feature `signup.git`.
 - **Web client.** Read and post from a browser at `/web`, no app needed.
   The browser is one more device: it makes its own key and signs what you
   post, so the server still can't post as you.

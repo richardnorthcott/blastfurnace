@@ -80,13 +80,20 @@ impl Host {
             KINDS.contains(&kind.as_str()),
             "invalid: kind of {host} is github, gitea, forgejo or gitlab"
         );
-        let min = if matches!(kind.as_str(), "gitlab") { 1 } else { 0 };
+        let min = if matches!(kind.as_str(), "gitlab") {
+            1
+        } else {
+            0
+        };
         let orgs = self
             .orgs
             .iter()
             .map(|o| {
                 let o = clean_path(o, 1)?;
-                ensure!(min == 1 || !o.contains('/'), "invalid: {o:?} isn't an organization");
+                ensure!(
+                    min == 1 || !o.contains('/'),
+                    "invalid: {o:?} isn't an organization"
+                );
                 Ok(o)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -130,7 +137,11 @@ impl Host {
 
     fn api(&self) -> String {
         crate::forge_write::api_base(
-            if self.kind == "forgejo" { "gitea" } else { &self.kind },
+            if self.kind == "forgejo" {
+                "gitea"
+            } else {
+                &self.kind
+            },
             &self.url,
         )
     }
@@ -307,8 +318,7 @@ async fn r_verify(
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
-                let (t, until) =
-                    issue_ticket(s, None, Some((&host.host, &w.id, &w.login)), ok)?;
+                let (t, until) = issue_ticket(s, None, Some((&host.host, &w.id, &w.login)), ok)?;
                 let mut v = ticket_answer(&srv, s, &t, until)?;
                 v["git"] = json!({"host": host.host, "login": w.login, "name": w.name});
                 Ok(v)
@@ -377,8 +387,12 @@ fn people_access(s: &Store, me: &str, b: &PeopleB) -> Result<(Host, String, Stri
             .optional()?
             .or(hook_token),
     };
-    let token =
-        token.with_context(|| format!("invalid: give a token for {} that may read the repository's collaborators", h.host))?;
+    let token = token.with_context(|| {
+        format!(
+            "invalid: give a token for {} that may read the repository's collaborators",
+            h.host
+        )
+    })?;
     Ok((h, path, token))
 }
 
@@ -388,14 +402,16 @@ async fn r_people(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PeopleB
     let a = person(&srv, &h).await?;
     limit(&srv, "git-people", &a.account, 20, 10)?;
     let s2 = srv.clone();
-    let ((host, path, token), lan) = blocking(move || {
-        s2.with_store(|s| Ok((people_access(s, &a.account, &b)?, Lan::of(s))))
-    })
-    .await?;
+    let ((host, path, token), lan) =
+        blocking(move || s2.with_store(|s| Ok((people_access(s, &a.account, &b)?, Lan::of(s)))))
+            .await?;
     let mut out = vec![];
     for page in 1..=10 {
         let p = match host.kind.as_str() {
-            "gitlab" => format!("/projects/{}/members/all?per_page=100&page={page}", enc(&path)),
+            "gitlab" => format!(
+                "/projects/{}/members/all?per_page=100&page={page}",
+                enc(&path)
+            ),
             "github" => format!("/repos/{path}/collaborators?per_page=100&page={page}"),
             _ => format!("/repos/{path}/collaborators?limit=50&page={page}"),
         };
@@ -420,7 +436,11 @@ async fn r_people(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PeopleB
                 .filter(|e| crate::desk::valid_email(e) && !e.contains("noreply"));
             out.push(json!({"login": crate::desk::clip(login, 100), "name": crate::desk::clip(name, 100), "email": email}));
         }
-        if n < if matches!(host.kind.as_str(), "gitlab" | "github") { 100 } else { 50 } {
+        if n < if matches!(host.kind.as_str(), "gitlab" | "github") {
+            100
+        } else {
+            50
+        } {
             break;
         }
     }

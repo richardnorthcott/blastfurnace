@@ -108,7 +108,10 @@ fn start(srv: &crate::Server, s: &Store, email: &str) -> Result<Started> {
     let mail = MailOut {
         from_name: server.clone(),
         to: email,
-        subject: format!("Your code for {server}").chars().take(200).collect(),
+        subject: format!("Your code for {server}")
+            .chars()
+            .take(200)
+            .collect(),
         text: format!(
             "Your code to sign in to {server} is:\n\n    {} {}\n\n\
              Type it in the app where you asked for it. It works once, for {} minutes.\n\

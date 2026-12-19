@@ -348,10 +348,7 @@ pub fn use_ticket(s: &Store, t: &Ticket) -> Result<()> {
         "UPDATE srv_signin_tickets SET used = 1 WHERE hash = ?1 AND used = 0",
         [&t.hash],
     )?;
-    ensure!(
-        n == 1,
-        "forbidden: that sign-in has expired; start again"
-    );
+    ensure!(n == 1, "forbidden: that sign-in has expired; start again");
     Ok(())
 }
 
@@ -465,7 +462,7 @@ fn ticket_answer(srv: &crate::Server, s: &Store, ticket: &str, until: i64) -> Re
     let invites = match &t.email {
         Some(e) => invites::open_for(s, e)?
             .iter()
-            .map(|i| i.shown(s))
+            .map(|i| i.shown(s, true))
             .collect::<Result<Vec<_>>>()?,
         None => vec![],
     };
@@ -572,9 +569,7 @@ fn identity(s: &Store, account: &str) -> Result<Value> {
         .query_row(
             "SELECT email, verified_at FROM srv_account_emails WHERE account = ?1",
             [account],
-            |r| {
-                Ok(json!({"email": r.get::<_, String>(0)?, "verified_at": r.get::<_, i64>(1)?}))
-            },
+            |r| Ok(json!({"email": r.get::<_, String>(0)?, "verified_at": r.get::<_, i64>(1)?})),
         )
         .optional()?;
     let mut q = s.conn().prepare(
@@ -627,11 +622,7 @@ struct UnlinkB {
 }
 
 /// Unlinks your address, or the Git account at `host`.
-async fn r_unlink(
-    State(srv): State<Shared>,
-    h: HeaderMap,
-    Query(b): Query<UnlinkB>,
-) -> ApiResult {
+async fn r_unlink(State(srv): State<Shared>, h: HeaderMap, Query(b): Query<UnlinkB>) -> ApiResult {
     let a = person(&srv, &h).await?;
     Ok(Json(
         blocking(move || {

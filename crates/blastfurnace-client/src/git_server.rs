@@ -162,10 +162,7 @@ fn get(url: &str) -> Result<Option<Vec<u8>>> {
 fn read_small(r: impl Read) -> Result<Vec<u8>> {
     let mut v = vec![];
     r.take(MAX + 1).read_to_end(&mut v)?;
-    ensure!(
-        v.len() as u64 <= MAX,
-        "too large: {FILE} is at most 16 KiB"
-    );
+    ensure!(v.len() as u64 <= MAX, "too large: {FILE} is at most 16 KiB");
     Ok(v)
 }
 
@@ -265,7 +262,10 @@ mod tests {
         };
         for (t, want) in [
             ("https://github.com/acme/app", r("github.com", "acme/app")),
-            ("https://github.com/acme/app.git", r("github.com", "acme/app")),
+            (
+                "https://github.com/acme/app.git",
+                r("github.com", "acme/app"),
+            ),
             ("git@github.com:acme/app.git", r("github.com", "acme/app")),
             (
                 "ssh://git@git.example.com:2222/acme/app.git",

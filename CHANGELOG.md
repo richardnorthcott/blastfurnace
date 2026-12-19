@@ -129,6 +129,32 @@ All notable changes are recorded here. The format follows
   `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
   `revoke_admin_key`.
 
+- **Getting people in**, described in `docs/protocol/onboarding.md`;
+  `/.well-known/blastfurnace` lists under `onboarding` which of these a
+  server offers now:
+  - Sign-in by email (`signin.email`): a mailed code becomes a ticket that
+    shows your accounts and invites, and registers where the admin allows
+    your domain. An existing account still needs its password (or pairing);
+    addresses are linked only by their owner. `email_start`,
+    `email_verify`, `identity`, `identity_link`, `identity_unlink`,
+    `account_emails`, `signup_settings`; `register` and `sign_in` take
+    `ticket`.
+  - Invites by mail and link, with spaces, a list and revoking (`invites`
+    2): `invites_send`, `invite_link`, `invites`, `invite_revoke`,
+    `invite_accept`. An invite stops working when its sender loses the
+    right to invite.
+  - Pairing a new device from a signed-in one (`pairing`): both show a
+    number made from both keys, and the old device signs the approval.
+    `pair_start`, `pair_claim`, `pair_status`, `pair_approve`,
+    `pair_reject`. New signature context `blastfurnace-pair-v1`.
+  - Signup with a GitHub, GitLab, Gitea or Forgejo account in an
+    organization or repository the admin lists (`signup.git`):
+    `git_verify`, `git_people`.
+  - `find_server` takes a Git repository's address, or a checkout's path,
+    and reads `.blastfurnace.json` (always unverified).
+  - `blastfurnace join`, `pair`, `invite`, `email` and `git` on the command
+    line.
+
 #### Federation, encryption and bridges
 
 - **Federation** (feature `federation`): two companies' servers can

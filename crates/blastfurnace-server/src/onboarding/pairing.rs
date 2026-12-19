@@ -163,10 +163,7 @@ fn claim(s: &Store, b: &ClaimB) -> Result<Value> {
     let pk = PublicDeviceKey::from_b64(&b.device.public).context("invalid: bad device key")?;
     let secret = db::random_token();
     let code = sha(&pair::clean_code(&b.code));
-    let name = crate::desk::clip(
-        &b.device.name.replace(|c: char| c.is_control(), " "),
-        80,
-    );
+    let name = crate::desk::clip(&b.device.name.replace(|c: char| c.is_control(), " "), 80);
     // In one statement, so only one claim can win.
     let n = s.conn().execute(
         "UPDATE srv_pairs SET state = 'claimed', claim = ?2, new_public = ?3, new_name = ?4
@@ -174,14 +171,18 @@ fn claim(s: &Store, b: &ClaimB) -> Result<Value> {
         params![code, sha(&secret), pk.to_b64(), name, now_ms()],
     )?;
     ensure!(n == 1, "forbidden: that code is wrong or has expired");
-    let id: String = s.conn().query_row(
-        "SELECT id FROM srv_pairs WHERE code = ?1",
-        [&code],
-        |r| r.get(0),
-    )?;
+    let id: String =
+        s.conn()
+            .query_row("SELECT id FROM srv_pairs WHERE code = ?1", [&code], |r| {
+                r.get(0)
+            })?;
     let r = claimed(s, &id, &secret)?;
-    let old = s.device(&r.old_device)?.context("not found: no such pairing")?;
-    let a = s.account(&r.account)?.context("not found: no such pairing")?;
+    let old = s
+        .device(&r.old_device)?
+        .context("not found: no such pairing")?;
+    let a = s
+        .account(&r.account)?
+        .context("not found: no such pairing")?;
     db::audit(
         s,
         &r.account,
@@ -249,8 +250,10 @@ fn decide(s: &Store, a: &Authed, id: &str, b: &DecideB) -> Result<Value> {
             !matches!(r.state(), "done" | "approved"),
             "invalid: that pairing is finished; sign the device out instead"
         );
-        s.conn()
-            .execute("UPDATE srv_pairs SET state = 'rejected' WHERE id = ?1", [id])?;
+        s.conn().execute(
+            "UPDATE srv_pairs SET state = 'rejected' WHERE id = ?1",
+            [id],
+        )?;
         db::audit(s, &a.account, "pair_rejected", id)?;
         return Ok(json!({"pair": id, "state": "rejected"}));
     }

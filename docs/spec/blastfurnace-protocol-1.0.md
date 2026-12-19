@@ -1420,7 +1420,7 @@ the core ops whether or not it does.
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
-| `invites` | `POST /v1/admin/invites` | [§8.6](#86-invites-and-administration) |
+| `invites` | `POST /v1/admin/invites`; version 2 adds mailed invites and links ([protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2)) | [§8.6](#86-invites-and-administration) |
 | `audit` | `GET /v1/admin/audit` | [§8.6](#86-invites-and-administration) |
 | `open_registration` | Present when registration is open | [§8.4](#84-accounts-sessions-and-devices) |
 | `view` | Server-built views for clients without a replica | [§8.7](#87-views) |
@@ -1565,11 +1565,15 @@ already that account's), so every event the device signs can be checked.
   unique on the server. `furnace` is reserved.
 - `name` (optional, default the handle), `invite` (optional), `agent`
   (optional, default false: an account for a bot).
+- `ticket` (optional, features `signin.email` and `signup.git`): proof of a
+  mail address or Git account, which can stand in for an invite. The answer
+  may then also say which spaces were joined, in `spaces`
+  ([protocol/onboarding.md](../protocol/onboarding.md#tickets)).
 - The server MUST refuse a malformed device key, and a key that already
   belongs to another account.
 - Registration is allowed for the first account on the server, when
-  registration is open, or with a valid, unused, unexpired invite;
-  otherwise 403. The first account becomes the server's admin.
+  registration is open, with a valid, unused, unexpired invite, or with a
+  ticket the server's rules accept; otherwise 403. The first account becomes the server's admin.
 - Password rules are the server's; the reference server needs at least 10
   characters.
 
@@ -1577,7 +1581,9 @@ Answer: `{"token", "account": {id, handle, name, agent}, "device": "d_…", "adm
 
 **`POST /v1/login`** (no token): `{handle, password, device: {public, name?}}`;
 the same answer. Wrong credentials: 401. A device key that belongs to
-another account, or that was revoked: refused (4xx).
+another account, or that was revoked: refused (4xx). It MAY carry a
+`ticket`, which says whose account it is; a server MUST still check the
+password ([protocol/onboarding.md](../protocol/onboarding.md#tickets)).
 
 **`POST /v1/logout`**: ends the session of the token sent. Answer `{"ok": true}`.
 
@@ -1681,6 +1687,8 @@ admin makes so). Non-admins get 403.
 
 - *Feature `invites`*: **`POST /v1/admin/invites`** answers
   `{"code", "expires_in_days"}`: a one-time code for `POST /v1/register`.
+  Version 2 adds invites by mail and link
+  ([protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2)).
 - *Feature `audit`*: **`GET /v1/admin/audit`** answers the server's audit
   log, a hash chain in which each entry's hash covers the previous one.
 

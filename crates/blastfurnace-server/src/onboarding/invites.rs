@@ -183,7 +183,10 @@ fn check(
         // A space the sender isn't in isn't said to exist.
         ensure!(s.role(sp, by)?.is_some(), "not found: no such space");
         let (name, kind) = space_kind(s, sp)?;
-        ensure!(kind != "dm", "invalid: nobody is invited to a direct message");
+        ensure!(
+            kind != "dm",
+            "invalid: nobody is invited to a direct message"
+        );
         ensure!(
             may_add(s, by, sp)?,
             "forbidden: only space admins can invite people to {name}"
@@ -217,7 +220,9 @@ pub fn by_code(s: &Store, code: &str) -> Result<Option<Invite>> {
     let i = s
         .conn()
         .query_row(
-            &format!("SELECT {FIELDS} FROM srv_invites WHERE hash = ?1 AND {LIVE} AND expires_at > ?2"),
+            &format!(
+                "SELECT {FIELDS} FROM srv_invites WHERE hash = ?1 AND {LIVE} AND expires_at > ?2"
+            ),
             params![sha(code.trim()), now_ms()],
             row,
         )
@@ -250,11 +255,14 @@ impl Invite {
         self.hash == o.hash
     }
 
-    /// As its holder sees it.
-    pub fn shown(&self, s: &Store) -> Result<Value> {
+    /// As its sender and the proven holder of its address see it, with
+    /// `secret`; whoever merely has the link isn't told a secret space's
+    /// name, as the mail doesn't say it either.
+    pub fn shown(&self, s: &Store, secret: bool) -> Result<Value> {
         let mut spaces = vec![];
         for sp in &self.spaces {
-            if let Ok((name, _)) = space_kind(s, sp) {
+            if let Ok((name, kind)) = space_kind(s, sp) {
+                let name = (secret || kind != "secret").then_some(name);
                 spaces.push(json!({"id": sp, "name": name}));
             }
         }
@@ -306,12 +314,7 @@ pub fn note_registered(s: &Store, list: &[Invite], account: &str) -> Result<()> 
 /// Adds the account to the invites' spaces, where the sender may still add
 /// people. `joined`: @furnace added them. `join`: an open space their own
 /// device joins.
-pub fn enter(
-    srv: &crate::Server,
-    s: &mut Store,
-    account: &str,
-    list: &[Invite],
-) -> Result<Value> {
+pub fn enter(srv: &crate::Server, s: &mut Store, account: &str, list: &[Invite]) -> Result<Value> {
     let (mut joined, mut join) = (BTreeSet::new(), BTreeSet::new());
     for i in list {
         for sp in &i.spaces {
@@ -531,7 +534,10 @@ async fn r_stop(State(srv): State<Shared>, Path(tok): Path<String>) -> Response 
     })
     .await;
     match r {
-        Ok(()) => page("Done", "<p>You won't get more invitations from this server.</p>"),
+        Ok(()) => page(
+            "Done",
+            "<p>You won't get more invitations from this server.</p>",
+        ),
         Err(e) => e.into_response(),
     }
 }
@@ -559,7 +565,11 @@ pub struct SendB {
 }
 
 fn unique(v: &[String]) -> Vec<String> {
-    v.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    v.iter()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// The mail. Plain text; the note is quoted line by line, so it can't
@@ -704,14 +714,20 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
             queued += 1;
             "queued"
         };
-        out.push(json!({"email": email, "state": state, "link": link, "app_link": app_link,
-            "invite": id, "expires_at": until}));
+        out.push(
+            json!({"email": email, "state": state, "link": link, "app_link": app_link,
+            "invite": id, "expires_at": until}),
+        );
     }
     db::audit(
         s,
         by,
         "invites_sent",
-        &format!("{} people, {queued} mailed, spaces {}", out.len(), spaces.join(",")),
+        &format!(
+            "{} people, {queued} mailed, spaces {}",
+            out.len(),
+            spaces.join(",")
+        ),
     )?;
     tx.commit()?;
     Ok(json!({"people": out, "queued": queued, "mail": can_mail}))
@@ -779,8 +795,10 @@ fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Valu
         &format!("{id} uses {uses} days {days} spaces {}", spaces.join(",")),
     )?;
     let (link, app_link) = links(srv, &code);
-    Ok(json!({"invite": id, "link": link, "app_link": app_link, "spaces": spaces,
-        "role": role, "uses": uses, "expires_at": until}))
+    Ok(
+        json!({"invite": id, "link": link, "app_link": app_link, "spaces": spaces,
+        "role": role, "uses": uses, "expires_at": until}),
+    )
 }
 
 /// `invites`: yours; with `all`, everyone's (server admins).
@@ -825,7 +843,7 @@ fn list(s: &Store, me: &str, all: bool) -> Result<Value> {
                 None => "open",
             }
         };
-        let mut v = i.shown(s)?;
+        let mut v = i.shown(s, true)?;
         v["email"] = json!(i.email);
         v["name"] = json!(i.name);
         v["state"] = json!(state);
@@ -857,7 +875,7 @@ pub fn info(srv: &crate::Server, s: &Store, code: &str) -> Result<Option<Value>>
     let Some(i) = by_code(s, code)? else {
         return Ok(None);
     };
-    let mut v = i.shown(s)?;
+    let mut v = i.shown(s, false)?;
     if let Some(o) = v.as_object_mut() {
         o.remove("id");
     }

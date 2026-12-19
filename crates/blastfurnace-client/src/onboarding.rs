@@ -356,8 +356,10 @@ fn pair_start(c: &Client, sess: &Session) -> Result<Value> {
         enc(&pair::clean_code(code)),
         enc(&me.id())
     );
-    Ok(json!({"pair": v["pair"], "code": code, "url": url, "server": sess.server,
-        "expires_at": v["expires_at"], "state": "waiting"}))
+    Ok(
+        json!({"pair": v["pair"], "code": code, "url": url, "server": sess.server,
+        "expires_at": v["expires_at"], "state": "waiting"}),
+    )
 }
 
 fn pair_claim(c: &Client, r: &Value) -> Result<Value> {
@@ -408,8 +410,10 @@ fn pair_claim(c: &Client, r: &Value) -> Result<Value> {
         "/v1/signin/pair/nonce",
         &json!({"pair": v["pair"], "claim": v["claim"], "nonce": nonce}),
     )?;
-    Ok(json!({"pair": v["pair"], "state": "answered", "server": server,
-        "account": v["account"], "expires_at": v["expires_at"]}))
+    Ok(
+        json!({"pair": v["pair"], "state": "answered", "server": server,
+        "account": v["account"], "expires_at": v["expires_at"]}),
+    )
 }
 
 /// `pair_status {wait?}`, on either device. Moves the exchange on, and
@@ -426,10 +430,7 @@ fn pair_status(c: &Client, r: &Value) -> Result<Value> {
             new_status(c, &mut st)?
         };
         if v["state"] != seen || Instant::now() >= end {
-            if matches!(
-                v["state"].as_str(),
-                Some("done" | "rejected" | "expired")
-            ) {
+            if matches!(v["state"].as_str(), Some("done" | "rejected" | "expired")) {
                 forget(c)?;
             } else {
                 st["seen"] = v["state"].clone();
@@ -518,12 +519,13 @@ fn new_status(c: &Client, st: &mut Value) -> Result<Value> {
             || v["session"]["account"]["id"] != ap.account.as_str()
         {
             forget(c)?;
-            bail!("forbidden: the old device didn't approve this; don't go on, and tell your admin");
+            bail!(
+                "forbidden: the old device didn't approve this; don't go on, and tell your admin"
+            );
         }
         let sess = c.keep_session(&server, &v["session"])?;
         let _ = c.sync(0);
-        out["account"] =
-            json!({"id": sess.account, "handle": sess.handle, "name": sess.name});
+        out["account"] = json!({"id": sess.account, "handle": sess.handle, "name": sess.name});
     }
     Ok(out)
 }
@@ -564,14 +566,19 @@ mod tests {
 
     #[test]
     fn invite_links_of_both_forms() {
-        let (sv, code) =
-            invite_of(&json!({"url": "https://bf.example.com/join/abc_-1/"})).unwrap();
-        assert_eq!((sv.as_deref(), code.as_str()), (Some("https://bf.example.com"), "abc_-1"));
+        let (sv, code) = invite_of(&json!({"url": "https://bf.example.com/join/abc_-1/"})).unwrap();
+        assert_eq!(
+            (sv.as_deref(), code.as_str()),
+            (Some("https://bf.example.com"), "abc_-1")
+        );
         let (sv, code) = invite_of(
             &json!({"url": "blastfurnace://join?server=https%3A%2F%2Fbf.example.com&invite=abc"}),
         )
         .unwrap();
-        assert_eq!((sv.as_deref(), code.as_str()), (Some("https://bf.example.com"), "abc"));
+        assert_eq!(
+            (sv.as_deref(), code.as_str()),
+            (Some("https://bf.example.com"), "abc")
+        );
         assert!(invite_of(&json!({"url": "https://bf.example.com/"})).is_err());
         assert_eq!(unenc("a%20b%"), "a b%");
         assert_eq!(unenc("%é"), "%é");

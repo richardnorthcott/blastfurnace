@@ -103,6 +103,37 @@ blastfurnace-server --data /var/lib/blastfurnace invite
 blastfurnace-server --data /var/lib/blastfurnace audit-verify
 ```
 
+### Letting people in
+
+Besides one-time codes, admins can invite by mail or link, and let some
+people register by themselves. Mailed codes and invitations need the email
+channel ([Messaging channels](#messaging-channels-tuyeres)): an SMTP relay's
+send address and a from address; project mail isn't needed. Until then
+`signin.email` isn't offered, and invites come back as links.
+
+```bash
+blastfurnace invite send ken@example.com mei@example.com --spaces s_… --note "See you there" --add-furnace
+blastfurnace invite link --spaces s_… --days 7 --uses 20
+blastfurnace invite list
+blastfurnace invite revoke iv_…
+```
+
+Who may register without an invite (nobody, until you say so): addresses at
+your own mail domains, and people in a Git organization or with write
+access to a repository.
+
+```bash
+blastfurnace signup_settings domains='["example.com"]'
+blastfurnace signup_settings git='[{"url":"https://git.example.com","kind":"gitea","orgs":["studio"]}]'
+```
+
+List only domains whose every mailbox you would let in, never a public mail
+provider. A Git host on your own network must also be in
+`outbound_lan_allow` ([Webhooks to your own network](#webhooks-to-your-own-network)).
+Put `{"server": "https://blastfurnace.example.com"}` in
+`.blastfurnace.json` in a repository, and people find the server by the
+repository's address.
+
 ### More server commands
 
 ```bash
@@ -928,6 +959,24 @@ blastfurnace lanes
 ```bash
 blastfurnace post space=s_… title="Nightly build failed" type=incident body="See the log"
 ```
+
+A new computer gets in from one that is signed in (`pair`), from an invite
+(`join`), or with a code sent by mail or a Git token:
+
+```bash
+blastfurnace pair start
+blastfurnace pair claim https://blastfurnace.example.com ABCDE-FGHJK
+blastfurnace pair status --wait 60
+blastfurnace pair approve "123 456"
+blastfurnace join https://blastfurnace.example.com/join/… --handle ken --name Ken
+blastfurnace email start https://blastfurnace.example.com ken@example.com
+blastfurnace email verify https://blastfurnace.example.com ken@example.com 12345678
+BLASTFURNACE_GIT_TOKEN='…' blastfurnace git verify https://blastfurnace.example.com git.example.com
+BLASTFURNACE_PASSWORD='…' blastfurnace register server=https://blastfurnace.example.com handle=ken name=Ken ticket=…
+```
+
+Run `pair start`, `status` and `approve` on the old computer, `claim` and
+`status` on the new one; approve only if both show the same number.
 
 Arguments are `key=value` pairs (numbers, `true`/`false` and JSON lists
 or objects are parsed), a JSON object, or `-` to read JSON from standard

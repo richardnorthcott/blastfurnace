@@ -6,7 +6,7 @@
 //! They live in the same SQLCipher database as the event log, so they are
 //! encrypted at rest with it.
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use argon2::password_hash::{
     rand_core::OsRng as PhOsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
