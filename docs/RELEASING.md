@@ -41,13 +41,15 @@ publish. For each platform:
 1. Run `scripts/release.sh --dry-run`. It builds nothing; it shows which
    targets this Mac can build, writes the release notes it would use to
    `dist/notes-vX.Y.Z.md`, and warns about uncommitted changes or a
-   missing tag.
+   missing tag. It also checks the HTTP API against the previous
+   release (below) and freezes `docs/reference/openapi.json` as
+   `docs/reference/openapi-X.Y.Z.json`, to commit with the release.
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a new heading
    `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in the root `Cargo.toml`
    (then `cargo check` so `Cargo.lock` follows). Before 1.0, also go
    through `docs/release/1.0-CHECK.md` (or the newest such check) and
    clear its blockers.
-3. Commit as "Release X.Y.Z" and tag it with a signed, annotated tag:
+3. Commit as "Release X.Y.Z" (with `docs/reference/openapi-X.Y.Z.json`) and tag it with a signed, annotated tag:
 
    ```bash
    git tag -s vX.Y.Z -m "Blastfurnace X.Y.Z"
@@ -87,6 +89,29 @@ publish. For each platform:
    checkable, since anyone can rebuild a release from its tag with
    `cargo build --locked --release`.
 7. Update the Homebrew formula (below).
+
+## The HTTP API between releases
+
+`docs/reference/openapi.json` is the server's OpenAPI description, made
+from its code (see [docs/reference/README.md](reference/README.md)).
+Before it builds anything, `scripts/release.sh`:
+
+1. checks the description is what the code makes;
+2. compares it with the newest earlier `docs/reference/openapi-*.json`
+   (`blastfurnace-conformance --openapi-diff OLD NEW`) and stops if the
+   API breaks: a path or method removed, a new required parameter or
+   request field, an answer field removed, a type changed, or auth
+   tightened. Additions pass. For a version allowed to break the API (a
+   major version, or a minor one before 1.0), run it with
+   `--allow-breaking` and list the breaks under "Changed" in the
+   changelog;
+3. freezes the description as `docs/reference/openapi-X.Y.Z.json`, or,
+   if that file is already there, stops when it no longer matches.
+
+The tests (`cargo test -p blastfurnace-conformance --test openapi`, in
+`scripts/check.sh`) list the same breaks while you work, failing on them
+from 1.0 unless `BLASTFURNACE_ALLOW_BREAKING=1`, and call a sample of
+the described routes on a live reference server.
 
 ## Homebrew
 

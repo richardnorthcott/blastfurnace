@@ -34,6 +34,22 @@ All notable changes are recorded here. The format follows
   can't go stale: the server's HTTP routes (`docs/reference/http-api.md`),
   the client actions (`docs/reference/actions.md`) and the MCP tools of
   `blastfurnace mcp` and `/mcp` (`docs/reference/mcp.md`).
+- **An OpenAPI 3.1 description of the HTTP API**,
+  `docs/reference/openapi.json`, made from the server's Rust source by
+  `blastfurnace-conformance --openapi`: every route and method, path and
+  query parameters, request bodies typed from their `Json<…>` structs and
+  serde attributes, the keys of each JSON answer, and how each route is
+  signed in to (`x-blastfurnace-auth`). It says which bodies are typed
+  and which are loose; `scripts/check.sh` fails when it is stale.
+  `scripts/release.sh` freezes it per release as
+  `docs/reference/openapi-X.Y.Z.json` and, before building, stops when
+  the API breaks against the previous release (removed routes or answer
+  fields, new required parameters or fields, changed types, tightened
+  auth) unless given `--allow-breaking`
+  (`blastfurnace-conformance --openapi-diff OLD NEW`). A live check calls
+  a sample of the described routes on a test server
+  (`--server URL --openapi-live SPEC`). `docs/reference/openapi-0.5.0.json`
+  is the 0.5.0 release's API, made from the `v0.5.0` tag.
 - **"via" on content.** Posts and comments signed by a device the server
   signs for (a connector, an integration token or a space hook) carry
   `via: {kind: connector | integration | space_hook, name}` next to

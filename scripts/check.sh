@@ -32,6 +32,11 @@ if ! cargo test -j "$JOBS" --locked -p blastfurnace-client --lib generated_docs;
     echo "  BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-client --lib generated_docs"
     exit 1
 fi
+if ! cargo test -j "$JOBS" --locked -p blastfurnace-conformance --test openapi openapi_json_is_current; then
+    echo "docs/reference/openapi.json is stale. Regenerate it with:"
+    echo "  BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi"
+    exit 1
+fi
 
 step "REUSE (licence headers)"
 if command -v reuse >/dev/null 2>&1; then

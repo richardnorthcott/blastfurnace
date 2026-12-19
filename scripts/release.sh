@@ -12,6 +12,14 @@
 #   scripts/release.sh               check, build and package
 #   scripts/release.sh --dry-run     say what it would do; build nothing
 #   scripts/release.sh --skip-check  don't run scripts/check.sh first
+#   scripts/release.sh --allow-breaking
+#                                    let the HTTP API break against the
+#                                    previous release (a major version)
+#
+# Before building it freezes the API description: docs/reference/openapi.json
+# is copied to docs/reference/openapi-X.Y.Z.json (commit it with the
+# release), and the release stops when the API breaks against the newest
+# earlier openapi-*.json (blastfurnace-conformance --openapi-diff).
 #
 # JOBS (default 2) sets cargo's -j; CARGO_TARGET_DIR is honoured. It never
 # installs anything: a target that isn't installed is skipped and the
@@ -21,10 +29,12 @@ cd "$(dirname "$0")/.."
 
 DRY=0
 CHECK=1
+ALLOW_BREAKING=0
 for a in "$@"; do
     case "$a" in
         --dry-run) DRY=1 ;;
         --skip-check) CHECK=0 ;;
+        --allow-breaking) ALLOW_BREAKING=1 ;;
         -h | --help)
             sed -n '5,/^set -eu/p' "$0" | sed -e '/^set -eu/d' -e 's/^# \{0,1\}//'
             exit 0
@@ -70,6 +80,49 @@ fi
 if [ "$CHECK" = 1 ]; then
     step "scripts/check.sh"
     run env JOBS="$JOBS" scripts/check.sh
+fi
+
+step "HTTP API against the previous release"
+# The description must be what the code makes (check.sh checks it too).
+spec=docs/reference/openapi.json
+frozen="docs/reference/openapi-$VERSION.json"
+if ! cargo test -j "$JOBS" --locked -q -p blastfurnace-conformance --test openapi openapi_json_is_current >/dev/null 2>&1; then
+    echo "$spec is stale or the check doesn't build. Regenerate it with" >&2
+    echo "  BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi" >&2
+    exit 1
+fi
+prev=$(ls docs/reference/openapi-*.json 2>/dev/null |
+    sed -n 's|.*/openapi-\(.*\)\.json$|\1|p' |
+    awk -v cur="$VERSION" '
+        function key(v,  p, n, i, k) { n = split(v, p, /[.-]/); k = ""; for (i = 1; i <= 3; i++) k = k sprintf("%09d", p[i] + 0); return k }
+        key($0) < key(cur) { print key($0), $0 }' |
+    sort | tail -n 1 | cut -d" " -f2)
+if [ -z "$prev" ]; then
+    echo "no earlier docs/reference/openapi-*.json: nothing to compare with"
+else
+    echo "comparing $spec with docs/reference/openapi-$prev.json"
+    if cargo run -j "$JOBS" --locked -q -p blastfurnace-conformance -- \
+        --openapi-diff "docs/reference/openapi-$prev.json" "$spec"; then
+        :
+    elif [ "$ALLOW_BREAKING" = 1 ]; then
+        echo "breaking changes allowed (--allow-breaking): list them under \"Changed\" in CHANGELOG.md"
+    else
+        echo "The HTTP API breaks against $prev. Keep the old routes and fields working," >&2
+        echo "or, for a major version, run again with --allow-breaking." >&2
+        exit 1
+    fi
+fi
+if [ -f "$frozen" ]; then
+    if cmp -s "$spec" "$frozen"; then
+        echo "frozen: $frozen matches $spec"
+    else
+        echo "$frozen differs from $spec: the API changed after it was frozen." >&2
+        echo "Copy it again (cp $spec $frozen), commit, and re-tag." >&2
+        exit 1
+    fi
+else
+    cp "$spec" "$frozen"
+    echo "froze:  $frozen (new: commit it with the release)"
 fi
 
 step "targets"
