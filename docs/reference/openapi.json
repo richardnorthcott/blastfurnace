@@ -26283,9 +26283,6 @@
             },
             "description": "Success"
           },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
           "4XX": {
             "$ref": "#/components/responses/Error"
           }
@@ -26295,7 +26292,7 @@
         "tags": [
           "onboarding"
         ],
-        "x-blastfurnace-auth": "server-signature",
+        "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "onboarding::email::r_verify"
       }
     },

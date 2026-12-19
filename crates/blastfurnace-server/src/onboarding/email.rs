@@ -145,7 +145,13 @@ async fn send(chan: Email, mail: MailOut) {
     }
 }
 
-fn verify(srv: &crate::Server, s: &Store, email: &str, code: &str, flow: &str) -> Result<Value> {
+fn check_code(
+    srv: &crate::Server,
+    s: &Store,
+    email: &str,
+    code: &str,
+    flow: &str,
+) -> Result<Value> {
     const WRONG: &str = "forbidden: that code is wrong or has expired";
     let email = clean_email(email)?;
     let key = sha(flow.trim());
@@ -216,7 +222,8 @@ async fn r_verify(
 ) -> ApiResult {
     limit_network(&srv, "email-verify", &addr, &h, 30, 15)?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| verify(&srv, s, &b.email, &b.code, &b.flow))).await?,
+        blocking(move || srv.with_store(|s| check_code(&srv, s, &b.email, &b.code, &b.flow)))
+            .await?,
     ))
 }
 
