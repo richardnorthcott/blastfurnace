@@ -323,7 +323,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -402,7 +402,7 @@ dependencies = [
  "blastfurnace-server",
  "blastfurnace-wasm",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "mdns-sd",
  "openmls",
  "openmls_basic_credential",
@@ -431,7 +431,7 @@ dependencies = [
  "blastfurnace-proto",
  "blastfurnace-server",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
@@ -531,7 +531,7 @@ dependencies = [
  "crc32fast",
  "ed25519-dalek",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "http-body",
  "hyper",
  "hyper-util",
