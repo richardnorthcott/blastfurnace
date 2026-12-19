@@ -10,7 +10,7 @@
 class Blastfurnace < Formula
   desc "Open protocol and server for team posts, tasks and agents"
   homepage "https://github.com/richardnorthcott/blastfurnace"
-  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v0.5.0.tar.gz"
+  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v0.9.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   license all_of: ["AGPL-3.0-or-later", "GPL-3.0-or-later"]
   head "https://github.com/richardnorthcott/blastfurnace.git", branch: "main"
