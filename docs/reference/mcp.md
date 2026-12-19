@@ -278,6 +278,10 @@ don't edit by hand.
 | `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out |  | no | yes |
 | `mute` | `{target: space or post, until? (ms) \| in_minutes?, mentions?: true}` | mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute) |  | no | yes |
 | `unmute` | `{target}` | end a mute |  | no | yes |
+| `noise_get` |  | Reduce noise: your setting, the same on every device -> {level: all\|less\|essential, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source id: mute\|digest\|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts} (feature noise) | read-only | no | yes |
+| `noise_set` | `{level?: all\|less\|essential, until? (ms; after it, back to the level before) \| in_minutes?, agents?: all\|results\|failures, bots?: all\|digest\|off, reactions?: bool, threads_i_follow_only?: bool}` | how much reaches you in Needs you, push and email; less folds agent progress, bots and reactions; essential keeps only direct mentions, work given to you, approvals and reviews waiting on you, failures of your runs and SLA breaches. Giving level resets the parts not given |  | no | yes |
+| `noise_suggestions` | `{days?: 14}` | what to quiet, ranked by how much it posts against how often you open or reply (only your own reads count; only you see yours) -> [{target, kind: space\|post\|agent\|bot\|person\|workflow, name, volume, opened, replied, score, suggest: mute\|digest\|results_only\|unfollow, reason}] | read-only | no | yes |
+| `noise_digest` | `{since? (ms; default a day ago)}` | what you missed: what your noise setting folded or hidden, by kind and by space with its top posts -> {since, until, total, groups: [{kind: agent_progress\|bot\|reaction\|hidden, count}], spaces: [{space, name, count, top: [{post, title, count}]}]} | read-only | no | yes |
 | `mutes` |  | Your mutes in force: [{target, kind: space\|post, name, until, mentions, muted_at}] |  | no | yes |
 | `folders` |  | Your own folders of spaces, in order (only you see them): [{id, name, position, spaces}] (feature folders) |  | no | yes |
 | `folder` | `{id?, name?, spaces?: [space ids, in order], position?}` | make a folder of yours (no id) or change one; a space is in one folder at a time |  | no | yes |
@@ -566,8 +570,8 @@ A `tools/call` for one answers "no tool called …".
 `agent_transcript_read`, `agent_transcripts`, `ai_borrow_answer`,
 `ai_offer_set`, `app_create`, `app_rotate`, `change_password`,
 `code_workspace_read`, `community_join`, `devices`, `discard`, `help`,
-`integration_token_create`, `invite`, `memory_folder`, `register`,
-`revoke_device`, `run_permission`, `set_firewall`, `set_maester`,
-`sign_in`, `sign_out`, `skill_pull`, `skills_sync` and
-`space_hook_create`.
+`integration_token_create`, `invite`, `memory_folder`, `noise_apply`,
+`noise_undo`, `register`, `revoke_device`, `run_permission`,
+`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `skill_pull`,
+`skills_sync` and `space_hook_create`.
 <!-- generated:mcp-person-only end -->

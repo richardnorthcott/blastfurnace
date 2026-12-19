@@ -42,6 +42,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [File attachments (`files.attachments`)](chat.md#file-attachments-filesattachments)
   - [Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)](chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl)
   - [More everyday chat (`mute`, `folders`, `categories`, `receipts`, `translate`, `space_export`, `saved` 2, `scheduled` 2, `search` 2)](chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2)
+  - [Reduce noise (`noise`)](chat.md#reduce-noise-noise)
 - [Communities and bot apps](communities.md)
   - [Communities and bot apps (`community`, `community.directory`, `community.templates`, `apps`, `apps.commands`, `apps.queue`)](communities.md#communities-and-bot-apps-community-communitydirectory-communitytemplates-apps-appscommands-appsqueue)
 - [The Counter and The Forecourt](counter.md)
