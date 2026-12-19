@@ -54,6 +54,7 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod onboarding;
 pub mod outbound;
 pub mod perms;
 pub mod portfolios;
@@ -384,6 +385,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(directory::routes())
         .merge(admin::routes())
         .merge(meetings::routes())
+        .merge(onboarding::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
         .merge(floor::routes())
@@ -479,7 +481,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("goals", 1),
     ("hub", 2),
     ("integrations", 1),
-    ("invites", 1),
+    ("invites", 2),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),
@@ -493,6 +495,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("mute", 1),
     ("nodes", 1),
     ("noise", 1),
+    ("pairing", 1),
     ("pins", 1),
     ("polls", 1),
     ("portfolios", 1),
@@ -508,6 +511,8 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
+    ("signin.email", 1),
+    ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
     ("smelter", 2),
@@ -553,8 +558,29 @@ pub fn server_capabilities(config: &Config) -> Capabilities {
     )
 }
 
+/// The capabilities as they stand: without the ways to sign in that this
+/// server can't offer now (no mail set up, no Git hosts listed).
+fn capabilities_now(srv: &Server) -> Capabilities {
+    let off = srv
+        .with_store(|s| onboarding::unusable(srv, s))
+        .unwrap_or_else(|_| vec!["signin.email", "signup.git"]);
+    if off.is_empty() {
+        return srv.capabilities.clone();
+    }
+    let f = srv
+        .capabilities
+        .features
+        .iter()
+        .filter(|(k, _)| !off.contains(&k.as_str()))
+        .map(|(k, v)| (k.as_str(), *v));
+    Capabilities::new(&srv.capabilities.software, f)
+}
+
 async fn well_known(State(srv): State<Shared>) -> Json<Value> {
-    let mut v = serde_json::to_value(&srv.capabilities).unwrap_or_else(|_| json!({}));
+    let mut v = serde_json::to_value(capabilities_now(&srv)).unwrap_or_else(|_| json!({}));
+    if let Ok(o) = srv.with_store(|s| onboarding::well_known(&srv, s)) {
+        v["onboarding"] = o;
+    }
     v["server"] = json!(srv.config.name);
     v["registration"] = json!(if srv.config.open_registration {
         "open"
@@ -590,6 +616,9 @@ struct RegisterReq {
     password: String,
     #[serde(default)]
     invite: Option<String>,
+    /// From `signin/email/verify` or `signin/git`, in place of an invite.
+    #[serde(default)]
+    ticket: Option<String>,
     #[serde(default)]
     agent: bool,
     device: DeviceReg,
@@ -610,12 +639,40 @@ async fn register(
     let out = blocking(move || {
         s2.with_store(|s| {
             let first = db::account_count(s)? == 0;
-            let invited = match &req.invite {
-                Some(code) => db::invite_valid(s, code)? || community::link_valid(s, code)?,
-                None => false,
+            let invite = match &req.invite {
+                Some(code) => onboarding::invites::by_code(s, code)?,
+                None => None,
             };
-            if !(first || s2.config.open_registration || invited) {
+            let link = match &req.invite {
+                Some(code) if invite.is_none() => community::link_valid(s, code)?,
+                _ => false,
+            };
+            let ticket = match &req.ticket {
+                Some(t) => Some(onboarding::ticket(s, t)?),
+                None => None,
+            };
+            // The admin's rule (domain or Git host), or an invite mailed to
+            // the address.
+            let (by_rule, proved) = match &ticket {
+                Some(t) => (onboarding::by_rule(s, t)?, onboarding::may_register(s, t)?),
+                None => (false, false),
+            };
+            if !(first || s2.config.open_registration || invite.is_some() || link || proved) {
                 anyhow::bail!("forbidden: you need an invite to join this server");
+            }
+            anyhow::ensure!(
+                ticket.is_none() || !req.agent,
+                "forbidden: an agent can't register with a person's address or Git account"
+            );
+            // Every invite used: the one in hand, and those mailed to the
+            // address the ticket proves.
+            let mut invites: Vec<_> = invite.into_iter().collect();
+            if let Some(e) = ticket.as_ref().and_then(|t| t.email.as_deref()) {
+                for i in onboarding::invites::open_for(s, e)? {
+                    if !invites.iter().any(|x| x.same(&i)) {
+                        invites.push(i);
+                    }
+                }
             }
             let tx = s.conn().unchecked_transaction()?;
             let a = db::create_account(
@@ -626,13 +683,18 @@ async fn register(
                 first,
                 req.agent,
             )?;
-            if let Some(code) = &req.invite {
-                if invited && db::invite_valid(s, code)? {
-                    db::use_invite(s, code, &a.id)?;
-                } else if invited {
-                    // A community's join link: a lightweight account.
-                    community::note_registered(s, &a.id, code)?;
-                }
+            for i in &invites {
+                onboarding::invites::take(s, i, &a.id)?;
+            }
+            if let Some(t) = &ticket {
+                onboarding::use_ticket(s, t)?;
+                onboarding::link(s, t, &a.id)?;
+            }
+            if let (true, Some(code)) = (link, &req.invite) {
+                // A community's join link: a lightweight account.
+                community::note_registered(s, &a.id, code)?;
+            } else if !(first || s2.config.open_registration || by_rule) {
+                onboarding::invites::note_registered(s, &invites, &a.id)?;
             }
             let device = db::register_device(s, &a.id, &req.device.public, &req.device.name)?;
             let token = db::issue_token(s, &a.id, &device)?;
@@ -643,17 +705,28 @@ async fn register(
                 &format!("{} from {}", a.handle, addr.ip()),
             )?;
             tx.commit()?;
-            Ok(json!({ "token": token, "account": a, "device": device, "admin": first }))
+            let spaces = onboarding::invites::enter(&s2, s, &a.id, &invites)?;
+            Ok(json!({ "token": token, "account": a, "device": device, "admin": first, "spaces": spaces }))
         })
     })
     .await?;
+    srv.notify();
     Ok(Json(out))
 }
 
 #[derive(Deserialize)]
 struct LoginReq {
+    /// May be left out with a ticket that leads to one account.
+    #[serde(default)]
     handle: String,
     password: String,
+    /// Says who is signing in; the password is still needed.
+    #[serde(default)]
+    ticket: Option<String>,
+    /// Links what the ticket proves to the account, once the password was
+    /// right.
+    #[serde(default)]
+    link: bool,
     device: DeviceReg,
 }
 
@@ -671,13 +744,32 @@ async fn login(
     let s2 = srv.clone();
     let out = blocking(move || {
         s2.with_store(|s| {
-            let Some(account) = db::check_password(s, &req.handle, &req.password)? else {
-                db::audit(s, "-", "login_failed", &format!("{} from {}", req.handle.chars().take(40).collect::<String>(), addr.ip()))?;
+            let ticket = match &req.ticket {
+                Some(t) => Some(onboarding::ticket(s, t)?),
+                None => None,
+            };
+            let handle = match &ticket {
+                Some(t) => onboarding::sign_in_handle(s, t, &req.handle)?,
+                None => req.handle.clone(),
+            };
+            let Some(account) = db::check_password(s, &handle, &req.password)? else {
+                if let Some(t) = &ticket {
+                    onboarding::ticket_failed(s, t)?;
+                }
+                db::audit(s, "-", "login_failed", &format!("{} from {}", handle.chars().take(40).collect::<String>(), addr.ip()))?;
                 anyhow::bail!("unauthorized: wrong handle or password");
             };
+            let tx = s.conn().unchecked_transaction()?;
+            if let Some(t) = &ticket {
+                onboarding::use_ticket(s, t)?;
+                if req.link {
+                    onboarding::link(s, t, &account)?;
+                }
+            }
             let device = db::register_device(s, &account, &req.device.public, &req.device.name)?;
             let token = db::issue_token(s, &account, &device)?;
             db::audit(s, &account, "login", &format!("device {device} from {}", addr.ip()))?;
+            tx.commit()?;
             let a = s.account(&account)?.context("account vanished")?;
             Ok(json!({ "token": token, "account": a, "device": device, "admin": db::is_admin(s, &account)? }))
         })
@@ -813,7 +905,7 @@ async fn get_events(
                 "next": next,
                 "more": entries.len() as i64 == limit,
                 "directory_version": dir,
-                "capabilities": srv.capabilities.digest,
+                "capabilities": capabilities_now(&srv).digest,
             })));
         }
         rx.borrow_and_update();

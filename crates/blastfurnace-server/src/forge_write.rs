@@ -67,7 +67,7 @@ pub fn host_of(url: &str) -> String {
 }
 
 /// Where the forge's REST API lives.
-fn api_base(forge: &str, web: &str) -> String {
+pub(crate) fn api_base(forge: &str, web: &str) -> String {
     match forge {
         "github" if host_of(web) == "github.com" => "https://api.github.com".into(),
         "github" => format!("{web}/api/v3"),

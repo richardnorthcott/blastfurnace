@@ -293,7 +293,7 @@ pub fn settings(s: &Store) -> Settings {
         .unwrap_or_default()
 }
 
-fn valid_domain(d: &str) -> bool {
+pub(crate) fn valid_domain(d: &str) -> bool {
     d.len() <= 200
         && d.contains('.')
         && d.split('.').all(|l| {
@@ -749,7 +749,7 @@ pub fn stakeholders(s: &Store, actor: &str, space: &str) -> Result<Value> {
     Ok(Value::Array(v))
 }
 
-fn clean_email(e: &str) -> Result<String> {
+pub(crate) fn clean_email(e: &str) -> Result<String> {
     let e = e.trim().trim_matches(['<', '>']).to_ascii_lowercase();
     ensure!(
         crate::desk::valid_email(&e) && !e.contains(['"', ',', ';', '<', '>']),
@@ -868,7 +868,7 @@ fn stakeholder_name(s: &Store, space: &str, email: &str) -> Result<Option<String
 
 /// The key reply addresses and approval links are signed with, made on
 /// first use and kept in the encrypted database.
-fn mail_key(s: &Store) -> Result<Vec<u8>> {
+pub(crate) fn mail_key(s: &Store) -> Result<Vec<u8>> {
     if let Some(k) = s.meta_get("mail_key")? {
         return Ok(hex::decode(k)?);
     }
@@ -878,7 +878,7 @@ fn mail_key(s: &Store) -> Result<Vec<u8>> {
 }
 
 /// HMAC-SHA256 over `label ‖ 0 ‖ id ‖ 0 ‖ address`, in hex.
-fn label_mac(key: &[u8], label: &str, id: &str, email: &str) -> String {
+pub(crate) fn label_mac(key: &[u8], label: &str, id: &str, email: &str) -> String {
     hex::encode(hmac256(key, format!("{label}\0{id}\0{email}").as_bytes()))
 }
 
@@ -2599,14 +2599,14 @@ pub fn email_approved(s: &Store, request: &str) -> Result<bool> {
         .is_some())
 }
 
-fn esc(t: &str) -> String {
+pub(crate) fn esc(t: &str) -> String {
     t.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
 
-fn page(title: &str, body: &str) -> Response {
+pub(crate) fn page(title: &str, body: &str) -> Response {
     let html = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"robots\" content=\"noindex\"><title>{t}</title>\
          <style>body{{font:16px/1.5 system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em}}button{{font-size:1em;padding:.5em 1.2em;margin-right:.5em}}</style></head>\
@@ -2795,6 +2795,34 @@ pub(crate) fn queue(
     Ok(id)
 }
 
+/// Queues a mail from the server itself (an invitation), not from a
+/// space, so it needs the email channel but no mail domain. `id` is the
+/// outbox row's (`mo_…`). The text is dropped once it has gone (`drain`):
+/// it holds a link that lets someone in.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn queue_server(
+    srv: &crate::Server,
+    s: &Store,
+    id: &str,
+    to: &str,
+    from_name: &str,
+    subject: &str,
+    text: &str,
+    purpose: &str,
+) -> Result<()> {
+    let from = crate::tuyeres::email_channel(srv, s)?
+        .map(|(e, _)| crate::tuyeres::email::address_of(e.0.c("from")))
+        .context("the email channel isn't set up or is switched off")?;
+    let domain = from.rsplit('@').next().unwrap_or("");
+    let now = now_ms();
+    s.conn().execute(
+        "INSERT INTO srv_mail_outbox(id, space, to_addr, from_name, subject, text, message_id, reply_to, purpose, not_before, created_at, updated_at)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)",
+        params![id, to, from_name, subject.chars().take(250).collect::<String>(), text, format!("{id}@{domain}"), from, purpose, now],
+    )?;
+    Ok(())
+}
+
 static WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
 /// Counts wakes, so a loop that was busy when one came runs again. Every
 /// server in the process wakes (tests run several): a spare pass is cheap.
@@ -2850,7 +2878,11 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
             .collect::<Result<Vec<_>, _>>()?;
         let st = settings(s);
         for d in &mut due {
-            d.extra = unsubscribe::headers(s, &st, &srv.config.public_url, d)?;
+            d.extra = if d.purpose == "invite" {
+                crate::onboarding::invites::stop_headers(&srv.config.public_url, s, &d.id, &d.to)?
+            } else {
+                unsubscribe::headers(s, &st, &srv.config.public_url, d)?
+            };
         }
         let chan = if due.is_empty() {
             None
@@ -2901,6 +2933,11 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                     )?;
                 }
             }
+            // An invitation's link isn't kept once it has gone (or won't).
+            s.conn().execute(
+                "UPDATE srv_mail_outbox SET text = '' WHERE id = ?1 AND purpose = 'invite' AND status != 'queued'",
+                [&d.id],
+            )?;
             Ok(())
         })?;
     }

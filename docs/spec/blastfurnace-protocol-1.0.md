@@ -253,6 +253,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
+| `blastfurnace-pair-v1` | the canonical bytes of a device pairing's approval | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
@@ -288,6 +289,10 @@ received.
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
+| `blastfurnace-pair-commit-v1` | hashed into the old device's pairing commitment | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
+| `blastfurnace-pair-number-v1` | hashed into the number both devices show | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
+| `blastfurnace-signin-code-v1` | the reference server's HMAC label for emailed sign-in codes (any unforgeable form will do) | [protocol/onboarding.md](../protocol/onboarding.md#signing-in-with-an-email-address-signinemail) |
+| `blastfurnace-invite-stop-v1` | the reference server's HMAC label for an invite's stop link (any unforgeable form will do) | [protocol/onboarding.md](../protocol/onboarding.md#invites-invites-2) |
 | `blastfurnace-mail-token-v1` | the reference server's HMAC label for reply tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 | `blastfurnace-mail-unsubscribe-v1` | the reference server's HMAC label for unsubscribe tokens (any unforgeable form will do) | [§9.4](#94-project-mail-and-email-replies) |
 

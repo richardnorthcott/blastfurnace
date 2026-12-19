@@ -15,8 +15,19 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("status", "Who is signed in, sync state, device fingerprint"),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features"),
     ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has"),
-    ("sign_in", "{server, handle, password}"),
-    ("register", "{server, handle, name, password, invite?}"),
+    ("sign_in", "{server, handle?, password, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account"),
+    ("register", "{server, handle, name, password, invite?, ticket?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites -> {account, handle, name, server, admin, spaces}"),
+    ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}"),
+    ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket"),
+    ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}"),
+    ("pair_start", "Let a new device into your account from this one (server feature pairing) -> {pair, code, url (show it as a QR code), server, expires_at, state}; then pair_status and pair_approve"),
+    ("pair_claim", "{url | server + code}: on the new device, signed out: take the code with this device's own key -> {pair, state, account, server, expires_at}; then pair_status until state is done"),
+    ("pair_status", "{wait?}: how the pairing on this device stands, waiting up to wait seconds for a change -> {side: old|new, state: waiting|claimed|answered|ready|approved|done|rejected|expired, number? (123 456: both devices must show the same), device?, account?}. On the new device, done means it is signed in"),
+    ("pair_approve", "{number}: let the new device in, with the number a person compared on both screens; signed by this device"),
+    ("pair_reject", "Turn the new device away (the numbers differed, or it isn't yours)"),
+    ("identity", "Your linked email address and Git accounts, which only you and server admins see -> {email: {email, verified_at} | null, git: [{host, login, linked_at}]}"),
+    ("identity_link", "{ticket}: link the address or Git account a ticket proves to your account, so a later ticket finds it"),
+    ("identity_unlink", "{host?}: unlink your address, or the Git account at host"),
     ("sign_out", "{erase?}: end the session; erase deletes the local library"),
     ("sync", "{wait?}: send queued changes and fetch new ones"),
     ("outbox", "Changes waiting to be sent, and ones the server refused"),
@@ -296,7 +307,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("templates", "Built-in space templates: community, incident, project, support, team"),
     ("space_template", "{space}: a template from a space: topic, kind, pinned posts and lists' columns (no conversation)"),
     ("create_from_template", "{template: id or template, name, topic?, kind?}: make a space from a template, with its posts (pinned as marked) and lists"),
-    ("find_server", "{query?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address or company name, before signing in; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
+    ("find_server", "{query?, repo?, path?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address, company name or Git repository (an address such as https://git.example.com/team/app or git@host:team/app; repo says it is one, path is a checkout on this computer), before signing in; a repository names its server in .blastfurnace.json, {\"server\": \"https://...\"}, which is never verified: show the note and ask; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub|repo, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
     ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
     ("connect_radicle", "{space, rid, httpd, web?}: follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI"),
@@ -528,6 +539,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("weld_update", "{link, retention_days?, slack_plan?: free|paid|auto, ai?}: change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once"),
     ("weld_disconnect", "{link}: end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention"),
     ("invite", "Make a one-time invite code (server admins)"),
+    ("invites_send", "{people: [{email, name?}], spaces?, role?: guest|member, note?, days?, add_furnace?}: invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued|link|suppressed|limited|invalid, link, app_link, invite, expires_at}], queued, mail}. Anything but queued: hand the link over yourself"),
+    ("invite_link", "{spaces?, role?: guest|member, days?, uses?, add_furnace?}: an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at}"),
+    ("invites", "{all?}: your invites, or everyone's (server admins) -> {invites: [{id, email, name, spaces, role, state: open|queued|sent|failed|bounced|accepted|expired|revoked, uses, max_uses, from, created_at, expires_at}]}"),
+    ("invite_revoke", "{invite}: end an invite; its link stops working and its mail isn't sent if it hasn't gone"),
+    ("invite_accept", "{url | server + code | invite, handle?, name?, password?, ticket?}: use an invite link (or a community's join link, or the id of an invite mailed to your linked address); signed out, makes the account with handle and password first -> {account, handle, name, server, spaces}"),
+    ("git_people", "{repo: https://host/owner/repo, token?}: a repository's collaborators, to invite (server admins, and admins of a space connected to it); asks with token, else your linked forge token or the connection's -> {repo, people: [{login, name, email?}]}"),
+    ("signup_settings", "{domains?: [example.com], git?: [{host | url, kind: github|gitea|forgejo|gitlab, orgs?, repos?}]}: who may register without an invite (server admins): addresses at these mail domains, and people in these organizations or with write access to these repositories. Each list given replaces the old one; with neither, shows them"),
+    ("account_emails", "The linked addresses of everyone's accounts (server admins) -> {emails: [{account, handle, email, verified_at}]}"),
     ("devices", "Your devices"),
     ("revoke_device", "{device}"),
     ("change_password", "{old, new}"),
@@ -634,7 +653,7 @@ fn mcp_request(
 }
 
 /// Percent-encodes a query value.
-fn urlencoding(v: &str) -> String {
+pub(crate) fn urlencoding(v: &str) -> String {
     v.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -993,6 +1012,7 @@ pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("desk_report_csv", Some("to_file")),
     ("evidence_fetch", Some("to")),
     ("file_download", Some("to")),
+    ("find_server", Some("path")),
     ("jj_changes", None),
     ("jj_publish", None),
     ("log_escrow", None),
@@ -1151,21 +1171,23 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "sign_in" => {
             let sess = c.sign_in(
                 s(r, "server")?,
-                json!({"handle": s(r, "handle")?, "password": s(r, "password")?}),
+                json!({"handle": if os(r, "ticket").is_some() { r["handle"].as_str().unwrap_or("") } else { s(r, "handle")? },
+                       "password": s(r, "password")?, "ticket": os(r, "ticket"), "link": r["link"].as_bool().unwrap_or(false)}),
                 false,
             )?;
             let _ = c.sync(0);
             Ok(json!({ "account": sess.account, "handle": sess.handle, "name": sess.name, "server": sess.server }))
         }
         "register" => {
-            let sess = c.sign_in(
+            let (sess, v) = c.sign_in_full(
                 s(r, "server")?,
                 json!({"handle": s(r, "handle")?, "name": r["name"].as_str().unwrap_or(""), "password": s(r, "password")?,
-                       "invite": os(r, "invite"), "agent": r["agent"].as_bool().unwrap_or(false)}),
+                       "invite": os(r, "invite"), "ticket": os(r, "ticket"), "agent": r["agent"].as_bool().unwrap_or(false)}),
                 true,
             )?;
-            let _ = c.sync(0);
-            Ok(json!({ "account": sess.account, "handle": sess.handle, "name": sess.name, "server": sess.server, "admin": sess.admin }))
+            let mut out = crate::onboarding::joined(c, &sess, &v["spaces"])?;
+            out["admin"] = json!(sess.admin);
+            Ok(out)
         }
         "sign_out" => {
             if let Ok(sess) = c.require_session() {
@@ -3714,6 +3736,10 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             c.post(&sess, "/v1/admin/invites", &json!({}))
         }
+        a @ ("email_start" | "email_verify" | "git_verify" | "git_people" | "identity" | "identity_link"
+        | "identity_unlink" | "signup_settings" | "account_emails" | "invites_send" | "invite_link" | "invites"
+        | "invite_revoke" | "invite_accept" | "pair_start" | "pair_claim" | "pair_status" | "pair_approve"
+        | "pair_reject") => crate::onboarding::action(c, a, r),
         "devices" => {
             let sess = c.require_session()?;
             Ok(c.get(&sess, "/v1/me", Duration::from_secs(20))?["devices"].clone())

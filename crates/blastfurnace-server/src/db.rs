@@ -166,6 +166,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::voice::SCHEMA)?;
     s.conn().execute_batch(crate::apps::SCHEMA)?;
     s.conn().execute_batch(crate::community::SCHEMA)?;
+    s.conn().execute_batch(crate::onboarding::SCHEMA)?;
     crate::mail::upgrade(s)?;
     crate::desk::upgrade(s)?;
     // Columns added after the first release of the schema.
@@ -174,7 +175,10 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_hooks", "repo_url", "TEXT"),
         ("srv_hooks", "last_delivery_at", "INTEGER"),
         ("srv_hooks", "api_token", "TEXT"),
-    ] {
+    ]
+    .iter()
+    .chain(crate::onboarding::invites::COLUMNS)
+    {
         let has: bool = s
             .conn()
             .prepare(&format!(
@@ -423,26 +427,6 @@ pub fn create_invite(s: &Store, by: &str, days: i64) -> Result<String> {
         ],
     )?;
     Ok(code)
-}
-
-/// Mark an invite used. Fails if it's unknown, used or expired.
-pub fn use_invite(s: &Store, code: &str, account: &str) -> Result<()> {
-    let n = s.conn().execute(
-        "UPDATE srv_invites SET used_by = ?2 WHERE hash = ?1 AND used_by IS NULL AND expires_at > ?3",
-        params![sha_hex(code), account, now_ms()],
-    )?;
-    if n != 1 {
-        bail!("forbidden: that invite is not valid");
-    }
-    Ok(())
-}
-
-pub fn invite_valid(s: &Store, code: &str) -> Result<bool> {
-    Ok(s.conn().query_row(
-        "SELECT count(*) FROM srv_invites WHERE hash = ?1 AND used_by IS NULL AND expires_at > ?2",
-        params![sha_hex(code), now_ms()],
-        |r| r.get::<_, i64>(0),
-    )? > 0)
 }
 
 /// Append to the tamper-evident audit log: each entry's hash covers the
