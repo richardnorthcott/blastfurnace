@@ -165,8 +165,7 @@ fn sha(t: &str) -> String {
 /// reach this machine, for tests and local development). See
 /// [`crate::outbound`].
 pub fn check_outbound_url(s: &Store, u: &str) -> Result<()> {
-    crate::outbound::check_url(u, cfg!(debug_assertions), &crate::outbound::Lan::of(s))
-        .map(|_| ())
+    crate::outbound::check_url(u, cfg!(debug_assertions), &crate::outbound::Lan::of(s)).map(|_| ())
 }
 
 /// POSTs `body` signed like a space hook: `X-Blastfurnace-Timestamp` and
