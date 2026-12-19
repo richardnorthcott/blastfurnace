@@ -184,6 +184,11 @@ pub fn set(s: &Store, account: &str, b: &Value) -> Result<Value> {
                 before
             });
         }
+        // Only a part changed: a timed level stays timed.
+        None if b.get("level").is_none() && cur.until.is_some() && !cur.expired(now) => {
+            next.until = cur.until;
+            next.previous = cur.previous.clone();
+        }
         None | Some(Value::Null) => {}
         _ => bail!("invalid: until is a time in ms"),
     }
@@ -465,7 +470,7 @@ pub fn wakes(s: &Store, account: &str, after: i64) -> Result<bool> {
 // MARK: digest
 
 /// `GET /v1/noise/digest`: what was folded or hidden for you since `since`
-/// (default: a day ago): counts by kind, and per space the posts with most.
+/// (default: a day ago), past digests aside: counts by kind, and per space the posts with most.
 pub fn digest(s: &Store, account: &str, since: Option<i64>) -> Result<Value> {
     let now = now_ms();
     let since = since.unwrap_or(now - DAY);
@@ -492,7 +497,9 @@ pub fn digest(s: &Store, account: &str, since: Option<i64>) -> Result<Value> {
             "SELECT e.seq, e.author, e.json, e.space, sp.name FROM events e
              JOIN members m ON m.space = e.space AND m.account = ?1
              JOIN spaces sp ON sp.id = e.space
-             WHERE e.received >= ?2 AND e.author != ?1 ORDER BY e.seq LIMIT 5000",
+             WHERE e.received >= ?2 AND e.author != ?1
+               AND e.space NOT IN (SELECT space FROM srv_bot_dm WHERE account = ?1)
+             ORDER BY e.seq LIMIT 5000",
         )?
         .query_map(params![account, since], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))

@@ -108,6 +108,8 @@ fn reports(c: &Client) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|i| id(&i["card"], "id"))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
@@ -148,6 +150,9 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
     let p2 = post(&aiko, &space, "Glaze notes");
     let p3 = post(&aiko, &space, "Fix the login test");
     let p4 = post(&aiko, &space, "Tidy the docs");
+    let p5 = post(&aiko, &space, "Deploy the site");
+    let p6 = post(&aiko, &space, "Draft the notes");
+    let p7 = post(&aiko, &space, "Sort the photos");
     for c in [&ken, &builder] {
         ok(c, json!({"action": "sync"}));
     }
@@ -159,6 +164,7 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         json!({"action": "task", "post": p2, "title": "Fire the test tiles", "owner": "aiko"}),
     );
     comment(&builder, &p2, "Step 1 of 3: reading the notes");
+    comment(&builder, &p7, "Step 1 of 2: looking at the photos");
     ok(&aiko, json!({"action": "sync"}));
     ok(
         &aiko,
@@ -177,6 +183,31 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
     ok(
         &builder,
         json!({"action": "run", "run": "r_done", "post": p4, "agent": b_id, "state": "done"}),
+    );
+    // One run waits for approval, one finished run for review.
+    ok(
+        &aiko,
+        json!({"action": "run", "run": "r_ask", "post": p5, "agent": "builder", "state": "queued"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "run", "run": "r_review", "post": p6, "agent": "builder", "state": "queued"}),
+    );
+    ok(&builder, json!({"action": "sync"}));
+    ok(
+        &builder,
+        json!({"action": "run", "run": "r_ask", "post": p5, "agent": b_id, "state": "needs_approval"}),
+    );
+    let result = id(
+        &ok(
+            &builder,
+            json!({"action": "comment", "post": p6, "body": "Here is the draft"}),
+        ),
+        "comment",
+    );
+    ok(
+        &builder,
+        json!({"action": "run", "run": "r_review", "post": p6, "agent": b_id, "state": "done", "result_comment": result}),
     );
     ok(
         &ken,
@@ -213,8 +244,11 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
     assert!(!r2.iter().any(|r| r.starts_with("builder")), "{r2:?}");
     let rep = reports(&aiko);
     assert!(rep.contains(&p3) && rep.contains(&p4), "{rep:?}");
+    // p7 has nothing but agent progress; p2 needs her for Ken's sake, so
+    // it isn't folded away.
+    assert!(feed_mark(&aiko, &space, &p2).is_null());
     assert_eq!(
-        feed_mark(&aiko, &space, &p2),
+        feed_mark(&aiko, &space, &p7),
         json!({"fold": "agent_progress"})
     );
     let acts = ok(&aiko, json!({"action": "activity"}));
@@ -227,8 +261,11 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         .unwrap_or_else(|| panic!("{acts}"));
     assert_eq!(h["noise"], json!({"fold": "reaction"}), "{h}");
 
-    // Essential: only the mention, the task and the failed run.
+    // Essential: the mention, the task, the approval, the review and the
+    // failed run.
     ok(&aiko, json!({"action": "noise_set", "level": "essential"}));
+    let mut essential = vec![p3.clone(), p6.clone()];
+    essential.sort();
     let n = needs(&aiko);
     assert_eq!(
         reasons(&n, &p1),
@@ -236,10 +273,18 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         "{n:?}"
     );
     assert_eq!(reasons(&n, &p2), vec!["ken gave you a task".to_string()]);
-    assert_eq!(n.len(), 2, "{n:?}");
-    assert_eq!(reports(&aiko), vec![p3.clone()]);
+    assert_eq!(
+        reasons(&n, &p5),
+        vec!["builder needs your approval".to_string()]
+    );
+    assert_eq!(n.len(), 3, "{n:?}");
+    // Their feed rows aren't hidden; the plain result's is.
+    for p in [&p1, &p2, &p3, &p5, &p6] {
+        assert!(feed_mark(&aiko, &space, p).is_null(), "{p}");
+    }
+    assert_eq!(reports(&aiko), essential.clone());
     assert_eq!(feed_mark(&aiko, &space, &p4), json!({"hide": true}));
-    assert_eq!(ok(&aiko, json!({"action": "needs_you_count"})), json!(2));
+    assert_eq!(ok(&aiko, json!({"action": "needs_you_count"})), json!(3));
 
     // The same on another device of Aiko's, from the server.
     let aiko2 = client(&dir, "aiko-phone");
@@ -248,25 +293,38 @@ fn noise_levels_shape_needs_you_reports_and_feed() {
         json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "a long enough password"}),
     );
     ok(&aiko2, json!({"action": "personal"}));
-    assert_eq!(reports(&aiko2), vec![p3.clone()]);
-    assert_eq!(needs(&aiko2).len(), 2);
+    assert_eq!(reports(&aiko2), essential.clone());
+    assert_eq!(needs(&aiko2).len(), 3);
 
     // Until: essential for a moment, then back to less, offline too.
     ok(&aiko, json!({"action": "noise_set", "level": "less"}));
-    let until = blastfurnace_proto::now_ms() + 1_500;
+    let until = blastfurnace_proto::now_ms() + 6_000;
     let v = ok(
         &aiko,
         json!({"action": "noise_set", "level": "essential", "until": until}),
     );
     assert_eq!(v["previous"]["level"], "less", "{v}");
-    assert_eq!(reports(&aiko), vec![p3.clone()]);
-    std::thread::sleep(std::time::Duration::from_millis(1_700));
+    assert_eq!(reports(&aiko), essential.clone());
+    std::thread::sleep(std::time::Duration::from_millis(6_200));
     // No sync: the library's copy of the setting knows when it ends.
     let rep = reports(&aiko);
     assert!(rep.contains(&p4), "{rep:?}");
     let v = ok(&aiko, json!({"action": "noise_get"}));
     assert_eq!(v["effective"]["level"], "less", "{v}");
     assert_eq!(v["expired"], true);
+
+    // Changing one part of a timed level leaves it timed.
+    let until = blastfurnace_proto::now_ms() + 600_000;
+    ok(
+        &aiko,
+        json!({"action": "noise_set", "level": "essential", "until": until}),
+    );
+    let v = ok(
+        &aiko,
+        json!({"action": "noise_set", "threads_i_follow_only": true}),
+    );
+    assert_eq!(v["until"], until, "{v}");
+    assert_eq!(v["previous"]["level"], "less", "{v}");
 
     // Bad input is refused.
     for bad in [
@@ -409,7 +467,8 @@ fn noise_applies_to_push_and_email() {
         .send()
         .unwrap();
     assert_eq!(r.status(), 200);
-    // Mentions made before the link are behind the scan's cursor.
+    // The scan (here or the server's own loop) catches up with the mention
+    // made before the link, which may or may not have gone out.
     blastfurnace_server::tuyeres::scan_mentions(&srv).unwrap();
     let queued = |purpose: &str| -> i64 {
         srv.with_store(|s| {
@@ -423,9 +482,10 @@ fn noise_applies_to_push_and_email() {
     };
 
     // At essential a direct mention still goes out by email...
+    let before = queued("mention");
     comment(&ken, &p, "@aiko one more thing about the kiln");
     blastfurnace_server::tuyeres::scan_mentions(&srv).unwrap();
-    assert_eq!(queued("mention"), 1);
+    assert_eq!(queued("mention"), before + 1);
     let mail = {
         let mut got = None;
         for _ in 0..80 {
@@ -760,4 +820,34 @@ fn noise_suggestions_apply_undo_digest_and_privacy() {
         .unwrap();
     assert!(text.contains("What you missed: 3 things"), "{text}");
     assert!(text.contains("Nightly build"), "{text}");
+
+    // It goes out in the daily digest, and isn't counted as missed itself.
+    ok(
+        &aiko,
+        json!({"action": "bellows_me", "digest_hour": 0, "quiet_start": "00:00", "quiet_end": "00:00", "tz_offset": 0}),
+    );
+    srv.with_store(|s| srv.send_digests(s, blastfurnace_proto::now_ms()))
+        .unwrap();
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed"}));
+    let sent = feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| {
+            p["title"]
+                .as_str()
+                .unwrap()
+                .starts_with("Your Bellows digest")
+        })
+        .unwrap_or_else(|| panic!("no digest in {feed}"));
+    assert!(
+        sent["preview"]
+            .as_str()
+            .unwrap()
+            .contains("What you missed"),
+        "{sent}"
+    );
+    let d = ok(&aiko, json!({"action": "noise_digest", "since": since}));
+    assert_eq!(d["total"], 3, "{d}");
 }

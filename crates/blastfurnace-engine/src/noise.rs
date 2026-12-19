@@ -97,11 +97,16 @@ impl Noise {
         }
     }
 
-    pub fn card_mark(&self, s: &Store, card: &PostCard) -> Option<Mark> {
+    /// The row's mark; what the viewer wrote last is never marked.
+    pub fn card_mark(&self, s: &Store, viewer: &str, card: &PostCard) -> Option<Mark> {
         if self.is_off() {
             return None;
         }
-        self.verdict(&self.card_item(s, card)).mark()
+        let item = self.card_item(s, card);
+        if item.author == Some(viewer) {
+            return None;
+        }
+        self.verdict(&item).mark()
     }
 }
 

@@ -961,6 +961,14 @@ impl Server {
                     crate::report!("tuyeres: {e:#}");
                 }
                 sent += 1;
+            } else if !s
+                .conn()
+                .prepare("SELECT 1 FROM srv_nudges WHERE account = ?1 AND delivered = 'digest' AND done = 0 AND not_me = 0")?
+                .exists([&account])?
+            {
+                // Here only for a noise setting, with nothing to say yet:
+                // today's digest is still to come.
+                continue;
             }
             s.conn().execute(
                 "UPDATE srv_nudges SET delivered = 'digest_sent' WHERE account = ?1 AND delivered = 'digest'",

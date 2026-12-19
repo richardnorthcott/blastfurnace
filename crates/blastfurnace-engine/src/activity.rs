@@ -523,7 +523,7 @@ impl Store {
                 "delete" => ("edited", "deleted something".to_string()),
                 _ => ("other", kind.replace('_', " ")),
             };
-            let mark = if noise.is_off() {
+            let mark = if noise.is_off() || author == viewer {
                 None
             } else {
                 let source = noise.source(self, &author);

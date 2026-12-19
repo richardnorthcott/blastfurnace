@@ -878,10 +878,24 @@ impl Store {
             .collect::<Result<_, _>>()?;
         let via = self.via()?;
         let noise = self.noise()?;
+        // What Needs you or agent reports shows is never hidden or folded
+        // here: a row only knows its latest activity, not your mention.
+        let wanted: HashSet<String> = if noise.is_off() {
+            HashSet::new()
+        } else {
+            let l = self.lanes(viewer)?;
+            l.needs_you
+                .into_iter()
+                .chain(l.agent_reports)
+                .map(|i| i.card.id)
+                .collect()
+        };
         raws.into_iter()
             .map(|r| {
                 let mut c = self.card(viewer, r, &via)?;
-                c.noise = noise.card_mark(self, &c);
+                if !wanted.contains(&c.id) {
+                    c.noise = noise.card_mark(self, viewer, &c);
+                }
                 Ok(c)
             })
             .collect()
@@ -1415,7 +1429,10 @@ impl Store {
                     }
                 }
                 let e = reasons.entry(post).or_default();
-                if !e.iter().any(|r| r.0 == why) {
+                if !e
+                    .iter()
+                    .any(|r| r.0 == why && r.2 == signal && r.3 == author)
+                {
                     e.push((why, weight, signal, author));
                 }
             };
@@ -1610,7 +1627,9 @@ impl Store {
                     workflow: None,
                     followed: card.followed,
                 };
-                if noise.is_off() || noise.verdict(&item).notifies() {
+                // The same words can carry two signals (a bot's mention, and
+                // its SLA breach): each is judged, and said once.
+                if (noise.is_off() || noise.verdict(&item).notifies()) && !why.contains(&text) {
                     why.push(text);
                     w += weight;
                 }
@@ -1719,7 +1738,7 @@ impl Store {
                 }
                 let mut card = self.card(viewer, raw, &via)?;
                 // Hidden under the noise settings: left out; folded: marked.
-                card.noise = noise.card_mark(self, &card);
+                card.noise = noise.card_mark(self, viewer, &card);
                 if card.noise.is_some_and(|m| m.hide) {
                     continue;
                 }

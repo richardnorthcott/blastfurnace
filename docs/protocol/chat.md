@@ -371,7 +371,7 @@ offline.
 | Route | |
 |---|---|
 | `GET /v1/noise` | `{level, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source: mute\|digest\|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts: [ids]}` |
-| `PUT /v1/noise {level?, until?, agents?, bots?, reactions?, threads_i_follow_only?}` | change it; `level` resets the parts not given; `until` (ms, to come) makes it last until then, and `previous` is what comes back after; a timed level on a timed level goes back to the first one's `previous` |
+| `PUT /v1/noise {level?, until?, agents?, bots?, reactions?, threads_i_follow_only?}` | change it; `level` resets the parts not given; `until` (ms, to come) makes it last until then, and `previous` is what comes back after; a timed level on a timed level goes back to the first one's `previous`, and changing only a part leaves a timed level timed |
 | `GET /v1/noise/suggestions?days=14` | `[{target, kind: space\|post\|agent\|bot\|person\|workflow, name, volume, opened, replied, score, suggest: mute\|digest\|results_only\|unfollow, reason}]`, best first, at most 30 |
 | `POST /v1/noise/apply {items: [{target, kind, action}]}` | `{id, applied}`; all or nothing |
 | `POST /v1/noise/undo {id}` | `{id, undone}`; a batch of yours, once |
@@ -412,6 +412,9 @@ by email or a messaging app; folded and hidden things go into the digest.
 Feed rows (`feed`, and the cards in `lanes`' Following and Everything
 else) carry `noise: {fold}` or `noise: {hide: true}`, worked out from the
 row's latest activity; `activity` rows carry it too (reactions fold).
+A row that's in your Needs you or agent reports, or whose latest activity
+is yours, is never marked; once you've read it, it is classified like any
+other.
 Mutes (`mute`) still apply as before.
 
 **Suggestions** come from the last `days` (1 to 90): `volume` is what
@@ -437,4 +440,6 @@ first.
 **Digest.** Once a day at the person's digest hour, the Bellows digest
 (@furnace's direct message, and the `digest` delivery) adds "What you
 missed" for anyone whose setting folds or hides things: counts by kind and
-the busiest threads of the top spaces.
+the busiest threads of the top spaces. Past digests aren't counted. At
+`essential` the direct message is still posted, but doesn't go out by
+email or a messaging app.

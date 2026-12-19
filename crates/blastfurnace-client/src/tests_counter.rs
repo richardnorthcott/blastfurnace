@@ -989,6 +989,19 @@ fn counter_sla_and_reports() {
     let bellows = ok(&aiko, json!({"action": "bellows"}));
     assert!(bellows.to_string().contains("SLA warning"), "{bellows}");
 
+    // Reduce noise at essential: a warning is a bot's post and stays out of
+    // Needs you; the breach below gets in, though both say the same words.
+    let needs_a = || {
+        ok(&aiko, json!({"action": "sync"}));
+        ok(&aiko, json!({"action": "lanes"}))["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["card"]["id"] == post_a.as_str())
+    };
+    ok(&aiko, json!({"action": "noise_set", "level": "essential"}));
+    assert!(!needs_a(), "a warning at essential");
+
     // 4h30m: breached.
     at(&srv, 4 * HOUR + 30 * MIN);
     let alerts = tick(&srv);
@@ -998,6 +1011,8 @@ fn counter_sla_and_reports() {
         x["card"]["kind"] == "sla" && x["body"].as_str().unwrap_or("").contains("SLA missed")
     });
     assert_eq!(sla(&a)["state"], "breached");
+    assert!(needs_a(), "a breach at essential");
+    ok(&aiko, json!({"action": "noise_set", "level": "all"}));
     assert!(tick(&srv).is_empty());
     // B stood still while waiting.
     at(&srv, 20 * HOUR);
