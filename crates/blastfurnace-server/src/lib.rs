@@ -571,7 +571,7 @@ pub fn server_capabilities(config: &Config) -> Capabilities {
 /// server can't offer now (no mail set up, no Git hosts listed).
 fn capabilities_now(srv: &Server) -> Capabilities {
     let off = srv
-        .with_store(|s| onboarding::unusable(srv, s))
+        .with_store(|s| onboarding::unusable(s))
         .unwrap_or_else(|_| vec!["signin.email", "signup.git"]);
     if off.is_empty() {
         return srv.capabilities.clone();
@@ -587,7 +587,7 @@ fn capabilities_now(srv: &Server) -> Capabilities {
 
 async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     let mut v = serde_json::to_value(capabilities_now(&srv)).unwrap_or_else(|_| json!({}));
-    if let Ok(o) = srv.with_store(|s| onboarding::well_known(&srv, s)) {
+    if let Ok(o) = srv.with_store(|s| onboarding::well_known(s)) {
         v["onboarding"] = o;
     }
     v["server"] = json!(srv.config.name);
@@ -897,14 +897,15 @@ async fn get_events(
     loop {
         let s2 = srv.clone();
         let account = a.account.clone();
-        let (entries, last, dir) = blocking(move || {
-            s2.with_store(|s| {
+        let (entries, last, dir, digest) = blocking(move || {
+            let (entries, last, dir) = s2.with_store(|s| {
                 Ok((
                     s.events_for(&account, q.since, limit)?,
                     s.last_seq()?,
                     db::directory_version(s)?,
                 ))
-            })
+            })?;
+            Ok((entries, last, dir, capabilities_now(&s2).digest))
         })
         .await?;
         if !entries.is_empty() || Instant::now() >= deadline {
@@ -914,7 +915,7 @@ async fn get_events(
                 "next": next,
                 "more": entries.len() as i64 == limit,
                 "directory_version": dir,
-                "capabilities": capabilities_now(&srv).digest,
+                "capabilities": digest,
             })));
         }
         rx.borrow_and_update();

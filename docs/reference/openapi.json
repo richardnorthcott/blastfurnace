@@ -2447,15 +2447,23 @@
             "$ref": "#/components/schemas/lib.DeviceReg"
           },
           "handle": {
+            "description": "May be left out with a ticket that leads to one account.",
             "type": "string"
           },
+          "link": {
+            "description": "Links what the ticket proves to the account, once the password was right.",
+            "type": "boolean"
+          },
           "password": {
+            "type": "string"
+          },
+          "ticket": {
+            "description": "Says who is signing in; the password is still needed.",
             "type": "string"
           }
         },
         "required": [
           "device",
-          "handle",
           "password"
         ],
         "type": "object"
@@ -2558,6 +2566,10 @@
             "type": "string"
           },
           "password": {
+            "type": "string"
+          },
+          "ticket": {
+            "description": "From `signin/email/verify` or `signin/git`, in place of an invite.",
             "type": "string"
           }
         },
@@ -2868,6 +2880,312 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "onboarding.LinkB": {
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "onboarding.SettingsB": {
+        "properties": {
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "git": {
+            "items": {
+              "$ref": "#/components/schemas/onboarding.git.Host"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.UnlinkB": {
+        "properties": {
+          "host": {
+            "description": "A Git host to unlink; left out, the address goes.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.email.StartB": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "onboarding.email.VerifyB": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "flow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "email",
+          "flow"
+        ],
+        "type": "object"
+      },
+      "onboarding.git.Host": {
+        "description": "A forge whose accounts may sign in.",
+        "properties": {
+          "host": {
+            "description": "`git.example.com`, with the port if it isn't 443.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "github, gitea, forgejo or gitlab.",
+            "type": "string"
+          },
+          "orgs": {
+            "description": "Members of these organizations (or GitLab groups) may register.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repos": {
+            "description": "People who may write to these repositories may register.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "Where it is on the web; `https://` and the host unless given.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.git.PeopleB": {
+        "properties": {
+          "repo": {
+            "description": "`https://git.example.com/owner/repo`, or `host/owner/repo`.",
+            "type": "string"
+          },
+          "token": {
+            "description": "A token for this call only; without one, your linked token for the forge or the one on the space's connection.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
+      },
+      "onboarding.git.VerifyB": {
+        "description": "Not `Debug`: it holds a token.",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "token"
+        ],
+        "type": "object"
+      },
+      "onboarding.invites.AcceptB": {
+        "properties": {
+          "code": {
+            "description": "From an invite link.",
+            "type": "string"
+          },
+          "invite": {
+            "description": "Or the id of one mailed to the address linked to your account.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.invites.LinkB": {
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "spaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "uses": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.invites.ListQ": {
+        "properties": {
+          "all": {
+            "description": "Everyone's, for server admins.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "onboarding.invites.PersonB": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "onboarding.invites.SendB": {
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/onboarding.invites.PersonB"
+            },
+            "type": "array"
+          },
+          "role": {
+            "type": "string"
+          },
+          "spaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.ClaimB": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "device": {
+            "$ref": "#/components/schemas/onboarding.pairing.DeviceB"
+          }
+        },
+        "required": [
+          "code",
+          "device"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.DecideB": {
+        "properties": {
+          "approval": {
+            "description": "Rust type `Approval`, not described here"
+          },
+          "approve": {
+            "description": "False turns the new device away.",
+            "type": "boolean"
+          },
+          "sig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.DeviceB": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "public": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "public"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.NonceB": {
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.StartB": {
+        "properties": {
+          "commitment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitment"
+        ],
+        "type": "object"
+      },
+      "onboarding.pairing.StatusB": {
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim",
+          "pair"
+        ],
         "type": "object"
       },
       "portfolios.PortfolioB": {
@@ -4134,7 +4452,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 547 operations on 439 paths. Of 247 request bodies, 140 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 110 query extractors, 100 are typed. Answers are built with `json!`, so 339 of 502 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 571 operations on 458 paths. Of 262 request bodies, 155 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 112 query extractors, 102 are typed. Answers are built with `json!`, so 356 of 524 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -4156,8 +4474,18 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "email": {},
+                    "git": {},
+                    "invite_links": {
+                      "type": "boolean"
+                    },
+                    "pairing": {
+                      "type": "boolean"
+                    }
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -4893,6 +5221,166 @@
         "x-blastfurnace-handler": "connect::token"
       }
     },
+    "/v1/account/identity": {
+      "delete": {
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "delete_v1_account_identity",
+        "parameters": [
+          {
+            "description": "A Git host to unlink; left out, the address goes.",
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "description": "A Git host to unlink; left out, the address goes.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "email": {},
+                    "git": {},
+                    "host": {},
+                    "linked_at": {},
+                    "login": {},
+                    "verified_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Unlinks your address, or the Git account at `host`.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "onboarding::r_unlink"
+      },
+      "get": {
+        "description": "Your own linked address and Git accounts. Nobody else but server admins sees them.",
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "get_v1_account_identity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "email": {},
+                    "git": {},
+                    "host": {},
+                    "linked_at": {},
+                    "login": {},
+                    "verified_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Your own linked address and Git accounts.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "onboarding::r_identity"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "post_v1_account_identity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.LinkB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "email": {},
+                    "git": {},
+                    "host": {},
+                    "linked_at": {},
+                    "login": {},
+                    "verified_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Links the address or Git account a ticket proves to your account.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "onboarding::r_link"
+      }
+    },
     "/v1/admin/ai": {
       "get": {
         "externalDocs": {
@@ -5493,6 +5981,52 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "directory::r_set_settings"
+      }
+    },
+    "/v1/admin/emails": {
+      "get": {
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "get_v1_admin_emails",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "email": {},
+                    "emails": {},
+                    "handle": {},
+                    "verified_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The linked addresses and Git accounts of everyone, for server admins.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "onboarding::r_admin_emails"
       }
     },
     "/v1/admin/federation": {
@@ -7187,6 +7721,92 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "admin::set_settings_route"
+      }
+    },
+    "/v1/admin/signup": {
+      "get": {
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "get_v1_admin_signup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Who may register without an invite: allowed mail domains and Git hosts.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "onboarding::r_settings"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Tickets",
+          "url": "../protocol/onboarding.md#tickets"
+        },
+        "operationId": "put_v1_admin_signup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.SettingsB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changes who may register without an invite; what's left out stays.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "onboarding::r_set_settings"
       }
     },
     "/v1/admin/voice": {
@@ -18558,6 +19178,54 @@
         "x-blastfurnace-handler": "forms::post_submit"
       }
     },
+    "/v1/git/people": {
+      "post": {
+        "externalDocs": {
+          "description": "Signing up with a Git account (signup.git)",
+          "url": "../protocol/onboarding.md#signing-up-with-a-git-account-signupgit"
+        },
+        "operationId": "post_v1_git_people",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.git.PeopleB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "people": {},
+                    "repo": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Lists a repository's collaborators, to invite them.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::git::r_people"
+      }
+    },
     "/v1/hooks": {
       "get": {
         "externalDocs": {
@@ -19387,6 +20055,309 @@
         ],
         "x-blastfurnace-auth": "token",
         "x-blastfurnace-handler": "apps::r_reply"
+      }
+    },
+    "/v1/invites": {
+      "get": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "get_v1_invites",
+        "parameters": [
+          {
+            "description": "Everyone's, for server admins.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "description": "Everyone's, for server admins.",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "invites": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Your invites and what became of them.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "post_v1_invites",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.invites.SendB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "mail": {},
+                    "people": {},
+                    "queued": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Invites people by mail; answers each one's state and link.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_send"
+      }
+    },
+    "/v1/invites/accept": {
+      "post": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "post_v1_invites_accept",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.invites.AcceptB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "join": {},
+                    "joined": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Uses an invite with the account you're signed in to: joins its spaces.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_accept"
+      }
+    },
+    "/v1/invites/link": {
+      "post": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "post_v1_invites_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.invites.LinkB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "app_link": {},
+                    "expires_at": {},
+                    "invite": {},
+                    "link": {},
+                    "role": {},
+                    "spaces": {},
+                    "uses": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Makes an invite link to hand round.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_link"
+      }
+    },
+    "/v1/invites/stop/{token}": {
+      "get": {
+        "description": "The page of an invitation's stop link. Opening it changes nothing.",
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "get_v1_invites_stop_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "The page of an invitation's stop link.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_stop_page"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "post_v1_invites_stop_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Stops invitations to the address a mail went to (one click, RFC 8058).",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_stop"
+      }
+    },
+    "/v1/invites/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Invites (invites 2)",
+          "url": "../protocol/onboarding.md#invites-invites-2"
+        },
+        "operationId": "delete_v1_invites_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Revokes an invite of yours (server admins: anyone's).",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::invites::r_revoke"
       }
     },
     "/v1/keywords": {
@@ -22118,6 +23089,206 @@
         "x-blastfurnace-handler": "everyday::noise::undo_post"
       }
     },
+    "/v1/pair": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.StartB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {},
+                    "expires_at": {},
+                    "pair": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Starts pairing a new device from this one: a code to type or scan there.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_start"
+      }
+    },
+    "/v1/pair/{id}": {
+      "get": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "get_v1_pair_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "How a pairing this device started stands.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_get"
+      }
+    },
+    "/v1/pair/{id}/decide": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_pair_id_decide",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.DecideB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "device": {},
+                    "pair": {},
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Lets the new device in (signed by this one), or turns it away.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_decide"
+      }
+    },
+    "/v1/pair/{id}/reveal": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_pair_id_reveal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.NonceB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Opens the commitment, once the new device has sent its nonce.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_reveal"
+      }
+    },
     "/v1/password": {
       "post": {
         "externalDocs": {
@@ -24284,6 +25455,7 @@
                     "account": {},
                     "admin": {},
                     "device": {},
+                    "spaces": {},
                     "token": {}
                   },
                   "type": "object",
@@ -24960,6 +26132,293 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::team_search"
+      }
+    },
+    "/v1/signin/email": {
+      "post": {
+        "externalDocs": {
+          "description": "Signing in with an email address (signin.email)",
+          "url": "../protocol/onboarding.md#signing-in-with-an-email-address-signinemail"
+        },
+        "operationId": "post_v1_signin_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.email.StartB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "digits": {},
+                    "expires_at": {},
+                    "flow": {},
+                    "sent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Mails a sign-in code; the answer is the same for every address.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::email::r_start"
+      }
+    },
+    "/v1/signin/email/verify": {
+      "post": {
+        "externalDocs": {
+          "description": "Signing in with an email address (signin.email)",
+          "url": "../protocol/onboarding.md#signing-in-with-an-email-address-signinemail"
+        },
+        "operationId": "post_v1_signin_email_verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.email.VerifyB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Trades a mailed code for a ticket, and says which accounts and invites the address has.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "server-signature",
+        "x-blastfurnace-handler": "onboarding::email::r_verify"
+      }
+    },
+    "/v1/signin/git": {
+      "post": {
+        "description": "Trades a token for a forge the admin listed for a ticket. The token isn't kept.",
+        "externalDocs": {
+          "description": "Signing up with a Git account (signup.git)",
+          "url": "../protocol/onboarding.md#signing-up-with-a-git-account-signupgit"
+        },
+        "operationId": "post_v1_signin_git",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.git.VerifyB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "accounts": {},
+                    "expires_at": {},
+                    "invites": {},
+                    "may_register": {},
+                    "ticket": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Trades a token for a forge the admin listed for a ticket.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::git::r_verify"
+      }
+    },
+    "/v1/signin/pair": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_signin_pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.ClaimB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {
+                      "type": "object"
+                    },
+                    "claim": {},
+                    "commitment": {},
+                    "expires_at": {},
+                    "old_public": {},
+                    "pair": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Takes a pairing code with a new device's own key.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_claim"
+      }
+    },
+    "/v1/signin/pair/nonce": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_signin_pair_nonce",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.NonceB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "pair": {},
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "The new device's nonce, sent after it has the commitment.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_nonce"
+      }
+    },
+    "/v1/signin/pair/status": {
+      "post": {
+        "externalDocs": {
+          "description": "Pairing a device (pairing)",
+          "url": "../protocol/onboarding.md#pairing-a-device-pairing"
+        },
+        "operationId": "post_v1_signin_pair_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/onboarding.pairing.StatusB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "How the pairing stands for the new device; its session once approved.",
+        "tags": [
+          "onboarding"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "onboarding::pairing::r_status"
       }
     },
     "/v1/skills": {
@@ -32530,6 +33989,9 @@
     },
     {
       "name": "meetings"
+    },
+    {
+      "name": "onboarding"
     },
     {
       "name": "portfolios"

@@ -189,9 +189,9 @@ fn set_settings(s: &Store, actor: &str, b: &SettingsB) -> Result<()> {
 
 /// Features this server offers only while they can be used, so apps don't
 /// show a way in that leads nowhere.
-pub fn unusable(srv: &crate::Server, s: &Store) -> Result<Vec<&'static str>> {
+pub fn unusable(s: &Store) -> Result<Vec<&'static str>> {
     let mut out = vec![];
-    if !email::ready(srv, s)? {
+    if !email::ready(s)? {
         out.push("signin.email");
     }
     if settings(s).git.is_empty() {
@@ -202,9 +202,9 @@ pub fn unusable(srv: &crate::Server, s: &Store) -> Result<Vec<&'static str>> {
 
 /// The ways in, for `/.well-known/blastfurnace`: apps need them before
 /// anyone has signed in. Says nothing of who may register.
-pub fn well_known(srv: &crate::Server, s: &Store) -> Result<Value> {
+pub fn well_known(s: &Store) -> Result<Value> {
     Ok(json!({
-        "email": email::ready(srv, s)?,
+        "email": email::ready(s)?,
         "pairing": true,
         "invite_links": true,
         "git": settings(s).git.iter().map(git::Host::public).collect::<Vec<_>>(),

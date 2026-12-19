@@ -25,6 +25,8 @@ Flat files, by area (folders have their own README):
 - **Chat and community:** `chat.rs`, `scheduled.rs`, `unfurl.rs`,
   `community.rs`, `directory.rs`, `apps.rs`, `automod.rs`,
   `meetings.rs`, `calendar.rs`; folders `everyday/`, `voice/`.
+- **Getting people in:** folder `onboarding/` (sign-in by email, invites,
+  pairing, Git signup).
 - **Work and workflows:** `workflow.rs`, `bellows.rs`, `forms.rs`,
   `portfolios.rs`, `spend.rs`, `library.rs`, `files.rs`,
   `attachments.rs`, `desk.rs` (The Counter); folder `desk/`.

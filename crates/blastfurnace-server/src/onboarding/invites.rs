@@ -574,6 +574,7 @@ fn unique(v: &[String]) -> Vec<String> {
 
 /// The mail. Plain text; the note is quoted line by line, so it can't
 /// pass for the server's own words.
+#[allow(clippy::too_many_arguments)]
 fn letter(
     s: &Store,
     server: &str,
@@ -642,7 +643,7 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
         mailed(by)? + n <= PER_SENDER && mailed("")? + n <= PER_SERVER,
         "slow down: too many invitations today; send the rest tomorrow, or hand round a link (invite_link)"
     );
-    let can_mail = super::email::ready(srv, s)?;
+    let can_mail = super::email::ready(s)?;
     let me = s.account(by)?.context("no such account")?;
     let server = line(&srv.config.name, 80);
     let who = format!("{} (@{})", line(&me.name, 80), me.handle);

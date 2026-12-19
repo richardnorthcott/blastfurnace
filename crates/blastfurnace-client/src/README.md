@@ -10,7 +10,8 @@ Flat files, by area:
 
 - **Core:** `lib.rs`, `actions.rs`, `net.rs` (sign-in, push, pull),
   `readsync.rs`, `locks.rs` (second lock), `logs.rs` (PLE1 logs),
-  `discover.rs` (`find_server`), `search.rs`.
+  `discover.rs` and `git_server.rs` (`find_server`), `onboarding.rs`
+  (email, invites, pairing, Git), `search.rs`.
 - **Posts and chat:** `cards.rs` (`card_action`, confirm rules),
   `chat.rs`, `everyday.rs`, `communities.rs`, `moderation.rs`,
   `attach.rs`, `voice.rs`, `e2ee.rs`.

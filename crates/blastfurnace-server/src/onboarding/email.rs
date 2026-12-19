@@ -36,15 +36,8 @@ const PER_SERVER: i64 = 300;
 
 /// Whether the server can mail codes: the email channel is on and has a
 /// relay and a from address.
-pub fn ready(srv: &crate::Server, s: &Store) -> Result<bool> {
-    Ok(channel(srv, s)?.is_some())
-}
-
-/// The email channel, when it can send.
-pub(super) fn channel(srv: &crate::Server, s: &Store) -> Result<Option<Email>> {
-    Ok(crate::tuyeres::email_channel(srv, s)?
-        .map(|(e, _)| e)
-        .filter(|e| e.0.c("from").contains('@') && !e.0.base.is_empty()))
+pub fn ready(s: &Store) -> Result<bool> {
+    crate::tuyeres::email_sends(s)
 }
 
 fn code_mac(s: &Store, flow: &str, email: &str, code: &str) -> Result<String> {
@@ -65,7 +58,9 @@ struct Started {
 }
 
 fn start(srv: &crate::Server, s: &Store, email: &str) -> Result<Started> {
-    let chan = channel(srv, s)?.context("not found: this server doesn't sign in by email")?;
+    ensure!(ready(s)?, "not found: this server doesn't sign in by email");
+    let (chan, _) = crate::tuyeres::email_channel(srv, s)?
+        .context("not found: this server doesn't sign in by email")?;
     let email = clean_email(email)?;
     tidy(s)?;
     let now = now_ms();

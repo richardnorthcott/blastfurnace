@@ -226,7 +226,7 @@ async fn allowed(h: &Host, lan: &Lan, token: &str, w: &Who) -> Result<bool> {
                     if m.is_some_and(|m| {
                         m["access_level"].as_i64().unwrap_or(0) >= least
                             && m["state"].as_str().unwrap_or("active") == "active"
-                            && m["id"].to_string() == w.id
+                            && m["id"].as_i64().is_some_and(|i| i.to_string() == w.id)
                     }) {
                         return Ok(true);
                     }

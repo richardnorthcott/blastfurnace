@@ -576,13 +576,14 @@ A `tools/call` for one answers "no tool called …".
 <!-- generated:mcp-person-only begin -->
 `account_emails`, `agent_transcript_read`, `agent_transcripts`,
 `ai_borrow_answer`, `ai_offer_set`, `app_create`, `app_rotate`,
-`change_password`, `code_workspace_read`, `community_join`, `devices`,
-`discard`, `email_start`, `email_verify`, `git_people`, `git_verify`,
-`help`, `identity`, `identity_link`, `identity_unlink`,
-`integration_token_create`, `invite`, `invite_accept`, `invite_link`,
-`invite_revoke`, `invites`, `invites_send`, `memory_folder`,
-`noise_apply`, `noise_undo`, `pair_approve`, `pair_claim`,
-`pair_reject`, `pair_start`, `pair_status`, `register`, `revoke_device`,
-`run_permission`, `set_firewall`, `set_maester`, `sign_in`, `sign_out`,
-`signup_settings`, `skill_pull`, `skills_sync` and `space_hook_create`.
+`change_password`, `code_workspace_read`, `community_join`,
+`dashboard_link`, `devices`, `discard`, `email_start`, `email_verify`,
+`git_people`, `git_verify`, `help`, `identity`, `identity_link`,
+`identity_unlink`, `integration_token_create`, `invite`,
+`invite_accept`, `invite_link`, `invite_revoke`, `invites`,
+`invites_send`, `memory_folder`, `noise_apply`, `noise_undo`,
+`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
+`pair_status`, `register`, `revoke_device`, `run_permission`,
+`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `signup_settings`,
+`skill_pull`, `skills_sync` and `space_hook_create`.
 <!-- generated:mcp-person-only end -->
