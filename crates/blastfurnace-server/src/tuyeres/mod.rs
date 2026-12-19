@@ -606,6 +606,11 @@ pub struct Delivery {
     /// The comment a reply should go under.
     pub comment: Option<String>,
     pub nudge: Option<String>,
+    /// What it is, for the person's noise settings (feature `noise`);
+    /// none goes out whatever they set.
+    pub signal: Option<blastfurnace_proto::noise::Signal>,
+    /// Who wrote what it's about, for per-source noise rules.
+    pub author: Option<String>,
 }
 
 pub struct Tuyeres;
@@ -631,6 +636,19 @@ impl DeliveryEngine for Tuyeres {
         };
         if !want.is_empty() && p["kinds"][want].as_bool() == Some(false) {
             return Ok(0);
+        }
+        // Reduce noise: what the person's level folds or hides stays in
+        // the app (and in their digest).
+        if let Some(sig) = d.signal {
+            if !crate::everyday::noise::notifies(
+                s,
+                &d.account,
+                sig,
+                d.author.as_deref(),
+                d.post.as_deref(),
+            )? {
+                return Ok(0);
+            }
         }
         let chain = chain_for(s, &d.account, &p)?;
         let Some((first, rest)) = chain.split_first() else {
@@ -727,6 +745,28 @@ pub fn nudge(
     comment: Option<&str>,
     reminder: bool,
 ) -> Result<usize> {
+    let signal = if reminder {
+        blastfurnace_proto::noise::Signal::Reminder
+    } else {
+        blastfurnace_proto::noise::Signal::BotPost
+    };
+    nudge_as(s, account, nudge, why, space, post, comment, reminder, signal)
+}
+
+/// As [`nudge`], saying what it is for the person's noise settings (an SLA
+/// breach always goes out; other Bellows nudges are a bot's).
+#[allow(clippy::too_many_arguments)]
+pub fn nudge_as(
+    s: &Store,
+    account: &str,
+    nudge: &str,
+    why: &str,
+    space: &str,
+    post: Option<&str>,
+    comment: Option<&str>,
+    reminder: bool,
+    signal: blastfurnace_proto::noise::Signal,
+) -> Result<usize> {
     let mut text = if reminder {
         format!("⏰ {}", why.trim())
     } else {
@@ -752,6 +792,8 @@ pub fn nudge(
             post: post.map(str::to_string),
             comment: comment.map(str::to_string),
             nudge: Some(nudge.to_string()),
+            signal: Some(signal),
+            author: None,
         },
     )
 }
@@ -775,6 +817,8 @@ pub fn digest(
             post: Some(post.into()),
             comment: None,
             nudge: None,
+            signal: Some(blastfurnace_proto::noise::Signal::BotDigest),
+            author: None,
         },
     )
 }
@@ -848,6 +892,7 @@ fn mentions(s: &Store, bot: &str) -> Result<usize> {
                 .unwrap_or_default()
         };
         let by = s.person(&author)?;
+        let by_id = by.id.clone();
         let text = format!(
             "💬 {} mentioned you in “{title}”:\n{}\n\nReply to answer in the thread.",
             by.name,
@@ -863,6 +908,8 @@ fn mentions(s: &Store, bot: &str) -> Result<usize> {
                 post: Some(post),
                 comment: is_comment.then_some(source),
                 nudge: None,
+                signal: Some(blastfurnace_proto::noise::Signal::Mention),
+                author: Some(by_id),
             },
         )?;
     }
@@ -1515,6 +1562,14 @@ fn apply_status(s: &Store, kind: Kind, u: &StatusUpdate) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Finds new @mentions and queues them now, as the background loop does.
+/// For tests: no route reaches it.
+#[doc(hidden)]
+pub fn scan_mentions(srv: &Server) -> Result<usize> {
+    let bot = srv.bot.account.clone();
+    srv.with_store(|s| mentions(s, &bot))
 }
 
 /// Sends queued messages, finds mentions and polls Matrix, every few

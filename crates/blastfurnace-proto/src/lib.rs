@@ -28,6 +28,7 @@ pub mod httpsig;
 pub mod hub;
 pub mod keys;
 pub mod links;
+pub mod noise;
 pub mod perms;
 pub mod projects;
 pub mod seclog;

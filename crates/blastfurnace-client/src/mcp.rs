@@ -57,6 +57,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "code_workspace_read",
     // It can make an account.
     "community_join",
+    // Quieting sources wholesale is the person's call, not an agent's.
+    "noise_apply",
+    "noise_undo",
 ];
 
 const READ_ONLY: &[&str] = &[
@@ -88,6 +91,9 @@ const READ_ONLY: &[&str] = &[
     "members",
     "people",
     "feed",
+    "noise_get",
+    "noise_suggestions",
+    "noise_digest",
     "lanes",
     "tree",
     "tasks",

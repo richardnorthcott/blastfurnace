@@ -9,6 +9,7 @@
 
 pub mod categories;
 pub mod export;
+pub mod noise;
 pub mod personal;
 pub mod receipts;
 pub mod translate;
@@ -20,6 +21,7 @@ use axum::Router;
 pub fn schema() -> String {
     [
         personal::SCHEMA,
+        noise::SCHEMA,
         categories::SCHEMA,
         receipts::SCHEMA,
         translate::SCHEMA,
@@ -31,6 +33,7 @@ pub fn schema() -> String {
 pub fn routes() -> Router<Shared> {
     Router::new()
         .merge(personal::routes())
+        .merge(noise::routes())
         .merge(categories::routes())
         .merge(receipts::routes())
         .merge(translate::routes())

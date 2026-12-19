@@ -1266,25 +1266,48 @@ pub async fn push_register(
     Ok(json!({"registered": true, "platform": platform}))
 }
 
-/// Wake the devices of the people in spaces with new events since `after`
-/// (not the author's), at most once per device every 15 seconds. The
-/// wake-up carries no content: only opaque handles go to the hub.
+/// The devices to wake for events since `after`: `(device, handle)` of
+/// people in spaces with new events (not the author's), not woken in the
+/// last 15 seconds, and for whom something new gets past their noise
+/// settings (feature `noise`: at `essential`, only mentions, work for
+/// them, approvals, reviews, failures of their runs and SLA breaches wake
+/// a device).
+pub fn wake_targets(s: &Store, after: i64) -> Result<Vec<(String, String)>> {
+    let mut q = s.conn().prepare(
+        "SELECT DISTINCT p.device, p.handle, p.account FROM events e
+         JOIN members m ON m.space = e.space
+         JOIN hub_push p ON p.account = m.account
+         WHERE e.seq > ?1 AND p.account != e.author AND p.woken_at < ?2
+         LIMIT 500",
+    )?;
+    let rows: Vec<(String, String, String)> = q
+        .query_map(params![after, now_ms() - WAKE_EVERY_MS], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut wants: std::collections::HashMap<String, bool> = Default::default();
+    let mut out = Vec::new();
+    for (device, handle, account) in rows {
+        let w = match wants.get(&account) {
+            Some(w) => *w,
+            None => {
+                let w = crate::everyday::noise::wakes(s, &account, after)?;
+                wants.insert(account, w);
+                w
+            }
+        };
+        if w {
+            out.push((device, handle));
+        }
+    }
+    Ok(out)
+}
+
+/// Wake the devices [`wake_targets`] picks, at most once per device every
+/// 15 seconds. The wake-up carries no content: only opaque handles go to
+/// the hub.
 async fn wake(srv: &Shared, after: i64) -> Result<usize> {
-    let handles: Vec<(String, String)> = srv.with_store(|s| {
-        let mut q = s.conn().prepare(
-            "SELECT DISTINCT p.device, p.handle FROM events e
-             JOIN members m ON m.space = e.space
-             JOIN hub_push p ON p.account = m.account
-             WHERE e.seq > ?1 AND p.account != e.author AND p.woken_at < ?2
-             LIMIT 500",
-        )?;
-        let v = q
-            .query_map(params![after, now_ms() - WAKE_EVERY_MS], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(v)
-    })?;
+    let handles: Vec<(String, String)> = srv.with_store(|s| wake_targets(s, after))?;
     if handles.is_empty() {
         return Ok(0);
     }

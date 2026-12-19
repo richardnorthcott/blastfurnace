@@ -95,6 +95,10 @@ pub struct Happening {
     pub text: String,
     pub post: Option<String>,
     pub space_name: String,
+    /// `{fold: reaction}` (or `{hide: true}`) under the viewer's noise
+    /// settings (feature `noise`); absent when it shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<blastfurnace_proto::noise::Mark>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -427,6 +431,7 @@ impl Store {
             ))
         })?;
         let mut out = Vec::new();
+        let noise = self.noise()?;
         for row in rows {
             let (seq, author, kind, json, redacted, space_name) = row?;
             let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
@@ -518,6 +523,30 @@ impl Store {
                 "delete" => ("edited", "deleted something".to_string()),
                 _ => ("other", kind.replace('_', " ")),
             };
+            let mark = if noise.is_off() {
+                None
+            } else {
+                let source = noise.source(self, &author);
+                let signal = match (k, source) {
+                    ("reacted", _) => blastfurnace_proto::noise::Signal::Reaction,
+                    (_, blastfurnace_proto::noise::Source::Bot) => {
+                        blastfurnace_proto::noise::Signal::BotPost
+                    }
+                    (_, blastfurnace_proto::noise::Source::Agent) => {
+                        blastfurnace_proto::noise::Signal::AgentProgress
+                    }
+                    _ => blastfurnace_proto::noise::Signal::Activity,
+                };
+                noise
+                    .verdict(&blastfurnace_proto::noise::Item {
+                        signal,
+                        source,
+                        author: Some(&author),
+                        workflow: None,
+                        followed: true,
+                    })
+                    .mark()
+            };
             out.push(Happening {
                 seq,
                 at,
@@ -526,6 +555,7 @@ impl Store {
                 text,
                 post: post_id,
                 space_name,
+                noise: mark,
             });
         }
         Ok(out)

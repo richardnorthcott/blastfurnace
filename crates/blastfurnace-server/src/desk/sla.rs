@@ -624,7 +624,21 @@ fn alert(
         let me = crate::bellows::person(s, &p.id)?;
         if !crate::bellows::quiet(&me, now_ms()) {
             if let Err(e) =
-                crate::tuyeres::nudge(s, &p.id, &id, &why, &space, Some(&post), Some(&cid), false)
+                crate::tuyeres::nudge_as(
+                    s,
+                    &p.id,
+                    &id,
+                    &why,
+                    &space,
+                    Some(&post),
+                    Some(&cid),
+                    false,
+                    if level == "breach" {
+                        blastfurnace_proto::noise::Signal::SlaBreach
+                    } else {
+                        blastfurnace_proto::noise::Signal::BotPost
+                    },
+                )
             {
                 crate::report!("counter sla: {e:#}");
             }
