@@ -429,6 +429,7 @@ don't edit by hand.
 | `directory_settings` | `{federated?, peers?: [url]}` | which other servers the directory asks: those this one federates with (federated) and peers; with values, change it (server admins) |  | no | yes |
 | `credits_grant` | `{app, handle, amount, note?}` | give (or take, negative) credits (the app's owner or server admins) |  | no | yes |
 | `admin_health` |  | Server admins: the server's health, {status: ok\|warning\|error, checks: [{id, label, value, status: ok\|warning\|error\|off, detail?}]} |  | no | yes |
+| `admin_dashboard` | `{history?: false}` | the server's state in one document, to draw a dashboard from: {state: ok\|warn\|critical, alerts: [{level, code, message, link}], server, storage, network, counts, events, runs, queues, connectors, federation, ai, audit, problems, history: {step_ms, samples}} (server admins); null is what the server can't measure; history: false leaves the week of samples out |  | no | yes |
 | `admin_settings` |  | Server admins: every server setting, {settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?: [{value, label}], help?, restart}]} |  | no | yes |
 | `set_admin_settings` | `{values: {key: value}}` | change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start |  | no | yes |
 | `admin_logs` | `{level?: info\|warning\|error, since?, limit?}` | the server's recent log lines, [{at, level, target, message}] (server admins) |  | no | yes |
@@ -575,9 +576,10 @@ A `tools/call` for one answers "no tool called …".
 <!-- generated:mcp-person-only begin -->
 `agent_transcript_read`, `agent_transcripts`, `ai_borrow_answer`,
 `ai_offer_set`, `app_create`, `app_rotate`, `change_password`,
-`code_workspace_read`, `community_join`, `devices`, `discard`, `help`,
-`integration_token_create`, `invite`, `memory_folder`, `noise_apply`,
-`noise_undo`, `register`, `revoke_device`, `run_permission`,
-`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `skill_pull`,
-`skills_sync` and `space_hook_create`.
+`code_workspace_read`, `community_join`, `dashboard_link`, `devices`,
+`discard`, `help`, `integration_token_create`, `invite`,
+`memory_folder`, `noise_apply`, `noise_undo`, `register`,
+`revoke_device`, `run_permission`, `set_firewall`, `set_maester`,
+`sign_in`, `sign_out`, `skill_pull`, `skills_sync` and
+`space_hook_create`.
 <!-- generated:mcp-person-only end -->

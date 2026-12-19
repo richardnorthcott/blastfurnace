@@ -1257,6 +1257,35 @@
         ],
         "type": "object"
       },
+      "dashboard.DashQ": {
+        "properties": {
+          "history": {
+            "description": "`false` leaves the week of samples out (they change once in a few minutes).",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "dashboard.LinkB": {
+        "properties": {
+          "embed": {
+            "description": "Hide the page's own header, for showing inside an app.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "dashboard.SessionB": {
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "desk.CustomerReply": {
         "properties": {
           "body": {
@@ -4105,7 +4134,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 540 operations on 432 paths. Of 245 request bodies, 138 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 109 query extractors, 99 are typed. Answers are built with `json!`, so 337 of 499 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 547 operations on 439 paths. Of 247 request bodies, 140 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 110 query extractors, 100 are typed. Answers are built with `json!`, so 339 of 502 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -4292,6 +4321,52 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "connect::resource_meta"
+      }
+    },
+    "/dashboard": {
+      "get": {
+        "externalDocs": {
+          "description": "The page, and showing it in an app",
+          "url": "../protocol/admin.md#the-page-and-showing-it-in-an-app"
+        },
+        "operationId": "get_dashboard",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::dashboard"
+      }
+    },
+    "/dashboard/": {
+      "get": {
+        "externalDocs": {
+          "description": "The page, and showing it in an app",
+          "url": "../protocol/admin.md#the-page-and-showing-it-in-an-app"
+        },
+        "operationId": "get_dashboard_",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::dashboard"
       }
     },
     "/desk/{slug}": {
@@ -5220,6 +5295,116 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "tuyeres::put_adapter"
+      }
+    },
+    "/v1/admin/dashboard": {
+      "get": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "get_v1_admin_dashboard",
+        "parameters": [
+          {
+            "description": "`false` leaves the week of samples out (they change once in a few minutes).",
+            "in": "query",
+            "name": "history",
+            "required": false,
+            "schema": {
+              "description": "`false` leaves the week of samples out (they change once in a few minutes).",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The server's state in one document, for server admins, admin keys and read-only dashboard sessions.",
+        "tags": [
+          "dashboard"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "dashboard::dashboard_route"
+      }
+    },
+    "/v1/admin/dashboard/link": {
+      "post": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "post_v1_admin_dashboard_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/dashboard.LinkB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_in": {},
+                    "path": {},
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A link that opens the dashboard page read-only, once, within a minute (server admins, signed in as themselves).",
+        "tags": [
+          "dashboard"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "dashboard::link_route"
       }
     },
     "/v1/admin/directory": {
@@ -13419,6 +13604,54 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "apps::r_grant"
+      }
+    },
+    "/v1/dashboard/session": {
+      "post": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "post_v1_dashboard_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/dashboard.SessionB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "dashboard"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "dashboard::session_route"
       }
     },
     "/v1/desk": {
@@ -32127,6 +32360,44 @@
         "x-blastfurnace-handler": "web::wasm"
       }
     },
+    "/web/dashboard.css": {
+      "get": {
+        "operationId": "get_web_dashboard_css",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::dashboard_css"
+      }
+    },
+    "/web/dashboard.js": {
+      "get": {
+        "operationId": "get_web_dashboard_js",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::dashboard_js"
+      }
+    },
     "/web/style.css": {
       "get": {
         "externalDocs": {
@@ -32196,6 +32467,9 @@
     },
     {
       "name": "core"
+    },
+    {
+      "name": "dashboard"
     },
     {
       "name": "desk"
