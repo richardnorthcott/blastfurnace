@@ -138,6 +138,10 @@ pub struct Item {
     pub url: String,
     /// A tracked item (an issue, card, task) rather than a message.
     pub task: Option<Task>,
+    /// Its sprint, epic or parent, fields and status, from sources that
+    /// have them (Jira's and Linear's APIs, Linear's CSV). A status
+    /// without a category there goes by its name.
+    pub pm: Option<Box<crate::tongs::Pm>>,
     /// Labels: the source's own, and lists, sprints and epics as `kind:name`.
     pub labels: Vec<String>,
     pub comments: Vec<Comment>,
@@ -171,6 +175,8 @@ pub struct Bundle {
     pub people: Vec<Person>,
     pub items: Vec<Item>,
     pub warnings: Vec<String>,
+    /// The tool's address, when its ids are only unique there (Jira).
+    pub base: String,
     pub roles: Vec<SourceRole>,
     /// Direct messages (a Discord data package): container id → the other
     /// people in it (person ids). These become direct messages here.
@@ -188,6 +194,7 @@ impl Bundle {
         Bundle {
             source,
             scope: String::new(),
+            base: String::new(),
             containers: vec![],
             people: vec![],
             items: vec![],

@@ -10,6 +10,7 @@
 
 use super::csv::{parse, Table};
 use super::model::{day_of, time_of, Bundle, Comment, Item, Source, Task};
+use crate::tongs::{linear, Pm, PmSprint};
 use anyhow::{ensure, Result};
 use std::collections::HashMap;
 
@@ -268,10 +269,12 @@ pub fn asana(text: &str) -> Result<Bundle> {
 // MARK: Linear
 
 /// Linear's workspace CSV export. It has no comments; `ID` is the
-/// identifier (`ENG-12`).
+/// identifier (`ENG-12`). Cycles have no id in it, so they're known by team
+/// and number; of a project it has only the id and name.
 pub fn linear(text: &str) -> Result<Bundle> {
     let t = table(text, &["ID", "Title"], "Linear")?;
     let mut b = Bundle::new(Source::Linear);
+    let mut projects: Vec<Item> = vec![];
     for r in &t.rows {
         let Some(id) = t.get(r, &["ID", "Id"]) else {
             continue;
@@ -289,6 +292,54 @@ pub fn linear(text: &str) -> Result<Bundle> {
             t.get(r, &["Cycle Name"]).or(t.get(r, &["Cycle Number"])),
         );
         add_label(&mut labels, "parent", t.get(r, &["Parent issue"]));
+        let mut pm = Pm::default();
+        if let Some(key) = t.get(r, &["Parent issue"]) {
+            pm.parents
+                .push(linear::in_parent(&format!("key:{key}"), key));
+        }
+        if let (Some(pid), Some(name)) = (t.get(r, &["Project ID"]), t.get(r, &["Project"])) {
+            let up = linear::in_project(pid, name);
+            if !projects.iter().any(|p| p.id == up.id) {
+                projects.push(Item {
+                    id: up.id.clone(),
+                    container: container.clone(),
+                    title: name.to_string(),
+                    task: Some(Task::default()),
+                    pm: Some(Box::new(Pm {
+                        epic: true,
+                        ..Pm::default()
+                    })),
+                    ..Item::default()
+                });
+            }
+            pm.parents.push(up);
+        }
+        if let Some(n) = t.get(r, &["Cycle Number"]) {
+            let when = |k: &str| t.get(r, &[k]).map(time_of).filter(|t| *t > 0);
+            let end = when("Cycle End");
+            pm.sprint = Some(PmSprint {
+                id: linear::cycle_alias(&team, n),
+                name: t
+                    .get(r, &["Cycle Name"])
+                    .map_or_else(|| format!("Cycle {n}"), str::to_string),
+                // The file doesn't say; a cycle past its end is over.
+                state: if end.is_some_and(|e| e < blastfurnace_proto::now_ms()) {
+                    "closed"
+                } else {
+                    "open"
+                }
+                .into(),
+                start: when("Cycle Start"),
+                end,
+                ..PmSprint::default()
+            });
+        }
+        if let Some(n) = t
+            .get(r, &["Estimate"])
+            .and_then(|e| serde_json::from_str::<serde_json::Number>(e).ok())
+        {
+            pm.fields.push(linear::estimate(n.into()));
+        }
         let author = t
             .get(r, &["Creator"])
             .map(|n| b.person_named(n, None))
@@ -314,9 +365,11 @@ pub fn linear(text: &str) -> Result<Bundle> {
                 priority: t.get(r, &["Priority"]).map(str::to_string),
             }),
             labels,
+            pm: Some(Box::new(pm)),
             ..Item::default()
         });
     }
+    b.items.extend(projects);
     Ok(b)
 }
 
@@ -601,6 +654,26 @@ ENG-9,Engineering,Drop IE,,Canceled,No priority,,Aiko,,,,2024-01-01T00:00:00.000
             Some("Urgent")
         );
         assert!(b.items[1].task.as_ref().unwrap().cancelled);
+    }
+
+    #[test]
+    fn linear_csv_places_issues() {
+        let csv = "ID,Team,Title,Status,Estimate,Project ID,Project,Cycle Number,Cycle Name,Cycle Start,Cycle End,Parent issue\n\
+ENG-2,Engineering,Card form,In Review,3,pr-1,Web,4,,2024-02-05T00:00:00.000Z,2024-02-19T00:00:00.000Z,ENG-1\n\
+ENG-1,Engineering,Checkout,Todo,,pr-1,Web,,,,,\n";
+        let b = super::linear(csv).unwrap();
+        assert_eq!(b.items.len(), 3, "two issues and their project");
+        let pm = b.items[0].pm.as_ref().unwrap();
+        let ids: Vec<&str> = pm.parents.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["key:ENG-1", "project:pr-1"]);
+        let c = pm.sprint.as_ref().unwrap();
+        assert_eq!(
+            (c.id.as_str(), c.name.as_str(), c.state.as_str()),
+            ("cycle:engineering:4", "Cycle 4", "closed")
+        );
+        assert_eq!(pm.fields[0].value, 3);
+        assert!(b.items[2].pm.as_ref().unwrap().epic);
+        assert_eq!(b.items[2].title, "Web");
     }
 
     #[test]

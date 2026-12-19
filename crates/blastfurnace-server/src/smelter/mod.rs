@@ -752,13 +752,26 @@ impl Plan {
         self.people.get(who)
     }
 
-    fn status(&self, t: &model::Task) -> TaskStatus {
+    fn status(&self, it: &Item, t: &model::Task) -> TaskStatus {
         if t.cancelled {
             return TaskStatus::Cancelled;
         }
         match self.statuses.get(&t.status.to_lowercase()) {
             Some(s) => *s,
-            None => model::status_of(&t.status, t.done, false),
+            None => {
+                let named = model::status_of(&t.status, t.done, false);
+                // The tool's own category, where it has one; Jira's has no
+                // place for "Won't do" but done.
+                match it
+                    .pm
+                    .as_ref()
+                    .and_then(|p| model::parse_status(&p.category))
+                {
+                    Some(TaskStatus::Done) if named == TaskStatus::Cancelled => named,
+                    Some(c) => c,
+                    None => named,
+                }
+            }
         }
     }
 }
@@ -1091,7 +1104,7 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
     for it in &b.items {
         if let Some(t) = &it.task {
             tasks += 1;
-            *st.entry((t.status.clone(), model::status_str(p.status(t))))
+            *st.entry((t.status.clone(), model::status_str(p.status(it, t))))
                 .or_default() += 1;
         }
     }
@@ -1540,7 +1553,7 @@ impl W<'_> {
         self.attach_media(space, &it.id, &post)?;
         let mut task_id = None;
         if let Some(t) = &it.task {
-            let status = self.p.status(t);
+            let status = self.p.status(it, t);
             let mut labels: Vec<String> = vec![];
             for l in label
                 .into_iter()
@@ -1554,6 +1567,7 @@ impl W<'_> {
                 }
             }
             let tid = new_id("t");
+            let given = labels.clone();
             apply(
                 self.s,
                 self.bot,
@@ -1577,6 +1591,9 @@ impl W<'_> {
                 },
             )?;
             self.n.tasks += 1;
+            if let Some(pm) = &it.pm {
+                self.place(space, &post, it, pm, status, &given)?;
+            }
             if matches!(status, TaskStatus::Done | TaskStatus::Cancelled) {
                 apply(
                     self.s,
@@ -1610,6 +1627,60 @@ impl W<'_> {
             crate::chat::pin_as(self.s, space, &post, &self.bot.account)?;
         }
         Ok(post)
+    }
+}
+
+impl W<'_> {
+    /// Puts an imported task in its sprint, under its epic or parent, with
+    /// its fields and status, the way the live connection does
+    /// (`tongs/pm.rs`), so a connection made later goes on with the same.
+    fn place(
+        &mut self,
+        space: &str,
+        post: &str,
+        it: &Item,
+        pm: &crate::tongs::Pm,
+        status: TaskStatus,
+        labels: &[String],
+    ) -> Result<()> {
+        let Some(tool) = self.b.source.tool() else {
+            return Ok(());
+        };
+        let mut pm = pm.clone();
+        pm.category = model::status_str(status).into();
+        if let Some(sp) = &mut pm.sprint {
+            sp.name = self.clean(&sp.name);
+            sp.goal = self.clean(&sp.goal);
+        }
+        let named = pm.parents.iter_mut().filter_map(|p| p.field.as_mut());
+        for f in named.chain(pm.fields.iter_mut()) {
+            if let serde_json::Value::String(v) = &mut f.value {
+                *v = self.clean(v);
+            }
+        }
+        let title = title_ok(
+            &self.clean(&it.title),
+            &format!("From {}", self.b.source.name()),
+        );
+        let hook = crate::tongs::pm::import_hook(tool, &self.b.base, space);
+        let mut cx = crate::forge::Ctx {
+            store: &mut *self.s,
+            bot: self.bot,
+            hook: &hook,
+            space,
+            applied: vec![],
+            woke: 0,
+        };
+        let scope = crate::tongs::pm::Scope::of(&cx, tool, &self.b.base)?;
+        let placed = crate::tongs::pm::Placed {
+            tool,
+            id: &it.id,
+            key: it.key.as_deref(),
+            title: &title,
+            due: it.task.as_ref().and_then(|t| t.due.as_deref()),
+            labels,
+        };
+        crate::tongs::pm::apply(&mut cx, &scope, post, &placed, &pm)
     }
 }
 
@@ -1993,11 +2064,16 @@ fn write_all(
         srv.with_store(|s| make_roles(s, bot, b, &p, &targets))?;
     }
     srv.notify();
-    let items: Vec<&Item> = b
+    let mut items: Vec<&Item> = b
         .items
         .iter()
         .filter(|i| spaces.contains_key(&i.container))
         .collect();
+    if items.iter().any(|i| i.pm.is_some()) {
+        crate::tongs::pm::parents_first(&mut items, |i| {
+            (i.id.clone(), i.key.clone(), i.pm.as_deref().cloned())
+        });
+    }
     n.items_total = items.len();
     save(srv, job, "running", &n, &errors, None);
     for chunk in items.chunks(BATCH) {

@@ -15,7 +15,9 @@
 //! space's own fields and statuses. Which custom field is the sprint and
 //! what type each one has comes from `GET /rest/api/3/field`.
 
-use super::{day_of, ms_of, now_ms, opt, sid, Api, Choice, Comment, Item, Pm, PmField, PmSprint};
+use super::{
+    day_of, ms_of, now_ms, opt, sid, Api, Choice, Comment, Item, Pm, PmField, PmParent, PmSprint,
+};
 use anyhow::{Context, Result};
 use blastfurnace_proto::projects::FieldType;
 use serde_json::{json, Value};
@@ -166,6 +168,7 @@ fn sprint_of(v: &Value) -> Option<PmSprint> {
         start: when("startDate"),
         end: when("endDate"),
         goal: pick["goal"].as_str().unwrap_or("").to_string(),
+        alias: None,
     })
     .filter(|s| !s.id.is_empty())
 }
@@ -220,7 +223,10 @@ fn pm_of(f: &Value, meta: &Fields) -> Pm {
             .as_str()
             .is_some_and(|n| n.eq_ignore_ascii_case("epic"))
             || f["issuetype"]["hierarchyLevel"] == 1,
-        parent,
+        parents: parent
+            .map(|id| PmParent { id, field: None })
+            .into_iter()
+            .collect(),
         sprint: meta.sprint.as_ref().and_then(|k| sprint_of(&f[k])),
         status_id: sid(&st["id"]),
         status_name: st["name"].as_str().unwrap_or("").to_string(),
@@ -238,10 +244,6 @@ fn pm_of(f: &Value, meta: &Fields) -> Pm {
             })
             .collect(),
     }
-}
-
-pub fn map_item(base: &str, v: &Value) -> Item {
-    map_item_with(base, v, &Fields::default())
 }
 
 pub fn map_item_with(base: &str, v: &Value, meta: &Fields) -> Item {
@@ -269,7 +271,7 @@ pub fn map_item_with(base: &str, v: &Value, meta: &Fields) -> Item {
             .filter_map(opt)
             .collect(),
         updated: ms_of(f["updated"].as_str().unwrap_or("")),
-        comments: None,
+        ..Item::default()
     }
 }
 
@@ -373,13 +375,18 @@ pub async fn items(a: &Api, since: Option<i64>) -> Result<Vec<Item>> {
 }
 
 pub async fn item(a: &Api, id: &str) -> Result<Item> {
+    // With the custom fields, or the task would lose its sprint until the
+    // next sync.
+    let meta = fields_of(a).await;
+    let mut wanted: Vec<String> = FIELDS.iter().map(|f| f.to_string()).collect();
+    wanted.extend(meta.ids());
     let v = a
         .get(&format!(
             "/rest/api/3/issue/{id}?fields={}",
-            FIELDS.join(",")
+            wanted.join(",")
         ))
         .await?;
-    Ok(map_item(&a.base, &v))
+    Ok(map_item_with(&a.base, &v, &meta))
 }
 
 pub fn map_comments(v: &Value) -> Vec<Comment> {
@@ -494,7 +501,7 @@ mod tests {
             "assignee": {"accountId": "a1", "displayName": "Ken"},
             "priority": {"name": "High"}, "duedate": "2027-01-10", "labels": ["infra"],
             "updated": "2026-12-17T01:00:00.000+0000"}});
-        let it = map_item("https://acme.atlassian.net", &v);
+        let it = map_item_with("https://acme.atlassian.net", &v, &Fields::default());
         assert_eq!(it.id, "10042");
         assert_eq!(it.url, "https://acme.atlassian.net/browse/OPS-7");
         assert_eq!(it.body, "Before Friday\napi");
