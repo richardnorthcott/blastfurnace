@@ -409,7 +409,7 @@ dependencies = [
  "openmls_libcrux_crypto",
  "openmls_memory_storage",
  "openmls_traits",
- "rand 0.8.8",
+ "rand 0.10.5",
  "reqwest",
  "rusqlite",
  "serde",
@@ -471,7 +471,7 @@ dependencies = [
  "blastfurnace-proto",
  "hex",
  "k256",
- "rand 0.8.8",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -490,7 +490,7 @@ dependencies = [
  "hpke",
  "jiff",
  "ml-dsa",
- "rand 0.8.8",
+ "rand 0.10.5",
  "regex",
  "serde",
  "serde_json",
@@ -506,7 +506,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
  "hkdf 0.12.4",
- "rand 0.8.8",
+ "rand 0.10.5",
  "serde",
  "sha2 0.10.9",
  "tantivy",
@@ -540,7 +540,7 @@ dependencies = [
  "mainline",
  "mdns-sd",
  "miniz_oxide",
- "rand 0.8.8",
+ "rand 0.10.5",
  "regex",
  "reqwest",
  "rusqlite",
@@ -3591,17 +3591,6 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
-version = "0.8.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
-dependencies = [
- "libc",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
-]
-
-[[package]]
-name = "rand"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9ef1d0d795eb7d84685bca4f72f3649f064e6641543d3a8c415898726a57b41"
@@ -3619,16 +3608,6 @@ dependencies = [
  "chacha20",
  "getrandom 0.4.4",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "rand_chacha"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
-dependencies = [
- "ppv-lite86",
- "rand_core 0.6.4",
 ]
 
 [[package]]
