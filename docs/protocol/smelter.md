@@ -121,6 +121,20 @@ priority (Urgent, Highest, Critical, Blocker 3; High 2; Medium, Normal 1;
 others 0) and up to 20 labels: the item's own, and its list, sprint,
 cycle, epic, section, group or project as `kind:name`.
 
+From Jira's and Linear's APIs, and Linear's CSV, the task is also placed as
+their live connections place it
+([integrations.md](integrations.md#project-tools-tongs)): in its sprint or
+cycle, under its epic, project or parent issue, with its fields, estimate
+and custom status, and Linear's projects are imported as epics. A status's
+category is the tool's own unless `mapping` says otherwise. Linear's CSV
+gives a cycle no id (it's matched by team and number), doesn't say whether
+it's finished (it is past its end), and has only a project's id and name
+and a status's name, so those epics start as to-dos and statuses as the
+built-in ones until a connection fills them in. A project of several
+teams that go to different spaces is imported once; in the other spaces its
+issues name it in their Project field. A connection made later
+goes on with the same sprints, epics, fields and statuses.
+
 **The import map.** `srv_smelter_map` keeps `(source, scope, kind, old
 id) → space, post, comment, task, job` (kinds `container`, `item`,
 `comment`; old keys such as `OPS-7` and a hash of each comment's text

@@ -655,6 +655,8 @@ mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
 #[cfg(test)]
+mod tests_linear;
+#[cfg(test)]
 mod tests_mail;
 #[cfg(test)]
 mod tests_noise;

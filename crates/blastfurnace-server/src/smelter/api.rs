@@ -15,6 +15,7 @@ use std::collections::HashMap;
 pub(crate) fn from_history(h: History) -> Bundle {
     let source = Source::parse(h.tool.id()).unwrap_or(Source::Jira);
     let mut b = Bundle::new(source);
+    b.base = h.base;
     let cid = b.container(&h.project.id, &h.project.name, "project");
     for p in &h.people {
         b.people.push(Person {
@@ -59,6 +60,7 @@ pub(crate) fn from_history(h: History) -> Bundle {
                 due: it.due,
                 priority: it.priority,
             }),
+            pm: it.pm,
             labels: it.labels,
             comments,
             reactions: vec![],
@@ -220,6 +222,7 @@ mod tests {
     fn tool_history() {
         let h = History {
             tool: tongs::Tool::Linear,
+            base: String::new(),
             project: tongs::Choice::new("team-1", "Engineering"),
             people: vec![tongs::Choice {
                 extra: Some("ken@acme.test".into()),

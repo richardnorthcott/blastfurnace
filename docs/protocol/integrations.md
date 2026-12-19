@@ -32,7 +32,7 @@ each present only when set, are Key, Status, Assignee, Priority, Due
 params `{do, post}`: `comment`, `status` (whose params also carry
 `statuses: [{id, name, done}]` when they fit), `assign`, `due`, and
 `close` or, on a finished item, `reopen`. An item in a finished status
-(Linear's completed and canceled types, Jira's done category, a completed
+(Linear's completed, canceled and duplicate types, Jira's done category, a completed
 Asana task, ClickUp's closed and done types, a monday label the column
 marks done, a Trello card archived, marked complete or in a list called
 Done) resolves its post; back again reopens it. A change of status made
@@ -49,8 +49,8 @@ To Do / Todo / Open first); `assignee` is an id, email or name from
 After a change the server reads the item again and updates the card
 without a note of its own beyond "Aiko moved it to Done in Linear".
 
-**Jira's project data** (with features `sprints`, `epics`, `fields`).
-A Jira issue also becomes a task on its post, signed by @furnace, which
+**Jira's and Linear's project data** (with features `sprints`, `epics`,
+`fields`). A Jira issue also becomes a task on its post, signed by @furnace, which
 must be an agent of the space (agents may manage sprints, fields and
 statuses, like admins): its sprint (the active one, else a future one,
 else its last; the sprint field is found from `GET /rest/api/3/field`)
@@ -63,8 +63,47 @@ that fits (number, date, select, multi-select, text, URL; people are kept
 as their names, as text) become the space's fields, select options
 gathered as they're seen. Jira's ids are linked to ours, so later syncs
 change the same sprint, field, status and task; a post that already has a
-task (from the Smelter) keeps it, and its owner and priority. See
-[Projects](projects.md).
+task (from the Smelter) keeps it, and its owner and priority. Values in
+fields the space made itself stay. See [Projects](projects.md).
+
+A Linear issue becomes a task the same way:
+
+| Linear | Here |
+|---|---|
+| Cycle | A sprint: its name or `Cycle N`, start, end, description as the goal; closed once Linear completed it. Made when an issue here is in it. A cycle renamed, moved or finished later is found by its own query; when one closes, the issues still open in it here are read again, as Linear passes them to the next cycle |
+| Project | An `epic` on a post of its own (a project isn't an issue), with a `linear_project` card: Status, Assignee (the lead), Due (the target date), Link, and no buttons (`tool_action` refuses it). The body is the project's summary and overview. Its status's type is the task's status (backlog, planned and paused → `todo`, started → `doing`, completed → `done`, canceled → `cancelled`) and its name is on the card only, as project statuses aren't ones an issue can have. Deleted, or archived unfinished, it's cancelled. Finished projects are left out unless an issue that is here is in them |
+| Parent issue | The task's `parent` |
+| Project of an issue with a parent issue | A task has one parent, and the parent issue, the closer of the two, wins: its project is its top issue's epic, so the epic's roll-up still counts it. The issue's own project is kept in a text field, Project. If the parent issue isn't here (another team's, or finished before), the task goes under the project and the parent's key is in a text field, Parent issue |
+| Estimate | A number field, Estimate (points). Linear's estimates are points on a scale each team picks (T-shirt sizes are stored as points too: 1, 2, 3, 5, 8, 13, 21), never a time, so `estimate_minutes` isn't set. 0 is an estimate; none isn't |
+| Workflow state | A custom status with its name; triage, backlog and unstarted → `todo`, started → `doing`, completed → `done`, canceled and duplicate → `cancelled`. `duplicate` isn't offered in `tool_statuses`: Linear sets it itself |
+| Labels, assignee, priority, due | As Jira's: labels and the due date on the task, all of them on the card; the task's owner and priority stay as people here set them |
+
+The project's name in an issue's Project field is the one it had when the
+issue last changed. Milestones, initiatives and relations aren't read.
+Linear's ids are linked to ours, so later syncs change the same sprint,
+epic, field and task, and an item read again unchanged writes nothing.
+Connections that bring the same tool (in Jira, the same site) into one
+space share these links, as does an import into it. Nothing but the
+actions above is written back: a sprint, epic or status set on the task
+here isn't sent to Jira or Linear, and the next change there replaces it.
+
+When @furnace isn't an agent or admin of the space, or the space is
+end-to-end encrypted, it can't make sprints, fields and statuses. The
+posts, tasks, epics and parents still come, with the built-in statuses,
+and the sprint and field values are labels (`cycle:Cycle 5`,
+`estimate (points):3`); the connection's `error` says so. Where it is only
+a member, the tool's comments are ordinary comments of its, not system ones. Once it's made
+an agent, the next sync reads recent items again and fills them in.
+
+**Limits.** A tool that answers 429 (or Linear's `RATELIMITED` error) is
+asked again after its `Retry-After`, or when Linear's headers say its
+budget is back, up to three times and 30 seconds a time. A longer wait
+ends the sync with an error on the connection; the server leaves the
+connection alone until then, and the next sync starts where the last good
+one did. A Linear sync takes four requests or a few more (a personal key
+has 2,500 an hour), and a page of issues costs about 4,000 of the 10,000
+points one query may. Comments past an issue's first 25 are read on; one
+sync reads up to 10,000 issues, and 50 labels an issue.
 
 The first sync reads up to 200 recently updated items and leaves out
 those already finished; later syncs read what changed since the last one

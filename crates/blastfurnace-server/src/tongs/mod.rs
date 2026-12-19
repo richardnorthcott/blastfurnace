@@ -13,6 +13,8 @@
 //!   `monday_item`, `clickup_task`): key, status, assignee, priority, due
 //!   date, labels and link, with Comment, Status, Assign, Due and
 //!   Close/Reopen buttons;
+//! - a Jira or Linear issue is also a task on its post, with its sprint or
+//!   cycle, epic, parent, fields and status (`pm.rs`);
 //! - its comments arrive as comments on the post;
 //! - a change of status in the tool updates the card, and moving it to a
 //!   done status resolves the post (back again reopens it).
@@ -40,7 +42,7 @@ use blastfurnace_proto::{new_id, now_ms, Card, CardAction, CardField, Op, PostSt
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -49,7 +51,7 @@ pub mod clickup;
 pub mod jira;
 pub mod linear;
 pub mod monday;
-mod pm;
+pub(crate) mod pm;
 pub mod trello;
 
 pub const SCHEMA: &str = r#"
@@ -170,28 +172,46 @@ pub struct Item {
     /// Comments, when the tool gave them with the item.
     pub comments: Option<Vec<Comment>>,
     /// Sprint, epic, custom fields and status, for tools that have them
-    /// (Jira today): the item then also becomes a task.
+    /// (Jira and Linear): the item then also becomes a task.
     pub pm: Option<Box<Pm>>,
+    /// Not an issue but what gathers them (a Linear project), kept as an
+    /// epic. Its id is `project:` and the tool's; it has no buttons.
+    pub group: bool,
 }
+
+/// How a [group](Item::group)'s id starts.
+pub(crate) const GROUP: &str = "project:";
 
 /// What a project tool says about an item's place in the project.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pm {
     /// The item is an epic.
     pub epic: bool,
-    /// The item it belongs to (an epic or a parent issue): its id.
-    pub parent: Option<String>,
+    /// What it belongs to (a parent issue, an epic), the closest first. A
+    /// task has one parent: the first of these that is here.
+    pub parents: Vec<PmParent>,
     pub sprint: Option<PmSprint>,
-    /// The tool's status id and name, and its category: todo, doing, done.
+    /// The tool's status id and name, and its category: todo, doing, done
+    /// or cancelled. Without an id the task has the category alone.
     pub status_id: String,
     pub status_name: String,
     pub category: String,
     pub fields: Vec<PmField>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct PmParent {
+    /// The tool's id for it, or `key:` and its short name.
+    pub id: String,
+    /// The field that names it on the task when it isn't the task's parent.
+    pub field: Option<PmField>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PmSprint {
     pub id: String,
+    /// Another name for it, for sources that don't give its id (a CSV file).
+    pub alias: Option<String>,
     pub name: String,
     /// active, closed or future.
     pub state: String,
@@ -254,6 +274,56 @@ impl Choice {
                 .as_deref()
                 .is_some_and(|e| e.eq_ignore_ascii_case(w))
     }
+}
+
+/// The tool is limiting requests for longer than a call waits: when to
+/// ask again (ms).
+#[derive(Debug)]
+struct Limited {
+    tool: &'static str,
+    until: i64,
+}
+
+impl std::fmt::Display for Limited {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} is limiting requests; trying again later", self.tool)
+    }
+}
+
+impl std::error::Error for Limited {}
+
+/// The longest one call waits for a limit to pass, and how often.
+const LIMIT_WAIT_MS: i64 = 30_000;
+const LIMIT_TRIES: u32 = 3;
+
+/// Whether an answer says we ask too much: a 429, or a GraphQL error with
+/// Linear's code for it (which some versions of the API send with a 400).
+fn is_limited(status: u16, text: &str) -> bool {
+    status == 429
+        || (text.contains("RATELIMITED")
+            && serde_json::from_str::<Value>(text).is_ok_and(|v| {
+                v["errors"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|e| e["extensions"]["code"] == "RATELIMITED")
+            }))
+}
+
+/// How long a limited answer asks us to wait: `Retry-After` (seconds), else
+/// when Linear's used-up budget fills again, else a little longer each try.
+fn limit_wait(h: &HeaderMap, tries: u32, now: i64) -> i64 {
+    let num = |k: &str| -> Option<i64> { h.get(k)?.to_str().ok()?.trim().parse().ok() };
+    if let Some(s) = num("retry-after") {
+        return s.clamp(0, 86_400) * 1000;
+    }
+    ["requests", "endpoint-requests", "complexity"]
+        .iter()
+        .filter(|k| num(&format!("x-ratelimit-{k}-remaining")).is_some_and(|n| n <= 0))
+        .filter_map(|k| num(&format!("x-ratelimit-{k}-reset")))
+        .max()
+        .map(|t| (t - now).clamp(0, 86_400_000))
+        .unwrap_or(2_000 << tries.min(4))
 }
 
 /// What a tool's file needs to call its API.
@@ -321,17 +391,36 @@ impl Api {
     /// wrong. Errors never carry the address, which could hold a token.
     pub async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
         let name = self.tool.name();
-        let r = rb
+        let mut tries = 0;
+        let (status, text) = loop {
+            let again = rb.try_clone();
+            let r = match again {
+                Some(rb) => rb,
+                None => bail!("{name}: that request can't be sent"),
+            }
             .send()
             .await
             .map_err(|e| anyhow!("{name} didn't answer: {}", e.without_url()))?;
-        let status = r.status();
-        let text = r.text().await.unwrap_or_default();
+            let status = r.status();
+            let headers = r.headers().clone();
+            let text = r.text().await.unwrap_or_default();
+            if !is_limited(status.as_u16(), &text) {
+                break (status, text);
+            }
+            let wait = limit_wait(&headers, tries, now_ms());
+            tries += 1;
+            if wait > LIMIT_WAIT_MS || tries > LIMIT_TRIES {
+                bail!(Limited {
+                    tool: name,
+                    until: now_ms() + wait,
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+        };
         match status.as_u16() {
             200..=299 => {}
             401 | 403 => bail!("{name} refused the token ({status}); check it, or make a new one"),
             404 => bail!("not found: {name} has no such item, or the token can't see it"),
-            429 => bail!("{name} is limiting requests; trying again later"),
             _ => bail!("{name} answered {status}: {}", clip(text.trim(), 200)),
         }
         if text.trim().is_empty() {
@@ -566,6 +655,8 @@ pub async fn projects(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> 
 /// A project's whole history, read for an import (the Smelter).
 pub(crate) struct History {
     pub tool: Tool,
+    /// The API's address (for Jira, the site its ids belong to).
+    pub base: String,
     pub project: Choice,
     pub people: Vec<Choice>,
     pub items: Vec<Item>,
@@ -623,6 +714,7 @@ pub(crate) async fn history_of_connection(srv: &Shared, id: &str) -> Result<(Str
 async fn history_of(a: &Api, project: Choice) -> Result<History> {
     let mut items: Vec<Item> = each!(a, items(Some(1)))?;
     items.sort_by_key(|i| i.updated);
+    pm::sort(&mut items);
     let people: Vec<Choice> = each!(a, people()).unwrap_or_default();
     let mut reads = 0;
     let mut unread = 0;
@@ -639,6 +731,7 @@ async fn history_of(a: &Api, project: Choice) -> Result<History> {
     }
     Ok(History {
         tool: a.tool,
+        base: a.base.clone(),
         project,
         people,
         items,
@@ -874,6 +967,19 @@ pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
     add("Due", it.due.clone().unwrap_or_default());
     add("Labels", it.labels.join(", "));
     add("Link", it.url.clone());
+    let title = if it.title.trim().is_empty() {
+        tool.name()
+    } else {
+        it.title.trim()
+    };
+    if it.group {
+        return Card {
+            kind: "linear_project".into(),
+            title: clip(title, 200),
+            fields,
+            actions: vec![],
+        };
+    }
     let act = |id: &str, label: &str| CardAction {
         id: id.into(),
         label: label.into(),
@@ -899,11 +1005,6 @@ pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
     } else {
         act("close", "Close")
     });
-    let title = if it.title.trim().is_empty() {
-        tool.name()
-    } else {
-        it.title.trim()
-    };
     Card {
         kind: tool.card_kind().into(),
         title: clip(title, 200),
@@ -925,8 +1026,9 @@ fn status_field(card: &Value) -> String {
 
 /// Turns items into posts and comments, or brings their posts up to date.
 /// `quiet` leaves out the notes about changes (we made them ourselves).
-/// `first` skips items already finished when we first see them. Returns
-/// events applied.
+/// `first` skips items already finished when we first see them. `changed`
+/// is sprints the tool changed. Returns events applied, and what went wrong
+/// with the tasks, if anything did: the posts don't wait for that.
 #[allow(clippy::too_many_arguments)]
 fn apply_items(
     s: &mut Store,
@@ -934,11 +1036,13 @@ fn apply_items(
     id: &str,
     space: &str,
     tool: Tool,
-    items: &[Item],
+    base: &str,
+    mut items: Vec<Item>,
+    changed: &[PmSprint],
     statuses: &[Choice],
     quiet: bool,
     first: bool,
-) -> Result<usize> {
+) -> Result<(usize, Option<String>)> {
     let mut cx = Ctx {
         store: s,
         bot,
@@ -948,10 +1052,25 @@ fn apply_items(
         woke: 0,
     };
     let tn = tool.name();
-    // Epics first, so their children find them.
-    let mut items: Vec<&Item> = items.iter().collect();
-    items.sort_by_key(|i| !i.pm.as_ref().is_some_and(|p| p.epic));
-    for it in items {
+    let scope = pm::Scope::of(&cx, tool, base)?;
+    let mut trouble: Option<String> = None;
+    let mut failed = |what: &str, e: anyhow::Error| {
+        trouble.get_or_insert_with(|| format!("{what}: {e:#}"));
+    };
+    if let Err(e) = pm::sprints(&mut cx, &scope, changed) {
+        failed("sprints", e);
+    }
+    // Epics and parents first, so their children find them.
+    pm::sort(&mut items);
+    // A finished project is only brought for an issue that is in it.
+    let mut wanted: HashSet<String> = HashSet::new();
+    for it in items.iter().filter(|i| !i.group) {
+        if !(first && it.done) || cx.link("tg_item", &it.id)?.is_some() {
+            let ups = it.pm.iter().flat_map(|p| &p.parents);
+            wanted.extend(ups.map(|p| p.id.clone()));
+        }
+    }
+    for it in &items {
         let card = card_for(tool, it, statuses);
         let mut found = cx.link("tg_item", &it.id)?;
         if found.is_none() {
@@ -968,9 +1087,19 @@ fn apply_items(
                 found = Some(post);
             }
         }
+        if found.is_none() && it.group && scope.linked(&cx, "tg_item", &it.id)?.is_some() {
+            // A project of several teams, here through another of them.
+            found = cx.link("tg_item", &it.id)?;
+        }
         let post = match found {
             None => {
-                if first && it.done {
+                if it.done
+                    && if it.group {
+                        !wanted.contains(&it.id)
+                    } else {
+                        first
+                    }
+                {
                     continue;
                 }
                 let post = cx.create(
@@ -1029,7 +1158,17 @@ fn apply_items(
             }
         };
         if let Some(pm) = &it.pm {
-            pm::apply(&mut cx, &post, it, pm)?;
+            let placed = pm::Placed {
+                tool,
+                id: &it.id,
+                key: it.key.as_deref(),
+                title: &it.title,
+                due: it.due.as_deref(),
+                labels: &it.labels,
+            };
+            if let Err(e) = pm::apply(&mut cx, &scope, &post, &placed, pm) {
+                failed(it.key.as_deref().unwrap_or(&it.title), e);
+            }
         }
         for c in it.comments.iter().flatten() {
             if cx.link("tg_comment", &c.id)?.is_some() {
@@ -1041,19 +1180,20 @@ fn apply_items(
                 cx.set_link("tg_comment", &c.id, &p, None)?;
                 continue;
             }
+            let comment_kind = cx.comment_kind()?;
             cx.apply(Op::CommentCreate {
                 comment: new_id("c"),
                 post: post.clone(),
                 parent: None,
                 body: clip(&format!("**{}** on {tn}:\n\n{}", c.author, c.body), 60_000),
-                comment_kind: blastfurnace_proto::CommentKind::System,
+                comment_kind,
                 anchor: None,
                 card: None,
             })?;
             cx.set_link("tg_comment", &c.id, &post, None)?;
         }
     }
-    Ok(cx.applied.len())
+    Ok((cx.applied.len(), trouble))
 }
 
 async fn apply(
@@ -1061,18 +1201,21 @@ async fn apply(
     id: &str,
     c: &Conn,
     items: Vec<Item>,
+    changed: Vec<PmSprint>,
     statuses: Vec<Choice>,
-    quiet: bool,
     first: bool,
-) -> Result<usize> {
-    if items.is_empty() {
-        return Ok(0);
+) -> Result<(usize, Option<String>)> {
+    if items.is_empty() && changed.is_empty() {
+        return Ok((0, None));
     }
     let (srv2, id2, space, tool) = (srv.clone(), id.to_string(), c.space.clone(), c.api.tool);
-    let n = blocking(move || {
+    let base = c.api.base.clone();
+    let (n, trouble) = blocking(move || {
         let bot = &srv2.bot;
         srv2.with_store(|s| {
-            apply_items(s, bot, &id2, &space, tool, &items, &statuses, quiet, first)
+            apply_items(
+                s, bot, &id2, &space, tool, &base, items, &changed, &statuses, false, first,
+            )
         })
     })
     .await
@@ -1080,7 +1223,18 @@ async fn apply(
     if n > 0 {
         srv.notify();
     }
-    Ok(n)
+    Ok((n, trouble))
+}
+
+/// The newest items, for a connection's first look; all of the projects
+/// they're in.
+fn newest(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by_key(|i| (!i.group, i.updated));
+    let groups = items.iter().filter(|i| i.group).count();
+    if items.len() - groups > FIRST {
+        items.drain(groups..items.len() - FIRST);
+    }
+    items
 }
 
 /// Reads what changed in the tool since last time.
@@ -1098,8 +1252,15 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     let since = c.cursor.map(|t| t - 3 * 60_000);
     let mut items: Vec<Item> = each!(&c.api, items(since))?;
     items.sort_by_key(|i| i.updated);
-    if since.is_none() && items.len() > FIRST {
-        items.drain(..items.len() - FIRST);
+    if since.is_none() {
+        items = newest(items);
+    }
+    let mut changed = vec![];
+    if let (Tool::Linear, Some(t)) = (c.api.tool, since) {
+        changed = linear::cycles(&c.api, t).await?;
+        // A cycle that closed passes its open issues on.
+        let left = left_behind(srv, id, &c, &items, &changed)?;
+        items.extend(linear::items_by_id(&c.api, &left).await?);
     }
     // Comments, for tools that need a call per item; newest items first.
     let mut reads = 0;
@@ -1110,16 +1271,70 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
             it.comments = Some(cs);
         }
     }
-    let n = apply(srv, id, &c, items, statuses, false, since.is_none()).await?;
+    let (mut n, mut trouble) = apply(
+        srv,
+        id,
+        &c,
+        items,
+        changed,
+        statuses.clone(),
+        since.is_none(),
+    )
+    .await?;
+    if matches!(c.api.tool, Tool::Jira | Tool::Linear) {
+        let full = srv.with_store(|s| pm::can_define(s, &c.space, &srv.bot.account))?;
+        // Followed before tasks came along, or while they were held back:
+        // look again at what's current.
+        if full && since.is_some() && c.meta["tasks"] != true {
+            let again: Vec<Item> = each!(&c.api, items(None))?;
+            let (m, t) = apply(srv, id, &c, newest(again), vec![], statuses, true).await?;
+            n += m;
+            trouble = trouble.or(t);
+        }
+        c.meta["tasks"] = json!(full);
+        if !full {
+            trouble = Some(
+                "@furnace can't make sprints, fields and statuses in this space, so they are kept as labels; make it an agent of the space to have them"
+                    .into(),
+            );
+        }
+    }
     let meta = c.meta.to_string();
     srv.with_store(|s| {
         s.conn().execute(
-            "UPDATE srv_tongs SET cursor = ?2, meta = ?3, last_sync = ?4, error = NULL WHERE id = ?1",
-            params![id, started, meta, now_ms()],
+            "UPDATE srv_tongs SET cursor = ?2, meta = ?3, last_sync = ?4, error = ?5 WHERE id = ?1",
+            params![id, started, meta, now_ms(), trouble.map(|t| clip(&t, 300))],
         )?;
         Ok(())
     })?;
     Ok(n)
+}
+
+/// Issues still open here in a cycle Linear has just closed, beside the
+/// ones already read.
+fn left_behind(
+    srv: &Shared,
+    id: &str,
+    c: &Conn,
+    items: &[Item],
+    changed: &[PmSprint],
+) -> Result<Vec<String>> {
+    let in_items = items.iter().filter_map(|i| i.pm.as_ref()?.sprint.clone());
+    let seen: Vec<PmSprint> = changed.iter().cloned().chain(in_items).collect();
+    let mut left = srv.with_store(|s| {
+        let cx = Ctx {
+            store: s,
+            bot: &srv.bot,
+            hook: id,
+            space: &c.space,
+            applied: vec![],
+            woke: 0,
+        };
+        let scope = pm::Scope::of(&cx, c.api.tool, &c.api.base)?;
+        pm::left_open(&cx, &scope, &seen)
+    })?;
+    left.retain(|l| !items.iter().any(|i| i.id == *l));
+    Ok(left)
 }
 
 /// The connection and item behind a post, if a member may act on it.
@@ -1136,6 +1351,10 @@ fn item_of(srv: &Shared, account: &str, post: &str) -> Result<(String, String)> 
             )
             .optional()?;
         let row = row.context("not found: that post didn't come from a project tool")?;
+        ensure!(
+            !row.1.starts_with(GROUP),
+            "invalid: that post is a project; change it in the tool, or act on its issues"
+        );
         let space: String =
             s.conn()
                 .query_row("SELECT space FROM posts WHERE id = ?1", [&p], |r| r.get(0))?;
@@ -1294,6 +1513,7 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
     // Bring the post up to date now, quietly: we know what changed.
     let fresh: Result<Item> = each!(a, item(&item));
     let statuses = statuses_of(&c.meta);
+    let base = a.base.clone();
     let (srv2, id2, space, post, tool) = (
         srv.clone(),
         id.clone(),
@@ -1323,7 +1543,19 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
             }
             if let Ok(mut it) = fresh {
                 it.comments = None;
-                apply_items(s, bot, &id2, &space, tool, &[it], &statuses, true, false)?;
+                apply_items(
+                    s,
+                    bot,
+                    &id2,
+                    &space,
+                    tool,
+                    &base,
+                    vec![it],
+                    &[],
+                    &statuses,
+                    true,
+                    false,
+                )?;
             }
             Ok(())
         })
@@ -1337,6 +1569,8 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(40)).await;
+        // Connections whose tool asked for a longer rest, and until when.
+        let mut resting: HashMap<String, i64> = HashMap::new();
         loop {
             let ids: Vec<String> = srv
                 .with_store(|s| {
@@ -1347,8 +1581,15 @@ pub fn spawn(srv: Shared) {
                     Ok(v)
                 })
                 .unwrap_or_default();
+            resting.retain(|_, until| *until > now_ms());
             for id in ids {
+                if resting.contains_key(&id) {
+                    continue;
+                }
                 if let Err(e) = sync(&srv, &id).await {
+                    if let Some(l) = e.downcast_ref::<Limited>() {
+                        resting.insert(id.clone(), l.until);
+                    }
                     record_error(&srv, &id, &e);
                 }
             }
@@ -1583,5 +1824,63 @@ mod tests {
             config_of(&good).unwrap().1["base"],
             "https://acme.atlassian.net"
         );
+    }
+
+    #[test]
+    fn limits_are_seen_and_waited_for() {
+        let gql = r#"{"errors": [{"message": "Too many", "extensions": {"code": "RATELIMITED"}}]}"#;
+        assert!(is_limited(429, "") && is_limited(400, gql));
+        assert!(!is_limited(200, r#"{"data": {"title": "RATELIMITED"}}"#));
+        let h = |l: &[(&'static str, &str)]| -> HeaderMap {
+            l.iter()
+                .map(|(k, v)| {
+                    (
+                        k.parse::<axum::http::HeaderName>().unwrap(),
+                        v.parse().unwrap(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(limit_wait(&h(&[("retry-after", "7")]), 0, 0), 7_000);
+        let spent = h(&[
+            ("x-ratelimit-requests-remaining", "12"),
+            ("x-ratelimit-requests-reset", "99000"),
+            ("x-ratelimit-complexity-remaining", "0"),
+            ("x-ratelimit-complexity-reset", "65000"),
+        ]);
+        assert_eq!(limit_wait(&spent, 0, 60_000), 5_000);
+        assert_eq!(limit_wait(&h(&[]), 0, 0), 2_000);
+        assert_eq!(limit_wait(&h(&[]), 2, 0), 8_000);
+    }
+
+    #[test]
+    fn parents_come_first() {
+        let at = |id: &str, up: &[&str]| Item {
+            id: id.into(),
+            key: Some(format!("K-{id}")),
+            pm: Some(Box::new(Pm {
+                parents: up
+                    .iter()
+                    .map(|u| PmParent {
+                        id: u.to_string(),
+                        field: None,
+                    })
+                    .collect(),
+                ..Pm::default()
+            })),
+            ..Item::default()
+        };
+        let mut v = vec![
+            at("c", &["b", "p"]),
+            at("b", &["key:K-a"]),
+            at("a", &["p"]),
+            at("p", &[]),
+            // A loop doesn't hang.
+            at("x", &["y"]),
+            at("y", &["x"]),
+        ];
+        pm::sort(&mut v);
+        let pos = |id: &str| v.iter().position(|i| i.id == id).unwrap();
+        assert!(pos("p") < pos("a") && pos("a") < pos("b") && pos("b") < pos("c"));
     }
 }
