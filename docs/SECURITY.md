@@ -753,8 +753,14 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   tokens never leave the frame. No cookies are set anywhere in the desk.
   The public API answers CORS only for the listed origins, never with
   credentials.
-- Customer tokens. A ticket token (32 random bytes) reads and answers one
-  ticket. A customer token, mailed to an address on request, lists that
+- Customer tokens. A ticket token reads and answers one ticket. It is an
+  HMAC-SHA256 of the ticket's id with a key kept in the encrypted
+  database (so later mail and a customer's list can carry it again), and
+  only its SHA-256 is stored, like session tokens; a ticket is found by
+  that hash, so a copy of the tickets table, a backup of it or a log
+  doesn't give working links. Tokens made before 0.9 (32 random bytes,
+  stored as they were) were replaced in place by their SHA-256 when the
+  server's tables were upgraded, so links already mailed keep working. A customer token, mailed to an address on request, lists that
   address's tickets at one desk: a stored random id plus an HMAC-SHA256
   over the id, the desk and the address with a key kept in the encrypted
   database, good for 30 days; it is checked in constant time. Asking for
@@ -1185,7 +1191,8 @@ server, never through the hub.
 ## Outbound requests
 
 Requests to addresses that people or apps give the server (app webhooks,
-community and Counter `notify_url`s, workflow `call_url` steps), and the
+community and Counter `notify_url`s, workflow `call_url` steps),
+federation and hub discovery, requests to partner servers, and the
 server's own Gravatar fetches, go through one guard (`outbound.rs`). The address is checked when it is
 saved: `https://` only, no user name or password, no name that is never
 on the internet (`localhost`, a name without a dot, `*.local`,
@@ -1201,6 +1208,20 @@ read from peers, hubs and partner servers are capped in size while they
 are read (1 MiB for directory listings, 256 KiB for well-known and hub
 documents, 8 MiB for hub answers, 64 MiB for partner servers).
 
+Two lists let private hosts through, both empty unless an admin fills
+them in. **`outbound_lan_allow`** (an admin setting, Settings ▸ Network;
+audit-logged as `setting_changed`) lists names, addresses, `host:port`s
+and ranges (CIDR, no wider than /8 for IPv4 or /7 for IPv6) that
+webhooks, notify addresses and workflow calls may reach; a host listed
+by name or address, or an address written in a listed range, may also
+use plain `http://`. **Federation `hosts`** does the same for
+discovery: partners found by domain, fork links without a domain, the
+address a partner's well-known document names and hub answers reach a
+private network only when the host (or the domain) is listed there;
+hub listings pointing into a private network are left out otherwise.
+Discovery errors say "private network", "didn't answer" or "doesn't
+offer federation", never the connection's own error.
+
 Addresses only server admins set (messaging channels' `send_url` and
 Matrix `homeserver`, the LiveKit URL, the hub's address) may be on a
 private network: an admin running their own relay or SFU there is the
@@ -1211,19 +1232,14 @@ only); see "Link previews".
 
 Severities as in the review (docs/security/REVIEW-2026-12-18.md).
 
-- **Federation and hub discovery reach any `https://` host** (medium).
-  Finding a partner by domain and a fork link without a domain fetch
-  addresses a person names, without the private-network
-  check above (partners on a company's own network are a real use), and
-  a failed fork link names the connection error. To do: the same check
-  unless the admin lists the host in federation `hosts`.
 - **Project mail's webhook has no replay window** (low). `/v1/mail/inbound`
   and `/v1/mail/status` are signed over the body, without a timestamp, so
   a captured request can be sent again; mail is de-duplicated by
   `Message-ID` and delivery reports are idempotent.
-- **The Counter's ticket tokens are stored as they are** (low), not
-  hashed like session, app and integration tokens; anyone who reads the
-  database can read those tickets.
+- **Ticket tokens can be made again from the desk key** (low). The
+  key that makes them is in the same encrypted database, so someone who
+  has all of it (who could read the tickets anyway) can also make their
+  links.
 - **Discord data packages make DMs with the people they name** (low).
   The direct messages in a person's own package become DM spaces with the
   accounts its people match, holding posts marked as imported and signed
