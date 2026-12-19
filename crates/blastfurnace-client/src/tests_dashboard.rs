@@ -294,7 +294,8 @@ fn the_dashboard_has_no_secrets_or_content() {
     );
     assert_eq!(d["ai"]["unpriced_calls"], 1);
     assert_eq!(d["ai"]["model"], "m1");
-    assert_eq!(d["state"], "warn");
+    // Other tests in this process may log errors, which are critical.
+    assert_ne!(d["state"], "ok");
     let alerts = d["alerts"].to_string();
     for code in [
         "queue_stuck",
