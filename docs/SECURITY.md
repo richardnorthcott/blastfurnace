@@ -422,10 +422,44 @@ uses it, within seconds. Attaching needs the uploader (or someone who can
 already read the file), and the event's hash, size and type must be the
 upload's. Names are cut to their last path part, without control
 characters or text-direction marks, at most 255 bytes. Downloads are
-always `Content-Disposition: attachment` with `nosniff` and
+`Content-Disposition: attachment` with `nosniff`,
+`Cross-Origin-Resource-Policy: same-origin` and
 `Content-Security-Policy: default-src 'none'; sandbox`, and HTML, SVG,
 XML and scripts go out as `application/octet-stream`, so nothing uploaded
-renders or runs from the server's origin. A file whose bytes are markup
+renders or runs from the server's origin. The one exception is video of
+a type a player plays (`video/mp4`, `video/quicktime`, `video/webm`),
+which goes out `inline` so it can stream, still with `nosniff`, the
+sandbox and `default-src 'none'; media-src 'self'`: a browser shows it in
+its own player and runs nothing. Bytes that are markup can't be kept
+under a video type (they are refused like a fake image). Requests stream
+to disk a 1 MiB record at a time, so a big upload costs disk, not memory;
+videos are capped by `video_limit_mb` (500 MB by default), other files by
+`upload_limit_mb`.
+
+**File links.** `POST /v1/files/{id}/url {ttl?}` gives someone who may
+read a file a link that works without the bearer token, for players such
+as AVPlayer that can't send headers: `/v1/files/{id}?exp=…&by=…&sig=…`,
+where `sig` is an HMAC-SHA-256 (under a key derived from the server's file
+key) of the file id, the account and the expiry. It lasts 5 minutes by
+default and an hour at most; a changed id, account or expiry, or a late
+use, gets 401. The link reads as that account, whose right to read the
+file is checked again on every use (leaving the space ends it before the
+link expires). Anyone holding the link can read that one file until then,
+so apps keep it in memory, never in logs or history; it carries no token
+and opens nothing else. The server's logs don't record query strings.
+
+**Run check evidence** (feature `run.checks`). A check names its evidence
+files by id and SHA-256 inside a signed `run_check` event, so the agent's
+(or worker's) device signature covers the exact bytes. The host refuses a
+check whose files weren't uploaded, whose hash, size or type differ from
+the upload's, or that its author can't read; members of the run's space
+may then read them, and they go with the run's post. Each read of a check
+verifies its event against the device directory and that the event
+carries exactly the stored record (`signature_ok`), so a record changed on
+a device or server after it arrived shows as unverified; `evidence_fetch`
+refuses an unverified check and keeps a download only if its SHA-256 is
+the signed one. Only the run's agent, the node it runs on (or that
+node's owner) and who asked for the run may record checks. A file whose bytes are markup
 but that says it's an image, plain text or PDF is refused. The server
 never opens a file beyond reading an image's size from its header; the
 text an agent reads (`file_download` with `text`) is the first 256 KiB of

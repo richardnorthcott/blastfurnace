@@ -261,11 +261,36 @@ fn seal_piece(key: &[u8], id: &str, index: u64, bytes: &[u8]) -> Result<Vec<u8>>
     Ok(rec)
 }
 
-pub fn upload_new(srv: &Shared, account: &str, bytes: &[u8]) -> Result<Value> {
+/// Bytes per sealed record of an upload. A request's body is cut into
+/// records of this size as it arrives, so no upload is ever held whole in
+/// memory, however big the request.
+const RECORD: usize = 1024 * 1024;
+
+/// Video types served inline (so a player can stream them); everything
+/// else is a download.
+pub const INLINE_VIDEO: &[&str] = &["video/mp4", "video/quicktime", "video/webm"];
+
+/// The most an upload may grow to: the larger of the upload limit and
+/// the video limit (which file it is is known only when it finishes).
+fn total_limit(s: &Store) -> u64 {
+    (crate::admin::upload_limit_bytes(s) as u64).max(crate::admin::video_limit_bytes(s))
+}
+
+/// An open upload as it stands.
+struct UpState {
+    size: u64,
+    pieces: u64,
+    disk: u64,
+    key: zeroize::Zeroizing<Vec<u8>>,
+    limit: u64,
+}
+
+/// Starts an upload with nothing in it yet; answers its id.
+fn upload_open(srv: &Shared, account: &str) -> Result<String> {
     let id = new_id("fu");
     let path = upload_path(srv, &id)?;
     let key = blastfurnace_proto::random_key();
-    let (wrapped, limit) = srv.with_store(|s| {
+    let wrapped = srv.with_store(|s| {
         let n: i64 = s.conn().query_row(
             "SELECT count(*) FROM srv_att_uploads WHERE account = ?1",
             [account],
@@ -275,34 +300,82 @@ pub fn upload_new(srv: &Shared, account: &str, bytes: &[u8]) -> Result<Value> {
             n < MAX_UPLOADS,
             "slow down: you have {n} uploads open; finish or cancel one"
         );
-        Ok((
-            wrap(s, &id, &key)?,
-            crate::admin::upload_limit_bytes(s) as u64,
-        ))
+        wrap(s, &id, &key)
     })?;
-    ensure!(
-        bytes.len() as u64 <= limit,
-        "too big: a file is at most {limit} bytes on this server"
-    );
     make_dir(&dir(srv).join("uploads"))?;
-    let rec = seal_piece(&key[..], &id, 0, bytes)?;
-    new_file(&path)?.write_all(&rec)?;
+    new_file(&path)?;
     srv.with_store(|s| {
         s.conn().execute(
             "INSERT INTO srv_att_uploads(id, account, size, pieces, disk, key, created_at)
-             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
-            params![
-                id,
-                account,
-                bytes.len() as i64,
-                rec.len() as i64,
-                wrapped,
-                now_ms()
-            ],
+             VALUES (?1, ?2, 0, 0, 0, ?3, ?4)",
+            params![id, account, wrapped, now_ms()],
         )?;
         Ok(())
     })?;
-    Ok(json!({"upload": id, "size": bytes.len()}))
+    Ok(id)
+}
+
+fn upload_state(srv: &Shared, account: &str, id: &str) -> Result<UpState> {
+    srv.with_store(|s| {
+        let (owner, size, pieces, disk, wrapped, _) = upload_row(s, id)?;
+        ensure!(owner == account, "not found: no such upload");
+        Ok(UpState {
+            size,
+            pieces,
+            disk,
+            key: unwrap(s, id, &wrapped)?,
+            limit: total_limit(s),
+        })
+    })
+}
+
+/// Seals `bytes` (at most a [`RECORD`]) as the upload's next record.
+fn upload_append(srv: &Shared, account: &str, id: &str, st: &mut UpState, bytes: &[u8]) -> Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let total = st.size + bytes.len() as u64;
+    if total > st.limit {
+        upload_delete(srv, account, id)?;
+        bail!(
+            "too big: a file is at most {} bytes on this server",
+            st.limit
+        );
+    }
+    let path = upload_path(srv, id)?;
+    let rec = seal_piece(&st.key, id, st.pieces, bytes)?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(&path)?;
+    // Anything past what the database counts is a piece whose answer never
+    // went out; drop it.
+    f.set_len(st.disk)?;
+    f.seek(SeekFrom::Start(st.disk))?;
+    f.write_all(&rec)?;
+    f.sync_data()?;
+    st.size = total;
+    st.pieces += 1;
+    st.disk += rec.len() as u64;
+    srv.with_store(|s| {
+        s.conn().execute(
+            "UPDATE srv_att_uploads SET size = ?2, pieces = ?3, disk = ?4 WHERE id = ?1",
+            params![id, st.size as i64, st.pieces as i64, st.disk as i64],
+        )?;
+        Ok(())
+    })
+}
+
+/// What an upload route answers: where it stands, and that the server
+/// takes a whole file streamed in one request (`max` bytes in all).
+fn upload_answer(id: &str, st: &UpState) -> Value {
+    json!({"upload": id, "size": st.size, "stream": true, "max": st.limit})
+}
+
+pub fn upload_new(srv: &Shared, account: &str, bytes: &[u8]) -> Result<Value> {
+    let id = upload_open(srv, account)?;
+    let mut st = upload_state(srv, account, &id)?;
+    for piece in bytes.chunks(RECORD) {
+        upload_append(srv, account, &id, &mut st, piece)?;
+    }
+    Ok(upload_answer(&id, &st))
 }
 
 pub fn upload_more(
@@ -312,56 +385,92 @@ pub fn upload_more(
     offset: u64,
     bytes: &[u8],
 ) -> Result<Value> {
-    let path = upload_path(srv, id)?;
-    let (owner, size, pieces, disk, wrapped, limit) = srv.with_store(|s| {
-        let (owner, size, pieces, disk, wrapped, _) = upload_row(s, id)?;
-        Ok((
-            owner,
-            size,
-            pieces,
-            disk,
-            unwrap(s, id, &wrapped)?,
-            crate::admin::upload_limit_bytes(s) as u64,
-        ))
-    })?;
-    ensure!(owner == account, "not found: no such upload");
-    if offset + bytes.len() as u64 == size && offset < size {
+    let mut st = upload_state(srv, account, id)?;
+    if offset + bytes.len() as u64 == st.size && offset < st.size {
         // A piece sent again after its answer was lost.
-        return Ok(json!({"upload": id, "size": size}));
+        return Ok(upload_answer(id, &st));
     }
     ensure!(
-        offset == size,
-        "invalid: offset is {size}, the bytes received so far"
+        offset == st.size,
+        "invalid: offset is {}, the bytes received so far",
+        st.size
     );
-    let total = size + bytes.len() as u64;
-    if total > limit {
-        upload_delete(srv, account, id)?;
-        bail!("too big: a file is at most {limit} bytes on this server");
+    for piece in bytes.chunks(RECORD) {
+        upload_append(srv, account, id, &mut st, piece)?;
     }
-    if bytes.is_empty() {
-        return Ok(json!({"upload": id, "size": size}));
+    Ok(upload_answer(id, &st))
+}
+
+/// Streams a request's body into an upload (a new one when `id` is none),
+/// a [`RECORD`] at a time. `offset` must be the bytes received so far; a
+/// piece sent again whole (its answer lost) is taken as already there.
+async fn upload_stream(
+    srv: &Shared,
+    account: &str,
+    id: Option<String>,
+    offset: u64,
+    length: Option<u64>,
+    mut body: Body,
+) -> Result<Value, ApiError> {
+    use http_body::Body as _;
+    let (s2, a2) = (srv.clone(), account.to_string());
+    let id = match id {
+        Some(i) => i,
+        None => blocking(move || upload_open(&s2, &a2)).await?,
+    };
+    let (s2, a2, i2) = (srv.clone(), account.to_string(), id.clone());
+    let mut st = blocking(move || upload_state(&s2, &a2, &i2)).await?;
+    if length.is_some_and(|n| n > 0 && offset + n == st.size && offset < st.size) {
+        return Ok(upload_answer(&id, &st));
     }
-    let rec = seal_piece(&wrapped, id, pieces, bytes)?;
-    let mut f = std::fs::OpenOptions::new().write(true).open(&path)?;
-    // Anything past what the database counts is a piece whose answer never
-    // went out; drop it.
-    f.set_len(disk)?;
-    f.seek(SeekFrom::Start(disk))?;
-    f.write_all(&rec)?;
-    f.sync_data()?;
-    srv.with_store(|s| {
-        s.conn().execute(
-            "UPDATE srv_att_uploads SET size = ?2, pieces = ?3, disk = ?4 WHERE id = ?1",
-            params![
-                id,
-                total as i64,
-                (pieces + 1) as i64,
-                (disk + rec.len() as u64) as i64
-            ],
-        )?;
-        Ok(())
-    })?;
-    Ok(json!({"upload": id, "size": total}))
+    if offset != st.size {
+        return Err(ApiError::from(anyhow!(
+            "invalid: offset is {}, the bytes received so far",
+            st.size
+        )));
+    }
+    if length.is_some_and(|n| st.size + n > st.limit) {
+        let (s2, a2, i2) = (srv.clone(), account.to_string(), id.clone());
+        let _ = blocking(move || upload_delete(&s2, &a2, &i2)).await;
+        return Err(ApiError::from(anyhow!(
+            "too big: a file is at most {} bytes on this server",
+            st.limit
+        )));
+    }
+    let mut buf: Vec<u8> = Vec::with_capacity(RECORD);
+    loop {
+        let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await;
+        let done = match frame {
+            None => true,
+            Some(Err(e)) => {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("invalid: the upload broke off ({e}); send it again from offset {}", st.size),
+                ))
+            }
+            Some(Ok(f)) => {
+                if let Ok(data) = f.into_data() {
+                    buf.extend_from_slice(&data);
+                }
+                false
+            }
+        };
+        while buf.len() >= RECORD || (done && !buf.is_empty()) {
+            let n = buf.len().min(RECORD);
+            let piece: Vec<u8> = buf.drain(..n).collect();
+            let (s2, a2, i2) = (srv.clone(), account.to_string(), id.clone());
+            st = blocking(move || {
+                let mut st = st;
+                upload_append(&s2, &a2, &i2, &mut st, &piece)?;
+                Ok(st)
+            })
+            .await?;
+        }
+        if done {
+            break;
+        }
+    }
+    Ok(upload_answer(&id, &st))
 }
 
 pub fn upload_delete(srv: &Shared, account: &str, id: &str) -> Result<()> {
@@ -471,6 +580,18 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
     if starts(&[0x1f, 0x8b]) {
         return Some("application/gzip");
     }
+    // ISO media (MP4, QuickTime, and the audio and image kinds of it).
+    if head.len() >= 12 && &head[4..8] == b"ftyp" {
+        return Some(match &head[8..12] {
+            b"qt  " => "video/quicktime",
+            b"M4A " | b"M4B " => "audio/mp4",
+            b"heic" | b"heix" | b"mif1" | b"msf1" => "image/heic",
+            _ => "video/mp4",
+        });
+    }
+    if starts(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Some("video/webm");
+    }
     if looks_like_markup(head) {
         return Some("text/html");
     }
@@ -524,6 +645,7 @@ fn by_extension(name: &str) -> Option<&'static str> {
         "tar" => "application/x-tar",
         "mp4" => "video/mp4",
         "mov" => "video/quicktime",
+        "webm" => "video/webm",
         "mp3" => "audio/mpeg",
         "m4a" => "audio/mp4",
         "wav" => "audio/wav",
@@ -695,6 +817,23 @@ pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Res
             return Err(e);
         }
     };
+    // Videos go up to the video limit, everything else the upload limit.
+    let (upload_limit, video_limit) = srv.with_store(|s| {
+        Ok((
+            crate::admin::upload_limit_bytes(s) as u64,
+            crate::admin::video_limit_bytes(s),
+        ))
+    })?;
+    let video = INLINE_VIDEO.contains(&mime.as_str());
+    let cap = if video { video_limit } else { upload_limit };
+    if size > cap {
+        let _ = std::fs::remove_file(&tmp);
+        upload_delete(srv, account, id)?;
+        bail!(
+            "too big: {} is at most {cap} bytes on this server",
+            if video { "a video" } else { "a file" }
+        );
+    }
     let dims = dimensions(&mime, &head);
     let file = FileRef {
         id: new_id("f"),
@@ -1019,6 +1158,26 @@ pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
     {
         return check_uploaded(srv_store, &ev.event.author, file);
     }
+    // Evidence on a run check names files by id and SHA-256: they must be
+    // the ones uploaded, and the author must be able to use them.
+    if let Op::RunCheck { evidence, .. } = &ev.event.op {
+        for e in evidence {
+            if let Some(f) = &e.file {
+                check_evidence_file(
+                    srv_store,
+                    &ev.event.author,
+                    f,
+                    e.sha256.as_deref(),
+                    e.size,
+                    e.mime.as_deref(),
+                )?;
+            }
+            if let Some(p) = &e.poster {
+                check_evidence_file(srv_store, &ev.event.author, p, None, None, None)?;
+            }
+        }
+        return Ok(());
+    }
     let Op::Attach { file, on, .. } = &ev.event.op else {
         return Ok(());
     };
@@ -1070,6 +1229,37 @@ pub(crate) fn check_uploaded(s: &Store, author: &str, file: &FileRef) -> Result<
     Ok(())
 }
 
+/// A file evidence names: uploaded, with the SHA-256 (and size and type,
+/// when given) the check states, by its author or readable by them.
+fn check_evidence_file(
+    s: &Store,
+    author: &str,
+    id: &str,
+    sha256: Option<&str>,
+    size: Option<u64>,
+    mime: Option<&str>,
+) -> Result<()> {
+    let row = file_row(s, id)?
+        .with_context(|| format!("not found: no file {id} on this server; upload it first"))?;
+    let have = &row.file;
+    ensure!(
+        sha256.is_none_or(|h| h == have.sha256),
+        "invalid: evidence {id}'s sha256 isn't the uploaded file's ({}); upload it again",
+        have.sha256
+    );
+    ensure!(
+        size.is_none_or(|n| n == have.size) && mime.is_none_or(|m| m == have.mime),
+        "invalid: evidence {id}'s size or type isn't the uploaded file's ({} bytes, {})",
+        have.size,
+        have.mime
+    );
+    ensure!(
+        row.uploader == author || s.file_readable(author, id)?,
+        "not found: no file {id} on this server; upload it first"
+    );
+    Ok(())
+}
+
 // MARK: deleting what nothing holds
 
 /// Deletes incomplete uploads and finished files never attached past
@@ -1111,6 +1301,7 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
             // Files kept with mail held for moderation wait for its answer.
             if live
                 || !lib.is_empty()
+                || s.check_holds_file(&id)?
                 || crate::mail::holds_file(s, &id)?
                 || crate::roles::emoji_holds_file(s, &id)?
                 || crate::avatars::holds_file(s, &id)?
@@ -1157,7 +1348,10 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
 /// Forgets a finished file that was never attached (its blob goes at the
 /// next sweep). Answers whether it went.
 pub fn forget_unattached(s: &Store, id: &str) -> Result<bool> {
-    if !s.attachments(None, None, Some(id))?.is_empty() || s.file_ever_attached(id)? {
+    if !s.attachments(None, None, Some(id))?.is_empty()
+        || s.file_ever_attached(id)?
+        || s.check_holds_file(id)?
+    {
         return Ok(false);
     }
     Ok(s.conn()
@@ -1337,30 +1531,103 @@ async fn fetch_remote(srv: &Shared, account: &str, id: &str) -> Result<(), ApiEr
     }
 }
 
+// MARK: short-lived file links
+
+/// The longest and default life of a file link, in seconds.
+pub const URL_TTL_MAX: u64 = 3600;
+pub const URL_TTL_DEFAULT: u64 = 300;
+
+/// The key file links are signed with, derived from the server's file key.
+fn url_key(s: &Store) -> Result<Vec<u8>> {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&master(s)?).map_err(|_| anyhow!("bad key"))?;
+    m.update(b"blastfurnace-file-url-v1");
+    Ok(m.finalize().into_bytes().to_vec())
+}
+
+fn url_mac(s: &Store, file: &str, account: &str, exp: i64) -> Result<Hmac<Sha256>> {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&url_key(s)?).map_err(|_| anyhow!("bad key"))?;
+    m.update(format!("{file}\n{account}\n{exp}").as_bytes());
+    Ok(m)
+}
+
+/// A link to the file that works without the bearer token until it
+/// expires, for players (AVPlayer) that can't send headers. It reads as
+/// `account`, who must still be able to read the file when it is used.
+pub fn signed_url(srv: &crate::Server, s: &Store, account: &str, file: &str, ttl: u64) -> Result<(String, i64)> {
+    let exp = now_ms() + (ttl.clamp(1, URL_TTL_MAX) * 1000) as i64;
+    let sig = hex::encode(url_mac(s, file, account, exp)?.finalize().into_bytes());
+    let base = srv.config.public_url.trim_end_matches('/');
+    Ok((
+        format!("{base}/v1/files/{file}?exp={exp}&by={account}&sig={sig}"),
+        exp,
+    ))
+}
+
+/// The account a file link reads as, if it is good and hasn't expired.
+fn check_signed(s: &Store, file: &str, q: &DownloadQ) -> Result<String> {
+    let (Some(exp), Some(by), Some(sig)) = (q.exp, q.by.as_deref(), q.sig.as_deref()) else {
+        bail!("unauthorized: sign in, or use a file link");
+    };
+    let raw = hex::decode(sig).map_err(|_| anyhow!("unauthorized: that file link isn't good"))?;
+    url_mac(s, file, by, exp)?
+        .verify_slice(&raw)
+        .map_err(|_| anyhow!("unauthorized: that file link isn't good"))?;
+    ensure!(exp > now_ms(), "unauthorized: that file link has expired; ask for a new one");
+    ensure!(
+        exp <= now_ms() + (URL_TTL_MAX * 1000) as i64 + 60_000,
+        "unauthorized: that file link isn't good"
+    );
+    Ok(by.to_string())
+}
+
+#[derive(Deserialize, Default)]
+pub(crate) struct DownloadQ {
+    #[serde(default)]
+    exp: Option<i64>,
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    sig: Option<String>,
+}
+
 async fn download(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
+    q: DownloadQ,
 ) -> Result<Response, ApiError> {
-    let a = auth(&srv, &h).await?;
     if !id.starts_with("f_") {
         return Err(ApiError(StatusCode::NOT_FOUND, "not found".into()));
     }
-    fetch_remote(&srv, &a.account, &id).await?;
+    let account = if q.sig.is_some() {
+        let (s2, id2) = (srv.clone(), id.clone());
+        blocking(move || s2.with_store(|s| check_signed(s, &id2, &q))).await?
+    } else {
+        auth(&srv, &h).await?.account
+    };
+    fetch_remote(&srv, &account, &id).await?;
     let s2 = srv.clone();
     let id2 = id.clone();
     let (f, mut reader) = blocking(move || {
         s2.with_store(|s| {
-            let f = readable_file(&s2, s, &a.account, &id2)?;
+            let f = readable_file(&s2, s, &account, &id2)?;
             let r = BlobReader::open(&s2, s, &f.blob)?;
             Ok((f, r))
         })
     })
     .await?;
     let size = f.file.size;
+    let etag = format!("\"{}\"", f.file.sha256);
+    // If-Range: the range only if the file is still the one asked about
+    // (by its ETag, the SHA-256); else the whole of it.
+    let if_range_ok = h
+        .get(header::IF_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .is_none_or(|v| v.trim() == etag);
     let range = h
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
+        .filter(|_| if_range_ok)
         .and_then(|v| parse_range(v, size));
     let (status, start, end) = match range {
         Some(Err(())) => {
@@ -1406,6 +1673,9 @@ async fn download(
     } else {
         f.file.mime.as_str()
     };
+    // Only a video of a type a player plays is shown inline (so it can
+    // stream); everything else is a download.
+    let inline = INLINE_VIDEO.contains(&shown);
     let mut r = Response::new(Body::new(ChanBody(rx)));
     *r.status_mut() = status;
     let hs = r.headers_mut();
@@ -1416,8 +1686,12 @@ async fn download(
     hs.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     hs.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&disposition(&f.file.name))
-            .unwrap_or(HeaderValue::from_static("attachment")),
+        HeaderValue::from_str(&if inline {
+            disposition(&f.file.name).replacen("attachment", "inline", 1)
+        } else {
+            disposition(&f.file.name)
+        })
+        .unwrap_or(HeaderValue::from_static("attachment")),
     );
     hs.insert(
         "x-content-type-options",
@@ -1425,14 +1699,22 @@ async fn download(
     );
     hs.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; sandbox"),
+        HeaderValue::from_static(if inline {
+            "default-src 'none'; media-src 'self'; sandbox"
+        } else {
+            "default-src 'none'; sandbox"
+        }),
+    );
+    hs.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
     );
     hs.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
     );
     hs.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    hs.insert(header::ETAG, hv(&format!("\"{}\"", f.file.sha256)));
+    hs.insert(header::ETAG, hv(&etag));
     hs.insert("x-blastfurnace-sha256", hv(&f.file.sha256));
     if status == StatusCode::PARTIAL_CONTENT {
         hs.insert(
@@ -1655,18 +1937,25 @@ struct OneShotQ {
     sha256: Option<String>,
 }
 
+/// The body's length, when the sender said it.
+fn content_length(h: &HeaderMap) -> Option<u64> {
+    h.get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// `POST /v1/files/uploads`: starts an upload with the body (streamed in,
+/// up to the server's limit). With `name`, it is finished at once.
 async fn upload_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Query(q): Query<OneShotQ>,
-    body: Bytes,
+    body: Body,
 ) -> ApiResult {
     let account = crate::integrations::upload_account(&srv, &h).await?;
-    let s2 = srv.clone();
+    let up = upload_stream(&srv, &account, None, 0, content_length(&h), body).await?;
     let Some(name) = q.name.filter(|n| !n.trim().is_empty()) else {
-        return Ok(Json(
-            blocking(move || upload_new(&s2, &account, &body)).await?,
-        ));
+        return Ok(Json(up));
     };
     let mime = q.mime.filter(|m| !m.trim().is_empty()).or_else(|| {
         h.get(axum::http::header::CONTENT_TYPE)
@@ -1674,14 +1963,15 @@ async fn upload_route(
             .filter(|m| *m != "application/octet-stream")
             .map(str::to_string)
     });
+    let s2 = srv.clone();
     Ok(Json(
         blocking(move || {
-            let sha256 = q
-                .sha256
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or_else(|| hex::encode(Sha256::digest(&body)));
-            let up = upload_new(&s2, &account, &body)?;
             let id = up["upload"].as_str().context("no upload")?.to_string();
+            let sha256 = match q.sha256.filter(|v| !v.trim().is_empty()) {
+                Some(v) => v,
+                // No hash given: the server's own, read back from the upload.
+                None => upload_sha256(&s2, &account, &id)?,
+            };
             let mut out = upload_finish(&s2, &account, &id, &Finish { sha256, name, mime })?;
             let base = s2.config.public_url.trim_end_matches('/').to_string();
             out["url"] = json!(format!(
@@ -1694,23 +1984,48 @@ async fn upload_route(
     ))
 }
 
+/// The SHA-256 of what an upload holds so far, a record at a time.
+fn upload_sha256(srv: &Shared, account: &str, id: &str) -> Result<String> {
+    let st = upload_state(srv, account, id)?;
+    let mut src = std::fs::File::open(upload_path(srv, id)?)?;
+    let c = cipher(&st.key)?;
+    let mut hasher = Sha256::new();
+    for i in 0..st.pieces {
+        let mut len = [0u8; 4];
+        src.read_exact(&mut len)?;
+        let mut ct = vec![0u8; u32::from_be_bytes(len) as usize];
+        src.read_exact(&mut ct)?;
+        let pt = c
+            .decrypt(
+                Nonce::from_slice(&nonce(i, 2)),
+                Payload {
+                    msg: &ct,
+                    aad: id.as_bytes(),
+                },
+            )
+            .map_err(|_| anyhow!("the upload is damaged"))?;
+        hasher.update(&pt);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
 #[derive(Deserialize)]
 struct OffsetQ {
     #[serde(default)]
     offset: u64,
 }
 
+/// `POST /v1/files/uploads/{id}?offset=`: more of an upload, streamed in.
 async fn upload_more_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<OffsetQ>,
-    body: Bytes,
+    body: Body,
 ) -> ApiResult {
     let account = crate::integrations::upload_account(&srv, &h).await?;
-    let s2 = srv.clone();
     Ok(Json(
-        blocking(move || upload_more(&s2, &account, &id, q.offset, &body)).await?,
+        upload_stream(&srv, &account, Some(id), q.offset, content_length(&h), body).await?,
     ))
 }
 
@@ -1744,8 +2059,43 @@ pub(crate) async fn download_route(
     srv: State<Shared>,
     h: HeaderMap,
     id: Path<String>,
+    q: Option<Query<DownloadQ>>,
 ) -> Result<Response, ApiError> {
-    download(srv, h, id).await
+    download(srv, h, id, q.map(|q| q.0).unwrap_or_default()).await
+}
+
+#[derive(Deserialize, Default)]
+struct UrlB {
+    /// Seconds, 1 to an hour; 5 minutes when left out.
+    #[serde(default)]
+    ttl: Option<u64>,
+}
+
+/// `POST /v1/files/{id}/url {ttl?}` → `{url, expires_at, ttl}`: a link to
+/// a file the caller may read that works without the bearer token.
+async fn url_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<UrlB>>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    fetch_remote(&srv, &a.account, &id).await?;
+    let ttl = body
+        .and_then(|b| b.0.ttl)
+        .unwrap_or(URL_TTL_DEFAULT)
+        .clamp(1, URL_TTL_MAX);
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                readable_file(&s2, s, &a.account, &id)?;
+                let (url, exp) = signed_url(&s2, s, &a.account, &id, ttl)?;
+                Ok(json!({"url": url, "expires_at": exp, "ttl": ttl}))
+            })
+        })
+        .await?,
+    ))
 }
 
 pub fn routes() -> Router<Shared> {
@@ -1760,6 +2110,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/files/{id}/info", get(info))
         .route("/v1/files/{id}/text", get(text))
         .route("/v1/files/{id}/library", post(to_library))
+        .route("/v1/files/{id}/url", post(url_route))
 }
 
 #[cfg(test)]

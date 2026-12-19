@@ -11,7 +11,7 @@ use blastfurnace_proto::files::sanitize_name;
 use blastfurnace_proto::{FileRef, Op};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::time::Duration;
 
 /// Bytes per request: under the smallest upload limit a server may set (1 MB).
@@ -30,8 +30,13 @@ fn path_enc(v: &str) -> String {
 }
 
 impl Client {
-    /// Sends a file on this device in pieces, then finishes it with its
-    /// SHA-256. Answers `{file}`, the reference an `attach` event carries.
+    /// Sends a file on this device, then finishes it with its SHA-256.
+    /// The first piece goes as one small request (every server takes it);
+    /// a server that answers `stream: true` then takes the rest in one
+    /// streamed request, read from the file as it goes, so nothing is held
+    /// whole in memory (a screen recording can be hundreds of MB). Older
+    /// servers get pieces under their request limit. Answers `{file}`,
+    /// the reference an `attach` event carries.
     pub(crate) fn file_upload(
         &self,
         sess: &Session,
@@ -40,11 +45,50 @@ impl Client {
         mime: Option<&str>,
     ) -> Result<Value> {
         let mut f = std::fs::File::open(local).with_context(|| format!("not found: {local}"))?;
-        let mut buf = vec![0u8; PIECE];
+        let total = f.metadata()?.len();
         let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let sha = hex::encode(hasher.finalize());
+        f.seek(SeekFrom::Start(0))?;
+        let mut buf = vec![0u8; PIECE];
         let mut id: Option<String> = None;
         let mut sent: u64 = 0;
+        let mut stream = false;
+        let fail = |id: &Option<String>, e: anyhow::Error| -> anyhow::Error {
+            if let Some(i) = id {
+                let _ = self.delete(sess, &format!("/v1/files/uploads/{i}"));
+            }
+            e
+        };
         loop {
+            if stream && sent < total {
+                // The rest in one request, straight from the file.
+                let i = id.clone().context("no upload")?;
+                let mut g = std::fs::File::open(local)?;
+                g.seek(SeekFrom::Start(sent))?;
+                let left = total - sent;
+                let r = self.send(
+                    self.http
+                        .post(self.url(&sess.server, &format!("/v1/files/uploads/{i}?offset={sent}")))
+                        .bearer_auth(&sess.token)
+                        .header("content-type", "application/octet-stream")
+                        .body(reqwest::blocking::Body::sized(g.take(left), left))
+                        .timeout(Duration::from_secs(3600)),
+                );
+                let last = self.on_signed_out(r).map_err(|e| fail(&id, e))?;
+                ensure!(
+                    last["size"].as_u64() == Some(total),
+                    "the server didn't take the whole file"
+                );
+                break;
+            }
             let mut n = 0;
             while n < PIECE {
                 let k = f.read(&mut buf[n..])?;
@@ -68,18 +112,18 @@ impl Client {
                     .body(buf[..n].to_vec())
                     .timeout(Duration::from_secs(120)),
             );
-            let last = match self.on_signed_out(r) {
-                Ok(v) => v,
-                Err(e) => {
-                    if let Some(i) = &id {
-                        let _ = self.delete(sess, &format!("/v1/files/uploads/{i}"));
-                    }
-                    return Err(e);
-                }
-            };
+            let last = self.on_signed_out(r).map_err(|e| fail(&id, e))?;
             id = last["upload"].as_str().map(str::to_string);
             ensure!(id.is_some(), "the server didn't take the upload");
-            hasher.update(&buf[..n]);
+            stream = last["stream"].as_bool().unwrap_or(false);
+            if let Some(max) = last["max"].as_u64() {
+                if total > max {
+                    return Err(fail(
+                        &id,
+                        anyhow!("too big: a file is at most {max} bytes on this server"),
+                    ));
+                }
+            }
             sent += n as u64;
             if n < PIECE {
                 break;
@@ -92,8 +136,8 @@ impl Client {
         self.post_long(
             sess,
             &format!("/v1/files/uploads/{id}/finish"),
-            &json!({"sha256": hex::encode(hasher.finalize()), "name": name, "mime": mime}),
-            Duration::from_secs(300),
+            &json!({"sha256": sha, "name": name, "mime": mime}),
+            Duration::from_secs(900),
         )
     }
 
@@ -168,14 +212,27 @@ impl Client {
     }
 
     /// Saves a file to `to` (a file, or a folder to save it in under its
-    /// own name). Checks the SHA-256 of a whole file.
-    fn file_download(
+    /// own name). Checks the SHA-256 of a whole file against the server's,
+    /// and against `expect` when given (the hash a signed record states):
+    /// a mismatch keeps nothing and is an error.
+    pub(crate) fn file_download(
         &self,
         sess: &Session,
         id: &str,
         to: &str,
         range: Option<&str>,
+        expect: Option<&str>,
     ) -> Result<Value> {
+        if let Some(e) = expect {
+            ensure!(
+                range.is_none(),
+                "invalid: a range can't be checked against a sha256; leave one out"
+            );
+            ensure!(
+                e.len() == 64 && e.bytes().all(|b| b.is_ascii_hexdigit()),
+                "invalid: sha256 is 64 hex digits"
+            );
+        }
         let mut rb = self
             .http
             .get(self.url(&sess.server, &format!("/v1/files/{}", path_enc(id))))
@@ -244,6 +301,12 @@ impl Client {
         out.sync_all()?;
         drop(out);
         let got = hex::encode(hasher.finalize());
+        if let Some(want) = expect {
+            if !want.eq_ignore_ascii_case(&got) || status.as_u16() != 200 {
+                let _ = std::fs::remove_file(&tmp);
+                bail!("invalid: the file's SHA-256 is {got}, not the {want} its record states; it was not kept");
+            }
+        }
         if status.as_u16() == 200 {
             if let Some(want) = &sha {
                 if *want != got {
@@ -332,7 +395,7 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
                     Duration::from_secs(60),
                 );
             }
-            c.file_download(&sess, id, s(r, "to")?, r["range"].as_str())
+            c.file_download(&sess, id, s(r, "to")?, r["range"].as_str(), r["sha256"].as_str())
         }
         "attachments" => {
             let mut q = vec![];

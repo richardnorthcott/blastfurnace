@@ -92,6 +92,11 @@ enum Cmd {
         /// become spaces. "off" stops a node set earlier.
         #[arg(long, env = "BLASTFURNACE_FLUX_NODE")]
         flux_node: Option<String>,
+        /// The largest video (MP4, QuickTime, WebM) an upload may be, in MB
+        /// (default: the "video_limit_mb" setting, else 500). Uploads stream
+        /// to disk, so this costs disk, not memory.
+        #[arg(long, env = "BLASTFURNACE_VIDEO_LIMIT_MB")]
+        video_limit_mb: Option<i64>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
     /// The command gets BLASTFURNACE_ANCHOR_HEX (the 39 bytes to write) and prints a
@@ -296,6 +301,7 @@ fn main() -> Result<()> {
             tailscale_port,
             no_bonjour,
             flux_node,
+            video_limit_mb,
         } => {
             // Settings an admin saved from an app; a flag given here wins.
             let saved = {
@@ -323,12 +329,20 @@ fn main() -> Result<()> {
                 (pq_only, "pq_only"),
                 (signpost, "signpost"),
                 (!dht_peer.is_empty(), "dht_peers"),
+                (video_limit_mb.is_some(), "video_limit_mb"),
             ] {
                 if on {
                     flagged.push(k);
                 }
             }
             blastfurnace_server::admin::set_flags(&flagged);
+            if let Some(mb) = video_limit_mb {
+                anyhow::ensure!(
+                    (1..=16_384).contains(&mb),
+                    "--video-limit-mb is 1 to 16384"
+                );
+                blastfurnace_server::admin::set_video_limit_flag(mb);
+            }
             let name = if name == "Blastfurnace" {
                 text("name").unwrap_or(name)
             } else {

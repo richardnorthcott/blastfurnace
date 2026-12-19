@@ -11,6 +11,7 @@ Not part of the server. Apps that handle `blastfurnace:` URLs agree on:
 |---|---|
 | `blastfurnace://post/<p_…>` | the post (what the writes answer as `link`) |
 | `blastfurnace://compose?space=<s_…>&title=…&body=…&type=…&server=…` | a new post, filled in, for the person to finish and send |
+| `blastfurnace://run/<r_…>?check=<k_…>&evidence=<n>&t=<ms>` | a run's checks, at a check, its evidence `n` (from 0) and a moment `t` in a recording (each part optional; a review that sends work back writes these) |
 
 Values are percent-encoded UTF-8; `server` names the server when the app
 knows several. A compose link only ever makes a draft: nothing is posted

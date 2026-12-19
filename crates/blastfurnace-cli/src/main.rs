@@ -180,6 +180,121 @@ fn ui_request(args: &[String]) -> Result<Value> {
     Ok(Value::Object(m))
 }
 
+/// `blastfurnace run check|evidence|checks …` (feature `run.checks`):
+///
+///     blastfurnace run check r_… --name "Unit tests" --kind test --status pass \
+///         [--id k_…] [--summary …] [--command "cargo test"] \
+///         [--passed 41 --failed 0 --skipped 2] [--evidence ./run.mp4 …]
+///     blastfurnace run evidence r_… k_… ./walkthrough.mp4 [--kind video] \
+///         [--title …] [--duration-ms 42000] [--marker 1200:Sign-in:pass …] [--device …]
+///     blastfurnace run checks r_…
+///
+/// Plain `blastfurnace run key=value…` stays the `run` action.
+fn run_request(args: &[String]) -> Result<Option<Value>> {
+    const USAGE: &str = "usage: blastfurnace run check RUN --name N --kind K --status S | run evidence RUN CHECK FILE | run checks RUN";
+    let Some(sub) = args.first() else {
+        return Ok(None);
+    };
+    let action = match sub.as_str() {
+        "check" => "run_check",
+        "evidence" => "attach_evidence",
+        "checks" => "run_checks",
+        _ => return Ok(None),
+    };
+    let path = |a: &str| -> Result<String> {
+        let p = std::fs::canonicalize(a).with_context(|| format!("no file {a}"))?;
+        Ok(p.to_string_lossy().to_string())
+    };
+    let mut m = Map::new();
+    m.insert("action".into(), json!(action));
+    let mut positional = vec![];
+    let mut counts = Map::new();
+    let mut evidence = vec![];
+    let mut markers = vec![];
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        let Some(flag) = a.strip_prefix("--") else {
+            positional.push(a.clone());
+            continue;
+        };
+        let (k, inline) = match flag.split_once('=') {
+            Some((k, v)) => (k.replace('-', "_"), Some(v.to_string())),
+            None => (flag.replace('-', "_"), None),
+        };
+        let v = match inline {
+            Some(v) => v,
+            None => it
+                .next()
+                .with_context(|| format!("--{flag} needs a value"))?
+                .clone(),
+        };
+        match (action, k.as_str()) {
+            ("run_check", "name" | "kind" | "status" | "id" | "summary" | "command") => {
+                m.insert(k, json!(v));
+            }
+            ("run_check", "started_at" | "finished_at") => {
+                m.insert(k, json!(v.parse::<i64>().context("a time is ms since 1970")?));
+            }
+            ("run_check", "passed" | "failed" | "skipped") => {
+                counts.insert(k, json!(v.parse::<u64>().context("a count is a number")?));
+            }
+            ("run_check", "evidence") => evidence.push(json!({"local_file": path(&v)?})),
+            ("attach_evidence", "kind" | "title" | "mime" | "device" | "poster" | "url") => {
+                let v = if k == "poster" && !v.starts_with("f_") { path(&v)? } else { v };
+                m.insert(k, json!(v));
+            }
+            ("attach_evidence", "duration_ms") => {
+                m.insert(k, json!(v.parse::<u64>().context("duration is ms")?));
+            }
+            ("attach_evidence", "marker") => {
+                // t_ms:label[:pass|fail]
+                let mut parts = v.splitn(3, ':');
+                let t: u64 = parts
+                    .next()
+                    .unwrap_or("")
+                    .parse()
+                    .context("a marker is t_ms:label[:pass|fail]")?;
+                let label = parts.next().context("a marker is t_ms:label[:pass|fail]")?;
+                let mut mk = json!({"t_ms": t, "label": label});
+                if let Some(st) = parts.next() {
+                    mk["status"] = json!(st);
+                }
+                markers.push(mk);
+            }
+            _ => bail!("run {sub}: unknown option --{flag}"),
+        }
+    }
+    match (action, positional.as_slice()) {
+        ("run_check", [run]) | ("run_checks", [run]) => {
+            m.insert("run".into(), json!(run));
+        }
+        ("attach_evidence", [run, check, rest @ ..]) if rest.len() <= 1 => {
+            m.insert("run".into(), json!(run));
+            m.insert("check".into(), json!(check));
+            match rest {
+                [f] if f.starts_with("f_") => {
+                    m.insert("file".into(), json!(f));
+                }
+                [f] => {
+                    m.insert("local_file".into(), json!(path(f)?));
+                }
+                _ => ensure!(m.contains_key("url"), "{USAGE}"),
+            }
+        }
+        _ => bail!("{USAGE}"),
+    }
+    if !counts.is_empty() {
+        m.insert("counts".into(), Value::Object(counts));
+    }
+    if !evidence.is_empty() {
+        m.insert("evidence".into(), json!(evidence));
+    }
+    if !markers.is_empty() {
+        m.insert("markers".into(), json!(markers));
+    }
+    Ok(Some(Value::Object(m)))
+}
+
 fn request(args: &[String]) -> Result<Value> {
     let Some(first) = args.first() else {
         return Ok(json!({"action": "help"}));
@@ -202,6 +317,11 @@ fn request(args: &[String]) -> Result<Value> {
     }
     if first == "ui" {
         return ui_request(&args[1..]);
+    }
+    if first == "run" {
+        if let Some(r) = run_request(&args[1..])? {
+            return Ok(r);
+        }
     }
     let mut m = Map::new();
     m.insert("action".into(), json!(first));
@@ -446,6 +566,49 @@ mod tests {
         );
         assert!(request(&args(&["skills", "sync", "--force"])).is_err());
         assert!(request(&args(&["skills", "publish"])).is_err());
+    }
+
+    #[test]
+    fn run_check_subcommands_become_actions() {
+        // Any file that exists stands in for a recording.
+        let video = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let vp = std::fs::canonicalize(&video)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let r = request(&args(&[
+            "run", "check", "r_1", "--name", "Unit tests", "--kind", "test", "--status", "pass",
+            "--passed", "41", "--skipped=2", "--evidence", &vp,
+        ]))
+        .unwrap();
+        assert_eq!(
+            r,
+            json!({"action": "run_check", "run": "r_1", "name": "Unit tests", "kind": "test",
+                   "status": "pass", "counts": {"passed": 41, "skipped": 2},
+                   "evidence": [{"local_file": vp}]})
+        );
+        let r = request(&args(&[
+            "run", "evidence", "r_1", "k_1", &vp, "--duration-ms", "4200", "--marker",
+            "1200:Signed in:pass",
+        ]))
+        .unwrap();
+        assert_eq!(
+            r,
+            json!({"action": "attach_evidence", "run": "r_1", "check": "k_1", "local_file": vp,
+                   "duration_ms": 4200, "markers": [{"t_ms": 1200, "label": "Signed in", "status": "pass"}]})
+        );
+        assert_eq!(
+            request(&args(&["run", "checks", "r_1"])).unwrap(),
+            json!({"action": "run_checks", "run": "r_1"})
+        );
+        // The plain action still works.
+        assert_eq!(
+            request(&args(&["run", "post=p_1"])).unwrap(),
+            json!({"action": "run", "post": "p_1"})
+        );
+        assert!(request(&args(&["run", "check"])).is_err());
+        assert!(request(&args(&["run", "check", "r_1", "--force", "x"])).is_err());
+        assert!(request(&args(&["run", "evidence", "r_1", "k_1", "/no/such/file"])).is_err());
     }
 
     #[test]

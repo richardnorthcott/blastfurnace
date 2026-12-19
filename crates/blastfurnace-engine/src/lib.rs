@@ -31,7 +31,7 @@ use std::path::Path;
 pub use activity::*;
 pub use apply::{Applied, Mode};
 pub use attach::Attached;
-pub use checks::{CheckOut, ChecksSummary, RunChecks, Signer};
+pub use checks::{CheckInput, CheckOut, ChecksSummary, RunChecks, Signer};
 pub use floor::*;
 pub use plan::*;
 pub use projects::*;

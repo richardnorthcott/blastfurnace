@@ -11,11 +11,35 @@
 //! sealed view). Either changed on disk, and the check reads
 //! `signature_ok: false`.
 
-use crate::{Person, Store};
+use crate::{FloorPlan, Person, Store};
 use anyhow::{anyhow, ensure, Result};
 use blastfurnace_proto::{checks::verdict, CheckCounts, CheckEvidence, Op, PublicDeviceKey, Signed};
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// What `run_check` (and `POST /v1/runs/{id}/checks`) takes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckInput {
+    /// The check's id, to change one; a new one is made when left out.
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub status: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+    #[serde(default)]
+    pub counts: Option<CheckCounts>,
+    #[serde(default)]
+    pub evidence: Vec<CheckEvidence>,
+}
 
 /// One check as it is read.
 #[derive(Debug, Clone, Serialize)]
@@ -267,6 +291,65 @@ impl Store {
             "forbidden: only the run's agent, its node or who asked for it can record a check on it"
         );
         Ok(space)
+    }
+
+    /// The op that records (or changes) a check on a run, from `device`.
+    pub fn plan_run_check(
+        &self,
+        viewer: &str,
+        device: &str,
+        run: &str,
+        input: CheckInput,
+    ) -> Result<FloorPlan> {
+        let space = self.may_record_check(viewer, device, run)?;
+        let check = match input.id.filter(|i| !i.is_empty()) {
+            Some(id) => {
+                let on: Option<String> = self
+                    .conn
+                    .query_row("SELECT run FROM run_checks WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
+                ensure!(
+                    on.is_none_or(|r| r == run),
+                    "invalid: check {id} is on another run"
+                );
+                id
+            }
+            None => blastfurnace_proto::new_id("k"),
+        };
+        let now = blastfurnace_proto::now_ms();
+        let mut evidence = input.evidence;
+        for e in &mut evidence {
+            if e.captured_at == 0 {
+                e.captured_at = now;
+            }
+            if let Some(h) = &mut e.sha256 {
+                *h = h.to_ascii_lowercase();
+            }
+        }
+        let finished_at = input.finished_at.or_else(|| {
+            (input.status != "running").then_some(now)
+        });
+        let op = Op::RunCheck {
+            run: run.to_string(),
+            check: check.clone(),
+            name: input.name.trim().to_string(),
+            check_kind: input.kind,
+            status: input.status.clone(),
+            summary: input.summary.filter(|x| !x.is_empty()),
+            command: input.command.filter(|x| !x.is_empty()),
+            started_at: input.started_at,
+            finished_at,
+            counts: input.counts,
+            evidence,
+        };
+        op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+        Ok(FloorPlan {
+            space,
+            ops: vec![op],
+            out: json!({"run": run, "check": check, "status": input.status}),
+        })
     }
 
     /// Whether `account` may read a file because a check on a run in one
