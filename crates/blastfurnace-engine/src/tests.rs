@@ -1502,6 +1502,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              DROP TABLE roles; DROP TABLE role_members; DROP TABLE mod_timeouts;
              DROP TABLE mod_bans; DROP TABLE mod_log; DROP TABLE emoji;
              DROP TABLE polls; DROP TABLE poll_votes;
+             DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              ALTER TABLE spaces DROP COLUMN slow_mode;
              DROP TABLE mls_roster;
              ALTER TABLE spaces DROP COLUMN e2ee;
@@ -1550,6 +1551,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
         .execute_batch(
             "UPDATE meta SET v = '12' WHERE k = 'schema';
              DELETE FROM meta WHERE k = 'schema_numbering';
+             DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
              DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
@@ -1563,8 +1565,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
-    // 12 to 15 sprints, fields, epics, repeats).
-    assert_eq!(latest, "15");
+    // 12 to 15 sprints, fields, epics, repeats, 16 run checks).
+    assert_eq!(latest, "16");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
@@ -1576,7 +1578,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
              ALTER TABLE tasks DROP COLUMN kind;
              DROP INDEX tasks_status_id; ALTER TABLE tasks DROP COLUMN status_id;
-             ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;",
+             ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;
+             DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
