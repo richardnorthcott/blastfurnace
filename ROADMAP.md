@@ -35,3 +35,10 @@ servers at once, side by side, and their alerts as notifications while
 the app is closed. It reads the same dashboard API
 (`GET /v1/admin/dashboard`) and changes settings through the public admin
 API, so it also shows how to build one.
+
+## Ideas, not designed yet
+
+- **Guilds.** A level above a team: a guild that people ("smiths") from
+  many teams and servers can belong to. What a guild is for, who runs
+  one and how it relates to spaces, communities and federation are all
+  open.
