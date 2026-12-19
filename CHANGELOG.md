@@ -846,6 +846,7 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
+- The version is now 0.9.0 (all crates).
 - Dates and times are handled with `jiff` instead of `chrono`, through one
   module (`blastfurnace_proto::time`). Wire formats are unchanged: RFC 3339
   is read as strictly (and as leniently) as before, `YYYY-MM-DD` dates too,
