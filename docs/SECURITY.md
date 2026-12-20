@@ -529,6 +529,23 @@ link expires; signing out does not). Anyone holding the link can read that one f
 so apps keep it in memory, never in logs or history; it carries no token
 and opens nothing else. The server's logs don't record query strings.
 
+**Commissions** (feature `commissions`). A commission groups runs; it
+gives nobody a right over a run they didn't have. The host decides who may
+change, stop, start again and review one, and who may put a run in or take
+it out (the person who asked for the run, or a space admin). Agent accounts
+can do none of it, and every replica refuses an agent's review, so work
+can't be accepted by what did it. MCP offers agents only the list, also
+when they use a person's account. A stop is enforced by the host, which
+refuses the event that starts a held run, not by the workers' good will; a
+run already under way is stopped only by someone who may stop that run,
+and a worker that ignores its run's state can go on working until it next
+reports. What a space admin stopped, only a space admin (or whoever stopped
+it) starts again. A run in another space is answered like one that doesn't
+exist. In an encrypted space title, brief and note are sealed; the server
+sees which runs belong together, who reviews, and the verdict. The server's
+own @furnace account may make commissions for T3 Code's thread groups and
+add its own runs to them, and can't stop or review.
+
 **Run check evidence** (feature `run.checks`). A check names its evidence
 files by id and SHA-256 inside a signed `run_check` event, so the agent's
 (or worker's) device signature covers the exact bytes. The host refuses a

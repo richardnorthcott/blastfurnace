@@ -59,6 +59,9 @@ Part of the [protocol reference](README.md).
 | `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped, paused), steps, summary?, request_comment?, result_comment?, node? |
 | `node_set` | name, runners, accepting: this device offers to run agents in the space |
 | `run_review` | run, verdict (accepted, sent_back), note?, request_comment? (with sent_back only): see [Forge Floor](agents.md#forge-floor-floor) |
+| `commission_set` | commission, title, brief?, owner?, post?, archived?, stopped? (see [Commissions](agents.md#commissions-commissions)) |
+| `commission_run` | commission, run, on |
+| `commission_review` | commission, verdict: accepted\|sent_back, note? |
 | `run_artifacts` | run, artifacts: [{kind, title, url?, post?, comment?}]: what a run made (see [Forge Floor](agents.md#forge-floor-floor)) |
 | `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
 | `list_item_set` | item, list, values, position?, removed |

@@ -161,6 +161,7 @@ Ids are ASCII strings: a kind prefix, `_`, and a body.
 | `t_` | task | random |
 | `g_` | goal | random |
 | `r_` | run | random |
+| `cm_` | commission | random, or derived for a T3 Code thread group |
 | `e_` | event | base64url SHA-256 of the canonical event ([§4.3](#43-event-ids)) |
 | `c_` | company (discovery) | SHA-256 of the company key, hex (64 digits) ([§10.1](#101-company-ids-and-records)) |
 | `n_` | discovery node | 64 hex digits |
@@ -695,6 +696,39 @@ suite, build, lint, UI walkthrough…), or replace one with the same
 | `counts` | object | omit when absent | `{passed, failed, skipped}`, non-negative integers |
 | `evidence` | array | omit when empty | at most 20 of `{kind, title, file?, url?, mime?, size?, duration_ms?, poster?, sha256?, markers?, captured_at, device?}`: `kind` one of `video`, `screenshot`, `log`, `file`, `url`, `trace`; `title` a title-sized string (may be empty); exactly one of `file` (a file id, `f_…`, with `sha256`: 64 lower-case hex digits) and `url` (an `http://` or `https://` link of at most 2048 bytes); `poster` a file id; `mime` a media type; `markers` at most 500 of `{t_ms, label, step?, status?}` (`label` title-sized, `step` a non-negative integer, `status` `pass` or `fail`); `device` at most 200 bytes; absent members omitted |
 
+**`commission_set`** (*feature `commissions`*): create or replace a
+commission, agent runs in one space working toward one outcome. Described
+with its status and views in
+[protocol/agents.md](../protocol/agents.md#commissions-commissions).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `commission` | id | always | |
+| `title` | string | always | a title |
+| `brief` | string | omit when empty | a body |
+| `owner` | id | omit when absent | who reviews it; absent: who made it |
+| `post` | id | omit when absent | its home post |
+| `archived` | boolean | omit when false | |
+| `stopped` | boolean | omit when absent | true stops it, false starts it again, absent keeps it |
+
+**`commission_run`** (*feature `commissions`*): put a run in a commission,
+or take it out.
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `commission` | id | always |
+| `run` | id | always |
+| `on` | boolean | always |
+
+**`commission_review`** (*feature `commissions`*): accept a commission's
+outcome, or send it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `commission` | id | always | |
+| `verdict` | review verdict | always | |
+| `note` | string | omit when absent | a body |
+
 ### 5.11 Lists
 
 *Feature: `lists`.*
@@ -1055,6 +1089,7 @@ starts `forbidden:`.
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
 | `comment_edit` | the comment's author only |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
+| `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `delete` | the author of the post or comment, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
@@ -1076,7 +1111,8 @@ checked by host and replica alike.
   reaction target doesn't exist in that space, or that would create an id
   that already exists (`space_create` of an existing space, `post_create`
   or `branch` with an existing post id, `comment_create` with an existing
-  comment id). A client MUST therefore send events in the order it made
+  comment id). One exception: a `commission_run` with `on: true` may name
+  a run that isn't there yet ([§6.10](#610-runs-on-nodes)). A client MUST therefore send events in the order it made
   them; the outbox of the reference client does.
 - **Clock skew**: a host MUST refuse an event whose `ts` is more than 5
   minutes (300000 ms) ahead of its own clock. It MUST NOT refuse an event
@@ -1120,6 +1156,16 @@ each op says.
   id on the same run (keeping when it was first recorded); a check never
   moves to another run, and a run keeps at most 200 checks. A replica
   keeps the event's id with the check, so readers can verify it again.
+- `commission_set`: replaces `title`, `brief`, `owner`, `post` and
+  `archived`; `stopped` keeps its value when absent. Who made it is the
+  author of its first `commission_set`. It stays in its space.
+- `commission_run`: a run is in the commission of the latest counting
+  event with `on: true` for it, unless a later event with `on: false`
+  named that same commission. An event counts when its author asked for
+  the run or was a manager.
+- `commission_review`: the latest verdict stands, with its author, `note`
+  and `ts`. It covers the runs whose state hadn't changed, and which
+  weren't put in, after it.
 - Edits of a deleted post or comment are refused.
 
 ### 6.7 Comment paths
@@ -1199,6 +1245,31 @@ With *feature `floor`*:
   of the run's space may then read those files while the run's post
   exists.
 
+With *feature `commissions`*, a host MUST refuse:
+
+- a `commission_set` that makes a commission, unless its author is a
+  `member` or above and not an agent; one that changes a commission, unless
+  its author made it, is its owner or is a manager, and not an agent; one
+  whose `owner` isn't a person in the space or whose `post` isn't a post
+  there; and one with `stopped`, when the commission is stopped by a
+  manager, from anyone but a manager or the account that stopped it;
+- a `commission_run` from an agent, for a commission not in the space, or
+  for a run in the space whose author neither asked for it nor is a
+  manager. With `on: true` the commission MUST NOT be archived and holds at
+  most 200 runs. A run in another space MUST be answered like one that
+  doesn't exist. A run that doesn't exist may be named with `on: true`
+  only, and by one account only until it does;
+- a `commission_review` from anyone but the commission's owner (who made
+  it, when the owner isn't in the space) or a manager; with `accepted`,
+  while any of its runs is `queued`, `running`, `paused` or
+  `needs_approval`, or when it has none; with `sent_back`, while it's
+  stopped;
+- a `run_set` to `running`, `needs_approval` or `done` for a run in a
+  stopped commission that wasn't `running` or `needs_approval`.
+
+The server's own integration account is an agent that may make commissions,
+change those it made (not `stopped`), and put runs it asked for in them.
+
 A node SHOULD look at the runs placed on it after each sync, start a
 `queued` one it isn't working on, hold one that is `paused` (start
 nothing and suspend work under way), carry on with one it holds that is
@@ -1211,6 +1282,9 @@ agent's permission request, [protocol/agents.md](../protocol/agents.md#acp-appre
 answer, and the node takes the option from the newest reply to its
 `acp_permission` card comment that carries an `acp_permission_answer`
 card by such an account, ignoring anyone else's.
+
+A node MUST hold a `queued` run whose commission is stopped as if it were
+`paused` (*feature `commissions`*).
 
 ### 6.11 Task plans
 
@@ -1418,6 +1492,7 @@ the core ops whether or not it does.
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `run.checks` | `run_check`, `run_review.at`; verdicts, summaries and video evidence ([protocol/agents.md](../protocol/agents.md#run-checks-runchecks)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
@@ -3394,7 +3469,7 @@ signature key to the post-quantum device key.
 An event in an encrypted space whose op is sealable — `post_create`,
 `post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
 `goal_set`, `run_set`, `run_review`, `run_artifacts`, `run_check`,
-`list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
+`commission_set`, `commission_review`, `list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
 refuse `attach` in an encrypted space in this version.
 
 A sealed event's object has one more member, `e2ee`, omitted on every

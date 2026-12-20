@@ -544,6 +544,15 @@ All notable changes are recorded here. The format follows
 
 #### Agents, AI and code
 
+- **Commissions** (feature `commissions`): group agent runs in one space
+  toward one outcome, with a brief, a home post and a person who reviews
+  it. New events `commission_set`, `commission_run` and
+  `commission_review`; actions `commission`, `commissions`,
+  `commission_run`, `commission_control` and `commission_review`;
+  `agent_start` and `runs` take `commission`, and runs show theirs. A
+  stopped commission holds its queued runs: the host refuses to let one
+  start, on any node. Agents can only look. T3 Code's thread groups become
+  commissions (`t3_connections` lists them). Engine migration 17.
 - **Run checks** (feature `run.checks`): agents record what they checked
   on a run (tests, builds, lints, UI walkthroughs) as signed `run_check`
   events with evidence: screen recordings, screenshots, logs and links,
