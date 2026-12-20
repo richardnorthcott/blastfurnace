@@ -2218,10 +2218,13 @@ async fn stand(t: &Target, row: &Row) -> Option<Stand> {
 
 /// Waits a little for an accepted merge, then says it is still merging.
 async fn follow(srv: &Shared, t: &Target, row: &Row) -> Result<Value, ApiError> {
-    for i in 0..12 {
-        if i > 0 {
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    let mut first = true;
+    while first || std::time::Instant::now() < until {
+        if !first {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
+        first = false;
         match stand(t, row).await {
             Some(Stand::Running(_)) => {}
             None => break,

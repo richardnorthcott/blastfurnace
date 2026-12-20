@@ -3734,13 +3734,16 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "forge_action" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
-            c.post(
+            // The forge can be slow, and "offline" would be wrong for a merge
+            // that is going on.
+            c.post_long(
                 &sess,
                 &format!("/v1/forge/{post}/action"),
                 &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
                     "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event"),
                     "head": os(r, "head"), "base": os(r, "base"),
                     "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+                std::time::Duration::from_secs(90),
             )
         }
         "stacks" | "merge_queue" | "swarms" | "releases" => {

@@ -1127,6 +1127,39 @@ fn gitcafe_merges_what_was_seen_and_once() {
 }
 
 #[test]
+fn gitcafe_stacks_merge_bottom_up() {
+    let w = World::ready(true);
+    for n in 1..=2 {
+        w.cafe.pull(n, &format!("Layer {n}"), "ken");
+    }
+    w.cafe.st.lock().unwrap().items.get_mut(&(true, 2)).unwrap()["targetBranch"] = json!("topic-1");
+    for n in 1..=2 {
+        w.tell("pull.created", n, "ken", json!({}));
+    }
+    let (one, two) = (w.id("enfour/butter#1:"), w.id("enfour/butter#2:"));
+    let v = w.act(
+        &one,
+        "merge_stack",
+        json!({"confirmed": true, "delete_branch": true}),
+    );
+    assert!(said(&v).contains("repository's own setting"), "{v}");
+    let v = w.act(&one, "merge_stack", json!({"confirmed": true}));
+    assert_eq!(
+        v["result"]["merged"].as_array().map(Vec::len),
+        Some(2),
+        "{v}"
+    );
+    // The second was pointed at main first, with the version it had.
+    let moved = &w.cafe.calls("PATCH", "/pulls/2")[0];
+    assert_eq!(moved["targetBranch"], "main");
+    assert!(moved["expectedVersion"].is_number());
+    assert_eq!(
+        (w.state(&one), w.state(&two)),
+        ("Merged".into(), "Merged".into())
+    );
+}
+
+#[test]
 fn gitcafe_accounts_sign_up() {
     let cafe = Cafe::start();
     // People join this server by invite.
