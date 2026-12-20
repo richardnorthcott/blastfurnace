@@ -72,8 +72,11 @@ You need Rust (stable) and a C compiler. On Linux you also need OpenSSL's
 development headers (`libssl-dev` or `openssl-devel`) for SQLCipher.
 
 ```bash
-cargo test --workspace
+cargo test --workspace   # the tests
+scripts/check.sh         # every check a change must pass, all on your machine
 ```
+
+[docs/TESTING.md](docs/TESTING.md) says what is tested and how to run less.
 
 ```bash
 cargo build -p blastfurnace-server -p blastfurnace-cli
@@ -126,6 +129,7 @@ week at `/dashboard`, in the browser or inside Smithy. See
 - [docs/quickstart/](docs/quickstart/README.md): quick starts for macOS, Linux and Docker
 - [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core
 - [docs/reference/](docs/reference/README.md): the [HTTP API](docs/reference/http-api.md) (also as [OpenAPI 3.1](docs/reference/openapi.json), checked against each release), the [client actions](docs/reference/actions.md) and the [MCP tools](docs/reference/mcp.md), generated from the code
+- [docs/TESTING.md](docs/TESTING.md): what the checks cover, running them, where tests live
 - [docs/RELEASING.md](docs/RELEASING.md): versions and how releases are made
 
 ## Writing your own server or client
