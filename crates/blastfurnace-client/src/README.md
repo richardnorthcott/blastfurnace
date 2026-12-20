@@ -15,7 +15,7 @@ Flat files, by area:
 - **Posts and chat:** `cards.rs` (`card_action`, confirm rules),
   `chat.rs`, `everyday.rs`, `communities.rs`, `moderation.rs`,
   `attach.rs`, `voice.rs`, `e2ee.rs`.
-- **Agents:** `acp/` (own README), `ai_lend.rs`, `skills.rs`,
+- **Agents:** `acp/` (own README), `sandbox/` (own README), `ai_lend.rs`, `skills.rs`,
   `tools.rs`, `transcripts.rs`, `jj.rs`, `mcp.rs` (`blastfurnace mcp`
   and the server's `/mcp`), `uimap.rs`.
 - **Tests** (all `#[cfg(test)]`): `tests.rs` (the big end-to-end file:

@@ -11,6 +11,15 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **Sandboxes for agent runs** (`sandboxes`): `agent_start` with `sandbox`
+  runs each agent in a machine of its own, a container on a node or a
+  cloud machine on Boat, deleted at the end; limits are checked before
+  anything starts, each cloud sandbox is a spend line, and the work comes
+  back as a branch the server pushes, or a patch. New op `run_sandbox`
+  (engine migration 18); actions `sandbox_providers`, `sandbox_connect`,
+  `sandbox_update`, `sandbox_disconnect`, `sandbox_check`, `sandboxes`,
+  `sandbox_stop`, `sandbox_extend`; spend kind `sandbox`; worker options
+  `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`.
 - **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
   client and tries them together, restart included, then runs the
   conformance suite against them; `scripts/check.sh` runs it and lists any

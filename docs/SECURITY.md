@@ -814,6 +814,60 @@ A member can lend the AI on one of their nodes to teammates (feature
 - **Audit.** Offers set, paused and withdrawn, requests, approvals,
   declines, each start and each finish are in the server's audit log.
 
+## Agent sandboxes
+
+Agent runs can work in a sandbox (feature `sandboxes`,
+[protocol/agents.md](protocol/agents.md#sandboxes-sandboxes)): a container
+on a node, or a cloud machine on Boat.
+
+- **Money is checked before anything starts.** The cost to the end of a
+  sandbox's time is reserved against the provider's monthly limit inside
+  one database transaction, so two starts at once can't both slip under
+  it; a size with no known price can't start under a limit. The sandbox
+  is recorded, and the machine labelled with its id, before the provider
+  is asked; the server resumes after a restart, never repeats a create
+  that timed out without looking for it first, deletes machines of its
+  own it doesn't know, and keeps retrying a deletion that fails (shown as
+  `failed, still_running`). Boat's own auto-stop is set as a backstop.
+- **Who.** Server admins connect providers, in person (not agents,
+  connectors or admin keys). The key is kept in the encrypted database,
+  never answered or logged, and forgotten after a disconnected provider's
+  last sandbox is deleted and paid for. Agents (also over MCP on a
+  person's account) can't start a paid sandbox unless the admin allowed
+  it, and then within the same limits, on behalf of the person whose run
+  they work on. Signed `run_sandbox` events come only from the device of
+  the node the run is placed on (checked in the engine).
+- **What leaves.** To a cloud provider: the thread, the team memory,
+  approved skills granted to the agent, the code of one repository at
+  one commit, and the server's AI key (in each command's environment,
+  never a command line; Boat keeps neither command environments nor
+  stdin in its history). No forge credential, and no Boat account
+  secret (`noEnv`), goes onto the machine; snapshots and monitoring are
+  off. Encrypted spaces and spaces whose AI label is not `allowed` don't
+  use cloud sandboxes.
+- **The network.** Nothing listens for us: no ports or public addresses
+  are opened. On Boat, inbound is limited to Boat itself when the plan
+  and key allow (`sandbox_providers` warns when not); outbound stays open
+  because the agent needs its AI. `network: "none"` is refused unless it
+  is enforced (Docker's `--network none`, on a node whose agent works
+  offline). A Docker container on the default bridge can reach the
+  node's local network.
+- **Containers on nodes** run as a non-root user with every capability
+  dropped, `no-new-privileges`, CPU, memory and process limits, no
+  mounts (the code is copied in), no Docker socket and no published
+  ports; they are named for the node, and a worker deletes its own
+  leftovers when it starts. Apple's `container` tool gets the limits it
+  supports (its machines are separate virtual machines).
+- **What comes back is untrusted.** Changed files come back as data:
+  unsafe paths, links, submodules and git's own files are refused,
+  sizes are capped, and CI files are never pushed. The server pushes to
+  a new branch with the forge API; nothing from the sandbox runs on the
+  server or node. Results wait for review as other runs do. Output passes
+  the secret firewall and the AI key is cut from it.
+- **Not covered.** What the agent's AI costs inside a sandbox isn't
+  metered; Boat's extra start fees aren't in the estimate; Boat's real
+  answers were not tried (only its documentation and the stand-in).
+
 ## The prompt firewall
 
 Keys, tokens and passwords are found by pattern (with placeholder checks)

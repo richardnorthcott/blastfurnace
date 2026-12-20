@@ -69,7 +69,7 @@ event. The MLS message's authenticated data is `blastfurnace-e2ee-v1` ‖ 0
 for files' keys). A reader checks that the opened op's sealed view is the
 outer op. Sealable kinds: `post_create`, `post_edit`, `comment_create`,
 `comment_edit`, `branch`, `task_set`, `goal_set`, `run_set`,
-`run_review`, `run_artifacts`, `commission_set`, `commission_review`, `list_set`, `list_item_set`; in an
+`run_review`, `run_artifacts`, `run_sandbox`, `commission_set`, `commission_review`, `list_set`, `list_item_set`; in an
 encrypted space they must be sealed. A run artifact's `url` shows as
 `https://sealed.invalid/` outside. Files can't be attached (`attach`) in
 an encrypted space yet: the host would hold them readable, so it refuses;

@@ -1138,6 +1138,53 @@ option the server passes is taken from radicle-cli's source and hasn't
 been tried against every release; if your `rad` refuses it, the error
 shows on the action.
 
+### Sandboxes for agent runs
+
+Agent runs can each work in a machine of their own (feature `sandboxes`).
+
+**On a node, in a container (free).** Start the worker with Docker (or
+Apple's `container` tool) and an image that has `sh`, `git`, `tar`,
+`base64` and your agent:
+
+```bash
+blastfurnace worker name=Sandboxes sandbox=docker sandbox_image=ghcr.io/you/agent:latest \
+  sandbox_command='claude -p --dangerously-skip-permissions' sandbox_env=ANTHROPIC_API_KEY
+```
+
+`sandbox_env` names the variables of the worker's environment the agent
+gets (only those); add `sandbox_offline=true` when the agent works with
+no network (then `network: "none"` can be asked for). The worker deletes
+containers it left behind when it starts.
+
+**On Boat (paid).** As a server admin, in the app or the CLI:
+
+```bash
+blastfurnace sandbox_connect provider=boat api_key=… 'limits={"usd_month":50,"minutes_per_run":120,"running":3}'
+```
+
+`usd_month` is required (`null` for no limit). Give the key the
+`network.write` scope on a plan with network controls so the server can
+close sandboxes to the internet. The server's AI must be an Anthropic or
+OpenAI key (`set_server_ai`), and @furnace a member of each space that
+uses Boat. A run's code comes from the space's connected repository
+(`repo`), fetched with the connection's token; the server pushes the
+work back to a new branch with the same token.
+
+**What leaves the server for Boat:** the thread and team memory, the
+approved skills granted to the agent, the repository at one commit, and
+the AI key. Never the forge token, and nothing from encrypted spaces.
+
+**Trying it without Boat** (debug builds only; the stand-in isolates
+nothing: its commands run as you):
+
+```bash
+cargo run -p blastfurnace-server --example boat_standin -- 9200
+```
+
+It prints the `sandbox_connect` line to use, and plays a Gitea repository
+too. `scripts/fake-container.sh` plays `docker` for a worker
+(`sandbox_bin=scripts/fake-container.sh`, debug builds only).
+
 ## CLI
 
 ```bash

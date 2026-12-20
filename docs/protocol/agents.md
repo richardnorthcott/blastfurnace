@@ -1141,3 +1141,165 @@ doesn't write there. The limits on files and sizes are Blastfurnace's own.
 Binary files (images and the like) can't be carried yet.
 
 
+
+## Sandboxes (`sandboxes`)
+
+An agent run can work in a **sandbox**: a machine of its own for that one
+run, deleted at the end. It comes from a **provider**:
+
+- `local`: a container on a node of the space whose worker offers them
+  (`blastfurnace worker sandbox=docker|container|auto sandbox_image=…`;
+  Docker, or Apple's `container` tool). Free, and the default. Its node
+  runs it and signs how it goes.
+- `boat`: a cloud Ubuntu machine on [Boat](https://boat.dev), paid by the
+  second, through the API key a server admin connected. The server runs
+  it as @furnace, which must be a member of the space.
+
+Other cloud providers fit beside Boat (the `Provider` trait in
+`blastfurnace-client/src/sandbox/`); none are built yet.
+
+**Starting one.** `agent_start` takes `sandbox` in place of `node`:
+
+```json
+{"action": "agent_start", "space": "s_…", "ask": "Fix the login page",
+ "agents": ["@builder"], "repo": "team/app",
+ "sandbox": {"provider": "sbp_…", "size": "default", "minutes": 60,
+             "skills": ["deploy-checklist"], "network": "none"}}
+```
+
+`provider` is a row id from `sandbox_providers` (`local`, `local:<device>`
+or a cloud provider's id); `minutes` defaults to 60 and may not pass the
+provider's `minutes_per_run` (240 on a node); `skills` must each be
+approved and granted to every agent named, or nothing starts; the agent's
+other granted skills go in too. `network: "none"` is only offered where
+it is enforced: on a node with Docker whose worker says its agent works
+offline (`sandbox_offline=true`). A cloud agent needs its AI over the
+network, so it is refused there. It works the same with `commission`.
+
+The client plans the start, then asks the server to reserve it
+(`POST /v1/sandboxes/reserve`, which never gets the ask): the server
+checks everything below inside one database transaction, records a
+sandbox for each run, and answers the node to place the runs on and their
+run ids. The client signs the runs with those ids. A reservation whose run
+doesn't arrive within two minutes is dropped. `sandbox_check` takes the
+same input, starts nothing and says what would go out and what it would
+cost: `{sends: [{kind, name?}], usd_estimate?, can_start, reason?}`.
+
+**Refused before anything starts**, with the reason:
+
+- a cloud provider in an end-to-end encrypted space (its code and words
+  would leave the space's promise); a local one there only on a node of
+  the person's own;
+- a space whose AI label keeps it from cloud AI;
+- a skill named in `skills` that isn't approved and granted to the agent;
+- past the provider's monthly limit, or its count of running sandboxes,
+  or a size whose price isn't known when there is a monthly limit;
+- an agent, unless the provider has `agents_may_start`; and then only
+  while it works on a run a person asked for, who becomes `asked_by`;
+- no AI for a cloud agent (the server's AI set to an Anthropic or OpenAI
+  key), or a space without @furnace.
+
+Over MCP, an agent asking for a sandbox is treated as an agent even on a
+person's account.
+
+**Money.** The cost of each cloud sandbox to the end of its time is
+reserved against the provider's monthly limit (UTC months; time past the
+month's end counts in the next) before the provider is asked for
+anything. `used.usd_month` is what finished sandboxes cost plus what
+running ones have cost so far, since the month started; one whose
+deletion keeps failing counts as running. Each cloud sandbox is an
+ordinary spend line (`spend_lines`): kind `sandbox`, vendor the provider,
+item the size, with person (`asked_by`, else who started it), space and
+run, `estimated: true` from its start until the provider says what it
+charged, when the same line is replaced. Budgets count it. Local
+sandboxes add none. What the agent's AI costs inside the sandbox isn't
+metered.
+
+**Its life.** `starting` → `preparing` (code, skills and the thread go in)
+→ `running` → `stopping` (its work is taken out) → `gone` once the
+provider confirmed the deletion; `failed` with `still_running: true`
+while a deletion keeps failing (it's tried again, waiting up to ten
+minutes between tries). `paused` is reserved. A paused run's sandbox is
+closed (its work saved); resuming, trying again or sending a run back
+starts a new one with the same settings, from its branch when the work was
+pushed. Stopping a commission stops its sandboxes.
+
+The server keeps each sandbox's state in its database and labels each
+machine with its own id and the sandbox's id, so after a restart or crash
+it carries on, adopts one it was making, and deletes any of its own it
+doesn't know. A create that timed out is never repeated blindly: the
+provider is searched for it first. Boat's own auto-stop is set ten
+minutes past our time limit as a backstop.
+
+**What goes in.** The thread (text from outside the company fenced as
+data), the team memory, the approved skills (signatures checked as
+`skills_sync` checks them, written to `~/.claude/skills` and
+`~/.agents/skills`), the code, and for a cloud sandbox the server's AI
+key, by name in each command's environment, never in a command line. The
+code is an archive of the run's repository (`repo`, or the space's only
+connected repository) at one commit, fetched by the server with the
+connection's token or the person's own; **no forge credential goes into
+a sandbox**.
+
+**What comes out** is untrusted. The changed files come back as data:
+paths are checked (no `..`, no absolute paths, nothing of git's own;
+links and submodules are never pushed), sizes are capped (500 files,
+1 MB a file, 3 MB in all on a branch, 4 MB of patch), and nothing from the sandbox runs outside it. The server
+puts the changes on a new branch, `blastfurnace/<sandbox>`, through the
+forge's API (Gitea, Forgejo, GitHub, GitLab), as one commit on the commit
+the code was fetched at; CI files (`.github/workflows/` and the like) and
+mode changes Gitea can't make are never pushed: the work is then a patch
+attached to the agent's reply. The reply and the result wait for review
+as other runs do. Output passes the secret firewall, and the AI key is
+removed from it.
+
+**The run says where it worked**, in a signed op from the device of the
+node the run is placed on (the server's, for a cloud sandbox):
+
+```json
+{"kind": "run_sandbox", "run": "r_…", "sandbox": "sb_…", "name": "Boat",
+ "local": false, "state": "gone", "ends_at": 1766300000000,
+ "skills": ["deploy-checklist"],
+ "left": {"branch": "blastfurnace/abc", "pushed": true,
+          "uncommitted": false, "patch": "f_…"}}
+```
+
+Runs (`runs`, `node_runs`) gain `sandbox: {id, provider_name, local,
+state, ends_at, skills}` and `left: {branch?, pushed, uncommitted,
+patch?}`. `left` tells the truth: `pushed: false, uncommitted: true` when
+the push failed, with a patch when one could be kept. In an encrypted
+space (local sandboxes only) the patch goes in the sealed reply instead of
+an attachment. `run_sandbox` is sealed in encrypted spaces; the latest
+`seq` wins, and `left` stays until another sandbox replaces it.
+
+**Actions.** `sandbox_providers {space?}`, `sandbox_check`,
+`sandboxes {space?, run?}`, `sandbox_stop {id}` and
+`sandbox_extend {id, minutes}` (the run's requester, who started it, a
+space admin or a server admin; within the provider's limits; agents can't
+change sandboxes on a provider that doesn't let them start one);
+`sandbox_connect`, `sandbox_update` and `sandbox_disconnect` (server
+admins, in person: not agents, connectors or admin keys). The key is
+stored in the server's encrypted database, never answered or logged, and
+forgotten once a disconnected provider's last sandbox is deleted and paid
+for. `commissions` rows gain `usd_estimate` when a run had a cloud
+sandbox.
+
+**Boat.** Facts from Boat's public documentation, read on 2026-12-21:
+
+| What | Page |
+| --- | --- |
+| API at `https://boat.dev/api/v1`, bearer key; errors `{ok: false, code, message}` | `api/v1.md` |
+| `POST /sandboxes` with `type`, `ttlSeconds`, `labels`, `noEnv`, `snapshots`, `monitoring`, `network`; `Idempotency-Key` kept 24 hours | `api-reference/sandboxes/create-sandbox.md` |
+| Sizes and prices: small $0.018/h (2 CPU, 4 GB), default $0.036 (4, 8), large $0.072 (8, 16), xlarge $0.200 (16, 32), by the second while running; large and xlarge need larger plans | `pricing.md`, `machines.md` |
+| Starts past a plan's included number cost $0.03 to $0.07 each | `limits.md` |
+| A stopped sandbox's disk is kept at least 14 days, so ours are deleted | `pricing.md` |
+| `PATCH /sandboxes/{id}` `ttlSeconds` sets its auto-stop | `auto-stop.md` |
+| `DELETE /sandboxes/{id}` with `X-Ascii-Confirm-Delete`, then `GET /deletion-operations/{id}` until `completed` | `api-reference/sandboxes/delete-sandbox.md` |
+| Commands (detached ones polled), files up to 5 MiB under `/home/user` | `api-reference/agent/*` |
+| `network.inbound: boat-only` needs a plan with network controls and a key allowed `network.write` | `network-policy/*`, `api-keys/scopes.md` |
+| `GET /sandboxes/{id}/usage` gives dollars, also after deletion | `api-reference/sandboxes/get-sandbox-usage.md` |
+| `noEnv` keeps the account's stored keys off the machine | `integrated-agents/keys.md` |
+
+Boat has no pause. Its outbound network is left open (agents need their
+AI and package registries); inbound is closed to all but Boat when the
+plan and key allow, else `sandbox_providers` warns that it couldn't be.

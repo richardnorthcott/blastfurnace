@@ -33,7 +33,7 @@ Flat files, by area (folders have their own README):
   `files/`: OneDrive and SharePoint),
   `attachments.rs`, `desk.rs` (The Counter); folder `desk/`.
 - **Other tools:** `integrations.rs`, `basecamp.rs`, `mail.rs`; folders
-  `mail/`, `slack/`, `smelter/`, `teams/`, `tongs/`,
+  `mail/`, `sandboxes/`, `slack/`, `smelter/`, `teams/`, `tongs/`,
   `tuyeres/`. `bridge.rs` holds what `slack/` and `teams/` share.
 
 **Read first:** `docs/ARCHITECTURE.md`, then the spec section or

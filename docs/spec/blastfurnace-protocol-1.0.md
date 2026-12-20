@@ -696,6 +696,22 @@ suite, build, lint, UI walkthrough…), or replace one with the same
 | `counts` | object | omit when absent | `{passed, failed, skipped}`, non-negative integers |
 | `evidence` | array | omit when empty | at most 20 of `{kind, title, file?, url?, mime?, size?, duration_ms?, poster?, sha256?, markers?, captured_at, device?}`: `kind` one of `video`, `screenshot`, `log`, `file`, `url`, `trace`; `title` a title-sized string (may be empty); exactly one of `file` (a file id, `f_…`, with `sha256`: 64 lower-case hex digits) and `url` (an `http://` or `https://` link of at most 2048 bytes); `poster` a file id; `mime` a media type; `markers` at most 500 of `{t_ms, label, step?, status?}` (`label` title-sized, `step` a non-negative integer, `status` `pass` or `fail`); `device` at most 200 bytes; absent members omitted |
 
+**`run_sandbox`** (*feature `sandboxes`*): where a run works, when it
+works in a sandbox (a machine made for it and deleted at the end), and
+what it left. Described in
+[protocol/agents.md](../protocol/agents.md#sandboxes-sandboxes).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `run` | id | always | |
+| `sandbox` | id | always | |
+| `name` | string | always | a title: the provider's or node's name |
+| `local` | boolean | always | on a node, not a cloud provider |
+| `state` | string | always | one of `starting`, `preparing`, `running`, `stopping`, `paused`, `gone`, `failed` |
+| `ends_at` | integer | omit when absent | ms since 1970 |
+| `skills` | array | omit when empty | at most 200 skill names, each 1 to 200 bytes |
+| `left` | object | omit when absent | `{branch?, pushed, uncommitted, patch?}`: `branch` 1 to 255 bytes, present when `pushed`; `pushed` and `uncommitted` booleans; `patch` a file id |
+
 **`commission_set`** (*feature `commissions`*): create or replace a
 commission, agent runs in one space working toward one outcome. Described
 with its status and views in
@@ -1090,6 +1106,7 @@ starts `forbidden:`.
 | `comment_edit` | the comment's author only |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
+| `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `delete` | the author of the post or comment, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
@@ -1156,6 +1173,9 @@ each op says.
   id on the same run (keeping when it was first recorded); a check never
   moves to another run, and a run keeps at most 200 checks. A replica
   keeps the event's id with the check, so readers can verify it again.
+- `run_sandbox`: the latest by `seq` stands for the run. `left` is kept
+  while later events name the same `sandbox` without it, and cleared by
+  one that names another.
 - `commission_set`: replaces `title`, `brief`, `owner`, `post` and
   `archived`; `stopped` keeps its value when absent. Who made it is the
   author of its first `commission_set`. It stays in its space.
@@ -1244,6 +1264,10 @@ With *feature `floor`*:
   file's, or that the author neither uploaded nor may read; the members
   of the run's space may then read those files while the run's post
   exists.
+
+With *feature `sandboxes`*, a host MUST refuse a `run_sandbox` for a run
+not in the event's space, or signed by any device but the one the run is
+placed on (its `node`).
 
 With *feature `commissions`*, a host MUST refuse:
 
@@ -1493,6 +1517,7 @@ the core ops whether or not it does.
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `run.checks` | `run_check`, `run_review.at`; verdicts, summaries and video evidence ([protocol/agents.md](../protocol/agents.md#run-checks-runchecks)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `sandboxes` | `run_sandbox`: runs in machines of their own, deleted at the end ([protocol/agents.md](../protocol/agents.md#sandboxes-sandboxes)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
@@ -3470,7 +3495,7 @@ signature key to the post-quantum device key.
 An event in an encrypted space whose op is sealable — `post_create`,
 `post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
 `goal_set`, `run_set`, `run_review`, `run_artifacts`, `run_check`,
-`commission_set`, `commission_review`, `list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
+`run_sandbox`, `commission_set`, `commission_review`, `list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
 refuse `attach` in an encrypted space in this version.
 
 A sealed event's object has one more member, `e2ee`, omitted on every

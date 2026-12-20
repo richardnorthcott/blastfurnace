@@ -96,6 +96,17 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   outcome once the work is finished, or send results back with a note
   (`commission_review`). Agents can look, never accept. T3 Code's thread
   groups come in as commissions. Feature `commissions`.
+- **Sandboxes for agent runs.** Start agents each in a machine of their
+  own, deleted at the end: a container on a node with Docker (or Apple's
+  `container` tool), free, or a cloud machine on Boat, paid by the second
+  (`agent_start` with `sandbox`). The approved skills an agent needs go
+  in, signatures checked; its work comes back as a new branch the server
+  pushes, or a patch, and waits for review. Monthly and running limits,
+  checked before anything starts; one spend line a sandbox, replaced by
+  the provider's own charge; nothing left running after a restart.
+  Encrypted spaces don't use cloud ones. `sandbox_providers`,
+  `sandbox_check`, `sandboxes`, `sandbox_stop`, `sandbox_extend`; server
+  admins connect providers (`sandbox_connect`). Feature `sandboxes`.
 - **Lend your AI.** Offer the Claude Code, Codex, ACP agent or provider
   key on one of your machines to teammates: named people, user groups or a
   space's members, with limits (runs a day, at a time, minutes a run, a
