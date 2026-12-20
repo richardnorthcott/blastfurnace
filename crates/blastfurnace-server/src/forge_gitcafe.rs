@@ -1958,7 +1958,13 @@ impl Busy {
         let mut b = busy()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        b.insert(k.clone()).then_some(Busy(k))
+        // Only a claim that was made may build a `Busy`: dropping one gives
+        // the claim back, and takes this lock to do so.
+        if b.insert(k.clone()) {
+            Some(Busy(k))
+        } else {
+            None
+        }
     }
 }
 
@@ -2519,6 +2525,18 @@ mod tests {
         let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
         m.update(format!("{ts}.{body}").as_bytes());
         format!("sha256={}", hex::encode(m.finalize().into_bytes()))
+    }
+
+    #[test]
+    fn one_at_a_time_merges() {
+        let first = Busy::take("hk_busy", 1);
+        assert!(first.is_some());
+        assert!(Busy::take("hk_busy", 1).is_none());
+        // Being refused doesn't give the first one's claim back.
+        assert!(Busy::take("hk_busy", 1).is_none());
+        assert!(Busy::take("hk_busy", 2).is_some());
+        drop(first);
+        assert!(Busy::take("hk_busy", 1).is_some());
     }
 
     #[test]
