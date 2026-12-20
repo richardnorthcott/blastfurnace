@@ -544,31 +544,50 @@ impl Client {
         notes: &mut Vec<Value>,
     ) -> Result<usize> {
         let mut applied = 0;
-        for raw in entries {
+        // This person's last coming or going in each space on the page.
+        let mut last_of_mine = std::collections::HashMap::new();
+        // Added to a space: its history first. The page may already hold
+        // its events from before the addition, since being a member now
+        // the host sends them all, an earlier removal included.
+        if live {
+            for (i, raw) in entries.iter().enumerate() {
+                let op = &raw["event"]["event"]["op"];
+                let space = raw["event"]["event"]["space"].as_str().unwrap_or("");
+                if op["account"] != sess.account.as_str() {
+                    continue;
+                }
+                if op["kind"] == "member_remove" {
+                    last_of_mine.insert(space, i);
+                }
+                if op["kind"] == "member_set" {
+                    last_of_mine.insert(space, i);
+                    if !self.with_store(|s| Ok(s.role(space, &sess.account)?.is_some()))? {
+                        let seq = raw["seq"].as_i64().unwrap_or(0);
+                        self.backfill(sess, space, seq)?;
+                    }
+                }
+            }
+        }
+        for (i, raw) in entries.iter().enumerate() {
             let reading = self.read_entry(sess, raw)?;
             let mut left = None;
             if let (true, Reading::Known(e)) = (live, &reading) {
-                let space = &e.event.event.space;
-                match &e.event.event.op {
-                    // Newly added to a space: fetch its history first.
-                    Op::MemberSet { account, .. } if *account == sess.account => {
-                        let known =
-                            self.with_store(|s| Ok(s.role(space, &sess.account)?.is_some()))?;
-                        if !known {
-                            self.backfill(sess, space, e.seq)?;
-                        }
+                let space = e.event.event.space.as_str();
+                if let Op::MemberRemove { account } = &e.event.event.op {
+                    // Not when added again further on.
+                    if *account == sess.account && last_of_mine.get(space) == Some(&i) {
+                        left = Some(space.to_string());
                     }
-                    Op::MemberRemove { account } if *account == sess.account => {
-                        left = Some(space.clone());
-                    }
-                    _ => {}
                 }
             }
             if self.take(sess, raw, reading, None, live, notes)? {
                 applied += 1;
             }
             if let Some(space) = left {
-                self.with_store(|s| s.forget_space(&space))?;
+                self.with_store(|s| {
+                    s.forget_space(&space)?;
+                    s.meta_set(&format!("left:{space}"), "1")
+                })?;
                 let _ = self.e2ee_forget(&space);
             }
         }
@@ -678,6 +697,7 @@ impl Client {
 
     /// Fetches a space's log before `upto` and applies it.
     pub(crate) fn backfill(&self, sess: &Session, space: &str, upto: i64) -> Result<()> {
+        self.with_store(|s| s.meta_delete(&format!("left:{space}")))?;
         let mut since = 0;
         loop {
             let r = self.get(

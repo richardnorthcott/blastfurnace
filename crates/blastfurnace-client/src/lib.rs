@@ -544,7 +544,7 @@ impl Client {
                 }
                 s.conn().execute(
                     "DELETE FROM meta WHERE k LIKE 'e2ee\\_%' ESCAPE '\\' AND k != 'e2ee_off'
-                        OR k LIKE 'replay:%'",
+                        OR k LIKE 'replay:%' OR k LIKE 'left:%'",
                     [],
                 )?;
                 s.conn().execute_batch("VACUUM;").ok();

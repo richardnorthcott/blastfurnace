@@ -122,7 +122,7 @@ fn held(c: &Client) -> BTreeMap<String, Vec<String>> {
                     for (i, c) in cols.iter().enumerate() {
                         // When this device got it.
                         if c != "received" {
-                            v.push(format!("{c}={:?}", r.get_ref(i)?));
+                            v.push(format!("{c}={:?}", r.get::<_, rusqlite::types::Value>(i)?));
                         }
                     }
                     Ok(v.join(" "))
@@ -148,7 +148,15 @@ fn same_as_fresh(c: &Client, url: &str, dir: &tempfile::TempDir, handle: &str) {
     sync(&fresh);
     let (a, b) = (held(c), held(&fresh));
     for (t, rows) in &b {
-        assert_eq!(&a[t], rows, "table {t}");
+        let only = |x: &Vec<String>, y: &Vec<String>| -> Vec<String> {
+            x.iter().filter(|r| !y.contains(r)).cloned().collect()
+        };
+        assert!(
+            &a[t] == rows,
+            "table {t}: only here {:#?}, only fresh {:#?}",
+            only(&a[t], rows),
+            only(rows, &a[t])
+        );
     }
     assert_eq!(sync(c)["needs_newer"], 0);
     assert_eq!(warnings(c), 0);
@@ -410,7 +418,7 @@ fn after_an_update_it_is_as_if_it_had_been_current_all_along() {
     );
     ok(
         &t.aiko,
-        json!({"action": "edit", "comment": c1, "body": "First, edited"}),
+        json!({"action": "edit_comment", "comment": c1, "body": "First, edited"}),
     );
     let q = t.post("The second draft, as a post");
     let on_q = t.comment(&q, None, "About that @ken");
@@ -563,8 +571,10 @@ fn joining_unread_fetches_the_history_later() {
     post("Before Ken");
     add();
     post("With Ken");
+    // Being in the space now, Ken's app gets its events, and shows them,
+    // all but the one that put him there.
     let r = sync(&t.ken);
-    assert_eq!(r["needs_newer"], 2, "{r}");
+    assert_eq!(r["needs_newer"], 1, "{r}");
     ok(
         &t.aiko,
         json!({"action": "remove_member", "space": space, "handle": "ken"}),
@@ -638,8 +648,11 @@ fn an_encrypted_space_keeps_its_words() {
     sync(&t.aiko);
     sync(&phone);
     t.comment(&p, None, "in the new epoch: a waltz");
+    // The comment is sealed for an epoch the old app's copy hasn't reached:
+    // it waits for the commit.
     let r = sync(&t.ken);
-    assert_eq!(r["needs_newer"], 2, "{r}");
+    assert_eq!(r["needs_newer"], 3, "{r}");
+    assert_eq!(r["needs_newer_about"]["waiting"], 1, "{r}");
     let tree = |c: &Client| ok(c, json!({"action": "tree", "post": p})).to_string();
     assert!(!tree(&t.ken).contains("waltz"));
     // As a library from before the words were kept by event.

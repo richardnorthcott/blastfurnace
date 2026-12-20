@@ -136,6 +136,16 @@ impl Client {
             Took::Keep(why, words) => {
                 self.with_store(|s| s.keep(&head, Some(raw), words.as_ref(), why))?;
             }
+            // A space this person left, and was added to again later in the
+            // log: its history comes when the addition does.
+            Took::Refused(err)
+                if err == "no such space"
+                    && self
+                        .with_store(|s| s.meta_get(&format!("left:{}", head.space)))?
+                        .is_some() =>
+            {
+                self.with_store(|s| s.unkeep(head.seq))?;
+            }
             Took::Refused(err) => {
                 // Keep going, but remember: a replica that can't verify an
                 // event is something the person should know about.
