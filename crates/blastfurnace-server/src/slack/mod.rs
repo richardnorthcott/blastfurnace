@@ -33,7 +33,8 @@
 pub mod text;
 pub mod ws;
 
-use crate::forge::{clip, Ctx};
+use crate::bridge::{self, can_manage, code_hash, name_of, record, Made};
+use crate::forge::clip;
 use crate::{auth, blocking, db, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::body::Bytes;
@@ -42,13 +43,12 @@ use axum::http::HeaderMap;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
-use blastfurnace_proto::firewall::{self, Mode};
-use blastfurnace_proto::{new_id, now_ms, Card, CardField, CommentKind, Op, PostType};
+use blastfurnace_proto::{new_id, now_ms, Card, CommentKind, Op};
 use hmac::{Hmac, Mac};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -120,7 +120,10 @@ const MAX_TEXT: usize = 3_900;
 const MAX_BACKFILL: usize = 1_000;
 /// Threads whose replies one backfill reads, at most.
 const MAX_THREADS: usize = 50;
-const DELETED: &str = "_Deleted in Slack._";
+const SRC: bridge::Source = bridge::Source {
+    prefix: "slack",
+    name: "Slack",
+};
 
 // MARK: signatures
 
@@ -342,13 +345,6 @@ fn pick(s: &Store, id: Option<&str>) -> Result<Conn> {
         "invalid: several Slack workspaces are connected; say which (connection)"
     );
     Ok(v.remove(0))
-}
-
-fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
-    Ok(
-        matches!(s.role(space, account)?.as_deref(), Some("owner" | "admin"))
-            || db::is_admin(s, account)?,
-    )
 }
 
 fn events_url(srv: &crate::Server) -> String {
@@ -787,16 +783,6 @@ pub fn unlink(s: &Store, actor: &str, id: &str) -> Result<()> {
 
 // MARK: people
 
-fn code_hash(code: &str) -> String {
-    let norm: String = code
-        .trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_uppercase();
-    hex::encode(Sha256::digest(norm.as_bytes()))
-}
-
 /// A one-time code that links the caller's Slack identity when they send
 /// it to the app in a direct message. With `unlink`, forgets the link.
 pub fn link_me(s: &Store, account: &str, unlink: bool) -> Result<Value> {
@@ -813,15 +799,7 @@ pub fn link_me(s: &Store, account: &str, unlink: bool) -> Result<Value> {
             > 0,
         "not found: Slack isn't connected"
     );
-    use rand::RngCore;
-    const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let mut b = [0u8; 8];
-    rand::rngs::OsRng.fill_bytes(&mut b);
-    let raw: String = b
-        .iter()
-        .map(|x| ALPHA[*x as usize % ALPHA.len()] as char)
-        .collect();
-    let code = format!("BF-{}-{}", &raw[..4], &raw[4..]);
+    let code = bridge::new_code();
     let until = now_ms() + 15 * 60_000;
     s.conn().execute(
         "DELETE FROM srv_slack_codes WHERE until < ?1 OR account = ?2",
@@ -1008,84 +986,30 @@ pub struct Msg {
 
 /// The source badge on a post or comment that came from Slack.
 pub fn card_of(m: &Msg) -> Card {
-    let mut fields = vec![
-        CardField {
-            label: "Source".into(),
-            value: "Slack".into(),
-        },
-        CardField {
-            label: "Channel".into(),
-            value: clip(&format!("#{}", m.channel_name), 120),
-        },
-        CardField {
-            label: "From".into(),
-            value: clip(
-                &match &m.handle {
-                    Some(h) => format!("{} (@{h})", m.from),
-                    None => m.from.clone(),
-                },
-                200,
-            ),
-        },
-    ];
-    if !m.link.is_empty() {
-        fields.push(CardField {
-            label: "Link".into(),
-            value: clip(&m.link, 500),
-        });
-    }
-    Card {
-        kind: "slack_message".into(),
-        title: clip(&format!("{} in #{}", m.from, m.channel_name), 200),
-        fields,
-        actions: vec![],
-    }
+    bridge::card(
+        &SRC,
+        &m.from,
+        m.handle.as_deref(),
+        &m.channel_name,
+        &[],
+        &m.link,
+    )
 }
 
 /// A message already filed: (kind, post, comment). Messages the Smelter
 /// imported from an export count too, so a reply in an old thread lands on
 /// the imported post.
-fn find(s: &Store, conn: &str, key: &str) -> Result<Option<(String, String, Option<String>)>> {
-    let found = s
-        .conn()
-        .query_row(
-            "SELECT l.kind, l.post, l.sha FROM srv_forge_links l JOIN posts p ON p.id = l.post AND p.deleted = 0
-             WHERE l.hook = ?1 AND l.key = ?2 AND l.kind IN ('slack_post', 'slack_post_out', 'slack_comment', 'slack_comment_out')",
-            params![conn, key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
+fn find(s: &Store, conn: &str, key: &str) -> Result<Option<bridge::Found>> {
+    let found = bridge::find(s, &SRC, conn, key)?;
     if found.is_some() {
         return Ok(found);
     }
     Ok(
         crate::smelter::imported_slack(s, key)?.map(|(post, comment)| {
-            let kind = if comment.is_some() {
-                "slack_comment"
-            } else {
-                "slack_post"
-            };
+            let kind = if comment.is_some() { "comment" } else { "post" };
             (kind.to_string(), post, comment)
         }),
     )
-}
-
-fn ctx<'a>(s: &'a mut Store, bot: &'a db::Bot, conn: &'a str, space: &'a str) -> Ctx<'a> {
-    Ctx {
-        store: s,
-        bot,
-        hook: conn,
-        space,
-        applied: vec![],
-        woke: 0,
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Made {
-    Nothing,
-    Post,
-    Comment,
 }
 
 /// Files a message: a post, or a comment on `root`'s post.
@@ -1101,45 +1025,8 @@ pub(crate) fn apply_message(
     if find(s, conn, &key)?.is_some() {
         return Ok(Made::Nothing);
     }
-    let card = card_of(m);
-    let text = if m.text.trim().is_empty() {
-        "(no text)".to_string()
-    } else {
-        clip(&m.text, 60_000)
-    };
-    let mut cx = ctx(s, bot, conn, space);
-    match root {
-        None => {
-            let mut title = text::title_of(&m.text);
-            if title.is_empty() {
-                title = format!("{} in #{}", m.from, m.channel_name);
-            }
-            cx.create(
-                "slack_post",
-                &key,
-                PostType::Discussion,
-                title,
-                text,
-                None,
-                Some(card),
-            )?;
-            Ok(Made::Post)
-        }
-        Some(post) => {
-            let cid = new_id("c");
-            cx.apply(Op::CommentCreate {
-                comment: cid.clone(),
-                post: post.to_string(),
-                parent: None,
-                body: text,
-                comment_kind: CommentKind::Comment,
-                anchor: None,
-                card: Some(card),
-            })?;
-            cx.set_link("slack_comment", &key, post, Some(&cid))?;
-            Ok(Made::Comment)
-        }
-    }
+    let mut cx = bridge::ctx(s, bot, conn, space);
+    bridge::file(&mut cx, &SRC, &key, card_of(m), "", &m.text, root)
 }
 
 /// An edit in Slack: the post or comment it became follows.
@@ -1151,32 +1038,16 @@ pub(crate) fn apply_edit(
     m: &Msg,
 ) -> Result<bool> {
     let key = format!("{}:{}", m.channel, m.ts);
-    let Some((kind, post, comment)) = find(s, conn, &key)? else {
+    let Some(found) = find(s, conn, &key)? else {
         return Ok(false);
     };
-    let text = if m.text.trim().is_empty() {
-        "(no text)".to_string()
-    } else {
-        clip(&m.text, 60_000)
-    };
-    let mut cx = ctx(s, bot, conn, space);
-    match (kind.as_str(), comment) {
-        ("slack_post", _) => {
-            let title = text::title_of(&m.text);
-            cx.apply(Op::PostEdit {
-                post,
-                title: (!title.is_empty()).then(|| clip(&title, 290)),
-                body: Some(text),
-                card: None,
-            })?;
-        }
-        ("slack_comment", Some(c)) => cx.apply(Op::CommentEdit {
-            comment: c,
-            body: text,
-        })?,
-        _ => return Ok(false),
-    }
-    Ok(true)
+    bridge::edit(
+        &mut bridge::ctx(s, bot, conn, space),
+        &SRC,
+        found,
+        "",
+        &m.text,
+    )
 }
 
 /// A delete in Slack: the post or comment is marked deleted in Slack.
@@ -1187,47 +1058,10 @@ pub(crate) fn apply_delete(
     space: &str,
     key: &str,
 ) -> Result<bool> {
-    let Some((kind, post, comment)) = find(s, conn, key)? else {
+    let Some(found) = find(s, conn, key)? else {
         return Ok(false);
     };
-    let old: Option<String> = s
-        .conn()
-        .query_row("SELECT card FROM posts WHERE id = ?1", [&post], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .flatten();
-    let mut cx = ctx(s, bot, conn, space);
-    match (kind.as_str(), comment) {
-        ("slack_post", _) => {
-            let card = old
-                .and_then(|o| serde_json::from_str::<Card>(&o).ok())
-                .map(|mut c| {
-                    c.fields.retain(|f| f.label != "State");
-                    c.fields.insert(
-                        0,
-                        CardField {
-                            label: "State".into(),
-                            value: "Deleted in Slack".into(),
-                        },
-                    );
-                    c
-                });
-            cx.apply(Op::PostEdit {
-                post,
-                title: None,
-                body: Some(DELETED.into()),
-                card,
-            })?;
-        }
-        ("slack_comment", Some(c)) => cx.apply(Op::CommentEdit {
-            comment: c,
-            body: DELETED.into(),
-        })?,
-        ("slack_post_out", _) => cx.note(&post, "Its copy in Slack was deleted.".into())?,
-        _ => return Ok(false),
-    }
-    Ok(true)
+    bridge::delete(&mut bridge::ctx(s, bot, conn, space), &SRC, found)
 }
 
 /// A reaction in Slack, mirrored by @furnace while anyone in Slack has it.
@@ -1242,44 +1076,17 @@ pub(crate) fn apply_reaction(
     emoji: &str,
     on: bool,
 ) -> Result<bool> {
-    let Some((_, post, comment)) = find(s, conn, key)? else {
+    let Some(found) = find(s, conn, key)? else {
         return Ok(false);
     };
-    let target = comment.unwrap_or(post);
-    let changed = if on {
-        s.conn().execute(
-            "INSERT OR IGNORE INTO srv_slack_reactions(target, emoji, user) VALUES (?1, ?2, ?3)",
-            params![target, emoji, user],
-        )?
-    } else {
-        s.conn().execute(
-            "DELETE FROM srv_slack_reactions WHERE target = ?1 AND emoji = ?2 AND user = ?3",
-            params![target, emoji, user],
-        )?
-    };
-    let left: i64 = s.conn().query_row(
-        "SELECT count(*) FROM srv_slack_reactions WHERE target = ?1 AND emoji = ?2",
-        params![target, emoji],
-        |r| r.get(0),
-    )?;
-    if changed == 1 && ((on && left == 1) || (!on && left == 0)) {
-        ctx(s, bot, conn, space).apply(Op::React {
-            target,
-            emoji: emoji.to_string(),
-            on,
-        })?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Text from Slack through the secret firewall: redacted unless the
-/// firewall is off or only warns.
-fn inbound_text(s: &Store, text: &str) -> String {
-    match crate::guard::policy(s).mode {
-        Mode::Redact | Mode::Block => firewall::redact(text).0,
-        Mode::Off | Mode::Warn => text.to_string(),
-    }
+    bridge::react(
+        &mut bridge::ctx(s, bot, conn, space),
+        &SRC,
+        found,
+        user,
+        emoji,
+        on,
+    )
 }
 
 /// A Slack message as a [`Msg`]: who, the text as Markdown, files as links.
@@ -1323,7 +1130,7 @@ async fn render(srv: &Shared, c: &Conn, l: &Link, m: &Value) -> Result<Msg> {
         }
         body.push_str(&line);
     }
-    let body = srv.with_store(|s| Ok(inbound_text(s, &body)))?;
+    let body = srv.with_store(|s| Ok(crate::guard::inbound(s, &body)))?;
     let thread = m["thread_ts"].as_str();
     Ok(Msg {
         channel: l.channel.clone(),
@@ -1687,13 +1494,6 @@ fn out_text(s: &Store, conn: &str, md: &str) -> Result<String> {
     Ok(clip(&t, MAX_TEXT))
 }
 
-fn name_of(s: &Store, account: &str) -> Result<String> {
-    Ok(s.account(account)?
-        .map(|a| a.name)
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "Blastfurnace".into()))
-}
-
 /// Sends a message as the app, under the writer's name where the app may
 /// (chat:write.customize), else with the name in front. Returns its ts.
 async fn send(
@@ -1743,22 +1543,6 @@ async fn send(
         .as_str()
         .map(str::to_string)
         .context("Slack didn't say where the message went")
-}
-
-fn record(
-    s: &Store,
-    conn: &str,
-    kind: &str,
-    key: &str,
-    post: &str,
-    comment: Option<&str>,
-) -> Result<()> {
-    s.conn().execute(
-        "INSERT INTO srv_forge_links(hook, kind, key, post, sha) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(hook, kind, key) DO UPDATE SET post = excluded.post, sha = excluded.sha",
-        params![conn, kind, key, post, comment],
-    )?;
-    Ok(())
 }
 
 /// Where a post is in Slack: (connection, channel, ts).

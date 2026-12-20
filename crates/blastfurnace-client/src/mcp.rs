@@ -83,6 +83,11 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "noise_undo",
     // It opens the server's dashboard to whoever holds the link.
     "dashboard_link",
+    // It carries an organisation's secret, and these two say who a person
+    // in Teams is.
+    "teams_connect",
+    "teams_confirm",
+    "teams_link_me",
 ];
 
 const READ_ONLY: &[&str] = &[

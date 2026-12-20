@@ -20,6 +20,7 @@ pub mod avatars;
 pub mod basecamp;
 pub mod bellows;
 pub mod bonjour;
+mod bridge;
 pub mod budgets;
 pub mod calendar;
 pub mod changes;
@@ -71,6 +72,7 @@ pub mod smelter;
 pub mod spend;
 pub mod t3code;
 pub mod tailscale;
+pub mod teams;
 pub mod tls;
 pub mod tongs;
 pub mod tools;
@@ -380,6 +382,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(basecamp::routes())
         .merge(tongs::routes())
         .merge(slack::routes())
+        .merge(teams::routes())
         .merge(smelter::routes())
         .merge(flux::routes())
         .merge(connect::routes())
@@ -533,6 +536,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("teams", 1),
     ("time", 1),
     ("tongs", 1),
     ("tools", 1),
@@ -1864,6 +1868,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     tongs::spawn(srv.clone());
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
+    teams::spawn(srv.clone());
     smelter::spawn(srv.clone());
     scheduled::spawn(srv.clone());
     flux::spawn(srv.clone());
