@@ -23,6 +23,10 @@ const HOME: &str = "/tmp/home";
 /// Who the agent is inside: never root.
 const USER: &str = "1000:1000";
 
+/// The most processes a Docker sandbox may have.
+pub const PIDS: i64 = 1024;
+const PIDS_ARG: &str = "1024";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     Docker,
@@ -242,7 +246,7 @@ impl Provider for Containers {
                 "--memory-swap",
                 &memory,
                 "--pids-limit",
-                "1024",
+                PIDS_ARG,
                 "--cap-drop",
                 "ALL",
                 "--security-opt",

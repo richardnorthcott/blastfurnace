@@ -414,6 +414,11 @@ fn run_set(srv: &Shared, x: &Sb, state: RunState, summary: &str, result: Option<
 
 fn say(srv: &Shared, x: &Sb, state: &str) {
     let x = srv.with_store(|s| sb(s, &x.id)).ok().flatten().unwrap_or_else(|| x.clone());
+    let inbound_closed = srv
+        .with_store(|s| super::prov(s, &x.provider))
+        .ok()
+        .flatten()
+        .is_some_and(|p| p.caps["inbound"] == true);
     let op = Op::RunSandbox {
         run: x.run.clone(),
         sandbox: x.id.clone(),
@@ -423,9 +428,44 @@ fn say(srv: &Shared, x: &Sb, state: &str) {
         ends_at: Some(x.ends_at),
         skills: x.skills.clone(),
         left: x.left.clone(),
+        enforced: Some(cloud_enforced(&x, inbound_closed)),
     };
     if let Err(e) = srv.apply_as_bot(&x.space, op) {
         crate::report!("sandboxes: {}: couldn't say it's {state}: {e:#}", x.id);
+    }
+}
+
+/// What a cloud sandbox enforces (feature `isolation`): a machine of its
+/// own, the checkout copied in, and plainly what isn't restricted.
+pub(crate) fn cloud_enforced(x: &Sb, inbound_closed: bool) -> blastfurnace_proto::policy::Enforced {
+    let mut gaps = vec![format!(
+        "outbound network is open: {} doesn't restrict where a sandbox connects, so the agent can reach any host",
+        x.name
+    )];
+    if !inbound_closed {
+        gaps.push("inbound: the plan or key can't close the sandbox to the internet; a program in it could open a port".into());
+    }
+    gaps.push(format!(
+        "the code and the ask leave this server for {}'s machines; its staff and systems could see them",
+        x.name
+    ));
+    gaps.push(
+        "credentials: the server's AI key is in the sandbox while it runs; no git credential is (the server pushes)".into(),
+    );
+    blastfurnace_proto::policy::Enforced {
+        isolation: "cloud".into(),
+        backend: x.kind.clone(),
+        network: "open".into(),
+        files: blastfurnace_proto::policy::Files {
+            read: Some(vec![".".into()]),
+            write: Some(vec![".".into()]),
+        },
+        max_minutes: Some(x.minutes),
+        cpus: Some(x.cpus.ceil() as i64),
+        memory_gb: Some(x.memory_gb.ceil() as i64),
+        processes: None,
+        credentials: vec![],
+        gaps,
     }
 }
 

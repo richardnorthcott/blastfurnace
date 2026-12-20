@@ -33,6 +33,7 @@ pub mod netaddr;
 pub mod noise;
 pub mod pairing;
 pub mod perms;
+pub mod policy;
 pub mod projects;
 pub mod seclog;
 pub mod skill;
@@ -762,6 +763,16 @@ pub enum Op {
         skills: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left: Option<RunLeft>,
+        /// What the node actually enforced (feature `isolation`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enforced: Option<policy::Enforced>,
+    },
+    /// An agent's policy in this space: what its runs may use (feature
+    /// `isolation`). Space admins set it; never the agent itself. Not
+    /// sealed: the host enforces it.
+    AgentPolicySet {
+        agent: String,
+        policy: policy::Policy,
     },
     /// Create or change a commission: agent runs in one space working
     /// toward one outcome (feature `commissions`).
@@ -1262,6 +1273,7 @@ impl Op {
             Op::RunArtifacts { .. } => "run_artifacts",
             Op::RunCheck { .. } => "run_check",
             Op::RunSandbox { .. } => "run_sandbox",
+            Op::AgentPolicySet { .. } => "agent_policy_set",
             Op::CommissionSet { .. } => "commission_set",
             Op::CommissionRun { .. } => "commission_run",
             Op::CommissionReview { .. } => "commission_review",
@@ -1579,6 +1591,7 @@ impl Op {
                 ends_at,
                 skills,
                 left,
+                enforced,
                 ..
             } => {
                 check_id(run)?;
@@ -1607,7 +1620,14 @@ impl Op {
                     );
                     l.patch.as_deref().map(check_id).transpose()?;
                 }
+                if let Some(e) = enforced {
+                    e.validate()?;
+                }
                 Ok(())
+            }
+            Op::AgentPolicySet { agent, policy } => {
+                check_id(agent)?;
+                policy.validate()
             }
             Op::CommissionSet {
                 commission,

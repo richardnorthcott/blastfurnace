@@ -124,6 +124,20 @@ pub struct RunWork {
     pub sandbox: Option<RunSandboxRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left: Option<RunLeft>,
+    /// What its node enforced (feature `isolation`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enforced: Option<serde_json::Value>,
+}
+
+/// An agent's policy in a space (feature `isolation`), as every replica
+/// holds it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AgentPolicyRow {
+    pub space: String,
+    pub agent: String,
+    pub policy: blastfurnace_proto::policy::Policy,
+    pub set_by: String,
+    pub updated_at: i64,
 }
 
 /// The start of the runner names a node offers sandboxes under.
@@ -482,11 +496,12 @@ impl Store {
             Option<i64>,
             String,
             Option<String>,
+            Option<String>,
         );
         let row: Option<R> = self
             .conn
             .query_row(
-                "SELECT sandbox, name, local, state, ends_at, skills, work_left FROM run_sandboxes WHERE run = ?1",
+                "SELECT sandbox, name, local, state, ends_at, skills, work_left, enforced FROM run_sandboxes WHERE run = ?1",
                 [run],
                 |r| {
                     Ok((
@@ -497,13 +512,14 @@ impl Store {
                         r.get(4)?,
                         r.get(5)?,
                         r.get(6)?,
+                        r.get(7)?,
                     ))
                 },
             )
             .optional()?;
         Ok(match row {
             None => RunWork::default(),
-            Some((id, provider_name, local, state, ends_at, skills, left)) => RunWork {
+            Some((id, provider_name, local, state, ends_at, skills, left, enforced)) => RunWork {
                 sandbox: Some(RunSandboxRef {
                     id,
                     provider_name,
@@ -513,8 +529,38 @@ impl Store {
                     skills: serde_json::from_str(&skills).unwrap_or_default(),
                 }),
                 left: left.and_then(|l| serde_json::from_str(&l).ok()),
+                enforced: enforced.and_then(|l| serde_json::from_str(&l).ok()),
             },
         })
+    }
+
+    /// Agents' policies (feature `isolation`): in a space, or one agent's.
+    pub fn agent_policies(&self, space: &str, agent: Option<&str>) -> Result<Vec<AgentPolicyRow>> {
+        let mut q = self.conn.prepare(
+            "SELECT space, agent, policy, set_by, updated_at FROM agent_policies
+             WHERE space = ?1 AND (?2 IS NULL OR agent = ?2) ORDER BY agent",
+        )?;
+        let rows = q
+            .query_map(rusqlite::params![space, agent], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(space, agent, p, set_by, updated_at)| AgentPolicyRow {
+                space,
+                agent,
+                policy: serde_json::from_str(&p).unwrap_or_default(),
+                set_by,
+                updated_at,
+            })
+            .collect())
     }
 
     /// The accepting node in a space with the least work on it. One that

@@ -152,6 +152,7 @@ pub fn work(c: &Client, r: &Value, node: &Node) -> Result<bool> {
         job: &job,
         ends_at: job["ends_at"].as_i64().unwrap_or_else(now_ms),
         skills: vec![],
+        enforced: enforced(&job, &node.cfg),
     };
     if let Some(why) = job["refused"].as_str() {
         at.run(RunState::Failed, why, None)?;
@@ -177,6 +178,40 @@ struct At<'a> {
     job: &'a Value,
     ends_at: i64,
     skills: Vec<String>,
+    enforced: blastfurnace_proto::policy::Enforced,
+}
+
+/// What a container on this node enforces (feature `isolation`), as the
+/// run shows it.
+fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
+    use super::container::Engine;
+    let engine = cfg.engine;
+    let offline = job["offline"] == true;
+    let mut gaps = vec![];
+    if !offline {
+        gaps.push(
+            "network: open; the container can reach anything this node can, its local network included"
+                .to_string(),
+        );
+    }
+    if engine == Engine::Docker {
+        gaps.push("a container shares this node's kernel: a kernel flaw could reach the node".into());
+    }
+    blastfurnace_proto::policy::Enforced {
+        isolation: if engine == Engine::Apple { "vm" } else { "container" }.into(),
+        backend: engine.name().into(),
+        network: if offline { "none" } else { "open" }.into(),
+        files: blastfurnace_proto::policy::Files {
+            read: Some(vec![".".into()]),
+            write: Some(vec![".".into()]),
+        },
+        max_minutes: job["minutes"].as_i64(),
+        cpus: job["cpus"].as_f64().map(|x| x.ceil() as i64),
+        memory_gb: job["memory_gb"].as_f64().map(|x| x.ceil() as i64),
+        processes: (engine == Engine::Docker).then_some(super::container::PIDS),
+        credentials: cfg.env.clone(),
+        gaps,
+    }
 }
 
 /// Why the agent's time in the sandbox ended.
@@ -226,6 +261,7 @@ impl At<'_> {
             ends_at: Some(self.ends_at),
             skills: self.skills.clone(),
             left,
+            enforced: Some(self.enforced.clone()),
         };
         if let Err(e) = self.c.submit_now(&self.space, op) {
             eprintln!("blastfurnace worker: couldn't say how the sandbox stands: {e:#}");

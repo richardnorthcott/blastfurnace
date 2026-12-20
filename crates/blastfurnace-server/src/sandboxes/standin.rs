@@ -84,7 +84,6 @@ struct Machine {
     procs: HashMap<i64, Child>,
 }
 
-#[derive(Default)]
 pub struct Fake {
     root: PathBuf,
     pub knobs: Mutex<Knobs>,
@@ -107,7 +106,11 @@ impl Fake {
         Arc::new(Self {
             root,
             knobs: Mutex::new(Knobs::default()),
-            ..Default::default()
+            machines: Default::default(),
+            idem: Default::default(),
+            pushes: Default::default(),
+            creates: Default::default(),
+            next: Default::default(),
         })
     }
 

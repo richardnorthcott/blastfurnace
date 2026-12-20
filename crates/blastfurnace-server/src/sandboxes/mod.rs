@@ -1612,7 +1612,8 @@ pub fn claim(s: &Store, account: &str, device: &str, run: &str, now: i64) -> Res
     )?;
     Ok(json!({
         "sandbox": x.id, "space": space, "name": x.name, "size": x.size, "cpus": x.cpus, "memory_gb": x.memory_gb,
-        "offline": x.offline, "ends_at": ends, "code": x.repo.is_some(), "skills": wanted_skills(s, &x),
+        "offline": x.offline, "ends_at": ends, "minutes": x.minutes, "code": x.repo.is_some(),
+        "skills": wanted_skills(s, &x),
     }))
 }
 
