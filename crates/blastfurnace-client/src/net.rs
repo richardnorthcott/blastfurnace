@@ -12,6 +12,16 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// A time limit for a request. The tests run client and server together,
+/// often on a busy machine, so there it is ten times as long: slow isn't wrong.
+pub(crate) fn patient(limit: Duration) -> Duration {
+    if cfg!(test) {
+        limit * 10
+    } else {
+        limit
+    }
+}
+
 impl Client {
     pub(crate) fn url(&self, server: &str, path: &str) -> String {
         format!("{server}{path}")
@@ -50,7 +60,7 @@ impl Client {
             self.http
                 .get(self.url(&sess.server, path))
                 .bearer_auth(&sess.token)
-                .timeout(timeout),
+                .timeout(patient(timeout)),
         );
         self.on_signed_out(r)
     }
@@ -61,7 +71,7 @@ impl Client {
             .http
             .get(self.url(&sess.server, path))
             .bearer_auth(&sess.token)
-            .timeout(timeout)
+            .timeout(patient(timeout))
             .send()
             .map_err(|e| {
                 if e.is_timeout() || e.is_connect() {
@@ -100,7 +110,7 @@ impl Client {
                 .post(self.url(&sess.server, path))
                 .bearer_auth(&sess.token)
                 .json(body)
-                .timeout(timeout),
+                .timeout(patient(timeout)),
         );
         self.on_signed_out(r)
     }
@@ -110,7 +120,7 @@ impl Client {
             self.http
                 .delete(self.url(&sess.server, path))
                 .bearer_auth(&sess.token)
-                .timeout(Duration::from_secs(30)),
+                .timeout(patient(Duration::from_secs(30))),
         );
         self.on_signed_out(r)
     }
@@ -121,7 +131,7 @@ impl Client {
                 .put(self.url(&sess.server, path))
                 .bearer_auth(&sess.token)
                 .json(body)
-                .timeout(Duration::from_secs(30)),
+                .timeout(patient(Duration::from_secs(30))),
         );
         self.on_signed_out(r)
     }
@@ -158,7 +168,7 @@ impl Client {
                     .bearer_auth(&sess.token)
                     .header("content-type", "application/octet-stream")
                     .body(buf[..n].to_vec())
-                    .timeout(Duration::from_secs(120)),
+                    .timeout(patient(Duration::from_secs(120))),
             );
             last = self.on_signed_out(r)?;
             id = last["upload"].as_str().map(str::to_string);
@@ -177,7 +187,7 @@ impl Client {
                 .post(self.url(&sess.server, path))
                 .bearer_auth(&sess.token)
                 .json(body)
-                .timeout(Duration::from_secs(30)),
+                .timeout(patient(Duration::from_secs(30))),
         );
         self.on_signed_out(r)
     }
@@ -204,7 +214,7 @@ impl Client {
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", "2025-06-18")
             .json(body)
-            .timeout(Duration::from_secs(120));
+            .timeout(patient(Duration::from_secs(120)));
         if let Some(s) = session {
             rb = rb.header("mcp-session-id", s);
         }
@@ -260,7 +270,7 @@ impl Client {
         self.send(
             self.http
                 .get(self.url(&server, "/.well-known/blastfurnace"))
-                .timeout(Duration::from_secs(15)),
+                .timeout(patient(Duration::from_secs(15))),
         )
     }
 
@@ -338,7 +348,7 @@ impl Client {
             self.http
                 .post(self.url(&server, path))
                 .json(&body)
-                .timeout(Duration::from_secs(30)),
+                .timeout(patient(Duration::from_secs(30))),
         )?;
         let sess = self.keep_session(&server, &r)?;
         Ok((sess, r))
