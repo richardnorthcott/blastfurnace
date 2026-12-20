@@ -928,6 +928,6 @@ mod tests {
         // Kintone's limit to others.
         let quiet = 288 * (1 + TURNS as u32 + 1) + 24 * 4;
         assert!(quiet < BUDGET / 3 * 2, "{quiet}");
-        assert!(BUDGET * 3 < 10_000);
+        const { assert!(BUDGET * 3 < 10_000) };
     }
 }

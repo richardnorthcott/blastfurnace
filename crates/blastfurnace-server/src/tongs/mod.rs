@@ -1311,7 +1311,7 @@ fn bring_comments<'a>(
         }
         // Kintone's comments have ids in its exports too, so the same words
         // under another record aren't taken for this one.
-        let text = Some(c.body.as_str()).filter(|_| tool != Tool::Kintone);
+        let text = (tool != Tool::Kintone).then_some(c.body.as_str());
         if let Some((p, _)) =
             crate::smelter::adopt(cx.store, tool.id(), "comment", &c.id, text, cx.space)?
         {
