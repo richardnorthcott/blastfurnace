@@ -16,7 +16,7 @@ use crate::{Client, Session};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::LogEntry;
 use blastfurnace_proto::e2ee::{self as pe, Content, Sealed};
-use blastfurnace_proto::{b64, unb64, DeviceInfo, Event, Op, PublicDeviceKey, Signed};
+use blastfurnace_proto::{b64, canonical, unb64, DeviceInfo, Event, Op, PublicDeviceKey, Signed};
 use openmls::prelude::tls_codec::{self, Deserialize as _};
 use openmls::prelude::{
     BasicCredential, Capabilities, Ciphersuite, Credential, CredentialType, CredentialWithKey,
@@ -247,6 +247,17 @@ impl Mls {
 }
 
 /// A sealed event of a space this device can't read, and why.
+/// What a log entry's sealed words turned out to be.
+pub(crate) enum Opened {
+    /// It isn't sealed.
+    Plain,
+    Words(Op),
+    /// This device can't open it: the op with [`pe::UNREADABLE`] for words.
+    Unreadable(Op),
+    /// It opens, but says more than this version knows: the content.
+    Newer(Value),
+}
+
 fn unreadable(outer: &Op) -> Op {
     outer.fill_texts(pe::UNREADABLE)
 }
@@ -311,7 +322,7 @@ impl Client {
                 *g = None;
                 drop(g);
                 let what = panic_text(p.as_ref());
-                self.security_warning(format!("the MLS library failed: {what}"));
+                self.warn(format!("the MLS library failed: {what}"));
                 Err(MlsPanic(what).into())
             }
         }
@@ -482,15 +493,8 @@ impl Client {
         Ok(dev)
     }
 
-    fn security_warning(&self, what: String) {
-        let _ = self.with_store(|s| {
-            let n: i64 = s
-                .meta_get("security_warnings")?
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            s.meta_set("security_warnings", &(n + 1).to_string())?;
-            s.meta_set("last_security_warning", &what)
-        });
+    fn warn(&self, what: String) {
+        let _ = self.security_warning(&what);
     }
 
     /// Runs `f` under the MLS guard (tests of the guard itself).
@@ -646,7 +650,7 @@ impl Client {
                         });
                         match kp {
                             Ok(kp) => adds.push((dev.id.clone(), kp)),
-                            Err(e) => self.security_warning(format!(
+                            Err(e) => self.warn(format!(
                                 "a key package for device {} was refused: {e}",
                                 dev.id
                             )),
@@ -690,9 +694,9 @@ impl Client {
                     });
                     match trial {
                         Ok(()) => good.push((dev, kp)),
-                        Err(e) => self.security_warning(format!(
-                            "a key package for device {dev} was refused: {e}"
-                        )),
+                        Err(e) => {
+                            self.warn(format!("a key package for device {dev} was refused: {e}"))
+                        }
                     }
                 }
                 if good.is_empty() && remove.is_empty() {
@@ -781,7 +785,10 @@ impl Client {
 
     /// An `mls_commit` from the log, after the engine took it: merge our
     /// own, process someone else's, or join from its welcome.
-    pub(crate) fn e2ee_on_commit(&self, sess: &Session, e: &LogEntry) -> Result<()> {
+    ///
+    /// `again`: it isn't new (the space's log is applied again, or its
+    /// history fetched), so this device may have been through it already.
+    pub(crate) fn e2ee_on_commit(&self, sess: &Session, e: &LogEntry, again: bool) -> Result<()> {
         let Op::MlsCommit {
             epoch,
             commit,
@@ -815,6 +822,7 @@ impl Client {
                 })?;
                 self.with_store(|s| s.meta_delete(&pending_key))?;
             }
+            Some(g) if again && g.epoch().as_u64() != *epoch => {}
             Some(g) if g.is_active() => {
                 if g.epoch().as_u64() != *epoch {
                     bail!(
@@ -831,7 +839,11 @@ impl Client {
             Some(_) => {}
             None => {
                 if let (Some(w), true) = (welcome, add.contains(&sess.device)) {
-                    self.e2ee_join(sess, &space, w, *epoch + 1)?;
+                    match self.e2ee_join(sess, &space, w, *epoch + 1) {
+                        // Its key package is used up.
+                        Err(err) if again && !err.to_string().starts_with("offline") => {}
+                        r => r?,
+                    }
                 }
             }
         }
@@ -894,7 +906,7 @@ impl Client {
             problems.push("it was made by another device than the one that signed it".into());
         }
         if !problems.is_empty() {
-            self.security_warning(format!(
+            self.warn(format!(
                 "encrypted group commit {} in {space}: {}",
                 e.event.id,
                 problems.join("; ")
@@ -934,7 +946,7 @@ impl Client {
             }
         }
         if !problems.is_empty() {
-            self.security_warning(format!(
+            self.warn(format!(
                 "the encrypted group of {space} has members that don't check out: {}",
                 problems.join("; ")
             ));
@@ -952,12 +964,13 @@ impl Client {
     }
 
     /// The words of a sealed event from the log: this device's own (kept
-    /// when it was sent), or decrypted. Anything that doesn't open, or
-    /// doesn't match its event, gives [`pe::UNREADABLE`].
-    pub(crate) fn e2ee_open(&self, e: &LogEntry) -> Result<Option<Op>> {
+    /// when it was sent), as it opened them before, or decrypted. Anything
+    /// that doesn't open, or doesn't match its event, gives
+    /// [`pe::UNREADABLE`].
+    pub(crate) fn e2ee_open(&self, e: &LogEntry) -> Result<Opened> {
         let s = &e.event;
         let Some(sealed) = &s.event.e2ee else {
-            return Ok(None);
+            return Ok(Opened::Plain);
         };
         let own: Option<String> = self.with_store(|st| {
             Ok(st
@@ -967,17 +980,86 @@ impl Client {
                 })
                 .optional()?)
         })?;
-        if let Some(j) = own {
-            let op: Op = serde_json::from_str(&j)?;
+        let held = match own {
+            Some(j) => Some(serde_json::from_str(&j)?),
+            None => self.with_store(|st| st.opened(&s.id))?,
+        };
+        if let Some(op) = held {
             if op.seal_view() == s.event.op {
-                return Ok(Some(op));
+                return Ok(Opened::Words(op));
             }
         }
         if !self.e2ee_allowed() {
-            return Ok(Some(unreadable(&s.event.op)));
+            return Ok(Opened::Unreadable(unreadable(&s.event.op)));
         }
-        let space = &s.event.space;
-        let opened = self.with_mls(|m| -> Result<Option<Content>> {
+        let content = self.e2ee_decrypt(
+            &s.event.space,
+            &s.event.device,
+            sealed,
+            &serde_json::to_value(&s.event.op)?,
+        );
+        Ok(match content {
+            Ok(Some(c)) => self.e2ee_content(e, c),
+            Ok(None) => Opened::Unreadable(unreadable(&s.event.op)),
+            Err(err) => {
+                self.warn(format!("sealed event {}: {err}", s.id));
+                Opened::Unreadable(unreadable(&s.event.op))
+            }
+        })
+    }
+
+    /// What a sealed event of a kind this version knows says, from its
+    /// decrypted content.
+    pub(crate) fn e2ee_content(&self, e: &LogEntry, content: Value) -> Opened {
+        let s = &e.event;
+        let whole = |op: &Op| {
+            serde_json::to_value(op)
+                .is_ok_and(|v| canonical::to_vec(&v) == canonical::to_vec(&content["op"]))
+        };
+        let read = serde_json::from_value::<Content>(content.clone());
+        let all = read.as_ref().is_ok_and(|c| whole(&c.op));
+        match read {
+            Ok(c) if all && c.op.seal_view() == s.event.op => Opened::Words(c.op),
+            // The same op, with something in it this version doesn't know.
+            _ if !all && content["op"]["kind"] == s.event.op.name() => Opened::Newer(content),
+            _ => {
+                self.warn(format!(
+                    "sealed event {} carries words of another event",
+                    s.id
+                ));
+                Opened::Unreadable(unreadable(&s.event.op))
+            }
+        }
+    }
+
+    /// The content of a sealed event this version can't read, while its key
+    /// is here: none when it isn't sealed or doesn't open.
+    pub(crate) fn e2ee_open_raw(&self, raw: &Value) -> Option<Value> {
+        let ev = &raw["event"]["event"];
+        let sealed: Sealed = serde_json::from_value(ev["e2ee"].clone()).ok()?;
+        if !self.e2ee_allowed() {
+            return None;
+        }
+        self.e2ee_decrypt(
+            ev["space"].as_str()?,
+            ev["device"].as_str()?,
+            &sealed,
+            &ev["op"],
+        )
+        .ok()
+        .flatten()
+    }
+
+    /// Decrypts sealed content, made by `device` for an event whose op is
+    /// `outer`. None when this device has no key for it.
+    fn e2ee_decrypt(
+        &self,
+        space: &str,
+        device: &str,
+        sealed: &Sealed,
+        outer: &Value,
+    ) -> Result<Option<Value>> {
+        self.with_mls(|m| -> Result<Option<Value>> {
             let Some(mut g) = m.group(space)? else {
                 return Ok(None);
             };
@@ -993,34 +1075,18 @@ impl Client {
             };
             let from = identity(pm.credential()).and_then(|i| pe::credential_device(&i));
             ensure!(
-                from.as_deref().ok() == Some(s.event.device.as_str()),
+                from.as_deref().ok() == Some(device),
                 "sealed by another device than the one that signed the event"
             );
             ensure!(
-                pm.aad() == pe::aad(space, &s.event.op).as_slice(),
+                pm.aad() == pe::aad_raw(space, outer).as_slice(),
                 "sealed for another event"
             );
             let ProcessedMessageContent::ApplicationMessage(am) = pm.into_content() else {
                 bail!("not an application message");
             };
-            let c: Content = serde_json::from_slice(&am.into_bytes())?;
-            Ok(Some(c))
-        });
-        Ok(Some(match opened {
-            Ok(Some(c)) if c.op.seal_view() == s.event.op => c.op,
-            Ok(Some(_)) => {
-                self.security_warning(format!(
-                    "sealed event {} carries words of another event",
-                    s.id
-                ));
-                unreadable(&s.event.op)
-            }
-            Ok(None) => unreadable(&s.event.op),
-            Err(err) => {
-                self.security_warning(format!("sealed event {}: {err}", s.id));
-                unreadable(&s.event.op)
-            }
-        }))
+            Ok(Some(serde_json::from_slice(&am.into_bytes())?))
+        })
     }
 
     /// Seals a plaintext event signed here for sending: its words go into
@@ -1098,10 +1164,15 @@ impl Client {
         })?;
         let mut any = false;
         for sp in spaces {
+            // Who is in it changed in a way this version can't read: its
+            // group is for others to keep until this device is updated.
+            if self.with_store(|s| s.kept_members(&sp))? {
+                continue;
+            }
             match self.e2ee_reconcile(sess, &sp) {
                 Ok(c) => any |= c,
                 Err(e) if e.to_string().starts_with("offline") => return Err(e),
-                Err(e) => self.security_warning(format!("encrypted group of {sp}: {e}")),
+                Err(e) => self.warn(format!("encrypted group of {sp}: {e}")),
             }
         }
         // Own words that came back are in the replica now.

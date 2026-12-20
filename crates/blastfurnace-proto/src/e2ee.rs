@@ -68,13 +68,16 @@ pub struct Content {
 /// The MLS authenticated data of a sealed event: binds the ciphertext to
 /// its space and to the outer op, so it can't be moved to another post.
 pub fn aad(space: &str, outer: &Op) -> Vec<u8> {
+    aad_raw(space, &serde_json::to_value(outer).expect("op serialises"))
+}
+
+/// [`aad`] for an outer op as sent, which this version may not know.
+pub fn aad_raw(space: &str, outer: &serde_json::Value) -> Vec<u8> {
     let mut v = AAD_CTX.to_vec();
     v.push(0);
     v.extend_from_slice(space.as_bytes());
     v.push(0);
-    v.extend_from_slice(&canonical::to_vec(
-        &serde_json::to_value(outer).expect("op serialises"),
-    ));
+    v.extend_from_slice(&canonical::to_vec(outer));
     v
 }
 

@@ -260,7 +260,9 @@ fn encrypted_space_end_to_end() {
         })
         .unwrap();
     let e = entry_of(&url, &sess.token, &space, &after);
-    let opened = stolen.e2ee_open(&e).unwrap().unwrap();
+    let crate::e2ee::Opened::Unreadable(opened) = stolen.e2ee_open(&e).unwrap() else {
+        panic!("a removed device opened it");
+    };
     match opened {
         Op::PostCreate { title, body, .. } => {
             assert_eq!(title, blastfurnace_proto::e2ee::UNREADABLE);

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// Every action, for `help` and for tests that check the docs stay complete.
 pub const ACTIONS: &[(&str, &str)] = &[
-    ("status", "Who is signed in, sync state, device fingerprint"),
+    ("status", "Who is signed in, sync state, items that need a newer version, device fingerprint"),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features"),
     ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has"),
     ("sign_in", "{server, handle?, password, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account"),
@@ -1193,7 +1193,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     s.meta_get("last_security_warning")?,
                 ))
             })?;
-            Ok(json!({
+            let mut out = json!({
                 "signed_in": sess.is_some(),
                 "server": sess.as_ref().map(|s| s.server.clone()),
                 "account": sess.as_ref().map(|s| json!({"id": s.account, "handle": s.handle, "name": s.name, "admin": s.admin})),
@@ -1206,7 +1206,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 "security_warnings": warnings,
                 "last_security_warning": last_warning,
                 "library": c.dir().display().to_string(),
-            }))
+            });
+            c.tell_newer(&mut out)?;
+            Ok(out)
         }
         "server_info" => c.server_info(s(r, "server")?),
         "capabilities" => c.capabilities(),

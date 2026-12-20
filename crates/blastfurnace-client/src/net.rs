@@ -3,8 +3,11 @@
 
 //! Talking to the host: sign-in, sending the outbox, pulling the log.
 
+use crate::e2ee::Opened;
+use crate::newer::Took;
 use crate::{client_capabilities, normalize_server, Client, Session};
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use blastfurnace_engine::kept::{Kept, Reading, Why};
 use blastfurnace_engine::LogEntry;
 use blastfurnace_proto::capabilities::{negotiate, Capabilities};
 use blastfurnace_proto::{AccountInfo, DeviceInfo, Op, Signed};
@@ -530,46 +533,43 @@ impl Client {
         Ok((sent, stale))
     }
 
+    /// Applies log entries as the host sent them, in its order. `live`: they
+    /// are new, rather than the history of a space being fetched, where this
+    /// person may have come and gone before.
     fn apply_entries(
         &self,
         sess: &Session,
-        entries: &[LogEntry],
+        entries: &[Value],
+        live: bool,
         notes: &mut Vec<Value>,
     ) -> Result<usize> {
         let mut applied = 0;
-        for e in entries {
-            // Newly added to a space: fetch its history first.
-            if let Op::MemberSet { account, .. } = &e.event.event.op {
+        for raw in entries {
+            let reading = self.read_entry(sess, raw)?;
+            let mut left = None;
+            if let (true, Reading::Known(e)) = (live, &reading) {
                 let space = &e.event.event.space;
-                let known = self.with_store(|s| Ok(s.role(space, &sess.account)?.is_some()))?;
-                if account == &sess.account && !known {
-                    self.backfill(sess, space, e.seq, notes)?;
+                match &e.event.event.op {
+                    // Newly added to a space: fetch its history first.
+                    Op::MemberSet { account, .. } if *account == sess.account => {
+                        let known =
+                            self.with_store(|s| Ok(s.role(space, &sess.account)?.is_some()))?;
+                        if !known {
+                            self.backfill(sess, space, e.seq)?;
+                        }
+                    }
+                    Op::MemberRemove { account } if *account == sess.account => {
+                        left = Some(space.clone());
+                    }
+                    _ => {}
                 }
             }
-            match self.apply_one(sess, e, notes) {
-                Ok(true) => applied += 1,
-                Ok(false) => {}
-                Err(err) => {
-                    // Keep going, but remember: a replica that can't verify an
-                    // event is something the person should know about.
-                    self.with_store(|s| {
-                        let n: i64 = s
-                            .meta_get("security_warnings")?
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0);
-                        s.meta_set("security_warnings", &(n + 1).to_string())?;
-                        s.meta_set(
-                            "last_security_warning",
-                            &format!("event {} (seq {}): {err}", e.event.id, e.seq),
-                        )
-                    })?;
-                }
+            if self.take(sess, raw, reading, None, live, notes)? {
+                applied += 1;
             }
-            if let Op::MemberRemove { account } = &e.event.event.op {
-                if account == &sess.account {
-                    self.with_store(|s| s.forget_space(&e.event.event.space))?;
-                    let _ = self.e2ee_forget(&e.event.event.space);
-                }
+            if let Some(space) = left {
+                self.with_store(|s| s.forget_space(&space))?;
+                let _ = self.e2ee_forget(&space);
             }
         }
         Ok(applied)
@@ -603,23 +603,52 @@ impl Client {
         })
     }
 
-    fn apply_one(&self, sess: &Session, e: &LogEntry, notes: &mut Vec<Value>) -> Result<bool> {
+    /// Applies an entry this version knows. `row`: see [`Client::take`].
+    pub(crate) fn apply_one(
+        &self,
+        sess: &Session,
+        raw: &Value,
+        e: &LogEntry,
+        row: Option<&Kept>,
+        live: bool,
+        notes: &mut Vec<Value>,
+    ) -> Result<Took> {
         if self.with_store(|s| s.has_event(&e.event.id))? {
-            return Ok(false);
+            return Ok(Took::Already);
         }
         // A sealed event is opened once, in log order: MLS moves on.
-        let opened = if e.redacted { None } else { self.e2ee_open(e)? };
-        let first = self.with_store(|s| s.replica_apply_opened(e, opened.as_ref()));
-        let res = match first {
-            Err(err) if err.to_string().starts_with("unknown device") => {
-                self.refresh_directory(sess)?;
-                self.with_store(|s| s.replica_apply_opened(e, opened.as_ref()))?
-            }
-            other => other?,
+        let opened = match row.and_then(|r| r.opened.clone()) {
+            _ if e.redacted => Opened::Plain,
+            Some(content) => self.e2ee_content(e, content),
+            None => self.e2ee_open(e)?,
         };
-        let Some(a) = res else { return Ok(false) };
+        let op = match &opened {
+            Opened::Plain => None,
+            Opened::Words(op) | Opened::Unreadable(op) => Some(op),
+            Opened::Newer(content) => return Ok(Took::Keep(Why::Newer, Some(content.clone()))),
+        };
+        // From the queue, it was verified when it came.
+        let res = self.with_store(|s| match row {
+            Some(r) if r.why.verified() => s.replica_reapply(e, op, r.why == Why::Replay),
+            _ => s.replica_apply_opened(e, op),
+        });
+        let a = match res {
+            Ok(Some(a)) => a,
+            Ok(None) => return Ok(Took::Already),
+            Err(err) => {
+                let words = match &opened {
+                    Opened::Words(op) => Some(json!({ "op": op })),
+                    _ => None,
+                };
+                return match self.may_wait(raw, e, row)? {
+                    Some(why) => Ok(Took::Keep(why, words)),
+                    None => Err(err),
+                };
+            }
+        };
         if let Op::MlsCommit { .. } = &e.event.event.op {
-            if let Err(err) = self.e2ee_on_commit(sess, e) {
+            let again = !live || row.is_some();
+            if let Err(err) = self.e2ee_on_commit(sess, e, again) {
                 if err.to_string().starts_with("offline") {
                     return Err(err);
                 }
@@ -632,7 +661,7 @@ impl Client {
             }
         }
         if e.event.event.author != sess.account && !e.redacted {
-            let shown = match &opened {
+            let shown = match op {
                 Some(op) => {
                     let mut s = e.event.clone();
                     s.event.op = op.clone();
@@ -644,16 +673,11 @@ impl Client {
                 notes.push(n);
             }
         }
-        Ok(true)
+        Ok(Took::Applied)
     }
 
-    fn backfill(
-        &self,
-        sess: &Session,
-        space: &str,
-        upto: i64,
-        notes: &mut Vec<Value>,
-    ) -> Result<()> {
+    /// Fetches a space's log before `upto` and applies it.
+    pub(crate) fn backfill(&self, sess: &Session, space: &str, upto: i64) -> Result<()> {
         let mut since = 0;
         loop {
             let r = self.get(
@@ -661,17 +685,16 @@ impl Client {
                 &format!("/v1/spaces/{space}/events?since={since}&limit=2000"),
                 Duration::from_secs(60),
             )?;
-            let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
-            let before: Vec<LogEntry> = entries.iter().filter(|e| e.seq < upto).cloned().collect();
-            let mut ignore = Vec::new();
-            self.apply_entries(sess, &before, &mut ignore)?;
-            let _ = &notes;
+            let entries = r["entries"].as_array().cloned().unwrap_or_default();
+            let seq = |e: &Value| e["seq"].as_i64().unwrap_or(0);
+            let before: Vec<Value> = entries.iter().filter(|e| seq(e) < upto).cloned().collect();
+            self.apply_entries(sess, &before, false, &mut vec![])?;
             if !r["more"].as_bool().unwrap_or(false)
-                || entries.last().map(|e| e.seq >= upto).unwrap_or(true)
+                || entries.last().is_none_or(|e| seq(e) >= upto)
             {
                 return Ok(());
             }
-            since = entries.last().map(|e| e.seq).unwrap_or(since);
+            since = entries.last().map(seq).unwrap_or(since);
         }
     }
 
@@ -735,6 +758,7 @@ impl Client {
 
     fn sync_locked(&self, wait: u64) -> Result<Value> {
         let sess = self.require_session()?;
+        let caught_up = self.catch_up(&sess)?;
         // Scheduled messages held on this device (encrypted spaces) whose
         // time has come go out with this push.
         if let Err(e) = crate::everyday::release_held(self) {
@@ -787,8 +811,8 @@ impl Client {
                         caps_changed = true;
                     }
                 }
-                let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
-                applied += self.apply_entries(&sess, &entries, &mut notes)?;
+                let entries = r["entries"].as_array().map_or(&[][..], Vec::as_slice);
+                applied += self.apply_entries(&sess, entries, true, &mut notes)?;
                 let next = r["next"].as_i64().unwrap_or(cursor);
                 self.with_store(|s| {
                     s.meta_set("cursor", &next.max(cursor).to_string())?;
@@ -838,9 +862,9 @@ impl Client {
             }
         }
         let (pending, failed) = self.pending_count()?;
-        Ok(
-            json!({ "pushed": pushed, "applied": applied, "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks }),
-        )
+        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks });
+        self.tell_newer(&mut out)?;
+        Ok(out)
     }
 }
 

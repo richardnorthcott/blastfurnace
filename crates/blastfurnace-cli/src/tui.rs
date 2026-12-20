@@ -212,6 +212,9 @@ impl App {
                 )])];
             }
         }
+        if let Ok(me) = call(&self.client, json!({"action": "status"})) {
+            self.me = me;
+        }
         if let Ok(n) = call(&self.client, json!({"action": "needs_you_count"})) {
             let n = n.as_i64().or_else(|| n["count"].as_i64()).unwrap_or(0);
             if n > self.needs_you {
@@ -1228,6 +1231,17 @@ fn draw(f: &mut ratatui::Frame, app: &mut App) {
             Style::default().fg(EMBER),
         ));
     }
+    let newer = app.me["needs_newer"].as_i64().unwrap_or(0);
+    if newer > 0 {
+        spans.push(Span::styled(
+            format!(
+                "  {newer} item{} need{} a newer version",
+                if newer == 1 { "" } else { "s" },
+                if newer == 1 { "s" } else { "" }
+            ),
+            Style::default().fg(EMBER),
+        ));
+    }
     if let Some((t, at)) = &app.toast {
         if at.elapsed() < Duration::from_secs(6) {
             spans.push(Span::raw("   "));
@@ -1340,11 +1354,13 @@ pub fn run(client: Client) -> Result<()> {
     let seen = Arc::new(AtomicU64::new(0));
     {
         let (c, d, s) = (client.clone(), dirty.clone(), seen.clone());
+        let mut newer = me["needs_newer"].clone();
         std::thread::spawn(move || loop {
             match call(&c, json!({"action": "sync", "wait": 25})) {
                 Ok(v) => {
                     let got = v["applied"].as_u64().unwrap_or(0);
-                    if got > 0 {
+                    if got > 0 || v["needs_newer"] != newer {
+                        newer = v["needs_newer"].clone();
                         s.fetch_add(got, Ordering::Relaxed);
                         d.store(true, Ordering::Relaxed);
                     }

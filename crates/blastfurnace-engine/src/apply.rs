@@ -14,8 +14,10 @@ use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::perms::{self, ModAction};
 use blastfurnace_proto::{
-    derived_id, e2ee::Sealed, text, BranchMode, CommentKind, Event, Op, PostState, PostType,
-    ReviewVerdict, Role, RunArtifact, RunState, Signed, SpaceKind, TaskDep,
+    derived_id,
+    e2ee::{Sealed, UNREADABLE},
+    text, BranchMode, CommentKind, Event, Op, PostState, PostType, ReviewVerdict, Role,
+    RunArtifact, RunState, Signed, SpaceKind, TaskDep,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -120,7 +122,7 @@ fn comment_row(c: &Connection, id: &str) -> Result<Option<CommentRow>> {
     .optional()?)
 }
 
-fn fts_set(
+pub(crate) fn fts_set(
     c: &Connection,
     target: &str,
     post: &str,
@@ -138,7 +140,7 @@ fn fts_set(
     Ok(())
 }
 
-fn set_mentions(
+pub(crate) fn set_mentions(
     c: &Connection,
     source: &str,
     post: &str,
@@ -287,6 +289,38 @@ impl Store {
         Ok(Some(applied))
     }
 
+    /// Apply an entry from the queue of kept ones ([`crate::kept`]), which
+    /// was verified when it came. Its signature is checked again, but its
+    /// device may have been revoked since. `own`: it is one of this
+    /// replica's own events, so one redacted before replicas kept the
+    /// delete behind it is taken without.
+    pub fn replica_reapply(
+        &mut self,
+        e: &LogEntry,
+        opened: Option<&Op>,
+        own: bool,
+    ) -> Result<Option<Applied>> {
+        let s = &e.event;
+        if self.has_event(&s.id)? {
+            return Ok(None);
+        }
+        let by = match &e.redaction {
+            None if e.redacted && own => {
+                let a = self.apply_at(e.seq, s, Mode::Replica, None, opened)?;
+                self.conn
+                    .execute("UPDATE events SET redacted = 1 WHERE id = ?1", [&s.id])?;
+                return Ok(Some(a));
+            }
+            _ if e.redacted => Some(self.check_redacted_by(e, true)?),
+            _ => {
+                self.verify_by(s, true)?;
+                None
+            }
+        };
+        let applied = self.apply_at(e.seq, s, Mode::Replica, by.as_deref(), opened)?;
+        Ok(Some(applied))
+    }
+
     /// Apply a log entry received from another server's host, as the next
     /// entry of this store's own log (spec §14.6): a federation partner
     /// keeps the host's order but numbers entries in its own log, which
@@ -324,6 +358,11 @@ impl Store {
     /// Whether the delete's author was allowed to delete it is checked when
     /// the delete is applied, in log order (see `Op::Delete`).
     pub fn check_redacted(&self, e: &LogEntry) -> Result<String> {
+        self.check_redacted_by(e, false)
+    }
+
+    /// [`Store::check_redacted`]; `revoked`: devices revoked since will do.
+    fn check_redacted_by(&self, e: &LogEntry, revoked: bool) -> Result<String> {
         let s = &e.event;
         let d = e.redaction.as_ref().ok_or_else(|| {
             anyhow!(
@@ -331,7 +370,7 @@ impl Store {
                 s.id
             )
         })?;
-        self.verify(d)?;
+        self.verify_by(d, revoked)?;
         let Op::Delete { target } = &d.event.op else {
             bail!("unverified: the redaction of {} isn't a delete", s.id);
         };
@@ -441,7 +480,7 @@ impl Store {
             dev.account == s.event.author,
             "device does not belong to the author"
         );
-        ensure!(!dev.revoked, "device has been revoked");
+        ensure!(revoked || !dev.revoked, "device has been revoked");
         Ok(d.id.clone())
     }
 
@@ -505,6 +544,16 @@ impl Store {
                 redacted_by
             ],
         )?;
+        // Keys of an encrypted space don't last: what was opened is kept, to
+        // make the space again from its log (kept.rs).
+        if let Some(op) = opened {
+            if mode == Mode::Replica && *op != s.event.op.fill_texts(UNREADABLE) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO opened(id, space, op) VALUES (?1, ?2, ?3)",
+                    params![s.id, s.event.space, serde_json::to_string(op)?],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(applied)
     }
@@ -2821,6 +2870,12 @@ fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
              json = json_replace(json, '$.event.op.file.name', ?3)
          WHERE kind = 'attach' AND json_extract(json, '$.event.op.target') = ?1",
         params![id, by, REDACTED],
+    )?;
+    // The delete may have redacted it just now, or before (a post's delete
+    // after one of its comment's).
+    c.execute(
+        "DELETE FROM opened WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = opened.id AND e.redacted = 1)",
+        [],
     )?;
     c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;
