@@ -1537,16 +1537,17 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `code_workspace`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`, `counter.reports`,
 `counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`, `epics`,
-`events.rsvp`, `fields`, `files`, `folders`, `forecourt`, `forge.merge`,
-`forge.queue`, `forge.radicle`, `forge.releases`, `forge.review`,
-`forge.stacks`, `forge.swarms`, `forge.write`, `forms`, `integrations`,
-`keywords`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
-`memory`, `mute`, `noise`, `pairing`, `pins`, `portfolios`, `receipts`,
-`recurring`, `reminders`, `saved`, `scheduled`, `search`,
-`signin.email`, `signup.git`, `slack`, `smelter`, `space_export`,
-`spend`, `sprints`, `status`, `t3code`, `time`, `tongs`, `tools`,
-`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate` and `workload`.
+`events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
+`forecourt`, `forge.merge`, `forge.queue`, `forge.radicle`,
+`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
+`forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
+`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
+`pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
+`scheduled`, `search`, `signin.email`, `signup.git`, `slack`, `smelter`,
+`space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
+`tongs`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

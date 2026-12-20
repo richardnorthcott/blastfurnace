@@ -171,6 +171,7 @@ pub const UNTRUSTED_CARDS: &[&str] = &[
     "email_approval",
     "slack_message",
     "space_hook",
+    "teams_message",
     "weld_message",
 ];
 

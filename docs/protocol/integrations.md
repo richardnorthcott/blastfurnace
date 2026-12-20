@@ -1,6 +1,6 @@
 # Integrations
 
-Integration tokens, REST writes, space hooks, Slack, project tools, Basecamp and messaging channels.
+Integration tokens, REST writes, space hooks, Slack, Microsoft Teams, project tools, Basecamp and messaging channels.
 Part of the [protocol reference](README.md).
 
 ## Project tools (`tongs`)
@@ -223,6 +223,85 @@ same way, and `disconnect` or a dropped socket reconnects.
 **Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
 its `Retry-After` and tries again, up to three times (a wait over 60
 seconds fails the call and is recorded on the connection).
+
+## Microsoft Teams (`teams`)
+
+A live bridge between channels of the organisation's own Microsoft Teams
+and spaces, the sister of the [Slack bridge](#slack-slack): the same
+links, cards, codes and firewall. A server admin connects a Teams app
+once; someone adds the app to each team it should see; space admins link
+channels to their spaces (several channels may feed one space, a channel
+feeds one space). The client secret is kept in the server's encrypted
+database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/teams {tenant, client_id, client_secret}` | server admins; signs in to the tenant to check the secret. `tenant` is its id or one of its domains. Connecting again replaces the secret. `{id, tenant, tenant_name, status, events_url, consent_url, manifest, how}`; `consent_url` is null, as no organisation-wide consent is needed |
+| `GET /v1/teams` | `{connected, connections: [{id, tenant, tenant_name, status, links, teams, last_event}], events_url?}`; server admins also see `error`, `events_url` and `consent_url`. `status` is `connected` or `sign_in` (Microsoft refuses the secret) |
+| `DELETE /v1/teams?connection` | server admins; unlinks its channels too (posts stay) |
+| `GET /v1/teams/manifest?connection` | server admins; `{manifest, events_url, how}`: the Teams app's `manifest.json` |
+| `GET /v1/teams/channels?connection&query` | space admins; channels of the teams the app is in: `[{connection, team, team_name, channel, channel_name, kind, available, reason?, linked}]`. `kind` is `standard`, `private` or `shared`; only standard channels are `available` |
+| `POST /v1/teams/links {space, team, channel, connection?, outbound?}` | space admins, with @furnace in the space. `{id, connection, space, team, team_name, channel, channel_name, outbound, note?}`. End-to-end encrypted spaces can't be linked |
+| `GET /v1/teams/links?space` | `[{id, connection, space, team, team_name, channel, channel_name, outbound, error, created_at}]` |
+| `DELETE /v1/teams/links/{id}` | space admins |
+| `POST /v1/teams/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent threads and, unless `replies` is false, the replies of up to 50, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |
+| `POST /v1/teams/link_me {unlink?}` | `{code, expires_at, how}`: a one-time code (15 minutes) to send the app in a Teams chat; `unlink` forgets your Teams identity. Agents can't |
+| `GET /v1/teams/people?connection` | server admins; `[{connection, user, name, account, handle}]` |
+| `POST /v1/teams/people {user, account?, connection?}` | server admins; links a Teams person to an account (id or `@handle`), or unlinks without `account` |
+| `POST /v1/teams/events` | the bot's messaging endpoint (see below); no Blastfurnace token |
+
+`connection` may be left out while only one is connected.
+
+**What the app sees.** The app asks for one permission,
+`ChannelMessage.Read.Group`, which the owner of a team gives for that team
+alone when adding the app (resource-specific consent). It reads nothing in
+teams it isn't in, and the server keeps only linked channels' messages.
+No organisation-wide Microsoft Graph permission is used.
+
+**Inbound.** A message that starts a thread becomes a Discussion post
+signed by @furnace (its title the subject, else the first line); a reply
+becomes a comment. A reply to a thread that hasn't been seen brings the
+thread's first message along; if that can't be read, the reply starts a
+post. Teams' HTML becomes Markdown: bold, italic, strike, links, lists,
+quotes, code, tables and emoji are kept; `<at>` becomes `@handle` for a
+linked person, otherwise the name in bold; colours, sizes and layout are
+dropped. Files become links (`📎 [name](url)`, opened with the reader's
+Microsoft account); cards, inline images, polls and the like become a line
+saying to open them in Teams. Each carries a `teams_message` card with
+the fields `Source` (`Microsoft Teams`), `Channel`, `From` and `Link`, as
+Slack's. Edits follow; a delete makes the body `_Deleted in Microsoft
+Teams._` with a `State` field, and undoing it in Teams brings the text
+back. Reactions (like, heart, laugh, surprised, sad, angry) are mirrored
+as @furnace's. Messages of other bots and of Workflows aren't delivered by
+Microsoft, so they arrive only through a backfill.
+
+**Outbound.** A post goes to the space's first linked channel with
+`outbound`, a comment to its post's thread; edits and deletes follow.
+Teams lets an app write only as itself, so the first line is the writer's
+name in bold (with "AI agent" for an agent). Linked people can be
+mentioned; nobody else and no channel can. Text is cut at 20,000 bytes
+with a link-free end; files aren't carried. Messages wait in a queue in
+the database and leave one at a time per channel, in order: `429` waits
+for its `Retry-After`, other passing failures back off from 2 seconds to
+an hour, and after a day a message is given up and the link's `error` says
+why. If Microsoft accepts a message but the answer is lost, it can arrive
+twice. @furnace's own events aren't sent and the app's own messages aren't
+filed, so nothing echoes.
+
+**Events endpoint.** Every request must carry a token Microsoft signed
+(RS256, with a key from the Bot Connector's published list endorsed for
+`msteams`), issued by `https://api.botframework.com` for this app's id, in
+date (five minutes of leeway) and naming the activity's own `serviceUrl`;
+otherwise 401. The activity must come from Teams and from the connected
+tenant, and `serviceUrl` must be one of Microsoft's hosts over https;
+otherwise 403. A body over 1 MB is 413. Accepted activities are queued and
+answered at once; a repeated delivery is dropped.
+
+**Not carried.** Private and shared channels (listed with the reason),
+group chats, other organisations' Teams (Microsoft allows this kind of
+app only in the organisation that registered it), and the US Government
+and China clouds.
+
 ## Messaging channels (`channels`, `channels.inbound`)
 
 Tuyeres send Bellows nudges, reminders, digests and @mentions to the
@@ -487,3 +566,100 @@ Client actions: `integration_tokens {all?}`, `integration_token_create
 `integration_token_create` and `space_hook_create` are person-only: never
 offered over MCP.
 
+## File stores: OneDrive and SharePoint (`files.browse`)
+
+A file store of provider `microsoft` signs in as one person and only reads.
+It follows nothing until a space admin chooses a library or folder.
+
+**Connecting.** `POST /v1/files` (`files_connect`) with `{space, provider:
+"microsoft", name, config: {client_id, client_secret, tenant, access?}}`
+answers `{id, status, sign_in, redirect_uri}`. `tenant` is the Directory
+(tenant) ID or a domain of it; without one it is `common`, which a
+single-tenant app refuses. `access` is what Microsoft is asked for:
+
+| `access` | Delegated scopes | Reaches |
+| --- | --- | --- |
+| `sharepoint` (default) | `offline_access Sites.Read.All` | Every site, library and OneDrive the person who signed in can open |
+| `selected` | `offline_access Sites.Selected` | Only sites a SharePoint admin granted this app, and the person can open. Microsoft has no site search for it: paste an address |
+| `onedrive` | `offline_access Files.Read` | The person's own OneDrive |
+
+Sign-in uses PKCE and a state signed for the admin who asked. After it
+the status is `choose a folder`.
+
+**Looking around.** `POST /v1/files/{id}/browse` (`files_browse`), space
+admins on their own device, `{site?, drive?, folder?, query?, url?, next?}`
+answers `{items: [{id, name, kind, url, drive?, site?, size?, modified?,
+by?}], next?, note?}`. `kind` is `site`, `library`, `folder` or `file`.
+
+- With nothing: "My files" (a `library`: the OneDrive of whoever signed
+  in, shown only to them), then the sites the account can see.
+- `site`: its libraries. `drive` (a library's id), and `folder`: what is
+  in it. `query` searches the sites, or the library or folder given.
+- `url`: a SharePoint address pasted from a browser, for a site, library or
+  folder. The answer has that one row. A folder's `drive` is its library.
+  Sharing links (`/:f:/s/…`) may be refused by Microsoft; the address the
+  browser shows after opening one works.
+- `next` is opaque, and good for that connection and person only.
+
+**Choosing.** `POST /v1/files/{id}/choose` (`files_choose`), the same
+people, `{drive, folder? | url, confirm?}`. Without `confirm: true`
+nothing changes and the answer says what following it would mean:
+
+```json
+{"signed_in_as": "Aiko M.", "files": 214, "readers": 12,
+ "readable": {"by": {"space": "s_…", "space_name": "Launch", "count": 11,
+   "people": ["aiko"], "guests": [], "agents": [], "server": ["mori"]},
+   "what": ["the name, folder, link, …"]},
+ "following": {"kind": "folder", "name": "Specs", "url": "https://…", "drive": "b!…", "folder": "01…"},
+ "warning": "Blastfurnace reads as Aiko M. …", "replaces": null, "confirmed": false}
+```
+
+`files` is a count; with `truncated: true` counting stopped there.
+`readers` counts people: the space's members and guests, and the server's
+Maesters and admins, who can read every shelf. With `confirm: true` the
+choice is kept, the answer has no `files`, and reading starts. Choosing
+again takes the old choice's cards out first.
+
+**Whose permissions.** The cards and text are readable by everyone in the
+space, now and later, whether or not SharePoint would let them open the
+file. SharePoint's permissions are those of the person who signed in, and
+are not checked again for each reader. `warning` says so; an app shows it
+before it sends `confirm: true`.
+
+**Following.** The whole library or folder with its subfolders, through
+Graph's delta query: after the first listing only changes are fetched,
+every 30 minutes or on `files_sync`. Renames, moves and deletions are
+followed. When Microsoft forgets the delta link (410) everything is listed
+again. Each file is a card in the Library under `Files/`, with the first
+16,384 characters of the text of txt, md, csv, docx, xlsx and pptx files up
+to 20 MB. PDFs and older Office files get a card without text. `files_sync` answers within 25
+seconds, or `{running: true, status}` while a long listing goes on.
+
+A connection keeps at most 2,000 cards, the newest files first (fewer when
+the Library is nearly full), and keeps track of 100,000 files and folders.
+
+**`GET /v1/files`** (`files`) adds to each store: `browse` (it chooses by
+name), `following`, `signed_in_as`, `notes` (every limit reached and
+anything left unread, in words) and `problem` (why it needs sign-in).
+`status` is `choose a folder`, `needs sign-in`, `waiting`, `error: …`, or a
+count such as `2000 files; limit reached: only the 2000 newest of 5120
+files are kept; …`.
+
+Connections made with `drive` (a path such as `/sites/{site-id}/drive`) or
+`folder`, as before this feature, still list that one folder, without text
+or subfolders, until someone chooses with `files_choose`.
+
+**Files on posts.** `POST /v1/files/search` (`files_search`) `{query?,
+space?, source?, limit?}` finds files by name, folder and who changed them,
+in stores of spaces the caller is in. Each has a `card` (kind `file_link`)
+for `post` or `comment`. `POST /v1/files/{id}/attach` `{file, target,
+copy?}` answers `{card, name, url, file?}`; the action `files_attach`
+signs a comment with it. With `copy: true` the server fetches the file as
+it is now and keeps it like an upload by the caller, under the upload limit,
+and the client signs the `attach`. A store's files go only on posts in its
+own space. Guests and agents attach links, not copies.
+
+A development build (never a release) takes `base`, an
+`http://127.0.0.1:<port>` address, in `config` to stand in for both
+Microsoft's sign-in (`{base}/{tenant}/oauth2/v2.0/…`) and Graph
+(`{base}/v1.0/…`).

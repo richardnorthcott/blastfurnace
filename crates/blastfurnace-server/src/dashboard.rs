@@ -275,6 +275,8 @@ const CONNECTORS: &[(&str, &str, &str)] = &[
     ("basecamp", "Basecamp", "SELECT name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_sync, error FROM srv_basecamp"),
     ("tongs", "Task tool", "SELECT name || ' (' || tool || ')', CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_sync, error FROM srv_tongs"),
     ("slack", "Slack", "SELECT team_name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_event, error FROM srv_slack"),
+    ("teams", "Microsoft Teams", "SELECT tenant_name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_event,
+        CASE status WHEN 'connected' THEN coalesce(error, (SELECT l.error FROM srv_teams_links l WHERE l.conn = c.id AND l.error IS NOT NULL LIMIT 1)) END FROM srv_teams c"),
     ("weld", "Weld", "SELECT channel_name, CASE state WHEN 'active' THEN 'ok' ELSE 'pending' END, NULL, error FROM weld_links WHERE state IN ('active', 'pending', 'invited')"),
     ("flux", "Buzz", "SELECT grp_name, CASE state WHEN 'active' THEN 'ok' ELSE 'pending' END, last_event, error FROM srv_flux_links"),
     ("t3code", "T3 Code", "SELECT name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_sync, error FROM srv_t3"),
@@ -371,6 +373,13 @@ fn queues(s: &Store, now: i64) -> Result<Value> {
         "Buzz relays",
         "SELECT (SELECT count(*) FROM srv_flux_outbox WHERE state = 'queued'), NULL,
                 (SELECT min(created_at) FROM srv_flux_outbox WHERE state = 'queued' AND created_at <= ?1 AND ?2 = ?2)",
+    )?;
+    add(
+        "teams",
+        "Microsoft Teams messages",
+        "SELECT (SELECT count(*) FROM srv_teams_out WHERE state = 'queued'),
+                (SELECT count(*) FROM srv_teams_out WHERE state = 'failed' AND queued_at > ?2),
+                (SELECT min(queued_at) FROM srv_teams_out WHERE state = 'queued' AND next_try <= ?1)",
     )?;
     // Wake-ups go straight to the hub: nothing is queued and failures
     // aren't counted, so only the devices and the last wake-up are known.

@@ -11,6 +11,16 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **OneDrive and SharePoint by name** (`files.browse`): after signing in, a
+  space admin picks a site, library or folder, or pastes its address, and
+  is told who will be able to read it before anything is followed. Whole
+  libraries are followed through Graph's delta query, with the text of
+  docx, xlsx, pptx, Markdown, CSV and text files. Limits are said in the
+  connection's status, and a sign-in that ran out as `needs sign-in`. Files
+  go on posts as links, or as copies when asked. New actions
+  `files_browse`, `files_choose`, `files_search` and `files_attach`. New
+  connections ask Microsoft for `Sites.Read.All` alone. Connections made
+  before go on listing their one folder, now all of its pages.
 - **The protocol specification**, as its own versioned document:
   [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
   written from the code with RFC 2119 requirements: canonical JSON, hybrid
@@ -780,6 +790,17 @@ All notable changes are recorded here. The format follows
 
 #### Integrations, imports and customers
 
+- **Microsoft Teams bridge** (feature `teams`): channels of your
+  organisation's own Teams linked to spaces, both ways, with threads,
+  edits, deletes, incoming reactions, people linked by a one-time code and
+  an import of recent history. The app reads only the teams it is added
+  to. Every delivery's token, tenant and service address are checked, and
+  what goes out waits in a queue that keeps the order and Microsoft's
+  limits. Actions `teams_connect`, `teams_manifest`, `teams_status`,
+  `teams_disconnect`, `teams_channels`, `teams_link`, `teams_links`,
+  `teams_unlink`, `teams_backfill`, `teams_link_me`, `teams_people`,
+  `teams_confirm`; the app package is in `docs/teams-app/`, setup in
+  docs/RUNNING.md. The dashboard lists it under connectors and queues.
 - **Integrations** (features `integrations`, `rest.writes`,
   `space_hooks`, `cards.links`; guide in docs/INTEGRATIONS.md). People
   make integration tokens (`bfit_…`) for apps such as Butter, for chosen

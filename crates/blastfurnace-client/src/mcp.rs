@@ -87,8 +87,16 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "commission_control",
     "commission_review",
     "commission_run",
+    // They look through a person's Microsoft files and open them to a space.
+    "files_browse",
+    "files_choose",
     // It opens the server's dashboard to whoever holds the link.
     "dashboard_link",
+    // It carries an organisation's secret, and these two say who a person
+    // in Teams is.
+    "teams_connect",
+    "teams_confirm",
+    "teams_link_me",
 ];
 
 /// Parameters only a person gives, on actions agents may call.
@@ -135,6 +143,7 @@ const READ_ONLY: &[&str] = &[
     "memory_context",
     "library",
     "library_read",
+    "files_search",
     "maesters",
     "calendar",
     "calendars",
