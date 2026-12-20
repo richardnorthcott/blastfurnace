@@ -71,12 +71,7 @@ fn build(srv: &Server, s: &Store) -> Result<SearchIndex> {
             .unwrap_or_default();
         let (prose, code) = split(&body);
         // Kept shelves belong to a space; the rest to everyone ("").
-        let space = ["Jobs/", "Logs/"]
-            .iter()
-            .find_map(|k| n.path.strip_prefix(k))
-            .and_then(|r| r.split('/').next())
-            .unwrap_or("")
-            .to_string();
+        let space = library::kept_space(&n.path).unwrap_or("").to_string();
         ix.put(&Doc {
             key: format!("library:{}", n.path),
             kind: "library".into(),
@@ -230,7 +225,7 @@ pub fn search(srv: &Server, s: &Store, account: &str, query: &str, limit: usize)
         let (title, body, path) = match kind {
             "library" => {
                 let n = library::book(srv, s).read(rest).ok();
-                let name = if rest.starts_with("Jobs/") || rest.starts_with("Logs/") {
+                let name = if library::kept_space(rest).is_some() {
                     rest.rsplit('/').next().unwrap_or(rest)
                 } else {
                     rest

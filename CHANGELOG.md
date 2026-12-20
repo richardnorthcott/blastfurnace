@@ -1039,6 +1039,11 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Text in connected files stays in its space.** Server search treated the
+  cards of OneDrive, SharePoint and other connected files as the whole
+  team's, so `find` could show a name and a snippet to people outside the
+  space the folder was connected to. Search now uses the same rule as
+  reading the Library.
 - `cargo deny` passes with no accepted advisories: `chrono` (unmaintained,
   RUSTSEC-2026-0543) is gone, and `curve25519-dalek` 4 (RUSTSEC-2026-0620)
   with it, now that `ed25519-dalek` 3 is on `curve25519-dalek` 5.
