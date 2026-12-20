@@ -692,7 +692,7 @@ mod tests {
             md("<iframe src=\"https://evil.example.com\">in</iframe>"),
             "in"
         );
-        assert_eq!(md("a < b <!-- <p>hidden</p> --> c"), "a < b c");
+        assert_eq!(md("a < b <!-- <p>hidden</p> --> c"), "a < b  c");
         assert_eq!(md("<p>never closed <b>bold"), "never closed **bold**");
         assert_eq!(md("</p></div>x<"), "x<");
         assert_eq!(

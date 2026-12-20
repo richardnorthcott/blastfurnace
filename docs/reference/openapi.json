@@ -3895,6 +3895,123 @@
         },
         "type": "object"
       },
+      "teams.BackfillB": {
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replies": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "teams.ChannelsQ": {
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "teams.ConfirmB": {
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "type": "object"
+      },
+      "teams.ConnQ": {
+        "properties": {
+          "connection": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "teams.ConnectReq": {
+        "properties": {
+          "base": {
+            "description": "For tests: a stand-in for Microsoft (http://127.0.0.1 in debug builds).",
+            "type": "string"
+          },
+          "client_id": {
+            "description": "The Application (client) ID, which is also the bot's id.",
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "tenant": {
+            "description": "The Directory (tenant) ID, or one of the tenant's domains.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "client_secret",
+          "tenant"
+        ],
+        "type": "object"
+      },
+      "teams.LinkMeB": {
+        "properties": {
+          "unlink": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "teams.LinkReq": {
+        "properties": {
+          "channel": {
+            "description": "The channel's id, or its name in that team.",
+            "type": "string"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "outbound": {
+            "description": "Whether posts written in the space go to this channel (default true).",
+            "type": "boolean"
+          },
+          "space": {
+            "type": "string"
+          },
+          "team": {
+            "description": "The team, as `GET /v1/teams/channels` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "space",
+          "team"
+        ],
+        "type": "object"
+      },
+      "teams.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "tongs.ActReq": {
         "properties": {
           "assignee": {
@@ -4452,7 +4569,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 571 operations on 458 paths. Of 262 request bodies, 155 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 112 query extractors, 102 are typed. Answers are built with `json!`, so 356 of 524 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 584 operations on 467 paths. Of 268 request bodies, 160 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 117 query extractors, 107 are typed. Answers are built with `json!`, so 365 of 537 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -30716,6 +30833,703 @@
         "x-blastfurnace-handler": "t3code::sync_route"
       }
     },
+    "/v1/teams": {
+      "delete": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "delete_v1_teams",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connection",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::disconnect_route"
+      },
+      "get": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "get_v1_teams",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::status_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/teams.ConnectReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "consent_url": {
+                      "type": "null"
+                    },
+                    "events_url": {},
+                    "how": {},
+                    "id": {},
+                    "manifest": {},
+                    "status": {
+                      "type": "string"
+                    },
+                    "tenant": {},
+                    "tenant_name": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::connect_route"
+      }
+    },
+    "/v1/teams/channels": {
+      "get": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "get_v1_teams_channels",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connection",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::channels_route"
+      }
+    },
+    "/v1/teams/events": {
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams_events",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Microsoft's Bot Connector delivers here: the token is checked in full, the activity kept, and the answer given at once (Teams waits 25 seconds at most); [`bring`] files it.",
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "teams::events_route"
+      }
+    },
+    "/v1/teams/link_me": {
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams_link_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/teams.LinkMeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {},
+                    "expires_at": {},
+                    "how": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "unlinked": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::link_me_route"
+      }
+    },
+    "/v1/teams/links": {
+      "get": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "get_v1_teams_links",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "channel": {},
+                    "channel_name": {},
+                    "connection": {},
+                    "created_at": {},
+                    "id": {},
+                    "outbound": {},
+                    "space": {},
+                    "team": {},
+                    "team_name": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::links_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams_links",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/teams.LinkReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::link_route"
+      }
+    },
+    "/v1/teams/links/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "delete_v1_teams_links_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::unlink_route"
+      }
+    },
+    "/v1/teams/links/{id}/backfill": {
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams_links_id_backfill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/teams.BackfillB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "comments": {},
+                    "posts": {},
+                    "read": {},
+                    "threads": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::backfill_route"
+      }
+    },
+    "/v1/teams/manifest": {
+      "get": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "get_v1_teams_manifest",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connection",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events_url": {},
+                    "how": {},
+                    "manifest": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::manifest_route"
+      }
+    },
+    "/v1/teams/people": {
+      "get": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "get_v1_teams_people",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connection",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "connection": {},
+                    "handle": {},
+                    "name": {},
+                    "user": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::people_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Microsoft Teams (teams)",
+          "url": "../protocol/integrations.md#microsoft-teams-teams"
+        },
+        "operationId": "post_v1_teams_people",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/teams.ConfirmB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "user": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "teams"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "teams::confirm_route"
+      }
+    },
     "/v1/tongs": {
       "get": {
         "externalDocs": {
@@ -34089,6 +34903,9 @@
     },
     {
       "name": "t3code"
+    },
+    {
+      "name": "teams"
     },
     {
       "name": "tongs"
