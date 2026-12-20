@@ -146,6 +146,9 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "commission_review" => {
             c.needs_commissions()?;
             let runs = ids(&r["runs"])?;
+            // Judge what the host has now: a run may have finished, or
+            // started, since.
+            let _ = c.sync_if_idle();
             let plan = c.with_store(|st| {
                 st.plan_commission_review(
                     &me,
