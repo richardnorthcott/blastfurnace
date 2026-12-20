@@ -554,6 +554,16 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   People link their Slack identity with a one-time code; recent history
   can be imported (`slack_connect`, `slack_link`, `slack_backfill`,
   `slack_link_me`). Feature `slack`.
+- **Microsoft Teams bridge.** The same for your organisation's Microsoft
+  Teams: a server admin connects an app registered in your own Entra, team
+  owners add it to their teams, and space admins link channels to spaces.
+  Messages become posts and replies comments with a `teams_message` card;
+  posts and comments go back under the writer's name; edits and deletes
+  follow both ways and reactions come in. The app reads only teams it was
+  added to, with no organisation-wide permission. People link themselves
+  with a one-time code; recent history can be imported (`teams_connect`,
+  `teams_channels`, `teams_link`, `teams_backfill`, `teams_link_me`).
+  Feature `teams`.
 - **Weld: work with another company's Slack team.** Link a space with
   one channel in another company's Slack workspace, like Slack Connect
   across the two platforms. A server admin makes an invite code; the

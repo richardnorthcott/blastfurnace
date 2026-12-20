@@ -1469,9 +1469,10 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
 `pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
 `scheduled`, `search`, `signin.email`, `signup.git`, `slack`, `smelter`,
-`space_export`, `spend`, `sprints`, `status`, `t3code`, `time`, `tongs`,
-`tools`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate` and `workload`.
+`space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
+`tongs`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

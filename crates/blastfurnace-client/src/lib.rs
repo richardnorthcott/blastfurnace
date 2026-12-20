@@ -181,6 +181,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("teams", 1),
     ("time", 1),
     ("tongs", 1),
     ("tools", 1),
@@ -677,6 +678,8 @@ mod tests_roles;
 mod tests_security;
 #[cfg(test)]
 mod tests_sharepoint;
+#[cfg(test)]
+mod tests_teams;
 #[cfg(test)]
 mod tests_time;
 #[cfg(test)]

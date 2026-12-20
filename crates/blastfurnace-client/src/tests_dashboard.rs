@@ -217,6 +217,10 @@ fn the_dashboard_has_no_secrets_or_content() {
                VALUES ('t1', 's', 'trello', 'Board', 'p', 'P', 'Hush-tongs', 'connected', 'a', 1);
              INSERT INTO srv_slack(id, team, team_name, api, bot_user, secret, status, error, created_by, created_at)
                VALUES ('k1', 'T', 'Studio Slack', 'x', 'U', 'Hush-slack', 'connected', 'invalid_auth Hush-x', 'a', 1);
+             INSERT INTO srv_teams(id, tenant, tenant_name, client_id, secret, base, status, error, created_by, created_at)
+               VALUES ('tm1', 'Hush-tenant', 'Studio Teams', 'Hush-app', 'Hush-teams', '', 'sign_in', 'Hush-y', 'a', 1);
+             INSERT INTO srv_teams_out(link, kind, post, queued_at) VALUES ('Hush-link', 'new', 'Hush-post', {now});
+             UPDATE srv_teams_out SET state = 'failed';
              INSERT INTO srv_mcp(id, space, name, url, status, secret, created_by, created_at)
                VALUES ('m1', 's', 'Docs', 'https://mcp.example/Hush-mcp', 'needs sign-in', 'Hush-mcp2', 'a', 1);
              INSERT INTO srv_t3(id, space, name, base, secret, status, created_by, created_at)
@@ -268,9 +272,10 @@ fn the_dashboard_has_no_secrets_or_content() {
     assert_eq!(conn("Team camp")["error"]["code"], "their_error");
     assert_eq!(conn("Studio Slack")["error"]["code"], "sign_in");
     assert_eq!(conn("Docs")["state"], "sign_in");
+    assert_eq!(conn("Studio Teams")["state"], "sign_in");
     assert_eq!(conn("Drive")["state"], "error");
     assert_eq!(conn("telegram")["last_success_at"], Value::Null);
-    assert_eq!(d["connectors"]["total"], 11);
+    assert_eq!(d["connectors"]["total"], 12);
     let q = |id: &str| {
         d["queues"]
             .as_array()
@@ -282,6 +287,8 @@ fn the_dashboard_has_no_secrets_or_content() {
     };
     assert_eq!(q("email")["waiting"], 1);
     assert_eq!(q("email")["failed_24h"], 1);
+    assert_eq!(q("teams")["waiting"], 0);
+    assert_eq!(q("teams")["failed_24h"], 1);
     assert_eq!(q("federation")["waiting"], 1);
     assert!(q("federation")["failed_24h"].is_null());
     let p = &d["federation"]["peers"][0];

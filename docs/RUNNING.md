@@ -708,6 +708,92 @@ messages to show as them (and Slack mentions to reach them) runs
 `slack_link_me` and sends the code to the app in Slack. A server admin
 can match people instead: `slack_people` lists who has been seen with
 their email, and `slack_confirm user=U… account=@aiko` links one.
+
+### Connecting Microsoft Teams
+
+This links channels of your organisation's own Teams with spaces. Four
+things are made at Microsoft: an app registration, a bot, a Teams app
+package, and the app's place in each team. Your server needs a public
+https address (`--public-url`) that Microsoft can reach. You need an
+account that may register apps in Entra and make an Azure Bot in an Azure
+subscription, and the Teams admin may have to allow custom apps.
+
+1. **Register the app.** In the [Entra admin center](https://entra.microsoft.com),
+   App registrations, New registration: name it Blastfurnace and choose
+   accounts in this organisational directory only (single tenant). Copy
+   the **Application (client) ID** and the **Directory (tenant) ID**.
+   Under Certificates & secrets make a client secret and copy its
+   **Value** (it's shown once; note when it expires). Add no API
+   permissions.
+2. **Connect it here**, as a server admin:
+
+   ```bash
+   blastfurnace teams_connect tenant=<tenant id> client_id=<client id> client_secret=<value>
+   ```
+
+   The answer has the `events_url` and the app's `manifest`
+   (`blastfurnace teams_manifest` shows them again).
+3. **Make the bot.** In the [Azure portal](https://portal.azure.com),
+   create an **Azure Bot**: type Single Tenant, use the existing app
+   registration, and give the two IDs from step 1. Under Configuration set
+   the **Messaging endpoint** to the `events_url`
+   (`https://blastfurnace.example.com/v1/teams/events`). Under Channels
+   add **Microsoft Teams** (commercial).
+4. **Package the Teams app.** Save the `manifest` as `manifest.json`
+   beside `color.png` and `outline.png` from `docs/teams-app/` (use your
+   own icons if you like: 192×192, and 32×32 white on transparent), put
+   your organisation's name and policy pages under `developer`, and zip
+   the three files without a folder:
+
+   ```bash
+   zip -j blastfurnace-teams.zip manifest.json color.png outline.png
+   ```
+
+   `docs/teams-app/manifest.json` is the same file with made-up ids.
+5. **Upload it.** In the Teams admin center, Teams apps, Manage apps,
+   Upload new app; or in Teams, Apps, Manage your apps, Upload an app, if
+   custom app upload is allowed for you. Team owners must be allowed to
+   consent to apps for their teams (resource-specific consent).
+6. **Add it to each team** you want to link: Apps, Blastfurnace, Add to a
+   team. The team's owner is shown the one permission it asks for, to read
+   this team's channel messages.
+
+Then, in each space, a space admin picks a channel, links it and, if they
+like, imports recent history:
+
+```bash
+blastfurnace teams_channels
+```
+
+```bash
+blastfurnace teams_link space=s_… team=19:… channel=19:…
+```
+
+```bash
+blastfurnace teams_backfill link=… limit=200
+```
+
+A team shows up once the app was added to it after the messaging endpoint
+was set; if one is missing, write a message in it, or remove the app and
+add it again. Only standard channels can be linked. Each person who wants
+their Teams messages to show as them runs `teams_link_me` and sends the
+code to the app in a Teams chat. A server admin can match people instead:
+`teams_people` lists who has been seen, and
+`teams_confirm user=… account=@aiko` links one.
+
+When the client secret expires, `teams_status` says `sign_in` and messages
+wait up to a day: make a new secret and run `teams_connect` again with it.
+
+**Trying it without Microsoft.** A debug build has a stand-in that plays
+Microsoft on this machine:
+
+```bash
+cargo run -p blastfurnace-server --example teams_standin -- 9100 http://127.0.0.1:8787
+```
+
+It prints the `teams_connect` line to use and how to write a message in
+its one team. Release builds refuse it.
+
 ### Linking Buzz (Flux)
 
 Flux links spaces with Buzz channels over Nostr. The server makes its own

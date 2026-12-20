@@ -360,6 +360,15 @@ don't edit by hand.
 | `slack_link_me` | `{unlink?}` | a one-time code (15 minutes) to send the Slack app in a direct message, so your Slack messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Slack identity |  | no | yes |
 | `slack_people` | `{connection?}` | Slack people seen, for matching to accounts (server admins): [{connection, user, name, avatar, email, account, handle}] |  | no | yes |
 | `slack_confirm` | `{user, account?, connection?}` | link a Slack person (U…) to an account (id or @handle), say after checking their email matches; without account, unlink (server admins) |  | no | yes |
+| `teams_manifest` | `{connection?}` | the Teams app's manifest.json again, to zip with its icons and upload (server admins) -> {manifest, events_url, how} |  | no | yes |
+| `teams_status` | `{}` | Microsoft Teams connections: {connected, connections: [{id, tenant, tenant_name, status: connected\|sign_in, links, teams (how many the app is in), last_event, error?, events_url?, consent_url?}], events_url?}; never secrets |  | no | yes |
+| `teams_disconnect` | `{connection?}` | disconnect Microsoft Teams and unlink its channels (server admins); posts stay |  | no | yes |
+| `teams_channels` | `{connection?, query?}` | channels of the teams the app was added to, to pick one to link (space admins): [{connection, team, team_name, channel, channel_name, kind: standard\|private\|shared, available, reason? (why it can't be linked), linked}]; query matches team and channel names |  | no | yes |
+| `teams_link` | `{space, team, channel, connection?, outbound?}` | link a Teams channel (both ids from teams_channels) to a space (space admins); adds @furnace as an agent. Messages become Discussion posts and replies comments, with a teams_message card; posts and comments written in the space go to Teams under the writer's name (posts to the space's first outbound channel) -> {id, connection, space, team, team_name, channel, channel_name, outbound, note?} |  | yes | yes |
+| `teams_links` | `{space?}` | linked Teams channels: [{id, connection, space, team, team_name, channel, channel_name, outbound, error, created_at}] |  | yes | yes |
+| `teams_unlink` | `{link}` | stop bridging a Teams channel (space admins); posts stay |  | no | yes |
+| `teams_backfill` | `{link, limit?, replies?}` | import a linked Teams channel's recent history, oldest first (space admins): limit top-level messages (default 100, at most 1000) and, unless replies is false, up to 50 threads -> {posts, comments, read, threads} |  | no | yes |
+| `teams_people` | `{connection?}` | Teams people seen, for matching to accounts (server admins): [{connection, user, name, account, handle}] |  | no | yes |
 | `flux_status` | `{}` | Flux, the Buzz/Nostr link: {enabled, pubkey, npub, company, endpoint, node, relays: [{url, state, authed, queued, failed, refused, last_event, relay_pubkey, error?}], links, announcement} |  | no | yes |
 | `flux_link` | `{space, relays, group, mode?, name?, outbound?, backfill_hours?}` | link a space to a Buzz channel (Master Smiths): relays are wss:// addresses (a list or comma-separated), group the channel's NIP-29 id (h tag), mode forum (roots become posts, replies comments) or stream (a chat: each day's messages on one post). Adds @furnace as an agent. The link is pending until the channel's admin adds the furnace's npub -> {id, space, relays, group, mode, state, furnace: {pubkey, npub}, next} |  | yes | yes |
 | `flux_links` | `{space?}` | Buzz links: [{id, space, relays, group, group_id, mode, state, outbound, node, error, last_event, refused, queued, bridged, created_by, created_at}] |  | yes | yes |
@@ -587,5 +596,6 @@ A `tools/call` for one answers "no tool called …".
 `noise_apply`, `noise_undo`, `pair_approve`, `pair_claim`,
 `pair_reject`, `pair_start`, `pair_status`, `register`, `revoke_device`,
 `run_permission`, `set_firewall`, `set_maester`, `sign_in`, `sign_out`,
-`signup_settings`, `skill_pull`, `skills_sync` and `space_hook_create`.
+`signup_settings`, `skill_pull`, `skills_sync`, `space_hook_create`,
+`teams_confirm`, `teams_connect` and `teams_link_me`.
 <!-- generated:mcp-person-only end -->

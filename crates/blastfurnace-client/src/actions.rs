@@ -359,6 +359,18 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("slack_link_me", "{unlink?}: a one-time code (15 minutes) to send the Slack app in a direct message, so your Slack messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Slack identity"),
     ("slack_people", "{connection?}: Slack people seen, for matching to accounts (server admins): [{connection, user, name, avatar, email, account, handle}]"),
     ("slack_confirm", "{user, account?, connection?}: link a Slack person (U…) to an account (id or @handle), say after checking their email matches; without account, unlink (server admins)"),
+    ("teams_connect", "{tenant, client_id, client_secret}: connect the server to your organisation's Microsoft Teams (server admins), with a single-tenant app from Entra that has an Azure Bot. tenant is its Directory (tenant) ID or a domain of it. The secret is checked, kept in the server's encrypted database and never answered -> {id, tenant, tenant_name, status, events_url (the bot's messaging endpoint), consent_url: null (no organisation-wide consent is needed), manifest (the Teams app to upload), how}"),
+    ("teams_manifest", "{connection?}: the Teams app's manifest.json again, to zip with its icons and upload (server admins) -> {manifest, events_url, how}"),
+    ("teams_status", "{}: Microsoft Teams connections: {connected, connections: [{id, tenant, tenant_name, status: connected|sign_in, links, teams (how many the app is in), last_event, error?, events_url?, consent_url?}], events_url?}; never secrets"),
+    ("teams_disconnect", "{connection?}: disconnect Microsoft Teams and unlink its channels (server admins); posts stay"),
+    ("teams_channels", "{connection?, query?}: channels of the teams the app was added to, to pick one to link (space admins): [{connection, team, team_name, channel, channel_name, kind: standard|private|shared, available, reason? (why it can't be linked), linked}]; query matches team and channel names"),
+    ("teams_link", "{space, team, channel, connection?, outbound?}: link a Teams channel (both ids from teams_channels) to a space (space admins); adds @furnace as an agent. Messages become Discussion posts and replies comments, with a teams_message card; posts and comments written in the space go to Teams under the writer's name (posts to the space's first outbound channel) -> {id, connection, space, team, team_name, channel, channel_name, outbound, note?}"),
+    ("teams_links", "{space?}: linked Teams channels: [{id, connection, space, team, team_name, channel, channel_name, outbound, error, created_at}]"),
+    ("teams_unlink", "{link}: stop bridging a Teams channel (space admins); posts stay"),
+    ("teams_backfill", "{link, limit?, replies?}: import a linked Teams channel's recent history, oldest first (space admins): limit top-level messages (default 100, at most 1000) and, unless replies is false, up to 50 threads -> {posts, comments, read, threads}"),
+    ("teams_link_me", "{unlink?}: a one-time code (15 minutes) to send the app in a Teams chat, so your Teams messages show as you and @mentions reach you -> {code, expires_at, how}; with unlink, forget your Teams identity"),
+    ("teams_people", "{connection?}: Teams people seen, for matching to accounts (server admins): [{connection, user, name, account, handle}]"),
+    ("teams_confirm", "{user, account?, connection?}: link a Teams person (user from teams_people) to an account (id or @handle), once you know who they are; without account, unlink (server admins)"),
     ("flux_status", "{}: Flux, the Buzz/Nostr link: {enabled, pubkey, npub, company, endpoint, node, relays: [{url, state, authed, queued, failed, refused, last_event, relay_pubkey, error?}], links, announcement}"),
     ("flux_link", "{space, relays, group, mode?, name?, outbound?, backfill_hours?}: link a space to a Buzz channel (Master Smiths): relays are wss:// addresses (a list or comma-separated), group the channel's NIP-29 id (h tag), mode forum (roots become posts, replies comments) or stream (a chat: each day's messages on one post). Adds @furnace as an agent. The link is pending until the channel's admin adds the furnace's npub -> {id, space, relays, group, mode, state, furnace: {pubkey, npub}, next}"),
     ("flux_links", "{space?}: Buzz links: [{id, space, relays, group, group_id, mode, state, outbound, node, error, last_event, refused, queued, bridged, created_by, created_at}]"),
@@ -752,6 +764,24 @@ fn deps_of(v: &Value) -> Result<Option<Vec<TaskDep>>> {
         Value::Array(a) => Some(a.iter().map(one).collect::<Result<_>>()?),
         x => bail!("bad depends_on: {x}"),
     })
+}
+
+/// Adds @furnace to a space as an agent, where a bridge needs it to sign
+/// the posts that messages from outside become.
+fn add_furnace(c: &Client, space: &str) -> Result<()> {
+    let bot = c
+        .with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?
+        .unwrap_or_else(|| "a_furnace".into());
+    if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
+        c.submit_now(
+            space,
+            Op::MemberSet {
+                account: bot,
+                role: Role::Agent,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn os(v: &Value, k: &str) -> Option<String> {
@@ -3147,10 +3177,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             let space = s(r, "space")?;
             // @furnace signs the posts Slack's messages become.
-            let bot = c.with_store(|st| Ok(st.account_by_handle("furnace")?.map(|a| a.id)))?.unwrap_or_else(|| "a_furnace".into());
-            if !c.with_store(|st| Ok(st.role(space, &bot)?.is_some()))? {
-                c.submit_now(space, Op::MemberSet { account: bot, role: Role::Agent })?;
-            }
+            add_furnace(c, space)?;
             let mut b = json!({"space": space, "channel": s(r, "channel")?});
             if let Some(v) = os(r, "connection") {
                 b["connection"] = json!(v);
@@ -3192,6 +3219,78 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "slack_confirm" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/slack/people", &json!({"user": s(r, "user")?, "account": os(r, "account"), "connection": os(r, "connection")}))
+        }
+        "teams_connect" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"tenant": s(r, "tenant")?, "client_id": s(r, "client_id")?, "client_secret": s(r, "client_secret")?});
+            if let Some(v) = os(r, "base") {
+                b["base"] = json!(v);
+            }
+            c.post_long(&sess, "/v1/teams", &b, std::time::Duration::from_secs(100))
+        }
+        "teams_status" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/teams", std::time::Duration::from_secs(20))
+        }
+        "teams_manifest" | "teams_people" => {
+            let sess = c.require_session()?;
+            let what = if r["action"] == "teams_manifest" { "manifest" } else { "people" };
+            let q = os(r, "connection").map(|x| format!("?connection={}", urlencoding(&x))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/teams/{what}{q}"), std::time::Duration::from_secs(20))
+        }
+        "teams_disconnect" => {
+            let sess = c.require_session()?;
+            let q = os(r, "connection").map(|x| format!("?connection={}", urlencoding(&x))).unwrap_or_default();
+            c.delete(&sess, &format!("/v1/teams{q}"))
+        }
+        "teams_channels" => {
+            let sess = c.require_session()?;
+            let q: Vec<String> = ["connection", "query"]
+                .iter()
+                .filter_map(|k| os(r, k).map(|v| format!("{k}={}", urlencoding(&v))))
+                .collect();
+            c.get(&sess, &format!("/v1/teams/channels?{}", q.join("&")), std::time::Duration::from_secs(120))
+        }
+        "teams_link" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            add_furnace(c, space)?;
+            let mut b = json!({"space": space, "team": s(r, "team")?, "channel": s(r, "channel")?});
+            if let Some(v) = os(r, "connection") {
+                b["connection"] = json!(v);
+            }
+            if let Some(v) = r["outbound"].as_bool() {
+                b["outbound"] = json!(v);
+            }
+            c.post_long(&sess, "/v1/teams/links", &b, std::time::Duration::from_secs(100))
+        }
+        "teams_links" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/teams/links{q}"), std::time::Duration::from_secs(20))
+        }
+        "teams_unlink" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/teams/links/{}", urlencoding(s(r, "link")?)))
+        }
+        "teams_backfill" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            if let Some(n) = r["limit"].as_u64() {
+                b["limit"] = json!(n);
+            }
+            if let Some(v) = r["replies"].as_bool() {
+                b["replies"] = json!(v);
+            }
+            c.post_long(&sess, &format!("/v1/teams/links/{}/backfill", urlencoding(s(r, "link")?)), &b, std::time::Duration::from_secs(600))
+        }
+        "teams_link_me" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/teams/link_me", &json!({"unlink": r["unlink"].as_bool().unwrap_or(false)}))
+        }
+        "teams_confirm" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/teams/people", &json!({"user": s(r, "user")?, "account": os(r, "account"), "connection": os(r, "connection")}))
         }
         "flux_status" => {
             let sess = c.require_session()?;

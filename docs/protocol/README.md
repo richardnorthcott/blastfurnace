@@ -66,6 +66,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Project tools (`tongs`)](integrations.md#project-tools-tongs)
   - [Basecamp (`basecamp`)](integrations.md#basecamp-basecamp)
   - [Slack (`slack`)](integrations.md#slack-slack)
+  - [Microsoft Teams (`teams`)](integrations.md#microsoft-teams-teams)
   - [Messaging channels (`channels`, `channels.inbound`)](integrations.md#messaging-channels-channels-channelsinbound)
   - [Integrations (`integrations`, `rest.writes`, `space_hooks`)](integrations.md#integrations-integrations-restwrites-space_hooks)
   - [File stores: OneDrive and SharePoint (`files.browse`)](integrations.md#file-stores-onedrive-and-sharepoint-filesbrowse)
