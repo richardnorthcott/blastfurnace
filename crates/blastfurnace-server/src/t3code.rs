@@ -1497,8 +1497,8 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     let all: Vec<Value> = list["threads"].as_array().cloned().unwrap_or_default();
     let mut threads: Vec<Value> = all
         .iter()
-        .cloned()
         .filter(|t| t["updatedAt"].as_str().unwrap_or("") > since.as_str())
+        .cloned()
         .collect();
     threads.sort_by(|a, b| {
         a["updatedAt"]
