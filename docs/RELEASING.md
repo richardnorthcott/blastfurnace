@@ -12,6 +12,12 @@ Blastfurnace follows [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATC
 - The **protocol** has its own version number, sent by servers in their
   capability list, so a client can tell what a server speaks no matter
   which build it runs. Events written by any older version stay readable.
+- **Events written by a newer version** (a new op kind, or new members
+  of one) are kept unread by apps that can't read them yet, which say how
+  many and catch up when they are updated (spec §4.7). That holds for
+  apps from 1.0 on. Apps released before 1.0 stop syncing at an op kind
+  they don't know, and nothing in a later release can change copies
+  already installed: those people have to update.
 
 All crates in the workspace share one version.
 

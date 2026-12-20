@@ -296,6 +296,15 @@ before anything else, a client or a peer server reads
   side has is left unused, never an error; apps hide what needs it. A
   newer version of a feature still answers every older version's
   requests, so both sides use the lower of their two numbers.
+- **Events an app can't read yet** (an op kind or members from a newer
+  version) don't stop its sync. It checks their signature from the JSON
+  as sent, keeps them aside, says "N items need a newer version" in
+  `sync` and `status` (`needs_newer`, and `needs_newer_about` with the
+  spaces), and makes their spaces again from the log once it is updated.
+  An entry of a kind it knows that doesn't verify is still refused, and
+  one of an unknown kind that doesn't verify is kept but flagged as
+  unchecked. Apps released before 1.0 can't do this: they stop at the
+  first unknown kind. Spec §4.7.
 - **`software`** is for people and bug reports. Decisions use `version`
   and `features`, never the software version.
 - **Unknown fields are ignored**, so the document can grow without a new

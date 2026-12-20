@@ -23,6 +23,15 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
   that its author could delete the item. The server can't pass off an
   unsigned event as a redacted one; it could still alter the structure
   (parent, kind) of a deleted item for a replica that never saw it.
+- An event made by a newer version, which an app can't read yet, is
+  kept unapplied only when its author's device signed it as sent; the app
+  counts it and says so ("N items need a newer version"). The server
+  can't hide an event by mangling it: one of a known kind that doesn't
+  verify is refused (a security warning), and one renamed to an unknown
+  kind is kept, flagged as unchecked and counted as a security warning.
+  It can still withhold an event altogether, as it always could. Kept
+  entries stay in the encrypted library; a delete of what they are about
+  takes their words at once.
 - Cards (structured content with buttons) can be posted by any writer, so
   their buttons may only run a short list of actions that act on the
   card's own post (react, resolve, comment on or close the linked issue,
