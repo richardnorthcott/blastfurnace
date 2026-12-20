@@ -26,9 +26,9 @@ requests, which are free; each such pull request is checked with
 
 `scripts/release.sh` needs, already installed (it never installs
 anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
-`reuse` for the licence check (`pip install "reuse[charset-normalizer]"`;
-`scripts/check.sh` skips it, with a note, when it's missing), and `gh` to
-publish. For each platform:
+`reuse` for the licence check (`pip install "reuse[charset-normalizer]"`),
+`node` to check the web client's syntax, and `gh` to publish. It runs
+`scripts/check.sh --strict`, which fails when one of them is missing. For each platform:
 
 | Target | Needs |
 | --- | --- |
@@ -56,7 +56,7 @@ publish. For each platform:
    ```
 
 4. Run `scripts/release.sh` on the tagged commit. It runs
-   `scripts/check.sh` (skip it with `--skip-check` if you just ran it),
+   `scripts/check.sh --strict` (skip it with `--skip-check` if you just ran it),
    builds the web client's WebAssembly and then
    `cargo build --locked --release` of `blastfurnace-server` and
    `blastfurnace-cli` for each target it can, with `-j2` (`JOBS` changes

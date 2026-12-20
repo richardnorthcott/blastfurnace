@@ -1,0 +1,95 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+#
+# Builds the real programs and tries them together: starts a server, makes
+# an account, a space and a post with the command line client, reads the
+# post back after restarting the server, and runs the conformance suite
+# against it. Everything stays on this machine (127.0.0.1) and in a
+# temporary folder that is deleted at the end.
+#
+#   scripts/smoke.sh              debug build
+#   scripts/smoke.sh --release    release build, as people install it
+#
+# JOBS (default 2) sets cargo's -j; PORT picks the server's port.
+set -eu
+cd "$(dirname "$0")/.."
+JOBS="${JOBS:-2}"
+PORT="${PORT:-$((20000 + $$ % 20000))}"
+PROFILE=debug
+FLAG=
+case "${1:-}" in
+    "") ;;
+    --release) PROFILE=release FLAG=--release ;;
+    *) echo "usage: scripts/smoke.sh [--release]" >&2; exit 2 ;;
+esac
+
+# shellcheck disable=SC2086 # FLAG is empty or one word
+cargo build -j "$JOBS" --locked $FLAG \
+    -p blastfurnace-server -p blastfurnace-cli -p blastfurnace-conformance
+BIN="${CARGO_TARGET_DIR:-target}/$PROFILE"
+URL="http://127.0.0.1:$PORT"
+DIR="$(mktemp -d)"
+PID=
+
+stop() {
+    [ -n "$PID" ] || return 0
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+    PID=
+}
+finish() {
+    code=$?
+    stop
+    if [ "$code" != 0 ]; then
+        echo "The smoke test failed. The end of the server's output:" >&2
+        tail -n 40 "$DIR/server.log" >&2 2>/dev/null || true
+    fi
+    rm -rf "$DIR"
+    exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+start() {
+    "$BIN/blastfurnace-server" --data "$DIR/server" serve --listen "127.0.0.1:$PORT" \
+        --open-registration --no-bonjour --tailscale off >>"$DIR/server.log" 2>&1 &
+    PID=$!
+    tries=0
+    until curl -fsS "$URL/.well-known/blastfurnace" >"$DIR/hello.json" 2>/dev/null; do
+        kill -0 "$PID" 2>/dev/null || { echo "the server stopped" >&2; exit 1; }
+        tries=$((tries + 1))
+        [ "$tries" -lt 120 ] || { echo "no answer from $URL in a minute" >&2; exit 1; }
+        sleep 0.5
+    done
+    # Another program on this port would answer too; ours must still run.
+    kill -0 "$PID"
+}
+bf() { BLASTFURNACE_HOME="$DIR/client" "$BIN/blastfurnace" "$@"; }
+
+"$BIN/blastfurnace-server" --version
+"$BIN/blastfurnace" --version
+start
+BLASTFURNACE_PASSWORD="smoke test only $$" bf register server="$URL" handle=smoke name=Smoke >/dev/null
+bf create_space name=Smoke >"$DIR/space.json"
+SPACE="$(grep -o 's_[A-Za-z0-9_-]*' "$DIR/space.json" | head -n 1)"
+[ -n "$SPACE" ] || { echo "create_space answered no space" >&2; cat "$DIR/space.json" >&2; exit 1; }
+bf post space="$SPACE" title="Smoke test" body="Written by scripts/smoke.sh" >/dev/null
+bf sync >/dev/null
+
+stop
+start
+# A second, empty device: what it finds came from the restarted server.
+rm -rf "$DIR/client"
+BLASTFURNACE_PASSWORD="smoke test only $$" bf sign_in server="$URL" handle=smoke >/dev/null
+bf sync >/dev/null
+bf find query=Smoke >"$DIR/found.json"
+grep -q "Smoke test" "$DIR/found.json" || {
+    echo "the post wasn't there after a restart" >&2
+    cat "$DIR/found.json" >&2
+    exit 1
+}
+echo "A post written before a restart is there after it."
+
+"$BIN/blastfurnace-conformance" --server "$URL"
+echo "Smoke test passed."
