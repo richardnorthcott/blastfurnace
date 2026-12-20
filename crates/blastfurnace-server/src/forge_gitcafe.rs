@@ -259,7 +259,10 @@ impl From<Refused> for ApiError {
         if r.status == 0 {
             return ApiError(code, format!("the forge didn't answer: {text}"));
         }
-        ApiError(code, format!("the forge refused that ({}): {text}", r.status))
+        ApiError(
+            code,
+            format!("the forge refused that ({}): {text}", r.status),
+        )
     }
 }
 
@@ -285,12 +288,14 @@ async fn once(t: &Target, c: &Call) -> Result<Value, Refused> {
         .await
         .map_err(|_| lost("GitCafe couldn't be reached".into()))?;
     let method = reqwest::Method::from_bytes(c.method.as_bytes()).expect("known method");
-    let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", t.token))
-        .map_err(|_| Refused {
-            status: 401,
-            code: String::new(),
-            detail: "that token can't be sent".into(),
-            wait: None,
+    let mut auth =
+        reqwest::header::HeaderValue::from_str(&format!("Bearer {}", t.token)).map_err(|_| {
+            Refused {
+                status: 401,
+                code: String::new(),
+                detail: "that token can't be sent".into(),
+                wait: None,
+            }
         })?;
     auth.set_sensitive(true);
     let mut req = http
@@ -1222,7 +1227,11 @@ async fn pre_read(t: &Target, p: &Value, want_item: bool, want_part: bool) -> Re
                     .await
                     .ok()?;
                 let id = p["commentId"].as_str()?;
-                l["items"].as_array()?.iter().find(|c| c["id"] == id).cloned()
+                l["items"]
+                    .as_array()?
+                    .iter()
+                    .find(|c| c["id"] == id)
+                    .cloned()
             }
             _ => None,
         }
@@ -1260,8 +1269,7 @@ pub(crate) async fn webhook(srv: Shared, id: String, h: HeaderMap, body: Bytes) 
                 &body,
                 now_ms() / 1000,
             )?;
-            let p: Value =
-                serde_json::from_slice(&body).context("invalid: the body isn't JSON")?;
+            let p: Value = serde_json::from_slice(&body).context("invalid: the body isn't JSON")?;
             ensure!(
                 p["type"] == event.as_str()
                     && p["id"]
@@ -1753,8 +1761,10 @@ pub fn routes() -> Router<Shared> {
 /// Forgets what was kept for a connection that was removed.
 pub(crate) fn forget(s: &Store, hook: &str) -> Result<()> {
     for t in ["seen", "items", "runs", "merges"] {
-        s.conn()
-            .execute(&format!("DELETE FROM srv_gitcafe_{t} WHERE hook = ?1"), [hook])?;
+        s.conn().execute(
+            &format!("DELETE FROM srv_gitcafe_{t} WHERE hook = ?1"),
+            [hook],
+        )?;
     }
     Ok(())
 }
@@ -2222,10 +2232,17 @@ async fn follow(srv: &Shared, t: &Target, row: &Row) -> Result<Value, ApiError> 
     blocking(move || {
         with_ctx(&s2, &r.hook, |cx| {
             if cx.card_label(&r.post)?.as_deref() == Some("Open") {
-                let who = cx.store.person(&r.account).map(|p| p.name).unwrap_or_default();
+                let who = cx
+                    .store
+                    .person(&r.account)
+                    .map(|p| p.name)
+                    .unwrap_or_default();
                 cx.note(
                     &r.post,
-                    format!("{who} asked GitCafe to merge it into `{}` ({}); GitCafe is still merging", r.target, r.strategy),
+                    format!(
+                        "{who} asked GitCafe to merge it into `{}` ({}); GitCafe is still merging",
+                        r.target, r.strategy
+                    ),
                 )?;
                 cx.card_state(&r.post, "Merging", true)?;
             }
@@ -2410,9 +2427,9 @@ async fn sweep_merges(srv: &Shared) -> Result<()> {
             // A delivery said so.
             _ if shown => Ok(()),
             Some(Stand::Failed(why)) => Err(why),
-            _ if age > LOST_MS => {
-                Err("GitCafe didn't say how it went in a day; look there before merging again".into())
-            }
+            _ if age > LOST_MS => Err(
+                "GitCafe didn't say how it went in a day; look there before merging again".into(),
+            ),
             _ => {
                 srv.with_store(|s| {
                     s.conn().execute(
@@ -2523,7 +2540,12 @@ mod tests {
             assert!(!ok(ts, &sign(secret, ts, body), body, secret), "{ts}");
         }
         assert!(ok("999701", &sign(secret, "999701", body), body, secret));
-        assert!(!ok("+1000000", &sign(secret, "+1000000", body), body, secret));
+        assert!(!ok(
+            "+1000000",
+            &sign(secret, "+1000000", body),
+            body,
+            secret
+        ));
         // No secret accepts nothing, even a signature made with none.
         assert!(!ok("1000000", &sign("", "1000000", body), body, ""));
         assert!(verify(secret, None, Some(&sig), body.as_bytes(), now).is_err());
@@ -2572,7 +2594,10 @@ mod tests {
             Some("r1")
         );
         assert!(check_repo(&hook(None), &p("r1", "other")).is_err());
-        assert_eq!(check_repo(&hook(Some("r1")), &p("r1", "app")).unwrap(), None);
+        assert_eq!(
+            check_repo(&hook(Some("r1")), &p("r1", "app")).unwrap(),
+            None
+        );
         // The name went to another repository.
         assert!(check_repo(&hook(Some("r1")), &p("r2", "app")).is_err());
         let bare = json!({"type": "pull.created", "repository": {"id": "r1", "orgId": "o"}});
@@ -2604,7 +2629,11 @@ mod tests {
             ("completed", "closed"),
             ("canceled", "closed"),
         ] {
-            let k = if st == "started" { "stateType" } else { "state" };
+            let k = if st == "started" {
+                "stateType"
+            } else {
+                "state"
+            };
             assert_eq!(snap(&json!({k: st})).state.as_deref(), Some(want));
         }
         assert_eq!(snap(&json!({})).state, None);

@@ -230,13 +230,7 @@ fn answer(
                 v[k] = x.clone();
             }
         }
-        let b = event_body(
-            &s,
-            &ty,
-            n,
-            "ken",
-            body["more"].clone(),
-        );
+        let b = event_body(&s, &ty, n, "ken", body["more"].clone());
         let (url, secret) = s.hook.clone();
         drop(s);
         let (code, v) = send(&url, &ty, now(), |t| hmac(&secret, t.as_bytes()), &b);
@@ -265,7 +259,8 @@ fn answer(
             )
         }
         ("GET", ["orgs", "kiln", "members"]) => {
-            let role = |h: &str, r: &str| json!({"actorId": format!("u-{h}"), "handle": h, "role": r});
+            let role =
+                |h: &str, r: &str| json!({"actorId": format!("u-{h}"), "handle": h, "role": r});
             return j(
                 200,
                 json!({"items": [role("ken", "org-member-read"), role("mal", "org-outside-collaborator")], "next": null}),
@@ -656,9 +651,8 @@ fn gitcafe_takes_nothing_before_its_secret() {
     }
     w.cafe.pull(7, "Churn faster", "ken");
     let ev = w.cafe.event("pull.created", 7, "ken", json!({}));
-    let needs = |c: &Client| {
-        ok(c, json!({"action": "forges"}))["other_repos"][0]["needs_secret"].clone()
-    };
+    let needs =
+        |c: &Client| ok(c, json!({"action": "forges"}))["other_repos"][0]["needs_secret"].clone();
     assert_eq!(needs(&w.aiko), true);
     // Signed with nothing, or with anything: refused, to be sent again later.
     for s in ["", SECRET] {
@@ -745,9 +739,12 @@ fn gitcafe_takes_nothing_before_its_secret() {
     other["repository"]["id"] = json!("repo-2");
     assert_eq!(w.send(&other).0, 403);
     // Too big.
-    let big = w
-        .cafe
-        .event("pull.created", 7, "ken", json!({"pad": "x".repeat(2_200_000)}));
+    let big = w.cafe.event(
+        "pull.created",
+        7,
+        "ken",
+        json!({"pad": "x".repeat(2_200_000)}),
+    );
     assert_eq!(w.send(&big).0, 413);
     // A new secret replaces the old one at once.
     let v = set(&w.aiko, "made-up-webhook-secret-for-tests-02");
@@ -776,7 +773,9 @@ fn gitcafe_events_without_a_token() {
     // An edit, new commits and a close, delivered in the wrong order.
     w.cafe
         .change(true, 7, |v| v["title"] = json!("Churn much faster"));
-    let edited = w.cafe.event("pull.updated", 7, "ken", json!({"changes": {"title": "x"}}));
+    let edited = w
+        .cafe
+        .event("pull.updated", 7, "ken", json!({"changes": {"title": "x"}}));
     w.cafe.change(true, 7, |v| v["headOid"] = json!(sha(701)));
     let pushed = w.cafe.event("pull.synchronized", 7, "ken", json!({}));
     w.cafe.change(true, 7, |v| v["state"] = json!("closed"));
@@ -798,8 +797,10 @@ fn gitcafe_events_without_a_token() {
     w.cafe.change(true, 7, |v| v["draft"] = json!(false));
     w.tell("pull.ready", 7, "ken", json!({}));
     // Comments, plain and on a line; the same comment only once.
-    let c = |id: &str, body: &str, path: Value| json!({"commentId": id, "comment": {"id": id, "threadId": "t", "body": body,
-        "version": 1, "authorActorId": "u-rita", "reviewId": null, "path": path, "line": 12, "hidden": false, "deleted": false}});
+    let c = |id: &str, body: &str, path: Value| {
+        json!({"commentId": id, "comment": {"id": id, "threadId": "t", "body": body,
+        "version": 1, "authorActorId": "u-rita", "reviewId": null, "path": path, "line": 12, "hidden": false, "deleted": false}})
+    };
     w.tell(
         "pull.comment_created",
         7,
@@ -813,10 +814,12 @@ fn gitcafe_events_without_a_token() {
         c("c2", "Why this?", json!("src/churn.rs")),
     );
     // Reviews: an older verdict that comes late doesn't replace a newer one.
-    let r = |id: &str, verdict: &str, at: &str| json!({"createdAt": at, "review": {"id": id, "verdict": verdict, "body": "See below",
+    let r = |id: &str, verdict: &str, at: &str| {
+        json!({"createdAt": at, "review": {"id": id, "verdict": verdict, "body": "See below",
         "authorActorId": "u-rita", "commitOid": sha(701)}, "inlineCommentCount": 2,
         "inlineComments": [{"id": "c2", "body": "Why this?", "path": "src/churn.rs", "line": 12},
-            {"id": "c3", "body": "And this?", "path": "src/lid.rs", "line": 3}]});
+            {"id": "c3", "body": "And this?", "path": "src/lid.rs", "line": 3}]})
+    };
     w.tell(
         "pull.review_submitted",
         7,
@@ -842,8 +845,10 @@ fn gitcafe_events_without_a_token() {
     assert_eq!(row["merging"], false);
 
     // Buildkite runs: for this head, newest version of each run.
-    let run = |id: &str, state: &str, version: i64, commit: String| json!({"run": {"id": id, "provider": "buildkite", "context": format!("ci/{id}"),
-        "commitOid": commit, "state": state, "version": version, "externalUrl": "https://ci.example/1"}});
+    let run = |id: &str, state: &str, version: i64, commit: String| {
+        json!({"run": {"id": id, "provider": "buildkite", "context": format!("ci/{id}"),
+        "commitOid": commit, "state": state, "version": version, "externalUrl": "https://ci.example/1"}})
+    };
     w.tell("ci.run_updated", 0, "ci", run("a", "passed", 3, sha(701)));
     w.tell("ci.run_updated", 0, "ci", run("a", "running", 2, sha(701)));
     assert_eq!(w.pulls()[0]["checks"], "passed");
@@ -882,7 +887,8 @@ fn gitcafe_events_without_a_token() {
         .change(false, 3, |v| v["stateType"] = json!("completed"));
     w.tell("issue.closed", 3, "ken", json!({}));
     assert_eq!(w.state(&is), "Closed");
-    w.cafe.change(false, 3, |v| v["stateType"] = json!("started"));
+    w.cafe
+        .change(false, 3, |v| v["stateType"] = json!("started"));
     w.tell("issue.reopened", 3, "ken", json!({}));
     assert_eq!(w.state(&is), "Open");
     assert_eq!(w.id("enfour/butter#3: It splashes a lot"), is);
@@ -918,10 +924,7 @@ fn gitcafe_write_back() {
     // A comment goes out signed, and its delivery isn't echoed.
     let v = w.act(&pr, "comment", json!({"body": "Nice churn"}));
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(
-        v["result"]["url"],
-        format!("{}/{REPO}/pull/7", w.cafe.url)
-    );
+    assert_eq!(v["result"]["url"], format!("{}/{REPO}/pull/7", w.cafe.url));
     let sent = w.cafe.calls("POST", "/pulls/7/comments/");
     assert!(sent[0]["body"].as_str().unwrap().contains("**Aiko**"));
     w.act(&is, "comment", json!({"body": "Wear an apron"}));
@@ -956,7 +959,10 @@ fn gitcafe_write_back() {
     let v = w.act(&pr, "review", json!({"event": "approve"}));
     assert_eq!(v["ok"], true, "{v}");
     let r = &w.cafe.calls("POST", "/pulls/7/reviews")[0];
-    assert_eq!((&r["verdict"], &r["commitOid"]), (&json!("approve"), &json!(sha(700))));
+    assert_eq!(
+        (&r["verdict"], &r["commitOid"]),
+        (&json!("approve"), &json!(sha(700)))
+    );
     assert!(r["requestId"].is_string() && r["expectedVersion"].is_number());
     assert_eq!(w.pulls()[0]["review"], "approved");
     // New commits nobody here has seen: not approved, and the thread says so.
@@ -1045,7 +1051,10 @@ fn gitcafe_merges_what_was_seen_and_once() {
     assert!(asked(2).is_empty());
     // Agents may not, whatever the connection's token may do.
     let bot = w.member("bot", true);
-    let v = err(&bot, json!({"action": "forge_action", "post": two, "do": "merge"}));
+    let v = err(
+        &bot,
+        json!({"action": "forge_action", "post": two, "do": "merge"}),
+    );
     assert!(said(&v).contains("forbidden"), "{v}");
     let v = w.act(
         &two,
@@ -1091,12 +1100,11 @@ fn gitcafe_merges_what_was_seen_and_once() {
     );
     assert!(v["result"]["operation"].is_string());
     assert_eq!(w.state(&six), "Merging");
-    let row = w
-        .pulls()
-        .into_iter()
-        .find(|r| r["number"] == 6)
-        .unwrap();
-    assert_eq!((&row["state"], &row["merging"]), (&json!("open"), &json!(true)));
+    let row = w.pulls().into_iter().find(|r| r["number"] == 6).unwrap();
+    assert_eq!(
+        (&row["state"], &row["merging"]),
+        (&json!("open"), &json!(true))
+    );
     // Asked again: the same operation, not a second merge.
     let again = w.act(&six, "merge", json!({}));
     assert_eq!(again["result"]["operation"], v["result"]["operation"]);
@@ -1157,7 +1165,10 @@ fn gitcafe_accounts_sign_up() {
         &aiko,
         json!({"action": "git_people", "repo": format!("{}/kiln/oven", cafe.url), "token": "cafe-token-aiko"}),
     );
-    assert_eq!(v["people"][0], json!({"login": "cy", "name": "CY", "email": null}));
+    assert_eq!(
+        v["people"][0],
+        json!({"login": "cy", "name": "CY", "email": null})
+    );
 }
 
 /// Not a test: the stand-in on its own, to try an app against.

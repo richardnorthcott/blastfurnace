@@ -89,7 +89,13 @@ pub(crate) fn clip(t: &str, max: usize) -> String {
 
 /// The card on a pull request's or issue's post: what it is, and buttons
 /// that act on it through forge write-back (`forge_action`).
-pub(crate) fn forge_card(kind: &str, key: &str, url: &str, fields: Vec<(&str, String)>, open: bool) -> Card {
+pub(crate) fn forge_card(
+    kind: &str,
+    key: &str,
+    url: &str,
+    fields: Vec<(&str, String)>,
+    open: bool,
+) -> Card {
     let mut fields: Vec<CardField> = fields
         .into_iter()
         .filter(|(_, v)| !v.is_empty())
