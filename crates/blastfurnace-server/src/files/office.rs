@@ -593,7 +593,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(t, "Slide 1\nFirst\nSlide 10\nLast");
+        assert_eq!(t, "Slide 1\nFirst\n\nSlide 10\nLast");
     }
 
     #[test]
