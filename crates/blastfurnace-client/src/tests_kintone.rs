@@ -141,7 +141,12 @@ fn stand_in(records: Vec<Value>) -> (Shared, String) {
                 .iter()
                 .position(|r| r["$id"]["value"] == id.as_str())
         };
-        match (m, path.strip_prefix("/k/v1/").or(path.strip_prefix("/k/guest/5/v1/")).unwrap_or("")) {
+        match (
+            m,
+            path.strip_prefix("/k/v1/")
+                .or(path.strip_prefix("/k/guest/5/v1/"))
+                .unwrap_or(""),
+        ) {
             ("GET", "app.json") => good(json!({"appId": "12", "name": "案件管理"})),
             ("GET", "app/form/fields.json") => good(json!({"properties": fields()})),
             ("GET", "app/form/layout.json") => good(
@@ -371,12 +376,25 @@ fn an_app_is_mapped_followed_and_written_back() {
         );
     }
     for (project, says) in [
-        ("https://other.cybozu.com/k/guest/5/12/", "on other.cybozu.com, not on example.cybozu.com"),
-        ("https://evil.example/k/12/", "isn't a Kintone app's address"),
-        ("https://example.cybozu.com/k/#/space/5", "isn't a Kintone app's address"),
+        (
+            "https://other.cybozu.com/k/guest/5/12/",
+            "on other.cybozu.com, not on example.cybozu.com",
+        ),
+        (
+            "https://evil.example/k/12/",
+            "isn't a Kintone app's address",
+        ),
+        (
+            "https://example.cybozu.com/k/#/space/5",
+            "isn't a Kintone app's address",
+        ),
     ] {
         for a in ["tool_projects", "connect_tool", "smelter_preview"] {
-            let e = err(&aiko, request(a, &space, &base, json!({"project": project}))).to_string();
+            let e = err(
+                &aiko,
+                request(a, &space, &base, json!({"project": project})),
+            )
+            .to_string();
             assert!(e.contains(says), "{a} {project}: {e}");
         }
     }
@@ -798,7 +816,12 @@ fn pages_past_ten_thousand_records() {
 #[test]
 fn an_app_in_a_guest_space_is_known_by_its_address() {
     let (_url, _sd, _dir, aiko, _ken, space) = setup();
-    let (_st, base) = stand_in(vec![record(1, "共同案件", "処理中", "2026-12-10T00:00:00Z")]);
+    let (_st, base) = stand_in(vec![record(
+        1,
+        "共同案件",
+        "処理中",
+        "2026-12-10T00:00:00Z",
+    )]);
     let at = json!({"project": "https://example.cybozu.com/k/guest/5/12/?view=20"});
     let l = ok(&aiko, request("tool_projects", &space, &base, at.clone()));
     assert_eq!(l[0]["id"], "guest/5/12");
@@ -808,5 +831,32 @@ fn an_app_in_a_guest_space_is_known_by_its_address() {
     let c = ok(&aiko, json!({"action": "tool_connections", "space": space}));
     assert_eq!(c[0]["project"]["id"], "guest/5/12");
     let p = post(&aiko, &space, "共同案件");
-    assert_eq!(card_field(&p, "Link"), "https://example.cybozu.com/k/guest/5/12/show#record=1");
+    assert_eq!(
+        card_field(&p, "Link"),
+        "https://example.cybozu.com/k/guest/5/12/show#record=1"
+    );
+}
+
+/// Not a test: a Blastfurnace server and a Kintone stand-in to try an app
+/// against, until it's stopped.
+/// `cargo test -p blastfurnace-client --lib kintone_stand_in -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn kintone_stand_in() {
+    let (url, _dir) = crate::tests::start_server();
+    let mut one = record(1, "契約の更新", "処理中", &now());
+    one["papers"]["value"] =
+        json!([{"fileKey": "k1", "name": "見積書.txt", "size": "15", "contentType": "text/plain"}]);
+    let (st, base) = stand_in(vec![
+        one,
+        record(2, "新しい見積もり", "未処理", &now()),
+        record(3, "終わった件", "完了", &now()),
+    ]);
+    st.lock().unwrap()["comments"]["1"] = json!([comment(1, "suzuki", "確認しました")]);
+    println!(
+        "server {url}\nsite example.cybozu.com\nproject 12 (or https://example.cybozu.com/k/guest/5/12/)\ntoken {TOKEN}\nbase {base}"
+    );
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
 }

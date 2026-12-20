@@ -1470,8 +1470,9 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
 `scheduled`, `search`, `signin.email`, `signup.git`, `slack`, `smelter`,
 `space_export`, `spend`, `sprints`, `status`, `t3code`, `time`, `tongs`,
-`tools`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate` and `workload`.
+`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

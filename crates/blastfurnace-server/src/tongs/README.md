@@ -21,4 +21,7 @@ reads items into `Item`, with unit tests against canned API answers.
 
 **Tests:** unit tests in every file (no network); end to end against
 stand-ins in `crates/blastfurnace-client/src/` (`tests.rs`,
-`tests_projects.rs` for Jira, `tests_linear.rs`, `tests_kintone.rs`).
+`tests_projects.rs` for Jira, `tests_linear.rs`, `tests_kintone.rs`). For Kintone an app can
+try a stand-in: `cargo test -p blastfurnace-client --lib kintone_stand_in --
+--ignored --nocapture` prints a server's address and what to connect with
+(`base` too).

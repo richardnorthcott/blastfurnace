@@ -442,7 +442,7 @@ doc comment, if it has one.
 | `/v1/tongs/people` | GET: `people_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/projects` | POST: `projects_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/statuses` | GET: `statuses_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
-| `/v1/tongs/{id}` | DELETE: `remove_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
+| `/v1/tongs/{id}` | POST: `update_route`<br>DELETE: `remove_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/{id}/sync` | POST: `sync_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tools` | GET: `get_list`<br>POST: `post_request` | [HTTP API](../protocol/basics.md#http-api) | [tools.rs](../../crates/blastfurnace-server/src/tools.rs) |
 | `/v1/tools/{id}/files` | PUT: `put_files` | [HTTP API](../protocol/basics.md#http-api) | [tools.rs](../../crates/blastfurnace-server/src/tools.rs) |

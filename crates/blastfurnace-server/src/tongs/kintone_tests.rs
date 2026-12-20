@@ -122,7 +122,11 @@ fn apps_and_guest_spaces() {
         ("https://example.s.cybozu.com/k/12/?view=20", None, 12),
         ("https://example.cybozu.com/k/m/12/", None, 12),
         ("https://example.cybozu.com/k/guest/5/12/", Some(5), 12),
-        ("https://example.cybozu.com/k/guest/5/12/?view=1", Some(5), 12),
+        (
+            "https://example.cybozu.com/k/guest/5/12/?view=1",
+            Some(5),
+            12,
+        ),
         ("https://example.cybozu.com/k/guest/5/m/12/", Some(5), 12),
     ] {
         let got = at(p).unwrap();
@@ -151,8 +155,13 @@ fn apps_and_guest_spaces() {
     ] {
         assert!(at(bad).is_err(), "{bad}");
     }
-    let e = at("https://other.cybozu.com/k/12/").unwrap_err().to_string();
-    assert!(e.contains("on other.cybozu.com, not on example.cybozu.com"), "{e}");
+    let e = at("https://other.cybozu.com/k/12/")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("on other.cybozu.com, not on example.cybozu.com"),
+        "{e}"
+    );
     assert!(at("https://example.kintone.com/k/12/").is_err());
     let p = at("guest/5/12").unwrap();
     assert_eq!(
