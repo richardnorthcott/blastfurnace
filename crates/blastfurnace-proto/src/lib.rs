@@ -713,6 +713,41 @@ pub enum Op {
         run: String,
         artifacts: Vec<RunArtifact>,
     },
+    /// Create or change a commission: agent runs in one space working
+    /// toward one outcome (feature `commissions`).
+    CommissionSet {
+        commission: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        brief: String,
+        /// Who reviews the outcome. Absent: who made the commission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+        /// Its home post, in the same space.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+        /// true stops it (its queued runs don't start), false starts it
+        /// again. Absent keeps it, so an edit never undoes a stop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<bool>,
+    },
+    /// Put a run in a commission, or take it out. May come before the
+    /// `run_set` that makes the run, so a new run is never seen outside it.
+    CommissionRun {
+        commission: String,
+        run: String,
+        on: bool,
+    },
+    /// The owner accepts the commission's outcome, or sends it back. The
+    /// runs' own reviews are `run_review` events beside it.
+    CommissionReview {
+        commission: String,
+        verdict: ReviewVerdict,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// Create or change a list (a tracker of items with columns), like a
     /// spreadsheet the team and agents keep. Pinned to posts, calendar
     /// events or the space itself ("space").
@@ -1085,7 +1120,10 @@ impl Op {
                 .map(|x| &mut x.text)
                 .chain(summary.iter_mut())
                 .collect(),
-            Op::RunReview { note, .. } => note.iter_mut().collect(),
+            Op::RunReview { note, .. } | Op::CommissionReview { note, .. } => {
+                note.iter_mut().collect()
+            }
+            Op::CommissionSet { title, brief, .. } => vec![title, brief],
             Op::RunCheck {
                 name,
                 summary,
@@ -1167,6 +1205,9 @@ impl Op {
             Op::RunReview { .. } => "run_review",
             Op::RunArtifacts { .. } => "run_artifacts",
             Op::RunCheck { .. } => "run_check",
+            Op::CommissionSet { .. } => "commission_set",
+            Op::CommissionRun { .. } => "commission_run",
+            Op::CommissionReview { .. } => "commission_review",
             Op::ListSet { .. } => "list_set",
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
@@ -1198,6 +1239,8 @@ impl Op {
                 | Op::RunReview { .. }
                 | Op::RunArtifacts { .. }
                 | Op::RunCheck { .. }
+                | Op::CommissionSet { .. }
+                | Op::CommissionReview { .. }
                 | Op::ListSet { .. }
                 | Op::ListItemSet { .. }
                 | Op::TimeSet { .. }
@@ -1469,6 +1512,32 @@ impl Op {
                 }
                 ensure!(progress.unwrap_or(0) <= 100, "progress is 0 to 100");
                 body(description)
+            }
+            Op::CommissionSet {
+                commission,
+                title: t,
+                brief,
+                owner,
+                post,
+                ..
+            } => {
+                check_id(commission)?;
+                title(t)?;
+                owner.as_deref().map(check_id).transpose()?;
+                post.as_deref().map(check_id).transpose()?;
+                body(brief)
+            }
+            Op::CommissionRun {
+                commission, run, ..
+            } => {
+                check_id(commission)?;
+                check_id(run)
+            }
+            Op::CommissionReview {
+                commission, note, ..
+            } => {
+                check_id(commission)?;
+                body(note.as_deref().unwrap_or(""))
             }
             Op::GoalLink { goal, target, .. } => {
                 check_id(goal)?;

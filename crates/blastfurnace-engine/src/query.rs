@@ -246,6 +246,12 @@ pub struct RunRow {
     pub updated_at: i64,
     /// The node it's placed on, if any.
     pub node: Option<String>,
+    /// The commission it's in (feature `commissions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commission: Option<crate::CommissionRef>,
+    /// It hasn't started, and waits because its commission is stopped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 /// A machine offering to run agents in a space.
@@ -1173,12 +1179,18 @@ impl Store {
     /// Runs placed on a node (a device id) that are waiting, under way,
     /// paused or waiting for someone's approval (`needs_approval`). A node
     /// starts `queued` ones, holds `paused` ones, and drops one that has left
-    /// this list (stopped, finished or handed on).
+    /// this list (stopped, finished or handed on). A queued run whose
+    /// commission is stopped is `held` and shows as `paused` here, so a node
+    /// that knows nothing of commissions holds it too.
     pub fn runs_on_node(&self, device: &str) -> Result<Vec<RunRow>> {
-        self.run_rows(
+        let mut rows = self.run_rows(
             "WHERE node = ?1 AND state IN ('queued', 'running', 'paused', 'needs_approval') ORDER BY created_at",
             device,
-        )
+        )?;
+        for r in rows.iter_mut().filter(|r| r.held) {
+            r.state = "paused".into();
+        }
+        Ok(rows)
     }
 
     /// One run by id.
@@ -1277,7 +1289,12 @@ impl Store {
                     updated_at,
                     node,
                 )| {
+                    let commission = self.run_commission(&id)?;
+                    let held =
+                        commission.is_some() && state == "queued" && self.run_held(&id)?;
                     Ok(RunRow {
+                        commission,
+                        held,
                         id,
                         post,
                         agent: self.person(&agent)?,

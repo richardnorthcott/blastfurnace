@@ -530,6 +530,8 @@ impl Client {
                     "tasks",
                     "reactions",
                     "runs",
+                    "commissions",
+                    "commission_runs",
                     "mentions",
                     "participants",
                     "readstate",

@@ -508,6 +508,36 @@ impl Store {
                         _ => format!("sent back the work on “{title}”"),
                     },
                 ),
+                "commission_set" | "commission_run" | "commission_review" => {
+                    let name: Option<String> = self
+                        .conn
+                        .query_row(
+                            "SELECT title FROM commissions WHERE id = ?1 AND seq > 0",
+                            [op["commission"].as_str().unwrap_or("")],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    let name = match name {
+                        Some(n) => format!("the commission “{n}”"),
+                        None => "a commission".into(),
+                    };
+                    (
+                        "run",
+                        match (kind.as_str(), op["stopped"].as_bool(), &op["verdict"]) {
+                            ("commission_run", ..) if op["on"] == true => {
+                                format!("put a run in {name}")
+                            }
+                            ("commission_run", ..) => format!("took a run out of {name}"),
+                            ("commission_review", _, v) if v == "accepted" => {
+                                format!("accepted {name}")
+                            }
+                            ("commission_review", ..) => format!("sent back {name}"),
+                            (_, Some(true), _) => format!("stopped {name}"),
+                            (_, Some(false), _) => format!("resumed {name}"),
+                            _ => format!("set up {name}"),
+                        },
+                    )
+                }
                 "run_artifacts" => ("run", format!("shared what it made on “{title}”")),
                 "run_check" => (
                     "run",

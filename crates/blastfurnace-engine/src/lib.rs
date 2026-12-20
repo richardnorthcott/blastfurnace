@@ -13,6 +13,7 @@ mod activity;
 mod apply;
 mod attach;
 mod checks;
+mod commissions;
 mod floor;
 pub mod ical;
 pub mod memory;
@@ -33,6 +34,7 @@ pub use activity::*;
 pub use apply::{Applied, Mode};
 pub use attach::Attached;
 pub use checks::{CheckInput, CheckOut, ChecksSummary, RunChecks, Signer};
+pub use commissions::*;
 pub use floor::*;
 pub use noise::{Noise, NOISE_BOTS_KEY, NOISE_KEY};
 pub use plan::*;
@@ -352,6 +354,8 @@ impl Store {
             "polls",
             "run_checks",
             "run_check_files",
+            "commissions",
+            "commission_runs",
         ] {
             tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
         }

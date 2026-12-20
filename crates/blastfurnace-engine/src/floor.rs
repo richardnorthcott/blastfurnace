@@ -45,6 +45,9 @@ pub struct FloorQuery {
     /// A run's `seq` from the last page: only runs with older activity.
     #[serde(default)]
     pub before: Option<i64>,
+    /// Only the runs in this commission (feature `commissions`).
+    #[serde(default)]
+    pub commission: Option<String>,
 }
 
 /// A run as Forge Floor shows it.
@@ -78,6 +81,12 @@ pub struct FloorRun {
     pub artifacts: Vec<RunArtifact>,
     /// The run's checks at a glance (feature `run.checks`).
     pub checks_summary: crate::ChecksSummary,
+    /// The commission it's in (feature `commissions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commission: Option<crate::CommissionRef>,
+    /// Queued, and waiting because its commission is stopped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -219,14 +228,21 @@ impl Store {
                AND (?4 = 0 OR r.requested_by = ?1)
                AND (?5 IS NULL OR r.node = ?5)
                AND (?6 IS NULL OR r.seq < ?6)
+               AND (?8 IS NULL OR r.id IN (SELECT value FROM json_each(?8)))
                AND {}
              ORDER BY r.seq DESC LIMIT ?7",
             state_clause(q.state.as_deref())?
         );
+        let within = match &q.commission {
+            Some(c) => Some(serde_json::to_string(&self.commission_run_ids(c)?)?),
+            None => None,
+        };
         let mut st = self.conn.prepare(&sql)?;
         let rows: Vec<RawRun> = st
             .query_map(
-                params![viewer, q.space, agent, q.mine, q.node, q.before, limit],
+                params![
+                    viewer, q.space, agent, q.mine, q.node, q.before, limit, within
+                ],
                 |r| {
                     Ok((
                         (
@@ -337,7 +353,11 @@ impl Store {
         arts.extend(self.run_file_artifacts(&id)?);
         let agent = self.person(&agent)?;
         let checks_summary = self.checks_summary(&id)?;
+        let commission = self.run_commission(&id)?;
+        let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
         Ok(FloorRun {
+            commission,
+            held,
             state: shown_state(&state, pending),
             runner: runner_for(&runners, &agent.handle),
             agent,
@@ -436,6 +456,19 @@ impl Store {
         what: &str,
         node: Option<&str>,
     ) -> Result<FloorPlan> {
+        self.plan_run_control_in(viewer, run, what, node, false)
+    }
+
+    /// `whole`: as part of `commission_control`, which has its own word on
+    /// whether the commission is stopped.
+    pub(crate) fn plan_run_control_in(
+        &self,
+        viewer: &str,
+        run: &str,
+        what: &str,
+        node: Option<&str>,
+        whole: bool,
+    ) -> Result<FloorPlan> {
         let r = self
             .run(run)?
             .ok_or_else(|| anyhow!("not found: no such run"))?;
@@ -461,6 +494,14 @@ impl Store {
                 || role.can_manage()
                 || node_owner.as_deref() == Some(viewer),
             "forbidden: only who asked for the run, a space admin or the node's owner can control it"
+        );
+        ensure!(
+            !crate::commissions::mirrors_t3(&self.conn, run)?,
+            "invalid: this run follows a T3 Code thread, so control it in T3 Code, or with Deny and stop on the thread's post"
+        );
+        ensure!(
+            whole || !matches!(what, "resume" | "retry") || !self.run_held(run)?,
+            "invalid: the run's commission is stopped; resume the commission, or take the run out of it first"
         );
         let st = r.state.as_str();
         let steps: Vec<RunStep> = serde_json::from_value(r.steps.clone()).unwrap_or_default();
@@ -523,7 +564,8 @@ impl Store {
     /// `post` is given), one comment mentioning them all, and a queued run
     /// for each. `node` is a device id, "any" (the least busy accepting
     /// node), or left out (the least busy one if there is one, else no
-    /// node: the agent's own account takes it).
+    /// node: the agent's own account takes it). With `commission` the runs
+    /// start in it: a stopped one is started again first, by someone who may.
     #[allow(clippy::too_many_arguments)]
     pub fn plan_agent_start(
         &self,
@@ -534,6 +576,7 @@ impl Store {
         node: Option<&str>,
         title: Option<&str>,
         post: Option<&str>,
+        commission: Option<&str>,
     ) -> Result<FloorPlan> {
         ensure!(
             self.viewer_role(space, viewer)?.is_some(),
@@ -572,7 +615,13 @@ impl Store {
             Some(n) => Some(n.to_string()),
             None => self.pick_node(space)?,
         };
-        let mut ops = Vec::new();
+        let mut ops: Vec<Op> = match commission {
+            Some(c) => self
+                .commission_for_start(viewer, space, c)?
+                .into_iter()
+                .collect(),
+            None => vec![],
+        };
         let post = match post {
             Some(p) => {
                 let ok: Option<(String, bool)> = self
@@ -625,6 +674,14 @@ impl Store {
         let mut runs = Vec::new();
         for (agent, _) in &picked {
             let run = new_id("r");
+            // Before the run itself, so it's never seen outside.
+            if let Some(c) = commission {
+                ops.push(Op::CommissionRun {
+                    commission: c.into(),
+                    run: run.clone(),
+                    on: true,
+                });
+            }
             ops.push(Op::RunSet {
                 run: run.clone(),
                 post: post.clone(),
@@ -641,7 +698,14 @@ impl Store {
         Ok(FloorPlan {
             space: space.to_string(),
             ops,
-            out: json!({ "post": post, "comment": comment, "runs": runs, "node": node }),
+            out: {
+                let mut out =
+                    json!({ "post": post, "comment": comment, "runs": runs, "node": node });
+                if let Some(c) = commission {
+                    out["commission"] = json!(c);
+                }
+                out
+            },
         })
     }
 
@@ -723,6 +787,10 @@ impl Store {
         let (verdict, request_comment, state) = match verdict {
             "accept" | "accepted" => (ReviewVerdict::Accepted, None, "done"),
             "send_back" | "sent_back" => {
+                ensure!(
+                    !self.run_held(run)?,
+                    "invalid: the run's commission is stopped, so work sent back wouldn't start; resume the commission first"
+                );
                 let c = new_id("c");
                 ops.push(Op::CommentCreate {
                     comment: c.clone(),
