@@ -1290,8 +1290,7 @@ impl Store {
                     node,
                 )| {
                     let commission = self.run_commission(&id)?;
-                    let held =
-                        commission.is_some() && state == "queued" && self.run_held(&id)?;
+                    let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
                     Ok(RunRow {
                         commission,
                         held,

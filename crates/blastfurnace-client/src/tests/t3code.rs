@@ -592,7 +592,10 @@ fn t3_code_thread_groups_become_commissions() {
     );
     resync(json!([th("th_1", "running", g("Release 3"))]));
     let v = look();
-    assert_eq!((&v[0]["title"], &v[0]["status"]), (&json!("The big one"), &json!("running")));
+    assert_eq!(
+        (&v[0]["title"], &v[0]["status"]),
+        (&json!("The big one"), &json!("running"))
+    );
     // Disconnected: its run ends rather than running for ever.
     ok(&aiko, json!({"action": "disconnect_t3", "t3": conn}));
     assert_eq!(look()[0]["counts"]["running"], 0);

@@ -240,9 +240,7 @@ impl Store {
         let mut st = self.conn.prepare(&sql)?;
         let rows: Vec<RawRun> = st
             .query_map(
-                params![
-                    viewer, q.space, agent, q.mine, q.node, q.before, limit, within
-                ],
+                params![viewer, q.space, agent, q.mine, q.node, q.before, limit, within],
                 |r| {
                     Ok((
                         (

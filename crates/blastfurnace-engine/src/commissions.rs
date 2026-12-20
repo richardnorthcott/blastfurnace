@@ -189,11 +189,9 @@ pub(crate) fn row(c: &Connection, id: &str) -> Result<Option<Row>> {
 /// Whether an account is an agent: registered as one, or an `agent` here.
 pub(crate) fn is_agent(c: &Connection, space: &str, account: &str) -> Result<bool> {
     let flagged: bool = c
-        .query_row(
-            "SELECT agent FROM accounts WHERE id = ?1",
-            [account],
-            |r| r.get(0),
-        )
+        .query_row("SELECT agent FROM accounts WHERE id = ?1", [account], |r| {
+            r.get(0)
+        })
         .optional()?
         .unwrap_or(false);
     Ok(flagged || role_of(c, space, account)? == Some(Role::Agent))
@@ -620,7 +618,11 @@ impl Store {
         };
         let stopped = match r.stopped {
             true => Some(CommissionStop {
-                by: r.stopped_by.as_deref().map(|b| self.person(b)).transpose()?,
+                by: r
+                    .stopped_by
+                    .as_deref()
+                    .map(|b| self.person(b))
+                    .transpose()?,
                 at: r.stopped_at,
                 can_resume: may_resume(c, &r, viewer)?,
             }),
@@ -720,7 +722,9 @@ impl Store {
             None => old.as_ref().and_then(|o| o.owner.clone()),
             Some(Value::Null) => None,
             Some(_) => {
-                let who = text("owner").ok_or_else(|| anyhow!("invalid: owner is a person"))?;
+                let who = text("owner")
+                    .map(|w| w.trim_start_matches('@'))
+                    .ok_or_else(|| anyhow!("invalid: owner is a person"))?;
                 let a = if who.starts_with("a_") {
                     self.account(who)?
                 } else {
@@ -820,10 +824,7 @@ impl Store {
             !runs.is_empty() && runs.len() as i64 <= MAX_COMMISSION_RUNS,
             "invalid: name 1 to {MAX_COMMISSION_RUNS} runs"
         );
-        ensure!(
-            !(on && r.archived),
-            "invalid: the commission is archived"
-        );
+        ensure!(!(on && r.archived), "invalid: the commission is archived");
         let admin = self.manages(&r.space, viewer)?;
         let mut ops = Vec::new();
         let mut named: Vec<&String> = Vec::new();

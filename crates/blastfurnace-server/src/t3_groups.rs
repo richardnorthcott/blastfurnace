@@ -160,9 +160,10 @@ pub(crate) fn sync(
         let old = was["group"].as_str().unwrap_or("").to_string();
         let Some((gid, name)) = group_of(t) else {
             if seen && !old.is_empty() {
-                if let (Some(cm), Some(run)) =
-                    (cur["groups"][&old]["commission"].as_str(), was["run"].as_str())
-                {
+                if let (Some(cm), Some(run)) = (
+                    cur["groups"][&old]["commission"].as_str(),
+                    was["run"].as_str(),
+                ) {
                     cx.apply(Op::CommissionRun {
                         commission: cm.into(),
                         run: run.into(),
@@ -197,8 +198,9 @@ pub(crate) fn sync(
                 title: name.clone(),
                 brief: match &have {
                     Some(c) => c.brief.clone(),
-                    None => "A thread group in T3 Code. Its threads' runs follow the threads."
-                        .into(),
+                    None => {
+                        "A thread group in T3 Code. Its threads' runs follow the threads.".into()
+                    }
                 },
                 owner,
                 post: have.as_ref().and_then(|c| c.post.clone()),

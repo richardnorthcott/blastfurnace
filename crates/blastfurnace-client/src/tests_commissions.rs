@@ -144,7 +144,10 @@ fn commissions_end_to_end() {
         &ken,
         json!({"action": "commission_control", "commission": cm, "do": "resume"}),
     );
-    assert_eq!((&out["changed"], &out["refused"]), (&json!([r1]), &json!([])));
+    assert_eq!(
+        (&out["changed"], &out["refused"]),
+        (&json!([r1]), &json!([]))
+    );
 
     // Mai has no say over the commission; Yuki doesn't see there is one.
     for req in [
@@ -344,7 +347,12 @@ fn commissions_over_http() {
         sign(&v);
         v
     };
-    let cm = text(&post("/v1/commissions", json!({"space": space, "title": "From the web"}))["commission"]);
+    let cm = text(
+        &post(
+            "/v1/commissions",
+            json!({"space": space, "title": "From the web"}),
+        )["commission"],
+    );
     let v = post(
         "/v1/agents/start",
         json!({"space": space, "ask": "Go", "agents": ["builder"], "commission": cm}),
@@ -426,7 +434,10 @@ fn commissions_in_an_encrypted_space() {
     let e = err(&builder, set(&run, &post, "running"));
     assert_eq!(e["code"], "forbidden", "{e}");
     let v = get(&builder, &cm);
-    assert_eq!((&v["title"], &v["status"]), (&json!("Operation tango"), &json!("stopped")));
+    assert_eq!(
+        (&v["title"], &v["status"]),
+        (&json!("Operation tango"), &json!("stopped"))
+    );
     ok(
         &aiko,
         json!({"action": "commission_control", "commission": cm, "do": "resume"}),

@@ -1421,7 +1421,10 @@ fn apply(
                 )?,
             }
             if let Some(stop) = stopped {
-                need(!bot, "only a person can stop a commission or start it again")?;
+                need(
+                    !bot,
+                    "only a person can stop a commission or start it again",
+                )?;
                 if let Some(o) = &old {
                     // What an admin stopped, only an admin (or who stopped
                     // it) starts again, or stops in their own name.
@@ -1537,7 +1540,9 @@ fn apply(
                 seq,
             };
             commissions::put_run(c, commission, run, *on, &at)?;
-            out.post = run_row(c, run)?.filter(|r| r.space == space).map(|r| r.post);
+            out.post = run_row(c, run)?
+                .filter(|r| r.space == space)
+                .map(|r| r.post);
         }
         Op::CommissionReview {
             commission,
