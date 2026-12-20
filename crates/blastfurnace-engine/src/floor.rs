@@ -13,7 +13,7 @@
 use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunState,
+    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunLeft, RunState,
     RunStep,
 };
 use rusqlite::{params, OptionalExtension};
@@ -84,6 +84,9 @@ pub struct FloorRun {
     /// The commission it's in (feature `commissions`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commission: Option<crate::CommissionRef>,
+    /// The sandbox it works in, and what it left (feature `sandboxes`).
+    #[serde(flatten)]
+    pub work: RunWork,
     /// Queued, and waiting because its commission is stopped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
@@ -102,12 +105,57 @@ pub struct FloorReview {
     pub point: Option<Value>,
 }
 
+/// A run's sandbox as runs show it (feature `sandboxes`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RunSandboxRef {
+    /// `sb_…`.
+    pub id: String,
+    pub provider_name: String,
+    pub local: bool,
+    pub state: String,
+    pub ends_at: Option<i64>,
+    pub skills: Vec<String>,
+}
+
+/// Where a run works and the work it left.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct RunWork {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<RunSandboxRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<RunLeft>,
+}
+
+/// The start of the runner names a node offers sandboxes under.
+pub const SANDBOX_RUNNER: &str = "sandbox";
+
 /// Ops for the caller to sign, in order, in `space`, and what to answer.
 #[derive(Debug, Clone)]
 pub struct FloorPlan {
     pub space: String,
     pub ops: Vec<Op>,
     pub out: Value,
+}
+
+impl FloorPlan {
+    /// The same plan with the run ids it made replaced, in order, by
+    /// `runs` (the ids a server reserved sandboxes for).
+    pub fn with_runs(mut self, runs: &[String]) -> Result<FloorPlan> {
+        let old: Vec<String> = serde_json::from_value(self.out["runs"].clone())?;
+        ensure!(
+            old.len() == runs.len(),
+            "the server reserved another number of runs"
+        );
+        for op in &mut self.ops {
+            if let Op::RunSet { run, .. } | Op::CommissionRun { run, .. } = op {
+                if let Some(i) = old.iter().position(|o| o == run) {
+                    *run = runs[i].clone();
+                }
+            }
+        }
+        self.out["runs"] = json!(runs);
+        Ok(self)
+    }
 }
 
 /// The runner a node's runner name stands for.
@@ -354,6 +402,7 @@ impl Store {
         let commission = self.run_commission(&id)?;
         let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
         Ok(FloorRun {
+            work: self.run_work(&id)?,
             commission,
             held,
             state: shown_state(&state, pending),
@@ -423,12 +472,59 @@ impl Store {
             .find(|r| r.id == run))
     }
 
-    /// The accepting node in a space with the least work on it.
+    /// The sandbox a run works in, and what it left.
+    pub fn run_work(&self, run: &str) -> Result<RunWork> {
+        type R = (
+            String,
+            String,
+            bool,
+            String,
+            Option<i64>,
+            String,
+            Option<String>,
+        );
+        let row: Option<R> = self
+            .conn
+            .query_row(
+                "SELECT sandbox, name, local, state, ends_at, skills, work_left FROM run_sandboxes WHERE run = ?1",
+                [run],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(match row {
+            None => RunWork::default(),
+            Some((id, provider_name, local, state, ends_at, skills, left)) => RunWork {
+                sandbox: Some(RunSandboxRef {
+                    id,
+                    provider_name,
+                    local,
+                    state,
+                    ends_at,
+                    skills: serde_json::from_str(&skills).unwrap_or_default(),
+                }),
+                left: left.and_then(|l| serde_json::from_str(&l).ok()),
+            },
+        })
+    }
+
+    /// The accepting node in a space with the least work on it. One that
+    /// offers sandboxes only takes no other runs.
     pub fn pick_node(&self, space: &str) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
                 "SELECT n.device FROM nodes n WHERE n.space = ?1 AND n.accepting = 1
+                   AND (n.runners = '[]' OR EXISTS (SELECT 1 FROM json_each(n.runners) j WHERE j.value NOT LIKE 'sandbox%'))
                  ORDER BY (SELECT count(*) FROM runs r WHERE r.node = n.device AND r.space = n.space
                            AND r.state IN ('queued', 'running', 'paused')), n.updated_at DESC
                  LIMIT 1",

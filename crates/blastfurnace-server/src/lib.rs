@@ -525,6 +525,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("roles", 1),
     ("run.checks", 1),
     ("runs", 1),
+    ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),

@@ -249,6 +249,9 @@ pub struct RunRow {
     /// The commission it's in (feature `commissions`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commission: Option<crate::CommissionRef>,
+    /// The sandbox it works in, and what it left (feature `sandboxes`).
+    #[serde(flatten)]
+    pub work: crate::RunWork,
     /// It hasn't started, and waits because its commission is stopped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
@@ -1292,6 +1295,7 @@ impl Store {
                     let commission = self.run_commission(&id)?;
                     let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
                     Ok(RunRow {
+                        work: self.run_work(&id)?,
                         commission,
                         held,
                         id,

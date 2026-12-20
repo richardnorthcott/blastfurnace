@@ -37,6 +37,7 @@ mod onboarding;
 mod projects;
 mod readsync;
 pub mod search;
+pub mod sandbox;
 pub mod skills;
 mod timework;
 pub mod tools;
@@ -167,6 +168,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("roles", 1),
     ("run.checks", 1),
     ("runs", 1),
+    ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
@@ -537,6 +539,7 @@ impl Client {
                     "runs",
                     "commissions",
                     "commission_runs",
+                    "run_sandboxes",
                     "mentions",
                     "participants",
                     "readstate",

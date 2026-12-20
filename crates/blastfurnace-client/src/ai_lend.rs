@@ -136,7 +136,7 @@ pub(crate) fn run(c: &Client, action: &str, r: &Value) -> Result<Value> {
             if server_lacks(c) {
                 return Ok(json!({"allowed": true, "borrowed": false}));
             }
-            c.post(&sess, "/v1/ai/check", &json!({"run": s(r, "run")?}))
+            c.post(&sess, "/v1/ai/check", &json!({"run": s(r, "run")?, "sandbox": r["sandbox"] == true}))
         }
         "ai_borrow_tool_ask" => c.post(&sess, "/v1/ai/tool_ask", &body(r)),
         "ai_borrow_done" => {

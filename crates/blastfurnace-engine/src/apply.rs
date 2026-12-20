@@ -2053,6 +2053,48 @@ fn apply(
             out.post = Some(r.post.clone());
             out.reply_to = (r.requested_by != me).then_some(r.requested_by);
         }
+        Op::RunSandbox {
+            run,
+            sandbox,
+            name,
+            local,
+            state,
+            ends_at,
+            skills,
+            left,
+        } => {
+            need(member, "you're not a member of this space")?;
+            let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
+            ensure!(r.space == space, "no such run");
+            // Only the machine that holds the run knows where it works and
+            // what it left: not who asked, a reviewer, nor another agent.
+            need(
+                r.node.as_deref() == Some(ev.device.as_str()),
+                "only the node a run is placed on can say which sandbox it's in",
+            )?;
+            // What was left stays until the run works in another sandbox.
+            c.execute(
+                "INSERT INTO run_sandboxes(run, space, sandbox, name, local, state, ends_at, skills, work_left,
+                                           updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(run) DO UPDATE SET
+                   work_left = CASE WHEN excluded.sandbox = run_sandboxes.sandbox
+                               THEN coalesce(excluded.work_left, run_sandboxes.work_left) ELSE excluded.work_left END,
+                   sandbox = excluded.sandbox, name = excluded.name, local = excluded.local, state = excluded.state,
+                   ends_at = excluded.ends_at, skills = excluded.skills, updated_at = excluded.updated_at,
+                   seq = excluded.seq
+                 WHERE excluded.seq > run_sandboxes.seq",
+                params![
+                    run, space, sandbox, name.trim(), local, state, ends_at, serde_json::to_string(skills)?,
+                    left.as_ref().map(serde_json::to_string).transpose()?, ts, seq
+                ],
+            )?;
+            c.execute(
+                "UPDATE runs SET updated_at = max(updated_at, ?2), seq = max(seq, ?3) WHERE id = ?1",
+                params![run, ts, seq],
+            )?;
+            out.post = Some(r.post);
+        }
         Op::RunArtifacts { run, artifacts } => {
             need(member, "you're not a member of this space")?;
             let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;

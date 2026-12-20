@@ -356,6 +356,7 @@ impl Store {
             "run_check_files",
             "commissions",
             "commission_runs",
+            "run_sandboxes",
         ] {
             tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
         }

@@ -604,6 +604,23 @@ CREATE TABLE commission_runs(
 CREATE INDEX commission_runs_commission ON commission_runs(commission);
 ALTER TABLE runs ADD COLUMN state_seq INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 18: the sandbox a run works in and what it left (`sandboxes`). The
+    // latest `run_sandbox` stands, by sequence number.
+    r#"
+CREATE TABLE run_sandboxes(
+    run TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    sandbox TEXT NOT NULL,
+    name TEXT NOT NULL,
+    local INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL,
+    ends_at INTEGER,
+    skills TEXT NOT NULL DEFAULT '[]',
+    work_left TEXT,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {
