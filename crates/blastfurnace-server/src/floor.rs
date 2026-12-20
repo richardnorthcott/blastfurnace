@@ -82,36 +82,6 @@ async fn control(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let node = here(b.node, &a.device);
-    if let Some(sb) = b.sandbox {
-        let s2 = srv.clone();
-        blocking(move || crate::sandboxes::manager::offer(&s2)).await?;
-        let bot = srv.bot.key.public().id();
-        return Ok(Json(
-            blocking(move || {
-                srv.with_store(|s| {
-                    let want = crate::sandboxes::StartIn {
-                        space: b.space.clone(),
-                        ask: Some(b.ask.clone()),
-                        agents: b.agents.clone(),
-                        sandbox: sb,
-                        repo: b.repo,
-                        branch: b.branch,
-                        commission: b.commission.clone(),
-                    };
-                    // Checked first: a reservation is only made for a start
-                    // that can happen.
-                    s.plan_agent_start(&a.account, &b.space, &b.ask, &b.agents, Some(&bot), b.title.as_deref(),
-                                       b.post.as_deref(), b.commission.as_deref())?;
-                    let (node, runs) = crate::sandboxes::reserve(s, &a.account, &want, &bot, blastfurnace_proto::now_ms())?;
-                    s.plan_agent_start(&a.account, &b.space, &b.ask, &b.agents, Some(&node), b.title.as_deref(),
-                                       b.post.as_deref(), b.commission.as_deref())?
-                        .with_runs(&runs)
-                        .map(signable)
-                })
-            })
-            .await?,
-        ));
-    }
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
