@@ -132,8 +132,7 @@ impl Shop {
     }
 
     fn no(&mut self, ev: Signed) -> String {
-        let e = self.s.host_apply(&ev).unwrap_err().to_string();
-        e
+        self.s.host_apply(&ev).unwrap_err().to_string()
     }
 
     /// A finished run of Ken's, with a result waiting for review.
