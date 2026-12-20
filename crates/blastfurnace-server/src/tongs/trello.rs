@@ -55,6 +55,7 @@ pub fn map_item(lists: &[Choice], v: &Value) -> Item {
             .collect(),
         updated: ms_of(v["dateLastActivity"].as_str().unwrap_or("")),
         comments: None,
+        ..Item::default()
     }
 }
 
@@ -121,6 +122,7 @@ pub fn map_comments(v: &Value) -> Vec<Comment> {
             id: sid(&c["id"]),
             author: opt(&c["memberCreator"]["fullName"]).unwrap_or_else(|| "Someone".into()),
             body: c["data"]["text"].as_str().unwrap_or("").trim().to_string(),
+            ..Comment::default()
         })
         .collect();
     // Trello answers newest first.

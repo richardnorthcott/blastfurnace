@@ -5,8 +5,8 @@ Part of the [protocol reference](README.md).
 
 ## Project tools (`tongs`)
 
-Tongs connect a space to Linear, Jira Cloud, Asana, Trello, monday.com or
-ClickUp with a personal API token, so a team can link to the tool, work
+Tongs connect a space to Linear, Jira Cloud, Asana, Trello, monday.com,
+ClickUp or Kintone with an API token, so a team can link to the tool, work
 beside it and later move off it. Tokens are kept in the server's encrypted
 database and never answered.
 
@@ -22,7 +22,8 @@ database and never answered.
 
 `tool` is `linear`, `jira` (also `email` and `site`, such as
 `acme.atlassian.net`), `asana`, `trello` (also `key`, the API key the
-token belongs to), `monday` or `clickup`.
+token belongs to), `monday`, `clickup` or `kintone` (also `site`; see
+[Kintone](#kintone-tongskintone)).
 
 Each item becomes a Request post signed by @furnace, its body the item's
 description, with a card of kind `linear_issue`, `jira_issue`,
@@ -109,6 +110,72 @@ The first sync reads up to 200 recently updated items and leaves out
 those already finished; later syncs read what changed since the last one
 (with three minutes' overlap). Webhooks are not used yet. A connection's
 config records `auth: token`; OAuth can be added beside it.
+
+### Kintone (`tongs.kintone`)
+
+A Kintone app is a table its owner designs, so a connection says which
+field is the title, text, assignee and due date and what its process
+statuses mean. A token belongs to one app.
+
+| Route | |
+|---|---|
+| `POST /v1/tongs/projects {space, tool: "kintone", site, project, token}` | one row: `{id, name, fields: [{code, label, type}], statuses: [name], suggested: {title_field, body_field?, assignee_field?, due_field?}, status_map: {status: todo\|doing\|done\|cancelled}, readers, agents, open, warnings}`. `type` is Kintone's (`SINGLE_LINE_TEXT`, `USER_SELECT`, …). `readers` is how many people in the space could read the records, `agents` how many agents, `open` whether anyone on the server may join it |
+| `POST /v1/tongs {…, fields?, status_map?, name?}` | `fields` is shaped as `suggested`. Left out, the guess is used; a status left out of `status_map` keeps its guess |
+| `POST /v1/tongs/{id} {fields?, status_map?, name?, token?}` (`tool_update`) | space admins; changes them and answers the row, with the mapping in use in `mapping` and `status_map`. When the mapping changed, the posts that are here are written again over the next syncs. `{}` changes nothing and reads the form again |
+| `GET /v1/tongs` | a Kintone connection also has `site`, `fields` and `status_map` |
+
+`site` is `acme.cybozu.com` or `acme.kintone.com`, one name under either
+and nothing else. `project` is the app's number (`12` in
+`https://acme.cybozu.com/k/12/`), `guest/5/12` for an app in guest space 5,
+or the app's whole address (`https://acme.cybozu.com/k/guest/5/12/`), whose
+host must be `site`'s. Answers have it as `12` or `guest/5/12`.
+
+**A record** is a Request post with a `kintone_record` card and a task.
+
+| Kintone | Here |
+|---|---|
+| Title field (text, number, choice, …) | The title; empty, the app's name and the record's number |
+| Text field (text, rich text) | The start of the post |
+| Assignee field (a user selection, or the process's assignee) | Assignee on the card; the task's owner is set by people here, or by an import |
+| Due field (date, date and time) | Due |
+| Process status | Status, a custom status of its name and category, and the task's status |
+| Number, date, one choice, several choices, link, short text | A custom field of that type, and up to 8 on the card |
+| Every other field, and the same ones | A field and value table in the post; long texts under a heading |
+| Table (subtable) | A table in the post |
+| Attachments | Their names in the post (an import also attaches the files) |
+| Record number, link | Key, Link |
+| Comments | Comments, as the other tools' |
+| Related records | Not given by the API; `warnings` names them |
+| Who changed it last, and when | Not kept |
+
+A number of more than 15 digits stays text in the post, so no digit is
+lost. Times are shown in Japan's time for cybozu.com and UTC for
+kintone.com.
+
+**Writing back.** `tool_statuses` answers only the moves the app's process
+allows from here; some ask who takes the record next (send `assignee`, a
+login name, with the status). `assign` and
+`due` write the mapped fields. Every write names the record's last known
+revision. If someone changed the record meanwhile Kintone refuses it:
+nothing is written, the post is brought up to date, and the answer is an
+error that starts `conflict:`. Kintone shows everything a token does as
+Administrator; comments are signed with the member's name. A token can
+move a status only when nobody in particular, or Administrator, is the
+record's assignee.
+
+**Syncs.** Every five minutes: records updated since the last one (with
+overlap), a check of up to 500 known records for deleted ones, and
+comments of changed records and of four others in turn, as Kintone doesn't
+say whether a comment counts as an update. A record deleted there stays
+here, resolved, its task cancelled, its card saying so. An app has 10,000
+requests a day for everything that uses it. A quiet connection makes about
+1,800 and one connection is held to 3,000: from 2,000 it syncs every 20
+minutes and reads changes only, and at 3,000 it rests until Kintone's count
+starts again (0:00 UTC), saying so in `error`. A 429 is waited for like
+other tools'.
+
+Errors name the permission a token lacks, and never quote Kintone's
+message, which can hold a record's values.
 
 ## Basecamp (`basecamp`)
 

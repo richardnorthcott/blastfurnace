@@ -518,7 +518,7 @@ its second line), and whether a token from `t3 auth session issue` is
 accepted as `token`. There is no `t3 thread` CLI fallback: it only runs
 on the T3 Code machine itself and adds nothing the MCP endpoint lacks.
 
-### Connecting Linear, Jira, Asana, Trello, monday.com or ClickUp
+### Connecting Linear, Jira, Asana, Trello, monday.com, ClickUp or Kintone
 
 A space admin makes a token in the tool, lists what it can follow with
 `tool_projects`, then connects one:
@@ -542,6 +542,19 @@ token is made:
   board's name or id.
 - **ClickUp**: your avatar, Settings, Apps, API Token (`pk_…`). `project`
   is a list's name or id.
+- **Kintone** (cybozu.com and kintone.com; not on its Lite course, which
+  has no API): as the app's administrator open the app's settings, App
+  Settings, API Token, Generate. Tick **View records** (レコード閲覧), and to
+  write back also **Edit records** (レコード編集: due date, assignee)
+  and, when the assignee is the process's own, **Manage app** (アプリ管理).
+  Press Save, then **Update App** (アプリを更新), or the token doesn't work yet.
+  Also give `site` (`acme.cybozu.com`); `project` is the number in the app's
+  address, `12` in `https://acme.cybozu.com/k/12/`, or `guest/5/12` in guest
+  space 5. `tool_projects` answers the app's fields, a guess at which is
+  the title, text, assignee and due date, and how many people in the space
+  will be able to read the records. The token reads every record, also
+  those Kintone hides from some people, so choose the space with care.
+  Kintone's IP address limits apply to the server's address.
 
 The token acts as the person who made it: comments and changes made from
 Blastfurnace show as theirs in the tool, signed with the member's name. A
@@ -620,6 +633,13 @@ Where to get each export, and how sure we are of its format:
   Status, Date, Item ID) is a *guess*; add an `Item ID` column before
   exporting so re-imports recognise items. The API (`token`, `project`)
   is the surer way.
+- **Kintone**: with a token as above (`source=kintone site=… project=12
+  token=…`), which brings comments and attachments. Or the app's record
+  list, Options (…), Export to file: choose UTF-8 or Shift-JIS, include the
+  header row and the Record number, and give `site` and `project` with the
+  file. Put the comments' CSV in a ZIP with it to bring those.
+  *Documented by Cybozu*; the Japanese names of the comments file's columns
+  are a *guess*.
 - **Basecamp**: its export is web pages, so import through the API:
   `connection` (a Basecamp connection already signed in), or `token` and
   `account`. Every to-do, message and comment is read.

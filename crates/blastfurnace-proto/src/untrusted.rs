@@ -13,6 +13,8 @@
 pub const UNTRUSTED_CARDS: &[&str] = &[
     "app_card",
     "app_reply",
+    "kintone_comment",
+    "kintone_record",
     "weld_message",
     "slack_message",
     "teams_message",

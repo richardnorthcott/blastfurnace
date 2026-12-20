@@ -1,12 +1,12 @@
 # Importing history: the Smelter
 
-Imports from Slack, Discord, Jira, Asana, Trello and others.
+Imports from Slack, Discord, Jira, Asana, Trello, Kintone and others.
 Part of the [protocol reference](README.md).
 
 ## Importing history: the Smelter (`smelter`)
 
 The Smelter moves a team's history into Blastfurnace: a Slack workspace
-export, a Discord server's export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp
+export, a Discord server's export, or the issues of Jira, Asana, Trello, monday.com, Linear, ClickUp, Kintone
 and Basecamp, through their API (the same clients the live connectors
 use, reading the whole history) or an export file.
 
@@ -18,11 +18,11 @@ use, reading the whole history) or an export file.
 | `POST /v1/smelter/preview {source, space?, file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}` | reads the source and plans; writes nothing. See below |
 | `POST /v1/smelter/import {…the same}` | starts a background job → `{job, state: "queued"}` |
 | `GET /v1/smelter/jobs` | your imports (server admins: everyone's), newest first |
-| `GET /v1/smelter/jobs/{id}` | `{id, account, source, request, state, counts, errors, error, created_at, updated_at, finished_at}`; `state` is `queued`, `running`, `done`, `failed` or `cancelled` |
+| `GET /v1/smelter/jobs/{id}` | `{id, account, source, request, state, counts, notes, errors, error, created_at, updated_at, finished_at}`; `state` is `queued`, `running`, `done`, `failed` or `cancelled`. `notes` says what was left out and why |
 | `POST /v1/smelter/jobs/{id}/cancel` | stops it after the current batch; what it wrote stays |
 
 `source` is `slack`, `discord`, `jira`, `asana`, `trello`, `monday`,
-`linear`, `clickup` or `basecamp`. The data comes from one of:
+`linear`, `clickup`, `kintone` or `basecamp`. The data comes from one of:
 
 - `file`: an upload id (`up_…`), or for server admins an absolute path to
   a regular file on the server. Slack: the workspace export ZIP. Discord:
@@ -162,6 +162,43 @@ takes up to 200,000 items. Text passes the secret firewall on the way in
 import are used for that import only and never stored (jobs keep the
 request without them). One import writes at a time; each person may have
 three waiting or running.
+
+### Kintone
+
+A whole app, over its API or from its CSV export, mapped as a live
+connection maps it ([integrations.md](integrations.md#kintone-tongskintone)).
+`mapping` also takes `fields: {title_field, body_field?, assignee_field?,
+due_field?}`; the connection's own mapping, or a guess, is used without it.
+The preview adds `fields: [{code, label, type}]`, `suggested`, `mapped` (the
+one in use), and `readers` and `agents` on each target space.
+
+- **API**: `site`, `project` and `token`, or `connection`. Records are read
+  500 at a time by id, so their number has no limit but the import's
+  200,000. `View records` is the one permission needed.
+- **Comments** cost a request or more per record, so the preview doesn't
+  count them and imports of an app use at most 4,000 requests a day for
+  them, of the app's 10,000. `notes` says how many records are left; import
+  again the next day and those go first.
+- **Attachments** are downloaded one at a time and attached to the post when
+  they are under the server's upload limit and of a type it keeps.
+  `counts.files` were attached, `counts.files_skipped` weren't; their names
+  are in the post. Running the import again tries those again.
+- **People** are matched by login name (an email address often is one), then
+  as everywhere.
+- **CSV**: "Export to file", in UTF-8 or Shift_JIS, with the Record number
+  column; its comments file can be put in one ZIP with it. The file doesn't
+  say which app it is from, so `site` and `project` are needed too: they
+  make the ids the API's own, so a connection made later goes on with the
+  same posts. Field types are read from a connection to the app if there is
+  one, else guessed from names and values. Rows of one record are put back
+  together; the file doesn't say which column is in which table, so they
+  are shown as one. Times are read as the service's own zone. Codes are the
+  fields' names.
+- **Not imported**: space threads, people's timelines and messages (no API
+  reads them), related records, views, graphs, permissions, the process's
+  history and a record's earlier versions. Finished records come, resolved.
+
+Records deleted in Kintone before an import aren't known to it.
 
 ### Discord
 

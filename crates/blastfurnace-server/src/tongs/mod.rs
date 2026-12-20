@@ -3,18 +3,18 @@
 
 //! Tongs: project-management tools as posts.
 //!
-//! A space admin connects Linear, Jira Cloud, Asana, Trello, monday.com or
-//! ClickUp with a personal API token and picks what to follow (a Linear
-//! team, Jira project, Asana project, Trello board, monday board or ClickUp
-//! list). Every few minutes the server asks the tool what changed:
+//! A space admin connects Linear, Jira Cloud, Asana, Trello, monday.com,
+//! ClickUp or Kintone with an API token and picks what to follow (a Linear
+//! team, Jira project, Asana project, Trello board, monday board, ClickUp
+//! list or Kintone app). Every few minutes the server asks the tool what changed:
 //!
 //! - each issue, task, card or item becomes a Request post with a card
 //!   (`linear_issue`, `jira_issue`, `asana_task`, `trello_card`,
-//!   `monday_item`, `clickup_task`): key, status, assignee, priority, due
+//!   `monday_item`, `clickup_task`, `kintone_record`): key, status, assignee, priority, due
 //!   date, labels and link, with Comment, Status, Assign, Due and
 //!   Close/Reopen buttons;
-//! - a Jira or Linear issue is also a task on its post, with its sprint or
-//!   cycle, epic, parent, fields and status (`pm.rs`);
+//! - a Jira or Linear issue, or a Kintone record, is also a task on its
+//!   post, with its sprint or cycle, epic, parent, fields and status (`pm.rs`);
 //! - its comments arrive as comments on the post;
 //! - a change of status in the tool updates the card, and moving it to a
 //!   done status resolves the post (back again reopens it).
@@ -49,6 +49,8 @@ use std::time::Duration;
 pub mod asana;
 pub mod clickup;
 pub mod jira;
+pub mod kintone;
+pub(crate) mod kintone_sync;
 pub mod linear;
 pub mod monday;
 pub(crate) mod pm;
@@ -84,6 +86,7 @@ const COMMENT_READS: usize = 50;
 pub enum Tool {
     Linear,
     Jira,
+    Kintone,
     Asana,
     Trello,
     Monday,
@@ -91,10 +94,11 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Asana,
         Tool::ClickUp,
         Tool::Jira,
+        Tool::Kintone,
         Tool::Linear,
         Tool::Monday,
         Tool::Trello,
@@ -110,6 +114,7 @@ impl Tool {
         match self {
             Tool::Linear => "linear",
             Tool::Jira => "jira",
+            Tool::Kintone => "kintone",
             Tool::Asana => "asana",
             Tool::Trello => "trello",
             Tool::Monday => "monday",
@@ -121,6 +126,7 @@ impl Tool {
         match self {
             Tool::Linear => "Linear",
             Tool::Jira => "Jira",
+            Tool::Kintone => "Kintone",
             Tool::Asana => "Asana",
             Tool::Trello => "Trello",
             Tool::Monday => "monday.com",
@@ -132,6 +138,7 @@ impl Tool {
         match self {
             Tool::Linear => "linear_issue",
             Tool::Jira => "jira_issue",
+            Tool::Kintone => "kintone_record",
             Tool::Asana => "asana_task",
             Tool::Trello => "trello_card",
             Tool::Monday => "monday_item",
@@ -142,7 +149,7 @@ impl Tool {
     fn base(self) -> &'static str {
         match self {
             Tool::Linear => "https://api.linear.app/graphql",
-            Tool::Jira => "",
+            Tool::Jira | Tool::Kintone => "",
             Tool::Asana => "https://app.asana.com/api/1.0",
             Tool::Trello => "https://api.trello.com/1",
             Tool::Monday => "https://api.monday.com/v2",
@@ -177,6 +184,11 @@ pub struct Item {
     /// Not an issue but what gathers them (a Linear project), kept as an
     /// epic. Its id is `project:` and the tool's; it has no buttons.
     pub group: bool,
+    /// The version of the item the tool gave, to write back against
+    /// (Kintone's revision).
+    pub rev: Option<String>,
+    /// What a Kintone record has beside this.
+    pub record: Option<Box<kintone::Record>>,
 }
 
 /// How a [group](Item::group)'s id starts.
@@ -197,6 +209,9 @@ pub struct Pm {
     pub status_name: String,
     pub category: String,
     pub fields: Vec<PmField>,
+    /// The item's due date is the tool's alone: without one there, the task
+    /// has none. Otherwise a due date set here stays.
+    pub due: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -229,11 +244,15 @@ pub struct PmField {
     pub value: Value,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Comment {
     pub id: String,
     pub author: String,
     pub body: String,
+    /// The author's login name, and when (ms), where the tool's file reads
+    /// them (Kintone's).
+    pub login: String,
+    pub created: i64,
 }
 
 /// A status, a person or a project: something to pick.
@@ -335,6 +354,10 @@ pub struct Api {
     /// The followed team, project, board or list.
     pub project: String,
     pub h: reqwest::Client,
+    /// The item's version we last read, for a write ([`Item::rev`]).
+    pub rev: Option<String>,
+    /// Requests sent so far.
+    pub calls: std::sync::atomic::AtomicU32,
 }
 
 impl Api {
@@ -344,16 +367,22 @@ impl Api {
             None => tool.base().to_string(),
         };
         ensure!(!base.is_empty(), "invalid: {} needs its site", tool.name());
+        let mut h = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .user_agent(AGENT);
+        if tool == Tool::Kintone {
+            // The token goes to the site it was given for, nowhere else.
+            h = h.redirect(reqwest::redirect::Policy::none());
+        }
         Ok(Api {
             tool,
             base,
             cfg,
             sec,
             project,
-            h: reqwest::Client::builder()
-                .timeout(Duration::from_secs(60))
-                .user_agent(AGENT)
-                .build()?,
+            h: h.build()?,
+            rev: None,
+            calls: Default::default(),
         })
     }
 
@@ -372,6 +401,7 @@ impl Api {
         let t = self.token();
         match self.tool {
             Tool::Jira => rb.basic_auth(self.cfg["email"].as_str().unwrap_or(""), Some(t)),
+            Tool::Kintone => rb.header("X-Cybozu-API-Token", t),
             Tool::Asana => rb.bearer_auth(t),
             Tool::Trello => rb.header(
                 "Authorization",
@@ -387,36 +417,67 @@ impl Api {
         }
     }
 
-    /// Sends a request and reads its JSON answer, saying plainly what went
-    /// wrong. Errors never carry the address, which could hold a token.
-    pub async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
+    /// Sends a request once. Errors never carry the address, which could
+    /// hold a token.
+    async fn once(&self, rb: &reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let name = self.tool.name();
-        let mut tries = 0;
-        let (status, text) = loop {
-            let again = rb.try_clone();
-            let r = match again {
-                Some(rb) => rb,
-                None => bail!("{name}: that request can't be sent"),
-            }
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        rb.try_clone()
+            .with_context(|| format!("{name}: that request can't be sent"))?
             .send()
             .await
-            .map_err(|e| anyhow!("{name} didn't answer: {}", e.without_url()))?;
-            let status = r.status();
+            .map_err(|e| anyhow!("{name} didn't answer: {}", e.without_url()))
+    }
+
+    /// Waits out a limited answer, or gives up when that takes too long.
+    async fn wait(&self, headers: &HeaderMap, tries: &mut u32) -> Result<()> {
+        let wait = limit_wait(headers, *tries, now_ms());
+        *tries += 1;
+        if wait > LIMIT_WAIT_MS || *tries > LIMIT_TRIES {
+            bail!(Limited {
+                tool: self.tool.name(),
+                until: now_ms() + wait,
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+        Ok(())
+    }
+
+    /// Sends a request, waiting when the tool says it's too much; answers
+    /// the status and the text.
+    pub async fn answer(&self, rb: reqwest::RequestBuilder) -> Result<(u16, String)> {
+        let mut tries = 0;
+        loop {
+            let r = self.once(&rb).await?;
+            let status = r.status().as_u16();
             let headers = r.headers().clone();
             let text = r.text().await.unwrap_or_default();
-            if !is_limited(status.as_u16(), &text) {
-                break (status, text);
+            if !is_limited(status, &text) {
+                return Ok((status, text));
             }
-            let wait = limit_wait(&headers, tries, now_ms());
-            tries += 1;
-            if wait > LIMIT_WAIT_MS || tries > LIMIT_TRIES {
-                bail!(Limited {
-                    tool: name,
-                    until: now_ms() + wait,
-                });
+            self.wait(&headers, &mut tries).await?;
+        }
+    }
+
+    /// The same, with the body still to be read (a file).
+    pub async fn reply(&self, rb: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let mut tries = 0;
+        loop {
+            let r = self.once(&rb).await?;
+            if r.status().as_u16() != 429 {
+                return Ok(r);
             }
-            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
-        };
+            self.wait(&r.headers().clone(), &mut tries).await?;
+        }
+    }
+
+    /// Sends a request and reads its JSON answer, saying plainly what went
+    /// wrong.
+    pub async fn send(&self, rb: reqwest::RequestBuilder) -> Result<Value> {
+        let name = self.tool.name();
+        let (status, text) = self.answer(rb).await?;
+        let status = reqwest::StatusCode::from_u16(status)?;
         match status.as_u16() {
             200..=299 => {}
             401 | 403 => bail!("{name} refused the token ({status}); check it, or make a new one"),
@@ -468,6 +529,7 @@ macro_rules! each {
         match $a.tool {
             Tool::Linear => linear::$f($a, $($arg),*).await,
             Tool::Jira => jira::$f($a, $($arg),*).await,
+            Tool::Kintone => kintone::$f($a, $($arg),*).await,
             Tool::Asana => asana::$f($a, $($arg),*).await,
             Tool::Trello => trello::$f($a, $($arg),*).await,
             Tool::Monday => monday::$f($a, $($arg),*).await,
@@ -542,7 +604,7 @@ fn safe_base(u: &str) -> bool {
     cfg!(debug_assertions) && u.starts_with("http://127.0.0.1:")
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AddReq {
     pub space: String,
     pub tool: String,
@@ -555,12 +617,19 @@ pub struct AddReq {
     /// Jira: the account's email.
     #[serde(default)]
     pub email: Option<String>,
-    /// Jira: the site, such as `acme.atlassian.net`.
+    /// Jira or Kintone: the site, such as `acme.atlassian.net` or
+    /// `acme.cybozu.com`.
     #[serde(default)]
     pub site: Option<String>,
     /// Trello: the API key the token belongs to.
     #[serde(default)]
     pub key: Option<String>,
+    /// Kintone: which field is the title, body, assignee and due date.
+    #[serde(default)]
+    pub fields: Option<kintone::FieldMap>,
+    /// Kintone: each status → `todo`, `doing`, `done` or `cancelled`.
+    #[serde(default)]
+    pub status_map: HashMap<String, String>,
     /// For tests: another API address (http://127.0.0.1 in debug builds).
     #[serde(default)]
     pub base: Option<String>,
@@ -614,6 +683,17 @@ fn config_of(req: &AddReq) -> Result<(Tool, Value, Value)> {
                 cfg["base"] = json!(format!("https://{site}"));
             }
         }
+        Tool::Kintone => {
+            let site = req
+                .site
+                .as_deref()
+                .context("invalid: Kintone needs its site, such as example.cybozu.com")?;
+            let host = kintone::host_of(site)?;
+            if req.base.is_none() {
+                cfg["base"] = json!(format!("https://{host}"));
+            }
+            cfg["host"] = json!(host);
+        }
         Tool::Trello => {
             let key = req
                 .key
@@ -647,6 +727,11 @@ fn check_space(srv: &Shared, space: &str, actor: &str, posting: bool) -> Result<
 pub async fn projects(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
     check_space(srv, &req.space, actor, false)?;
     let (tool, cfg, sec) = config_of(req)?;
+    if tool == Tool::Kintone {
+        let (a, form) = kintone_sync::open(req).await?;
+        let row = kintone_sync::row(srv, &req.space, &a, &form, None)?;
+        return Ok(json!([row]));
+    }
     let a = Api::new(tool, cfg, sec, String::new())?;
     let list: Vec<Choice> = each!(&a, projects())?;
     Ok(json!(list.iter().map(Choice::json).collect::<Vec<_>>()))
@@ -768,22 +853,29 @@ pub async fn add(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
                     Tool::Linear => "team",
                     Tool::Trello | Tool::Monday => "board",
                     Tool::ClickUp => "list",
+                    Tool::Kintone => "app",
                     _ => "project",
                 }
             )
         })?;
     let mut a = Api::new(tool, cfg, sec, String::new())?;
-    let list: Vec<Choice> = each!(&a, projects())?;
-    let p = list
-        .iter()
-        .find(|c| c.matches(want))
-        .with_context(|| {
-            format!(
-                "not found: no {} project {want} for that token",
-                tool.name()
-            )
-        })?
-        .clone();
+    let p = if tool == Tool::Kintone {
+        let (app, form) = kintone_sync::open(req).await?;
+        a = app;
+        kintone_sync::settle(&mut a, &form, req.fields.as_ref(), &req.status_map)?;
+        Choice::new(&a.project, &form.name)
+    } else {
+        let list: Vec<Choice> = each!(&a, projects())?;
+        list.iter()
+            .find(|c| c.matches(want))
+            .with_context(|| {
+                format!(
+                    "not found: no {} project {want} for that token",
+                    tool.name()
+                )
+            })?
+            .clone()
+    };
     a.project = p.id.clone();
     let id = new_id("tg");
     let name = req
@@ -820,17 +912,24 @@ pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
     let rows: Vec<Value> = s
         .conn()
         .prepare(
-            "SELECT id, space, tool, name, project, project_name, status, last_sync, error FROM srv_tongs
+            "SELECT id, space, tool, name, project, project_name, status, last_sync, error, config FROM srv_tongs
              WHERE (?1 IS NULL OR space = ?1) ORDER BY created_at",
         )?
         .query_map([space], |r| {
-            Ok(json!({
+            let cfg: Value = serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default();
+            let mut v = json!({
                 "id": r.get::<_, String>(0)?, "space": r.get::<_, String>(1)?,
                 "tool": r.get::<_, String>(2)?, "name": r.get::<_, String>(3)?,
                 "project": {"id": r.get::<_, String>(4)?, "name": r.get::<_, String>(5)?},
                 "status": r.get::<_, String>(6)?, "last_sync": r.get::<_, Option<i64>>(7)?,
                 "error": r.get::<_, Option<String>>(8)?,
-            }))
+            });
+            if v["tool"] == Tool::Kintone.id() {
+                v["site"] = cfg["host"].clone();
+                v["fields"] = cfg["fields"].clone();
+                v["status_map"] = cfg["status_map"].clone();
+            }
+            Ok(v)
         })?
         .collect::<Result<_, _>>()?;
     let admin = db::is_admin(s, account)?;
@@ -967,6 +1066,9 @@ pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
     add("Due", it.due.clone().unwrap_or_default());
     add("Labels", it.labels.join(", "));
     add("Link", it.url.clone());
+    for (l, v) in it.record.iter().flat_map(|r| r.card()) {
+        add(&l, v);
+    }
     let title = if it.title.trim().is_empty() {
         tool.name()
     } else {
@@ -987,6 +1089,8 @@ pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
         params: json!({ "do": id }),
     };
     let mut status = act("status", "Status");
+    // Where a record of Kintone's can go is its own.
+    let statuses = it.record.as_ref().map_or(statuses, |r| &r.next);
     let list: Vec<Value> = statuses
         .iter()
         .map(|s| json!({"id": s.id, "name": s.name, "done": s.done}))
@@ -1005,6 +1109,9 @@ pub fn card_for(tool: Tool, it: &Item, statuses: &[Choice]) -> Card {
     } else {
         act("close", "Close")
     });
+    if let Some(r) = &it.record {
+        actions.retain(|a| !r.without.contains(&a.id.as_str()));
+    }
     Card {
         kind: tool.card_kind().into(),
         title: clip(title, 200),
@@ -1070,6 +1177,11 @@ fn apply_items(
             wanted.extend(ups.map(|p| p.id.clone()));
         }
     }
+    if tool == Tool::Kintone {
+        for it in &mut items {
+            kintone_sync::clean(cx.store, it);
+        }
+    }
     for it in &items {
         let card = card_for(tool, it, statuses);
         let mut found = cx.link("tg_item", &it.id)?;
@@ -1080,7 +1192,8 @@ fn apply_items(
                 tool.id(),
                 "item",
                 &it.id,
-                it.key.as_deref(),
+                // A Kintone record's number is another record's in the next app.
+                it.key.as_deref().filter(|_| tool != Tool::Kintone),
                 space,
             )? {
                 cx.set_link("tg_item", &it.id, &post, None)?;
@@ -1167,33 +1280,57 @@ fn apply_items(
                 labels: &it.labels,
             };
             if let Err(e) = pm::apply(&mut cx, &scope, &post, &placed, pm) {
-                failed(it.key.as_deref().unwrap_or(&it.title), e);
+                if tool == Tool::Kintone {
+                    // The reason can quote a value.
+                    let e = anyhow!("its task couldn't be brought up to date");
+                    failed(it.key.as_deref().unwrap_or("a record"), e);
+                } else {
+                    failed(it.key.as_deref().unwrap_or(&it.title), e);
+                }
             }
         }
-        for c in it.comments.iter().flatten() {
-            if cx.link("tg_comment", &c.id)?.is_some() {
-                continue;
-            }
-            if let Some((p, _)) =
-                crate::smelter::adopt(cx.store, tool.id(), "comment", &c.id, Some(&c.body), space)?
-            {
-                cx.set_link("tg_comment", &c.id, &p, None)?;
-                continue;
-            }
-            let comment_kind = cx.comment_kind()?;
-            cx.apply(Op::CommentCreate {
-                comment: new_id("c"),
-                post: post.clone(),
-                parent: None,
-                body: clip(&format!("**{}** on {tn}:\n\n{}", c.author, c.body), 60_000),
-                comment_kind,
-                anchor: None,
-                card: None,
-            })?;
-            cx.set_link("tg_comment", &c.id, &post, None)?;
+        if let Some(rev) = &it.rev {
+            cx.set_link("tg_item", &it.id, &post, Some(rev))?;
         }
+        bring_comments(&mut cx, tool, &post, it.comments.iter().flatten())?;
     }
     Ok((cx.applied.len(), trouble))
+}
+
+/// Posts the comments of an item that aren't here yet.
+fn bring_comments<'a>(
+    cx: &mut Ctx,
+    tool: Tool,
+    post: &str,
+    comments: impl Iterator<Item = &'a Comment>,
+) -> Result<()> {
+    let tn = tool.name();
+    for c in comments {
+        if cx.link("tg_comment", &c.id)?.is_some() {
+            continue;
+        }
+        // Kintone's comments have ids in its exports too, so the same words
+        // under another record aren't taken for this one.
+        let text = (tool != Tool::Kintone).then_some(c.body.as_str());
+        if let Some((p, _)) =
+            crate::smelter::adopt(cx.store, tool.id(), "comment", &c.id, text, cx.space)?
+        {
+            cx.set_link("tg_comment", &c.id, &p, None)?;
+            continue;
+        }
+        let comment_kind = cx.comment_kind()?;
+        cx.apply(Op::CommentCreate {
+            comment: new_id("c"),
+            post: post.to_string(),
+            parent: None,
+            body: clip(&format!("**{}** on {tn}:\n\n{}", c.author, c.body), 60_000),
+            comment_kind,
+            anchor: None,
+            card: (tool == Tool::Kintone).then(kintone::comment_card),
+        })?;
+        cx.set_link("tg_comment", &c.id, post, None)?;
+    }
+    Ok(())
 }
 
 async fn apply(
@@ -1242,6 +1379,9 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     let lock = lock_of(id);
     let _g = lock.lock().await;
     let mut c = load(srv, id)?;
+    if c.api.tool == Tool::Kintone {
+        return kintone_sync::run(srv, id, c).await;
+    }
     let started = now_ms();
     let statuses: Vec<Choice> = each!(&c.api, statuses())?;
     c.meta["statuses"] = json!(statuses
@@ -1375,8 +1515,10 @@ pub async fn statuses(srv: &Shared, account: &str, post: &str) -> Result<Value> 
     let c = load(srv, &id)?;
     let list: Vec<Choice> = match c.api.tool {
         Tool::Jira => jira::transitions(&c.api, &item).await?,
+        Tool::Kintone => kintone::transitions(&c.api, &item).await?,
         _ => each!(&c.api, statuses())?,
     };
+    kintone_sync::spent(srv, &id, &c.api);
     Ok(json!(list
         .iter()
         .map(|s| json!({"id": s.id, "name": s.name, "done": s.done}))
@@ -1388,6 +1530,7 @@ pub async fn people(srv: &Shared, account: &str, post: &str) -> Result<Value> {
     let (id, _) = item_of(srv, account, post)?;
     let c = load(srv, &id)?;
     let list: Vec<Choice> = each!(&c.api, people())?;
+    kintone_sync::spent(srv, &id, &c.api);
     Ok(json!(list.iter().map(Choice::json).collect::<Vec<_>>()))
 }
 
@@ -1401,7 +1544,8 @@ pub struct ActReq {
     /// A status's id or name.
     #[serde(default)]
     pub status: Option<String>,
-    /// A person's id, email or name; empty to unassign.
+    /// A person's id, email or name; empty to unassign. With a Kintone
+    /// status, who takes the record next, where the app asks.
     #[serde(default)]
     pub assignee: Option<String>,
     /// `YYYY-MM-DD`; empty to clear.
@@ -1437,7 +1581,27 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
     let (id, item) = item_of(srv, account, &req.post)?;
     let lock = lock_of(&id);
     let _g = lock.lock().await;
-    let c = load(srv, &id)?;
+    let mut c = load(srv, &id)?;
+    if c.api.tool == Tool::Kintone {
+        c.api.rev = kintone_sync::revision(srv, &id, &item)?;
+    }
+    let r = act_on(srv, account, req, &id, &item, &c).await;
+    if r.as_ref().is_err_and(|e| e.is::<kintone::Conflict>()) {
+        // Someone was there first: show what they did.
+        kintone_sync::refresh(srv, &id, &c, &item).await;
+    }
+    kintone_sync::spent(srv, &id, &c.api);
+    r
+}
+
+async fn act_on(
+    srv: &Shared,
+    account: &str,
+    req: &ActReq,
+    id: &str,
+    item: &str,
+    c: &Conn,
+) -> Result<Value> {
     let a = &c.api;
     let tn = a.tool.name();
     let name: String =
@@ -1452,13 +1616,14 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
                 .context("invalid: comment needs body")?;
             let text = srv.with_store(|s| Ok(crate::guard::outbound(s, text)))?;
             let signed = format!("{text}\n\n— {name}, from Blastfurnace");
-            let cid: String = each!(a, comment(&item, &signed))?;
+            let cid: String = each!(a, comment(item, &signed))?;
             sent_comment = Some(cid);
             None
         }
         "status" | "close" | "reopen" => {
             let list: Vec<Choice> = match a.tool {
-                Tool::Jira => jira::transitions(a, &item).await?,
+                Tool::Jira => jira::transitions(a, item).await?,
+                Tool::Kintone => kintone::transitions(a, item).await?,
                 _ => each!(a, statuses())?,
             };
             let to = match req.what.as_str() {
@@ -1478,13 +1643,17 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
                     .with_context(|| format!("invalid: {tn} offers no status to {w} this item"))?,
             }
             .clone();
-            each!(a, set_status(&item, &to))?;
+            if a.tool == Tool::Kintone {
+                kintone::move_to(a, item, &to, req.assignee.as_deref()).await?;
+            } else {
+                each!(a, set_status(item, &to))?;
+            }
             Some(format!("{name} moved it to {} in {tn}", to.name))
         }
         "assign" => {
             let want = req.assignee.as_deref().unwrap_or("").trim();
             if want.is_empty() {
-                each!(a, assign(&item, None))?;
+                each!(a, assign(item, None))?;
                 Some(format!("{name} unassigned it in {tn}"))
             } else {
                 let list: Vec<Choice> = each!(a, people())?;
@@ -1493,30 +1662,30 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
                     .find(|p| p.matches(want))
                     .with_context(|| format!("invalid: nobody called {want} in {tn}"))?
                     .clone();
-                each!(a, assign(&item, Some(&p)))?;
+                each!(a, assign(item, Some(&p)))?;
                 Some(format!("{name} assigned it to {} in {tn}", p.name))
             }
         }
         "due" => {
             let d = req.due.as_deref().unwrap_or("").trim();
             if d.is_empty() {
-                each!(a, set_due(&item, None))?;
+                each!(a, set_due(item, None))?;
                 Some(format!("{name} cleared the due date in {tn}"))
             } else {
                 noon_ms(d)?;
-                each!(a, set_due(&item, Some(d)))?;
+                each!(a, set_due(item, Some(d)))?;
                 Some(format!("{name} set it due {d} in {tn}"))
             }
         }
         _ => bail!("invalid: do is comment, status, close, reopen, assign or due"),
     };
     // Bring the post up to date now, quietly: we know what changed.
-    let fresh: Result<Item> = each!(a, item(&item));
+    let fresh: Result<Item> = each!(a, item(item));
     let statuses = statuses_of(&c.meta);
     let base = a.base.clone();
     let (srv2, id2, space, post, tool) = (
         srv.clone(),
-        id.clone(),
+        id.to_string(),
         c.space.clone(),
         req.post.clone(),
         a.tool,
@@ -1535,7 +1704,7 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
                 };
                 // Our own comment comes back in the next sync; don't post it twice.
                 if let Some(cid) = &sent_comment {
-                    cx.set_link("tg_comment", cid, &post, None)?;
+                    cx.set_link("tg_comment", cid, &post, Some("sent"))?;
                 }
                 if let Some(n) = note {
                     cx.note(&post, n)?;
@@ -1583,6 +1752,9 @@ pub fn spawn(srv: Shared) {
                 .unwrap_or_default();
             resting.retain(|_, until| *until > now_ms());
             for id in ids {
+                if kintone_sync::waiting(&srv, &id) {
+                    continue;
+                }
                 if resting.contains_key(&id) {
                     continue;
                 }
@@ -1623,6 +1795,16 @@ async fn projects_route(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(projects(&srv, &a.account, &b).await?))
+}
+
+async fn update_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<kintone_sync::UpdateReq>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(kintone_sync::update(&srv, &a.account, &id, &b).await?))
 }
 
 async fn list_route(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>) -> ApiResult {
@@ -1701,7 +1883,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/tongs/action", post(act_route))
         .route("/v1/tongs/statuses", get(statuses_route))
         .route("/v1/tongs/people", get(people_route))
-        .route("/v1/tongs/{id}", axum::routing::delete(remove_route))
+        .route("/v1/tongs/{id}", post(update_route).delete(remove_route))
         .route("/v1/tongs/{id}/sync", post(sync_route))
 }
 
@@ -1807,13 +1989,10 @@ mod tests {
         let bad = AddReq {
             space: "s".into(),
             tool: "jira".into(),
-            name: None,
-            project: None,
             token: "t".into(),
             email: Some("a@b.co".into()),
             site: Some("evil.example.com".into()),
-            key: None,
-            base: None,
+            ..AddReq::default()
         };
         assert!(config_of(&bad).is_err());
         let good = AddReq {

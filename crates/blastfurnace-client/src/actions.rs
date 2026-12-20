@@ -335,9 +335,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("basecamp_sync", "{basecamp}: read what changed in Basecamp now"),
     ("disconnect_basecamp", "{basecamp}: stop following a Basecamp account (space admins)"),
     ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall"),
-    ("tool_projects", "{space, tool, token, email?, site?, key?}: what a project tool's token can follow, to pick from (space admins); nothing is kept: [{id, name, extra?}]. tool is linear, jira, asana, trello, monday or clickup; Jira also needs email and site (acme.atlassian.net), Trello key"),
-    ("connect_tool", "{space, tool, token, project, email?, site?, key?, name?}: follow a Linear team, Jira project, Asana project, Trello board, monday.com board or ClickUp list in a space (space admins). project is an id, key or name from tool_projects. Items become Request posts with a card, comments arrive as comments; the first sync starts at once. -> {id, tool, project: {id, name}, status}"),
-    ("tool_connections", "{space?}: project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error}]; never their tokens"),
+    ("tool_projects", "{space, tool, token, email?, site?, key?}: what a project tool's token can follow, to pick from (space admins); nothing is kept: [{id, name, extra?}]. tool is linear, jira, asana, trello, monday, clickup or kintone; Jira also needs email and site (acme.atlassian.net), Trello key. Kintone needs site (acme.cybozu.com) and project, the app's number (12 in https://acme.cybozu.com/k/12/, guest/5/12 in guest space 5), as a token is one app's: [{id, name, fields: [{code, label, type}], statuses: [name], suggested: {title_field, body_field?, assignee_field?, due_field?}, status_map: {status: todo|doing|done|cancelled}, readers, agents, open, warnings}]; readers is how many people in the space could read the records"),
+    ("connect_tool", "{space, tool, token, project, email?, site?, key?, name?, fields?, status_map?}: follow a Linear team, Jira project, Asana project, Trello board, monday.com board, ClickUp list or Kintone app in a space (space admins). project is an id, key or name from tool_projects. For Kintone, fields {title_field, body_field?, assignee_field?, due_field?} and status_map {status: todo|doing|done|cancelled} say what its fields and statuses are; left out, they're guessed. Items become Request posts with a card, comments arrive as comments; the first sync starts at once. -> {id, tool, project: {id, name}, status}"),
+    ("tool_connections", "{space?}: project tool connections: [{id, space, tool, name, project: {id, name}, status, last_sync, error, site?, fields?, status_map? (Kintone's)}]; never their tokens"),
+    ("tool_update", "{connection, fields?, status_map?, name?, token?}: change a Kintone connection's mapping, name or token (space admins); posts that are here are written again when the mapping changed. With only connection it changes nothing and reads the app's form again -> as tool_projects' row, with the mapping in use in mapping and status_map"),
     ("tool_sync", "{connection}: read what changed in the tool now -> {events}"),
     ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay"),
     ("connect_t3", "{space, url, project?, name?, token?}: connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts"),
@@ -346,7 +347,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("t3_sync", "{t3}: read what changed in T3 Code now"),
     ("disconnect_t3", "{t3}: stop following a T3 Code environment (space admins)"),
     ("t3_action", "{post, do: reply|answer|deny, body?, run?}: act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code"),
-    ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); comments go through the secret firewall"),
+    ("tool_action", "{post, do: comment|status|close|reopen|assign|due, body?, status?, assignee?, due?}: act in the tool on the item a post came from, with the connection's token. status is an id or name from tool_statuses, assignee an id, email or name from tool_people (empty unassigns), due YYYY-MM-DD (empty clears); with a Kintone status, assignee is who takes the record next, where the app asks. An error starting conflict: means the Kintone record changed meanwhile and nothing was written; comments go through the secret firewall"),
     ("tool_statuses", "{post}: the statuses the item behind a post can move to: [{id, name, done}]"),
     ("tool_people", "{post}: the people the item behind a post can be assigned to: [{id, name, extra?}] (extra is an email or username)"),
     ("slack_connect", "{bot_token, signing_secret?, app_token?}: connect the server to a Slack app (server admins). bot_token is xoxb-…; signing_secret checks the Events API (point it at events_url); app_token (xapp-…) turns on Socket Mode for servers without a public address. Tokens stay in the server's encrypted database -> {id, team, team_name, bot_user, status, socket_mode, events_url}"),
@@ -489,9 +490,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}"),
     ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}"),
     ("smelter_upload", "{local_file}: send a file on this device (a Slack export ZIP, a Discord export, a Trello JSON, a CSV) to the server for an import, in pieces under the upload limit; kept a day -> {upload, size}"),
-    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, a Discord export (DiscordChatExporter JSON, one file or a ZIP), or a Jira, Asana, Trello, monday.com, Linear, ClickUp or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], roles (Discord's, with members, kept for mapping later), warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?}"),
+    ("smelter_preview", "{source, space?, file? | local_file?, token?, project?, connection?, email?, site?, key?, account?, team_url?, mapping?}: read a Slack export, a Discord export (DiscordChatExporter JSON, one file or a ZIP), or a Jira, Asana, Trello, monday.com, Linear, ClickUp, Kintone or Basecamp project (by API token or connection, or an export file), and say what an import would do, writing nothing -> {source, counts, spaces: [{container, target}], people: [{id, name, email, account, handle, matched_by}], statuses: [{status, task, items}], roles (Discord's, with members, kept for mapping later), warnings, problems, ready}. file is an upload id, or a path on the server (server admins); local_file is uploaded first. mapping is {spaces: {container: space id|new|skip}, people: {person: handle|\"\"}, statuses: {status: todo|doing|done|cancelled}, add_members?, fields? (Kintone's, as connect_tool)}. Kintone needs site and project, for its CSV export too (UTF-8 or Shift_JIS; with the comments' CSV in one ZIP), and also answers fields: [{code, label, type}], suggested, mapped and each space's readers"),
     ("smelter_import", "{...as smelter_preview}: start importing in the background (space admins into their spaces; server admins may make spaces) -> {job, state}. Running it again skips what was imported"),
-    ("smelter_jobs", "Your imports, newest first: [{id, source, state: queued|running|done|failed|cancelled, counts, errors, error, request, created_at, finished_at}]"),
+    ("smelter_jobs", "Your imports, newest first: [{id, source, state: queued|running|done|failed|cancelled, counts, errors, notes (what was left out and why), error, request, created_at, finished_at}]"),
     ("smelter_job", "{id}: one import's progress, counts and errors"),
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on"),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}"),
@@ -3121,6 +3122,11 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                     b[k] = json!(v);
                 }
             }
+            for k in ["fields", "status_map"] {
+                if let Some(v) = r.get(k).filter(|v| v.is_object()) {
+                    b[k] = v.clone();
+                }
+            }
             let path = if r["action"] == "connect_tool" { "/v1/tongs" } else { "/v1/tongs/projects" };
             c.post(&sess, path, &b)
         }
@@ -3128,6 +3134,21 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             let q = os(r, "space").map(|sp| format!("?space={}", urlencoding(&sp))).unwrap_or_default();
             c.get(&sess, &format!("/v1/tongs{q}"), std::time::Duration::from_secs(20))
+        }
+        "tool_update" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            for k in ["name", "token"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            for k in ["fields", "status_map"] {
+                if let Some(v) = r.get(k).filter(|v| v.is_object()) {
+                    b[k] = v.clone();
+                }
+            }
+            c.post(&sess, &format!("/v1/tongs/{}", urlencoding(s(r, "connection")?)), &b)
         }
         "tool_sync" => {
             let sess = c.require_session()?;

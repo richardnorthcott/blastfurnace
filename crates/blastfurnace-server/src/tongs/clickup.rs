@@ -51,6 +51,7 @@ pub fn map_item(v: &Value) -> Item {
             .collect(),
         updated: sid(&v["date_updated"]).parse().unwrap_or(0),
         comments: None,
+        ..Item::default()
     }
 }
 
@@ -147,6 +148,7 @@ pub fn map_comments(v: &Value) -> Vec<Comment> {
             id: sid(&c["id"]),
             author: opt(&c["user"]["username"]).unwrap_or_else(|| "Someone".into()),
             body: c["comment_text"].as_str().unwrap_or("").trim().to_string(),
+            ..Comment::default()
         })
         .collect();
     // ClickUp answers newest first.

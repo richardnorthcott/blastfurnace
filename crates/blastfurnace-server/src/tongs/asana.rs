@@ -55,6 +55,7 @@ pub fn map_item(project: &str, v: &Value) -> Item {
             .collect(),
         updated: ms_of(v["modified_at"].as_str().unwrap_or("")),
         comments: None,
+        ..Item::default()
     }
 }
 
@@ -135,6 +136,7 @@ pub fn map_comments(v: &[Value]) -> Vec<Comment> {
             id: sid(&s["gid"]),
             author: opt(&s["created_by"]["name"]).unwrap_or_else(|| "Someone".into()),
             body: s["text"].as_str().unwrap_or("").trim().to_string(),
+            ..Comment::default()
         })
         .collect()
 }

@@ -238,6 +238,7 @@ mod tests {
                     id: "c1".into(),
                     author: "Ken".into(),
                     body: "On it".into(),
+                    ..tongs::Comment::default()
                 }]),
                 ..tongs::Item::default()
             }],

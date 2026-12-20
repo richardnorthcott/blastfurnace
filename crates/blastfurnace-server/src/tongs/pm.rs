@@ -505,7 +505,8 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
         .optional()?;
     // Who it's for and how urgent stay as people here set them.
     let (owner, priority, old_due) = old.as_ref().map(|o| o.0.clone()).unwrap_or_default();
-    let due = it.due.and_then(|d| super::noon_ms(d).ok()).or(old_due);
+    let due = it.due.and_then(|d| super::noon_ms(d).ok());
+    let due = if pm.due { due } else { due.or(old_due) };
     let status: TaskStatus =
         serde_json::from_value(Value::String(pm.category.clone())).unwrap_or_default();
     let kind = if pm.epic {

@@ -243,6 +243,7 @@ fn pm_of(f: &Value, meta: &Fields) -> Pm {
                 })
             })
             .collect(),
+        ..Pm::default()
     }
 }
 
@@ -398,6 +399,7 @@ pub fn map_comments(v: &Value) -> Vec<Comment> {
             id: sid(&c["id"]),
             author: opt(&c["author"]["displayName"]).unwrap_or_else(|| "Someone".into()),
             body: adf_text(&c["body"]),
+            ..Comment::default()
         })
         .collect()
 }

@@ -852,7 +852,8 @@ them, so it is treated like code:
 
 ## Logs (PLE1)
 
-Project tools' tokens (Linear, Jira, Asana, Trello, monday.com, ClickUp)
+Project tools' tokens (Linear, Jira, Asana, Trello, monday.com, ClickUp,
+Kintone)
 are kept only in the server's encrypted database: no route answers them,
 and errors from the tools are reported without request addresses. Only
 space admins connect or disconnect a tool; members act on its items
@@ -860,7 +861,14 @@ through the server, which writes with the connection's token, so a
 member can do in the tool only what the token's owner could. Comments
 sent pass the secret firewall. Test-only API addresses are accepted only
 in debug builds and only on `http://127.0.0.1`; Jira sites must be
-`*.atlassian.net` or `*.jira.com` over HTTPS.
+`*.atlassian.net` or `*.jira.com` over HTTPS. A Kintone token is sent only
+to one name under `cybozu.com` or `kintone.com` over HTTPS, and redirects
+aren't followed. Kintone records can hold customer or staff data, and a
+token reads them all whatever Kintone's own record and field permissions
+say: `tool_projects` and the import preview tell the admin how many people
+and agents could read them here, records pass the secret firewall and are
+untrusted text to agents, and errors, jobs and logs name a record by its
+number only.
 
 MCP servers' OAuth tokens stay in the server's encrypted database; agents
 reach those servers only through the server, only when granted, and each

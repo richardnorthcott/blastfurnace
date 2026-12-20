@@ -534,6 +534,14 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   epics and Linear projects epics, sub-issues children, and fields,
   estimates and workflow states the space's own fields and statuses.
   Feature `tongs`.
+- **Kintone.** Connect a Kintone app and choose which field is the title,
+  text, assignee and due date. Records become posts with a task, their
+  process statuses the space's own, other fields kept, tables readable.
+  Comment, move along the process, assign and set the due date from here;
+  a record someone changed meanwhile isn't overwritten. Or import a whole
+  app, over its API (with comments and attachments) or from its CSV in
+  UTF-8 or Shift_JIS, and connect it later without doubles. Feature
+  `tongs.kintone`.
 - **Works with T3 Code.** Connect a T3 Code environment (the app that
   runs coding agents on your own machine) to a space and sign in once.
   Each thread becomes a post with a card (state, model, branch, pull
