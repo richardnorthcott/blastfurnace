@@ -212,14 +212,21 @@ code}` on the new one, `pair_status {wait?}` on both, then `pair_approve
 | `POST /v1/signin/git` | `{host, token}` → a ticket's answer, with `git: {host, login, name}` |
 | `POST /v1/git/people` | `{repo, token?}` → `{repo, people: [{login, name, email}]}`: a repository's collaborators, to invite |
 
-`host` is one the admin listed: GitHub, GitHub Enterprise, Gitea, Forgejo
-or GitLab. The person makes a token with the scopes in `onboarding.git`,
+`host` is one the admin listed: GitHub, GitHub Enterprise, Gitea, Forgejo,
+GitLab or GitCafe (`git.cafe` only). The person makes a token with the scopes in `onboarding.git`,
 which only read. The server asks the forge who the token belongs to, and
 whether they are in a listed organization (a GitLab group's members; on
 GitHub an active membership) or may write to a listed repository. Then it
 drops the token: it isn't stored or logged, and no error repeats it.
 
-A Git account is known by the forge's number for it, so someone who takes
+GitCafe has no call that answers this directly, so the server looks for the
+person in the organization's member list (an outside collaborator doesn't
+count) or among the repository's collaborators who may write. That second
+list holds only people given access to the repository itself; when access
+comes through an organization or a team, list the organization. Their token
+must be allowed to read the list; if it isn't, they aren't let in.
+
+A Git account is known by the forge's number for it (GitCafe's `actorId`), so someone who takes
 over a freed user name is someone else. The forge's word about mail
 addresses isn't used: the ticket shows no invites and links no address.
 

@@ -1098,6 +1098,34 @@ issue, confidential issue, comment, pipeline and release events.
 Write-back uses GitLab's API at `/api/v4` with a personal, project or
 group access token that has the `api` scope.
 
+### Connecting GitCafe
+
+GitCafe makes the webhook's secret itself, so connecting takes one more step.
+
+1. A space admin runs
+   `blastfurnace connect_forge space=s_… forge=gitcafe repo_url=https://git.cafe/owner/repo`.
+   It answers the connection's `id`, the webhook `url` and the `events`.
+2. On GitCafe, open the repository's Settings → Webhooks and add a webhook
+   with that URL (the server must be reachable over HTTPS) and those events.
+   Use the repository's settings, not the organization's.
+3. Save it. GitCafe shows the signing secret once; copy it.
+4. Back here, as yourself: `blastfurnace forge_hook_secret hook=h_… secret=…`.
+   Deliveries are refused until then, and GitCafe sends the early ones again.
+5. Optional, but worth it: give the connection a token with
+   `forge_connection_token`, made under Settings → Tokens on GitCafe, that
+   may read and write the repository's pull requests and issues. With it,
+   posts show people's names and GitCafe Actions checks, and members without
+   their own token can act. GitCafe tokens always expire, so put the date in
+   a calendar.
+
+Members link their own token with
+`blastfurnace forge_token host=git.cafe token=…`.
+
+If you rotate the secret on GitCafe, run step 4 again at once. If deliveries
+show 403 there, the secret is wrong, the clock is more than five minutes off,
+or the repository was renamed (disconnect it and connect it again). Use
+**Request redelivery** for the ones that were lost.
+
 ### Connecting a Radicle repository
 
 Radicle sends no webhooks, so the server reads a seed node's

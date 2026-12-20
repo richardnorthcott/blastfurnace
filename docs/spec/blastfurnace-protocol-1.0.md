@@ -1831,7 +1831,7 @@ An `owner` is a handle or account id; times are milliseconds since 1970
 *Feature: `forge_webhooks`.*
 
 A space admin connects a forge with **`POST /v1/spaces/{space}/hooks`**
-`{forge: "gitea" | "forgejo" | "github" | "gitlab", repo_url?}`. The
+`{forge: "gitea" | "forgejo" | "github" | "gitlab" | "gitcafe", repo_url?}`. The
 server's bot ([§7.1](#71-the-well-known-document) `bot`) MUST already be a
 member of the space, since it signs the posts the forge's events become.
 Answer: `{id, url, secret, content_type, events, secret_header}`, where
@@ -1845,11 +1845,20 @@ The forge delivers to **`POST /hooks/{id}`** with its own headers:
 | Forgejo | `X-Forgejo-Event` | `X-Forgejo-Signature`: as Gitea |
 | GitHub | `X-GitHub-Event` | `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 |
 | GitLab | `X-Gitlab-Event` | `X-Gitlab-Token`: the secret itself |
+| GitCafe | `X-GitCafe-Event` | `X-GitCafe-Signature`: `sha256=` and the hex HMAC-SHA256 of `X-GitCafe-Timestamp`, `.` and the raw body |
 
 The server MUST check the HMAC over the exact bytes received (or compare
 the GitLab token) in constant time, and MUST refuse a delivery with no
 signature, or one that doesn't match, with 401 or 403 and change nothing.
 A delivery without a forge event header is 400; an unknown hook id is 404.
+
+*Feature `forge.gitcafe`* (informative; see [protocol/forge.md](../protocol/forge.md)).
+GitCafe makes the secret, so the answer's `secret` is null and
+`needs_secret` is true, and a space admin gives it with
+`PUT /v1/hooks/{id}/secret` `{secret}`. Until then the server MUST refuse
+every delivery (425, so that it is sent again). It MUST also refuse a
+timestamp more than five minutes away and another repository, and MUST
+handle each event `id` once.
 
 `GET /v1/hooks` lists the hooks of the caller's spaces (never secrets);
 `DELETE /v1/hooks/{id}` removes one (space admins);

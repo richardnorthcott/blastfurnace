@@ -16,6 +16,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`forge_token`), or through the connection's token, which says who wrote
   it. Comments pass the secret firewall, every call is audited, and your
   own comments don't come back as duplicates. Feature `forge.write`.
+- **GitCafe.** Repositories on git.cafe connect like the other forges:
+  posts, notes, reviews, labels, checks, merging, the merge queue and
+  releases. GitCafe makes the webhook's secret, and a space admin pastes it
+  (`forge_hook_secret`). A merge is held to the commits the thread showed,
+  and one GitCafe does in the background shows as Merging until it's done.
+  Feature `forge.gitcafe`.
 - **Settling pull requests.** Merge an open pull request (merge, squash
   or rebase, optionally deleting its branch) and approve it or request
   changes, from its card or `forge_action`; the card's Merge, Approve and
@@ -464,7 +470,8 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   compare the number on both screens, approve. The new device makes its own
   key (`pair_start`, `pair_claim`, `pair_status`, `pair_approve`). Feature
   `pairing`.
-- **Sign up with Git.** A token from GitHub, GitLab, Gitea or Forgejo shows
+- **Sign up with Git.** A token from GitHub, GitLab, Gitea, Forgejo or
+  GitCafe shows
   you are in an organization, or may write to a repository, that the admin
   listed (`git_verify`); admins can list a repository's people to invite
   (`git_people`). Feature `signup.git`.

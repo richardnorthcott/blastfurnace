@@ -289,6 +289,22 @@ secret itself (`X-Gitlab-Token`) rather than a signature, so a GitLab hook
 must be reached over HTTPS; the token is compared in constant time. Events created from
 webhooks are signed by the server's own agent account (`@furnace`).
 
+GitCafe signs with a secret it makes itself:
+
+- A connection accepts nothing until a space admin, in person, gives it that
+  secret. It is kept in the server's encrypted database like the other
+  hooks' secrets, can be replaced, and is never answered or logged.
+- The HMAC covers the timestamp and the body. A delivery signed more than
+  five minutes ago is refused, and each event is handled once for 45 days,
+  across restarts.
+- The repository is checked by name and by the id GitCafe gave it, so
+  someone who takes over a freed name is refused.
+- Tokens go only to `https://git.cafe`, at a checked address, and redirects
+  aren't followed. They are cut out of any error.
+- A merge carries the head and base commits and a request id that is stored
+  first, so a lost answer can't turn into a second merge, and nothing is
+  shown as merged until GitCafe says it is.
+
 ## Slack
 
 Every request to the Slack events endpoint is checked against the

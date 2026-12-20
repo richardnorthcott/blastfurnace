@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Forge webhooks: Gitea/Forgejo first, GitHub too (same payload shapes),
-//! and GitLab (its own shapes; see `gitlab`).
+//! and GitLab (its own shapes; see `gitlab`). GitCafe's are in
+//! `forge_gitcafe`.
 //!
 //! A pull request becomes a Change post; later events (new commits, CI,
 //! reviews, merge) are system comments in that post's tree, so the
@@ -33,6 +34,11 @@ pub struct Delivery<'a> {
 /// GitLab sends the secret itself in X-Gitlab-Token rather than a
 /// signature; that is compared in constant time.
 pub fn verify(secret: &str, d: &Delivery) -> Result<()> {
+    // A GitCafe connection waiting for its secret.
+    anyhow::ensure!(
+        !secret.is_empty(),
+        "forbidden: this connection has no secret yet"
+    );
     let sig = d.signature.context("forbidden: unsigned webhook")?;
     if d.forge == "gitlab" {
         use subtle::ConstantTimeEq;
@@ -83,7 +89,7 @@ pub(crate) fn clip(t: &str, max: usize) -> String {
 
 /// The card on a pull request's or issue's post: what it is, and buttons
 /// that act on it through forge write-back (`forge_action`).
-fn forge_card(kind: &str, key: &str, url: &str, fields: Vec<(&str, String)>, open: bool) -> Card {
+pub(crate) fn forge_card(kind: &str, key: &str, url: &str, fields: Vec<(&str, String)>, open: bool) -> Card {
     let mut fields: Vec<CardField> = fields
         .into_iter()
         .filter(|(_, v)| !v.is_empty())
@@ -217,7 +223,7 @@ impl Ctx<'_> {
 
     /// Links the post to the jj change at `sha`, if known; returns
     /// " (change `…`)" for the note, or nothing.
-    fn follow_change(&self, repo: &str, post: &str, sha: &str) -> Result<String> {
+    pub(crate) fn follow_change(&self, repo: &str, post: &str, sha: &str) -> Result<String> {
         let Some(c) = crate::changes::change_of(self.store, repo, sha)? else {
             return Ok(String::new());
         };
@@ -240,7 +246,7 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn post_by_sha(&self, sha: &str) -> Result<Option<String>> {
+    pub(crate) fn post_by_sha(&self, sha: &str) -> Result<Option<String>> {
         Ok(self
             .store
             .conn()
@@ -265,7 +271,7 @@ impl Ctx<'_> {
     }
 
     /// A build result for a commit: wakes the post's when_build reminders.
-    fn built(
+    pub(crate) fn built(
         &mut self,
         post: &str,
         sha: &str,
@@ -691,7 +697,11 @@ fn handle_delivery(
             let key = format!("{repo}#{}", n(is, &["number"]));
             // Comments the server posted itself (forge write-back) are
             // already in the thread.
-            let ours = crate::forge_write::sent_by_us(cx.store, hook, n(&p, &["comment", "id"]))?;
+            let ours = crate::forge_write::sent_by_us(
+                cx.store,
+                hook,
+                &n(&p, &["comment", "id"]).to_string(),
+            )?;
             if action == "created" && !ours {
                 if let Some(post) = cx.link(kind, &key)? {
                     if kind == "pr" {
@@ -1017,7 +1027,7 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 "Issue" => ("issue", format!("{repo}#{}", n(p, &["issue", "iid"]))),
                 _ => return Ok(()),
             };
-            let ours = crate::forge_write::sent_by_us(cx.store, hook, n(o, &["id"]))?;
+            let ours = crate::forge_write::sent_by_us(cx.store, hook, &n(o, &["id"]).to_string())?;
             if !ours && !o["system"].as_bool().unwrap_or(false) {
                 if let Some(post) = cx.link(kind, &key)? {
                     if kind == "pr" {

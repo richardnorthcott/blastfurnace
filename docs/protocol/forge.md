@@ -414,6 +414,7 @@ token, end `*Published by <name> from Blastfurnace*`):
 | Gitea, Forgejo | `POST /repos/{o}/{r}/releases` `{tag_name, name, body, draft, prerelease: false, target_commitish?}` |
 | GitHub | the same path and body |
 | GitLab | `POST /projects/{id}/releases` `{tag_name, name, description, ref?}`; no drafts (refused) |
+| GitCafe | `POST /repos/{o}/{r}/releases` `{tagName, name, body, targetCommitish?}`; no drafts (refused) |
 | Radicle | refused: no releases |
 
 `target` is the branch or commit to tag when the tag doesn't exist yet.
@@ -446,6 +447,110 @@ GitHub's `check-runs`, branch rules (`type: merge_queue`), GraphQL
 `target_branch` update, `head_pipeline`, release creation and Release
 Hook `assets.links`. The GitLab paths and GitHub's merge queue are the
 least sure: neither has been tried against the real service.
+
+## GitCafe (`forge.gitcafe`)
+
+[GitCafe](https://git.cafe) repositories work like the other forges'
+(posts, notes, `forge_action`, the merge queue, stacks, releases), with the
+differences below. The kind is `gitcafe`. Tokens go only to
+`https://git.cafe`, and redirects aren't followed.
+
+### Connecting
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/spaces/{space}/hooks` | `{forge: "gitcafe", repo_url: "https://git.cafe/owner/repo"}`; `repo_url` is required. Answers `{id, url, secret: null, needs_secret: true, events, content_type, secret_header}` |
+| `PUT /v1/hooks/{id}/secret` | `{secret}` → `{ok, hook, secret_set: true, replaced}`: the signing secret GitCafe showed, or a new one after rotating it. Space admins, in person: not agents, connectors or admin keys |
+| `GET /v1/hooks` | a GitCafe connection also has `needs_secret` |
+
+GitCafe makes the signing secret and shows it once, so it is pasted in
+(`forge_hook_secret {hook, secret}`, 20 to 256 characters). It is never
+answered. Until then every delivery is refused with 425, which GitCafe
+retries.
+
+### Deliveries
+
+A delivery must have, in `X-GitCafe-Signature`, `sha256=` and the hex
+HMAC-SHA256 of `<X-GitCafe-Timestamp>.<body>`, a timestamp at most five
+minutes from the server's clock, a `type` equal to `X-GitCafe-Event`, and
+the connected repository: its name, and its id once the first delivery has
+said it. Anything else is 403 (400 when it isn't well formed, 413 over
+2 MiB). An organization's webhook is refused. If the repository is renamed,
+connect it again.
+
+Events are handled once, by the body's `id`, which is kept for 45 days
+(GitCafe redelivers for 30). They may come in any order: each pull request
+and issue carries a `version`, and an older one changes nothing. What
+differs from the post is noted once, and merged is final.
+
+| Event | What it does |
+| --- | --- |
+| `pull.created`, `updated`, `synchronized`, `drafted`, `ready`, `closed`, `reopened`, `merged` | the Change post: title, base, head, draft and state |
+| `pull.review_submitted`, `review_dismissed` | a note, with comments on lines, and the review state; a late older verdict doesn't replace a newer one |
+| `issue.created`, `updated`, `closed`, `reopened` | the Request post (`completed` and `canceled` are Closed) |
+| `pull.comment_created`, `issue.comment_created` | a note, unless the server wrote the comment |
+| `ci.run_updated` | checks, by the newest version of each run on the head commit |
+| others | answered 200 and ignored |
+
+A delivery names people by id only. With a token on the connection the
+server reads the author's handle from GitCafe; a name it hasn't seen, or any
+name without a token, reads "someone on GitCafe (id …1a2b3c)".
+
+`ci.run_updated` covers Buildkite. Checks from GitCafe Actions and commit
+statuses send nothing, so with a connection token the server reads
+`…/pulls/{n}/status` after each delivery, and about every two minutes (less
+often as it ages) while an open pull request's checks haven't finished.
+
+There is no release event, and repositories synced from GitHub send no
+events for the pull requests and issues they import.
+
+### Acting
+
+`forge_action` uses `POST …/comments/` `{body}`, `POST …/close` and
+`…/reopen` `{expectedVersion}`, and `PUT …/labels` `{expectedVersion,
+labelIds}`. Labels are given by name; one the repository doesn't have is
+refused. A GitCafe row of `pull_requests` also has `head` and `base` (commits),
+`draft` and `merging`.
+
+**Reviewing** (`POST …/reviews` `{verdict, body?, commitOid,
+expectedVersion, requestId}`) names the head commit. Approving and
+requesting changes are refused if the pull request moved, as below.
+
+**Merging** (`POST …/merge` `{requestId, expectedVersion, headOid, baseOid,
+strategy}`); `method` may also be `fast_forward`:
+
+- The server reads the pull request first. If its head or base branch isn't
+  what the thread showed, or its commits aren't the `head` and `base` sent
+  with `forge_action` (`pull_requests` has them), the merge is refused
+  ("… moved …") and the thread is brought up to date. Nothing was merged;
+  the person looks and merges again.
+- The head, the base commit and the version just read go with the merge, so
+  GitCafe refuses too if anything changes in between.
+- The request is written down before it is sent. If no answer comes, the
+  error says the outcome isn't known, and merging again sends the same
+  request with the same `requestId`. The server also looks, and shows the
+  merge if it happened.
+- GitCafe may accept a merge and do it later. The server waits a few
+  seconds, then answers `{ok, merged: false, merging: true, operation,
+  message, …}` and the card's State is Merging. It asks until GitCafe says
+  how it ended, then the card becomes Merged, or Open with a note saying
+  why not. The merge queue waits; `merge_stack` stops there.
+- `delete_branch: true` is refused: deleting merged branches is a
+  repository setting on GitCafe.
+
+`release_create` sends `POST …/releases` `{tagName, name, body,
+targetCommitish?}`. Drafts are refused, since nothing would say when one is
+published, and releases made on GitCafe don't become posts.
+
+When GitCafe answers 429, the error starts `slow down:` and says for how
+long.
+
+### What was checked
+
+GitCafe's public documentation and OpenAPI description (version 0.0.0) on
+21 December 2026, and a stand-in made from them; the real service hasn't
+been tried. The web addresses of its settings pages aren't documented, so
+`new_hook_page` is the repository's Settings page.
 
 ## Radicle (`forge.radicle`)
 

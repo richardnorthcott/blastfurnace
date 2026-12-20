@@ -41,6 +41,7 @@ pub mod floor;
 pub mod flux;
 pub mod forge;
 pub mod forge_flow;
+pub mod forge_gitcafe;
 pub mod forge_heat;
 pub mod forge_prs;
 pub mod forge_queue;
@@ -370,6 +371,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(skills::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
+        .merge(forge_gitcafe::routes())
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
         .merge(readstate::routes())
@@ -482,6 +484,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.gitcafe", 1),
     ("forge.merge", 2),
     ("forge.queue", 1),
     ("forge.radicle", 1),
@@ -1061,7 +1064,7 @@ async fn joinable(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 
 #[derive(Deserialize)]
 struct HookReq {
-    /// gitea | forgejo | github
+    /// gitea | forgejo | github | gitlab | gitcafe
     forge: String,
     /// The repository's web address, if known before the first delivery.
     #[serde(default)]
@@ -1084,14 +1087,14 @@ async fn list_hooks(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let out = blocking(move || {
         srv.with_store(|s| {
             let mut st = s.conn().prepare(
-                "SELECT h.id, h.space, h.forge, h.repo, h.repo_url, h.created_at, h.last_delivery_at, m.role
+                "SELECT h.id, h.space, h.forge, h.repo, h.repo_url, h.created_at, h.last_delivery_at, m.role, h.secret = ''
                  FROM srv_hooks h JOIN members m ON m.space = h.space AND m.account = ?1
                  ORDER BY h.created_at",
             )?;
             let rows = st
                 .query_map([&a.account], |r| {
                     let role: String = r.get(7)?;
-                    Ok(json!({
+                    let mut v = json!({
                         "id": r.get::<_, String>(0)?,
                         "space": r.get::<_, String>(1)?,
                         "forge": r.get::<_, String>(2)?,
@@ -1100,7 +1103,11 @@ async fn list_hooks(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
                         "created_at": r.get::<_, i64>(5)?,
                         "last_delivery_at": r.get::<_, Option<i64>>(6)?,
                         "can_manage": role == "owner" || role == "admin",
-                    }))
+                    });
+                    if v["forge"] == forge_gitcafe::FORGE {
+                        v["needs_secret"] = json!(r.get::<_, bool>(8)?);
+                    }
+                    Ok(v)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!(rows))
@@ -1128,6 +1135,7 @@ async fn delete_hook(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<Str
             );
             s.conn()
                 .execute("DELETE FROM srv_hooks WHERE id = ?1", [&id])?;
+            forge_gitcafe::forget(s, &id)?;
             db::audit(s, &a.account, "hook_deleted", &id)?;
             Ok(json!({ "deleted": id }))
         })
@@ -1149,7 +1157,7 @@ async fn create_hook(
             let role = s.role(&space, &a.account)?.context("not found")?;
             anyhow::ensure!(role == "owner" || role == "admin", "forbidden: only space admins can connect a forge");
             e2ee::refuse(s, &space, "connecting a forge")?;
-            anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo" | "gitlab"), "forge is gitea, forgejo, github or gitlab");
+            anyhow::ensure!(matches!(req.forge.as_str(), "gitea" | "github" | "forgejo" | "gitlab" | "gitcafe"), "forge is gitea, forgejo, github, gitlab or gitcafe");
             anyhow::ensure!(
                 s.role(&space, &s2.bot.account)?.is_some(),
                 "add @furnace to the space as an agent first; it signs the forge's posts"
@@ -1161,15 +1169,35 @@ async fn create_hook(
                 }
                 None => None,
             };
-            let repo = repo_url.as_deref().map(repo_name);
+            let gitcafe = req.forge == forge_gitcafe::FORGE;
+            let (repo_url, repo) = if gitcafe {
+                let (url, repo) = forge_gitcafe::checked_repo(repo_url.as_deref().unwrap_or(""))?;
+                (Some(url), Some(repo))
+            } else {
+                let repo = repo_url.as_deref().map(repo_name);
+                (repo_url, repo)
+            };
             let id = blastfurnace_proto::new_id("h");
-            let secret = db::random_token();
+            // GitCafe makes the secret; until it is given to the server
+            // (PUT /v1/hooks/{id}/secret) the connection takes nothing.
+            let secret = if gitcafe { String::new() } else { db::random_token() };
             s.conn().execute(
                 "INSERT INTO srv_hooks(id, space, forge, secret, created_by, created_at, repo, repo_url)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 rusqlite::params![id, space, req.forge, secret, a.account, blastfurnace_proto::now_ms(), repo, repo_url],
             )?;
             db::audit(s, &a.account, "hook_created", &format!("{id} {} for {space}", req.forge))?;
+            if gitcafe {
+                return Ok(json!({
+                    "id": id,
+                    "url": format!("{}/hooks/{id}", s2.config.public_url.trim_end_matches('/')),
+                    "secret": null,
+                    "needs_secret": true,
+                    "content_type": "application/json",
+                    "events": forge_gitcafe::EVENTS,
+                    "secret_header": "GitCafe makes the signing secret and shows it once; paste it here (forge_hook_secret)",
+                }));
+            }
             Ok(json!({
                 "id": id,
                 "url": format!("{}/hooks/{id}", s2.config.public_url.trim_end_matches('/')),
@@ -1194,6 +1222,9 @@ async fn webhook(
     h: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
+    if h.contains_key("x-gitcafe-event") {
+        return forge_gitcafe::webhook(srv, id, h, body).await;
+    }
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
     let (event, forge) = match (
         hv("x-gitea-event").or(hv("x-forgejo-event")),
@@ -1219,11 +1250,12 @@ async fn webhook(
     let n = blocking(move || {
         let bot = &s2.bot;
         s2.with_store(|s| {
-            let row: Option<(String, String)> = s
+            let row: Option<(String, String, String)> = s
                 .conn()
-                .query_row("SELECT space, secret FROM srv_hooks WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_row("SELECT space, secret, forge FROM srv_hooks WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .ok();
-            let (space, secret) = row.context("not found")?;
+            let (space, secret, kind) = row.context("not found")?;
+            anyhow::ensure!(kind != forge_gitcafe::FORGE, "forbidden: that connection is for GitCafe");
             let d = forge::Delivery { event: &event, forge, signature: sig.as_deref(), body: &body };
             forge::verify(&secret, &d)?;
             let handled = forge::handle(s, bot, &id, &space, &d)?;
@@ -1867,6 +1899,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     basecamp::spawn(srv.clone());
     radicle::spawn(srv.clone());
     forge_queue::spawn(srv.clone());
+    forge_gitcafe::spawn(srv.clone());
     tongs::spawn(srv.clone());
     t3code::spawn(srv.clone());
     slack::spawn(srv.clone());
