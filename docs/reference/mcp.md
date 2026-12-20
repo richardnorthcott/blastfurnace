@@ -40,7 +40,7 @@ don't edit by hand.
 <!-- generated:mcp-tools begin -->
 | Tool | Parameters | What it does | Hints | One workspace | On `/mcp` |
 | --- | --- | --- | --- | --- | --- |
-| `status` |  | Who is signed in, sync state, device fingerprint | read-only | yes | yes |
+| `status` |  | Who is signed in, sync state, items that need a newer version, device fingerprint | read-only | yes | yes |
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features | read-only | yes | yes |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | no | yes |
 | `sync` | `{wait?}` | send queued changes and fetch new ones |  | yes | yes |

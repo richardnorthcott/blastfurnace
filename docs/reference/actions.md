@@ -29,7 +29,7 @@ don't edit it by hand.
 <!-- generated:actions begin -->
 | Action | Parameters | What it does | Fencing |
 | --- | --- | --- | --- |
-| `status` |  | Who is signed in, sync state, device fingerprint |  |
+| `status` |  | Who is signed in, sync state, items that need a newer version, device fingerprint |  |
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features |  |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  |
 | `sign_in` | `{server, handle?, password, ticket?, link?}` | handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account | PERSON_ONLY |
