@@ -145,7 +145,8 @@ host must be `site`'s. Answers have it as `12` or `guest/5/12`.
 | Attachments | Their names in the post (an import also attaches the files) |
 | Record number, link | Key, Link |
 | Comments | Comments, as the other tools' |
-| Related records, and lookups' other app | Not given by the API; `warnings` names them |
+| Related records | Not given by the API; `warnings` names them |
+| Who changed it last, and when | Not kept |
 
 A number of more than 15 digits stays text in the post, so no digit is
 lost. Times are shown in Japan's time for cybozu.com and UTC for

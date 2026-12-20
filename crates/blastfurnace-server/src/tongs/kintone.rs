@@ -1119,7 +1119,7 @@ impl Reader {
             }
             match f.ty.as_str() {
                 "RECORD_NUMBER" | "CREATOR" | "CREATED_TIME" | "MODIFIER" | "UPDATED_TIME"
-                | "STATUS" | "STATUS_ASSIGNEE" | "CATEGORY" | "__ID__" | "__REVISION__" => {}
+                | "STATUS" | "CATEGORY" | "__ID__" | "__REVISION__" => {}
                 "SUBTABLE" => {
                     let t = self.table(f, v, &mut found);
                     if !t.is_empty() {

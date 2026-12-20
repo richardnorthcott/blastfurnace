@@ -257,6 +257,8 @@ fn a_record_keeps_everything() {
         "**経緯**\n\n電話\n済み",
         "| 金額（税込） | 120000 |",
         "| 区分 | Ａ, Ｂ |",
+        // The process's own assignee, as another field is the assignee.
+        "| 作業者 | 田中 花子 |",
         // 0:30 UTC, shown as Kintone shows it in Japan.
         "| 面談 | 2026-12-01 09:30 JST |",
         "**明細**\n\n| 品名 | 数量 |\n| --- | --- |\n| 椅子\\|青 | 4 |\n| 机 / 大 |  |",
