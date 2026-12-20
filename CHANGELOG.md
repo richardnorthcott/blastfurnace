@@ -11,6 +11,11 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
+  client and tries them together, restart included, then runs the
+  conformance suite against them; `scripts/check.sh` runs it and lists any
+  check it had to skip (`--strict` fails on one). `docs/TESTING.md` explains
+  the tests.
 - **OneDrive and SharePoint by name** (`files.browse`): after signing in, a
   space admin picks a site, library or folder, or pastes its address, and
   is told who will be able to read it before anything is followed. Whole

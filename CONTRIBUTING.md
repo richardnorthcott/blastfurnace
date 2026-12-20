@@ -43,11 +43,11 @@ cargo test --workspace
    scripts/check.sh
    ```
 
-   It runs `cargo fmt --all --check`, `cargo clippy --workspace
-   --all-targets -- -D warnings`, the generated-docs check, REUSE,
-   `cargo test --workspace`, `cargo deny` and the WebAssembly build, with
-   `-j2` (set `JOBS` and `THREADS` to change that). `scripts/check.sh
-   --quick` skips the tests, `cargo deny` and the WebAssembly build.
+   It takes a while the first time. `scripts/check.sh --quick` runs only the
+   fast checks, for use while you work. A check whose tool you don't have is
+   skipped and listed at the end; a maintainer runs all of them before
+   merging. [docs/TESTING.md](docs/TESTING.md) says what each check covers,
+   how to run one test, and where to add yours.
 
    Some sections of the docs are generated from the code (the spec's card
    actions table and feature lists, the protocol index), between

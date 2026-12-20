@@ -80,7 +80,7 @@ fi
 
 if [ "$CHECK" = 1 ]; then
     step "scripts/check.sh"
-    run env JOBS="$JOBS" scripts/check.sh
+    run env JOBS="$JOBS" scripts/check.sh --strict
 fi
 
 step "HTTP API against the previous release"
