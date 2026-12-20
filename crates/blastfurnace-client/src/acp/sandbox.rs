@@ -28,6 +28,8 @@ pub(crate) struct Sandbox {
     pub root: PathBuf,
     pub max_file: u64,
     pub max_output: usize,
+    /// The run's isolation: terminals start inside it too.
+    pub iso: Option<std::sync::Arc<crate::isolation::Wrapper>>,
 }
 
 impl Sandbox {
@@ -41,6 +43,7 @@ impl Sandbox {
             root: canon,
             max_file,
             max_output,
+            iso: None,
         })
     }
 
@@ -231,9 +234,15 @@ impl Terminals {
             .map(|l| (l as usize).min(sb.max_output))
             .unwrap_or(sb.max_output);
         let build = |group: Option<u32>| {
-            let mut cmd = Command::new(command);
-            cmd.args(&args)
-                .current_dir(&cwd)
+            let mut cmd = match &sb.iso {
+                Some(w) => w.command(command, &args),
+                None => {
+                    let mut c = Command::new(command);
+                    c.args(&args);
+                    c
+                }
+            };
+            cmd.current_dir(&cwd)
                 .env_clear()
                 .envs(env.iter().map(|(k, v)| (k, v)))
                 .stdin(Stdio::null())

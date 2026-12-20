@@ -268,7 +268,34 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     }
     let started = blastfurnace_proto::now_ms();
     let mut sent_prompt = String::new();
-    let mut cmd = Command::new("/bin/sh");
+    // Kept apart as the server's setting and the agent's policy say, or
+    // refused (feature `isolation`). Only the run's own variables and the
+    // credentials the policy names reach the command.
+    let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
+    let mut iso = match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
+        Ok(w) => w,
+        Err(why) => {
+            react(c, r, "👀", false);
+            react(c, r, "❌", true);
+            let _ = std::fs::remove_dir_all(&workdir);
+            return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
+        }
+    };
+    iso.with_env(&[
+        ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
+        ("BLASTFURNACE_RUN".into(), r["id"].as_str().unwrap_or("").into()),
+        ("BLASTFURNACE_POST".into(), post.into()),
+        ("BLASTFURNACE_SPACE".into(), space.clone()),
+        ("BLASTFURNACE_AGENT".into(), r["agent"]["handle"].as_str().unwrap_or("").into()),
+    ]);
+    let iso = std::sync::Arc::new(iso);
+    let _gone = blastfurnace_client::isolation::Gone {
+        c,
+        run: r,
+        space: space.clone(),
+        w: iso.clone(),
+    };
+    let mut cmd = iso.command("/bin/sh", &["-c".to_string(), command.to_string()]);
     // Its own process group, so pausing or stopping reaches everything it starts.
     #[cfg(unix)]
     {
@@ -276,20 +303,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         cmd.process_group(0);
     }
     let mut child = cmd
-        .arg("-c")
-        .arg(command)
         .current_dir(&workdir)
-        .env("BLASTFURNACE_WORKDIR", &workdir)
-        .env("BLASTFURNACE_RUN", r["id"].as_str().unwrap_or(""))
-        .env("BLASTFURNACE_POST", post)
-        .env(
-            "BLASTFURNACE_SPACE",
-            detail["card"]["space"].as_str().unwrap_or(""),
-        )
-        .env(
-            "BLASTFURNACE_AGENT",
-            r["agent"]["handle"].as_str().unwrap_or(""),
-        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -331,9 +345,14 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         let _ = stdin.write_all(p.as_bytes());
         sent_prompt = p;
     }
-    let limit = lent
-        .and_then(|g| g["max_minutes"].as_u64())
-        .map(|m| Duration::from_secs(m * 60));
+    let limit = [
+        lent.and_then(|g| g["max_minutes"].as_u64()),
+        iso.enforced.limits.max_minutes.map(|m| m as u64),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .map(|m| Duration::from_secs(m * 60));
     let Some(out) = watch(c, r, child, limit)? else {
         // Stopped (or handed on) while it ran: say nothing more.
         react(c, r, "👀", false);
@@ -374,7 +393,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     }
     if out.timed_out {
         text = format!(
-            "{text}\n\n(Stopped after {} minutes, the limit for this borrowed run.)",
+            "{text}\n\n(Stopped after {} minutes, the limit for this run.)",
             limit.map_or(0, |l| l.as_secs() / 60)
         );
     }

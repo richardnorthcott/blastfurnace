@@ -185,9 +185,10 @@ struct At<'a> {
 /// run shows it.
 fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
     use super::container::Engine;
+    use blastfurnace_proto::policy::{Enforced, Gap, Level};
     let engine = cfg.engine;
     let offline = job["offline"] == true;
-    let mut gaps = vec![];
+    let mut gaps: Vec<String> = vec![];
     if !offline {
         gaps.push(
             "network: open; the container can reach anything this node can, its local network included"
@@ -197,21 +198,29 @@ fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
     if engine == Engine::Docker {
         gaps.push("a container shares this node's kernel: a kernel flaw could reach the node".into());
     }
-    blastfurnace_proto::policy::Enforced {
-        isolation: if engine == Engine::Apple { "vm" } else { "container" }.into(),
-        backend: engine.name().into(),
-        network: if offline { "none" } else { "open" }.into(),
-        files: blastfurnace_proto::policy::Files {
-            read: Some(vec![".".into()]),
-            write: Some(vec![".".into()]),
-        },
+    let mut e = Enforced::new(
+        if engine == Engine::Apple { Level::Vm } else { Level::Container },
+        engine.name(),
+        if offline { "none" } else { "open" },
+    );
+    e.files = blastfurnace_proto::policy::Files {
+        read: Some(vec![".".into()]),
+        write: Some(vec![".".into()]),
+    };
+    e.limits = blastfurnace_proto::policy::Limits {
         max_minutes: job["minutes"].as_i64(),
         cpus: job["cpus"].as_f64().map(|x| x.ceil() as i64),
         memory_gb: job["memory_gb"].as_f64().map(|x| x.ceil() as i64),
+        disk_gb: None,
         processes: (engine == Engine::Docker).then_some(super::container::PIDS),
-        credentials: cfg.env.clone(),
-        gaps,
+    };
+    e.credentials = cfg.env.clone();
+    e.gaps = gaps.into_iter().map(Gap::new).collect();
+    if engine == Engine::Apple {
+        e.gaps.push(Gap::because("processes aren't capped", "Apple's container tool has no process limit"));
     }
+    e.gaps.push(Gap::because("disk isn't capped", "containers here have no disk quota"));
+    e
 }
 
 /// Why the agent's time in the sandbox ended.

@@ -37,6 +37,21 @@ fn start_body(r: &Value) -> Value {
     })
 }
 
+/// `sandbox_check` for any start: with or without a sandbox.
+fn check_body(c: &Client, r: &Value) -> Result<Value> {
+    let mut b = start_body(r);
+    if r["sandbox"].is_null() {
+        b.as_object_mut().map(|o| o.remove("sandbox"));
+        let node = match r["node"].as_str() {
+            Some("here") => Some(c.require_session()?.device),
+            Some("any") | None => None,
+            Some(d) => Some(d.to_string()),
+        };
+        b["node"] = json!(node);
+    }
+    Ok(b)
+}
+
 fn agents(r: &Value) -> Vec<String> {
     match &r["agents"] {
         Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
@@ -71,8 +86,11 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         }
         "sandbox_disconnect" => c.delete(&sess, &format!("/v1/sandboxes/providers/{}", pct(s(r, "id")?))),
         "sandbox_check" => {
-            ensure!(r["sandbox"].is_object(), "invalid: sandbox is {{provider, size?, minutes?, skills?, network?}}");
-            c.post(&sess, "/v1/sandboxes/check", &start_body(r))
+            ensure!(
+                r["sandbox"].is_null() || r["sandbox"].is_object(),
+                "invalid: sandbox is {{provider, size?, minutes?, skills?, network?}}"
+            );
+            c.post(&sess, "/v1/sandboxes/check", &check_body(c, r)?)
         }
         "sandboxes" => {
             let mut q = vec![];

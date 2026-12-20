@@ -666,6 +666,7 @@ fn nodes_take_and_hand_off_runs() {
                 name: "Mac".into(),
                 runners: vec!["claude-code".into()],
                 accepting,
+                isolation: vec![],
             },
         )
     };
@@ -1758,6 +1759,7 @@ fn floor_pause_is_kept_and_reviews_requeue() {
             name: "Mac".into(),
             runners: vec!["codex".into()],
             accepting: true,
+            isolation: vec![],
         },
     ))
     .unwrap();
@@ -1867,6 +1869,8 @@ fn floor_pause_is_kept_and_reviews_requeue() {
 mod commissions_tests;
 #[path = "roles_tests.rs"]
 mod roles_tests;
+#[path = "isolation_tests.rs"]
+mod isolation_tests;
 
 fn time_on(
     entry: &str,

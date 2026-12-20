@@ -31,6 +31,7 @@ pub mod manager;
 #[cfg(debug_assertions)]
 pub mod standin;
 
+use blastfurnace_proto::policy::Level;
 use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::extract::{Path, Query, State};
@@ -707,6 +708,13 @@ pub struct ConnectB {
     /// A stand-in on this machine (debug builds only).
     #[serde(default)]
     pub base: Option<String>,
+}
+
+/// Present (even as null) versus left out.
+pub(crate) fn some<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 fn some_list<'de, D: serde::Deserializer<'de>>(
@@ -1684,9 +1692,81 @@ async fn delete_provider(State(srv): State<Shared>, h: HeaderMap, Path(id): Path
     Ok(Json(blocking(move || disconnect(&srv, &a.account, &a.device, &id)).await?))
 }
 
-async fn post_check(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartIn>) -> ApiResult {
+/// `sandbox_check`: for any agent start. With `sandbox`, what the sandbox
+/// sends and costs; always, the isolation runs would get (feature
+/// `isolation`).
+async fn post_check(State(srv): State<Shared>, h: HeaderMap, Json(v): Json<Value>) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    Ok(Json(blocking(move || srv.with_store(|s| check(s, &a.account, &b))).await?))
+    Ok(Json(
+        blocking(move || srv.with_store(|s| check_any(s, &a.account, &v))).await?,
+    ))
+}
+
+pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
+    let space = v["space"].as_str().context("invalid: space")?.to_string();
+    let agents: Vec<String> = v["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .collect();
+    let mut out = if v.get("sandbox").is_some_and(|x| !x.is_null()) {
+        let b: StartIn = serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
+        let mut o = check(s, viewer, &b)?;
+        let l = look(s, viewer, &b, now_ms())?;
+        let level = if l.local { Level::Container } else { Level::Cloud };
+        o["isolation"] = json!(level);
+        o["enforced_preview"] = json!({"isolation": {"level": level, "backend": l.kind}});
+        o["gaps"] = json!(if l.local {
+            vec![json!({"text": "the container's network is open unless the node runs offline"})]
+        } else {
+            vec![
+                json!({"text": "outbound network is open", "reason": "the provider doesn't restrict where a sandbox connects"}),
+                json!({"text": "the code and the ask leave this server for the provider's machines"}),
+            ]
+        });
+        for a in &agents {
+            let Ok(id) = crate::isolation::resolve(s, a) else { continue };
+            let p = crate::isolation::effective(s, &id, Some(&space))?;
+            let min = p.isolation_min.unwrap_or(Level::Account);
+            if min > level && o["can_start"] == true {
+                o["can_start"] = json!(false);
+                o["reason"] = json!(format!(
+                    "this agent's runs need isolation at level {} or stronger; this sandbox gives {}",
+                    min.name(),
+                    level.name()
+                ));
+            }
+        }
+        o
+    } else {
+        let node = v["node"].as_str();
+        let mut o = json!({"sends": [], "can_start": true, "isolation": null, "enforced_preview": null, "gaps": []});
+        let mut weakest: Option<Level> = None;
+        for a in &agents {
+            let id = crate::isolation::resolve(s, a)?;
+            let p = crate::isolation::preview(s, viewer, &id, &space, node)?;
+            if p["can_start"] != true {
+                o["can_start"] = json!(false);
+                o["reason"] = p["reason"].clone();
+                o["isolation"] = Value::Null;
+                o["enforced_preview"] = Value::Null;
+                break;
+            }
+            let lv: Level = serde_json::from_value(p["isolation"].clone())?;
+            if weakest.is_none_or(|w| lv <= w) {
+                weakest = Some(lv);
+                o["isolation"] = p["isolation"].clone();
+                o["enforced_preview"] = p["enforced_preview"].clone();
+                o["gaps"] = p["gaps"].clone();
+            }
+        }
+        o
+    };
+    if out.get("gaps").is_none() {
+        out["gaps"] = json!([]);
+    }
+    Ok(out)
 }
 
 /// `POST /v1/sandboxes/reserve`: the node to place the runs on and their

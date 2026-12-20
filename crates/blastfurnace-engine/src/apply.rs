@@ -1756,6 +1756,7 @@ fn apply(
             name,
             runners,
             accepting,
+            isolation,
         } => {
             need(member, "you're not a member of this space")?;
             let dev = ev.device.as_str();
@@ -1768,11 +1769,13 @@ fn apply(
                 "bad runners"
             );
             c.execute(
-                "INSERT INTO nodes(space, device, account, name, runners, accepting, updated_at, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO nodes(space, device, account, name, runners, accepting, updated_at, seq, isolation)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(space, device) DO UPDATE SET name = excluded.name, runners = excluded.runners,
-                   accepting = excluded.accepting, updated_at = excluded.updated_at, seq = excluded.seq",
-                params![space, dev, me, name.trim(), serde_json::to_string(runners)?, accepting, ts, seq],
+                   accepting = excluded.accepting, updated_at = excluded.updated_at, seq = excluded.seq,
+                   isolation = excluded.isolation",
+                params![space, dev, me, name.trim(), serde_json::to_string(runners)?, accepting, ts, seq,
+                        serde_json::to_string(isolation)?],
             )?;
         }
         Op::RunSet {

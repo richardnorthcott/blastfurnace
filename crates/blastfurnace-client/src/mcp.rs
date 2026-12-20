@@ -101,6 +101,10 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "sandbox_connect",
     "sandbox_disconnect",
     "sandbox_update",
+    // Isolation: the server's setting and agents' policies; an agent never
+    // sets a policy, its own least of all (the engine refuses it too).
+    "isolation_set",
+    "agent_policy_set",
 ];
 
 /// Parameters only a person gives, on actions agents may call.
@@ -159,6 +163,8 @@ const READ_ONLY: &[&str] = &[
     "sandbox_check",
     "sandbox_providers",
     "sandboxes",
+    "isolation_settings",
+    "agent_policy",
     "search",
     "find",
     "versions",

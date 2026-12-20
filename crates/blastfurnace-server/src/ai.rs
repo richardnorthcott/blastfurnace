@@ -624,6 +624,7 @@ impl crate::Server {
                     name: name.to_string(),
                     runners: runners.clone(),
                     accepting: want,
+                    isolation: cloud_isolation(&runners),
                 };
                 if let Err(e) = self.apply_as_bot(&space, op) {
                     crate::report!("ai: couldn't offer the server in {space}: {e:#}");
@@ -948,4 +949,18 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
     let (text, u) = answer?;
     let text = srv.with_store(|s| Ok(crate::guard::outbound(s, &text)))?;
     Ok(json!({"text": text, "provider": cfg.provider, "vendor": u.vendor, "model": u.model}))
+}
+
+/// The server's own node offers cloud isolation when it runs sandboxes.
+fn cloud_isolation(runners: &[String]) -> Vec<blastfurnace_proto::policy::Offer> {
+    if !runners.iter().any(|r| r == blastfurnace_engine::SANDBOX_RUNNER) {
+        return vec![];
+    }
+    vec![blastfurnace_proto::policy::Offer {
+        level: blastfurnace_proto::policy::Level::Cloud,
+        backend: "cloud".into(),
+        ready: true,
+        reason: None,
+        gaps: vec!["outbound network is open in cloud sandboxes; the code and the ask leave this server".into()],
+    }]
 }

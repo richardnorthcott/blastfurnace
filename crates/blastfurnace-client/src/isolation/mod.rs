@@ -1,0 +1,488 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Keeping an agent's run apart from the rest of the node (feature
+//! `isolation`).
+//!
+//! A node finds which levels it can enforce ([`offers`]), picks one for
+//! each run from the server's setting and the agent's policy ([`choose`]),
+//! and wraps the agent's command so the operating system holds it to the
+//! policy ([`Wrapper`]). What was actually enforced, gaps included, goes on
+//! the run, signed by the node. It never quietly runs with less than the
+//! run's minimum: it refuses instead.
+//!
+//! | Level | Backend here | Tried on a real machine |
+//! | --- | --- | --- |
+//! | `none` | the node's own account | yes |
+//! | `account` | a dedicated macOS account through `sudo` ([`macos::Account`]) | no |
+//! | `process` | macOS `sandbox-exec` ([`macos::SandboxExec`]) | yes, on macOS |
+//! | `container` | Linux bubblewrap with seccomp ([`linux::Bubblewrap`]) | no |
+//! | `vm` | Windows Sandbox (configuration only, [`windows`]) | no |
+//! | `container`, `vm`, `cloud` | sandboxes: Docker, Apple's `container`, Boat (`crate::sandbox`) | stand-ins only |
+//!
+//! Containers, virtual machines and cloud machines are whole sandboxes with
+//! their own lifecycle (create, run, delete): they sit behind
+//! `crate::sandbox::Provider` and the server's sandboxes. The backends here
+//! wrap one command on the node itself.
+
+pub(crate) mod actions;
+pub mod linux;
+pub mod macos;
+pub mod proxy;
+pub mod windows;
+
+use anyhow::{bail, Context, Result};
+pub use blastfurnace_proto::policy::{
+    minimum, Enforced, Files, Gap, Level, Limits, Network, NetworkKind, Offer, Policy, Settings,
+};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Hosts an agent's AI is at, for `network: "ai_only"`, unless the node
+/// says (`ai_hosts=` on the worker).
+pub const AI_HOSTS: &[&str] = &[
+    "api.anthropic.com",
+    "api.openai.com",
+    "generativelanguage.googleapis.com",
+    "api.mistral.ai",
+];
+
+/// Variables every run gets, from the node's own environment, when set.
+const BASE_VARS: &[&str] = &["PATH", "LANG", "LC_ALL", "TERM", "SHELL"];
+
+/// One run's surroundings.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    /// The run's checkout, the only project folder it sees.
+    pub checkout: PathBuf,
+    /// Its own home folder (and temporary folder), deleted after.
+    pub home: PathBuf,
+    /// The policy, the server's floor and the space's together.
+    pub policy: Policy,
+    pub ai_hosts: Vec<String>,
+    /// Folders outside the checkout it may read: the agent's own program.
+    pub extra_read: Vec<PathBuf>,
+}
+
+/// What a backend sets up for one run.
+pub struct Prepared {
+    /// Put in front of the agent's command.
+    pub prefix: Vec<String>,
+    pub enforced: Enforced,
+    /// Removed when the run ends.
+    pub files: Vec<PathBuf>,
+}
+
+/// A way of keeping a run apart on this node.
+pub trait Backend: Send + Sync {
+    fn level(&self) -> Level;
+    fn name(&self) -> &'static str;
+    /// Whether it works here, and what it can't do.
+    fn offer(&self) -> Offer;
+    /// Whether it really enforces `network: "none"`.
+    fn can_be_offline(&self) -> bool;
+    /// Whether outbound connections can be held to one local port (the
+    /// proxy), so `ai_only` and named hosts are enforced.
+    fn can_hold_to_proxy(&self) -> bool;
+    /// Sets up one run. `proxy` is the local port of the host filter.
+    fn prepare(&self, plan: &Plan, scratch: &Path, proxy: Option<u16>) -> Result<Prepared>;
+}
+
+/// The node's own account, unchanged.
+pub struct NoIsolation;
+
+impl Backend for NoIsolation {
+    fn level(&self) -> Level {
+        Level::None
+    }
+    fn name(&self) -> &'static str {
+        "none"
+    }
+    fn offer(&self) -> Offer {
+        Offer {
+            level: Level::None,
+            backend: "none".into(),
+            ready: true,
+            reason: None,
+            gaps: vec![NONE_GAP.into()],
+        }
+    }
+    fn can_be_offline(&self) -> bool {
+        false
+    }
+    fn can_hold_to_proxy(&self) -> bool {
+        false
+    }
+    fn prepare(&self, plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
+        Ok(Prepared {
+            prefix: vec![],
+            enforced: enforced(Level::None, "none", "open", Files::default(), Limits::default(), vec![NONE_GAP.into()]),
+            files: vec![],
+        })
+    }
+}
+
+/// What a backend enforced, gaps as text.
+pub(crate) fn enforced(
+    level: Level,
+    backend: &str,
+    network: &str,
+    files: Files,
+    limits: Limits,
+    gaps: Vec<String>,
+) -> Enforced {
+    let mut e = Enforced::new(level, backend, network);
+    e.files = files;
+    e.limits = limits;
+    e.gaps = gaps.into_iter().map(Gap::new).collect();
+    e
+}
+
+const NONE_GAP: &str =
+    "no isolation: the agent can do anything this node's account can (an admin allowed none)";
+
+/// Every backend this node knows, weakest first.
+pub fn backends() -> Vec<Box<dyn Backend>> {
+    vec![
+        Box::new(NoIsolation),
+        Box::new(macos::Account::from_env()),
+        Box::new(macos::SandboxExec),
+        Box::new(linux::Bubblewrap),
+        Box::new(windows::WindowsSandbox),
+    ]
+}
+
+/// What this node can enforce, for `offer_node`: the backends meant for
+/// this platform, ready or not.
+pub fn offers() -> Vec<Offer> {
+    backends()
+        .iter()
+        .map(|b| b.offer())
+        .filter(|o| o.ready || o.reason.as_deref().is_some_and(|r| !r.starts_with(OTHER_OS)))
+        .collect()
+}
+
+/// Reasons starting with this are left out of a node's offers.
+pub(crate) const OTHER_OS: &str = "not on this operating system";
+
+/// Picks the backend for a run, or says plainly why this node can't take
+/// it.
+pub fn choose<'a>(
+    all: &'a [Box<dyn Backend>],
+    settings: &Settings,
+    policy: &Policy,
+) -> std::result::Result<&'a dyn Backend, String> {
+    let min = minimum(settings, policy);
+    let network = policy.network_or_default();
+    let fits = |b: &&Box<dyn Backend>| {
+        b.level() >= min
+            && (b.level() != Level::None || settings.allow_none)
+            && (!network.is_none() || b.can_be_offline())
+            && b.offer().ready
+    };
+    let ok: Vec<&Box<dyn Backend>> = all.iter().filter(fits).collect();
+    let pick = settings
+        .default
+        .and_then(|d| ok.iter().find(|b| b.level() == d))
+        .or_else(|| ok.iter().max_by_key(|b| b.level()));
+    if let Some(b) = pick {
+        return Ok(b.as_ref());
+    }
+    let why: Vec<String> = all
+        .iter()
+        .map(|b| b.offer())
+        .filter(|o| o.level >= min && o.reason.as_deref().is_none_or(|r| !r.starts_with(OTHER_OS)))
+        .map(|o| match o.reason {
+            Some(r) => format!("{} ({}): {r}", o.backend, o.level.name()),
+            None => format!("{} ({}) can't keep it off the network", o.backend, o.level.name()),
+        })
+        .collect();
+    Err(format!(
+        "this node can't keep the run apart at level {} or stronger{}{}",
+        min.name(),
+        if network.is_none() { " with no network" } else { "" },
+        if why.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", why.join("; "))
+        }
+    ))
+}
+
+/// The variables a run's agent gets: the few every run needs, its own home,
+/// and the credentials its policy names, from the node's environment.
+/// Nothing else of the node's environment. Answers them and the names of
+/// the credentials given.
+pub fn run_env(
+    policy: &Policy,
+    home: &Path,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let mut env: Vec<(String, String)> = BASE_VARS
+        .iter()
+        .filter_map(|k| lookup(k).map(|v| (k.to_string(), v)))
+        .collect();
+    if !env.iter().any(|(k, _)| k == "PATH") {
+        env.push(("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into()));
+    }
+    let tmp = home.join("tmp");
+    env.push(("HOME".into(), home.display().to_string()));
+    env.push(("TMPDIR".into(), tmp.display().to_string()));
+    env.push(("USER".into(), "agent".into()));
+    env.push(("LOGNAME".into(), "agent".into()));
+    let mut given = vec![];
+    for name in policy.credentials.iter().flatten() {
+        if env.iter().any(|(k, _)| k == name) {
+            continue;
+        }
+        if let Some(v) = lookup(name) {
+            env.push((name.clone(), v));
+            given.push(name.clone());
+        }
+    }
+    (env, given)
+}
+
+/// One run's isolation, set up: wraps every command the agent starts, and
+/// cleans up after it (the run's home with any credential files in it, the
+/// profile, the proxy).
+pub struct Wrapper {
+    prefix: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub enforced: Enforced,
+    pub home: PathBuf,
+    files: Vec<PathBuf>,
+    _proxy: Option<proxy::Proxy>,
+}
+
+impl Wrapper {
+    /// Sets up `plan` with the backend `choose` picked. `lookup` reads the
+    /// node's environment for the policy's credentials.
+    pub fn new(b: &dyn Backend, plan: &Plan, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        std::fs::create_dir_all(plan.home.join("tmp")).context("couldn't make the run's home")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&plan.home, std::fs::Permissions::from_mode(0o700));
+        }
+        let network = plan.policy.network_or_default();
+        if network.is_none() && !b.can_be_offline() {
+            bail!("{} can't keep a run off the network", b.name());
+        }
+        let hosts: Option<Vec<String>> = match &network {
+            Network::Named(NetworkKind::AiOnly) => Some(plan.ai_hosts.clone()),
+            Network::Hosts(h) => Some(h.clone()),
+            _ => None,
+        };
+        let proxy = match &hosts {
+            Some(h) if b.can_hold_to_proxy() => Some(proxy::Proxy::start(h.clone())?),
+            _ => None,
+        };
+        let scratch = plan.home.join(".isolation");
+        std::fs::create_dir_all(&scratch)?;
+        let p = b.prepare(plan, &scratch, proxy.as_ref().map(|x| x.port()))?;
+        let (mut env, given) = run_env(&plan.policy, &plan.home, lookup);
+        if let Some(px) = &proxy {
+            let url = format!("http://127.0.0.1:{}", px.port());
+            for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
+                env.push((k.into(), url.clone()));
+            }
+            env.push(("NO_PROXY".into(), String::new()));
+        }
+        let mut enforced = p.enforced;
+        enforced.credentials = given;
+        // The worker holds the run to its time.
+        enforced.limits.max_minutes = plan.policy.max_minutes;
+        if hosts.is_some() && proxy.is_none() && b.level() != Level::None {
+            enforced.gaps.push(Gap::because(
+                format!("network: {} isn't enforced; it's open", network.describe()),
+                format!("{} can't hold connections to the host filter; only the proxy setting steers them", b.name()),
+            ));
+            enforced.network = "open".into();
+        }
+        enforced.note_unenforced(&plan.policy);
+        Ok(Self {
+            prefix: p.prefix,
+            env,
+            enforced,
+            home: plan.home.clone(),
+            files: p.files,
+            _proxy: proxy,
+        })
+    }
+
+    /// `program args…`, wrapped, with only the run's environment. The
+    /// caller sets the folder, pipes and process group.
+    pub fn command(&self, program: &str, args: &[String]) -> Command {
+        let mut all: Vec<String> = self.prefix.clone();
+        all.push(program.to_string());
+        all.extend(args.iter().cloned());
+        let mut cmd = Command::new(&all[0]);
+        cmd.args(&all[1..])
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)));
+        cmd
+    }
+
+    /// The run's environment with `extra` added (variables the node's own
+    /// configuration gives, like the run's ids), for a caller that builds
+    /// its own list.
+    pub fn with_env(&mut self, extra: &[(String, String)]) {
+        for (k, v) in extra {
+            self.env.retain(|(x, _)| x != k);
+            self.env.push((k.clone(), v.clone()));
+        }
+    }
+}
+
+impl Drop for Wrapper {
+    fn drop(&mut self) {
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// The agent's own program's folder when it sits in the node's home folder
+/// (an install under `~/.local`, say), so it can still be read.
+pub fn program_dir(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
+    let p = Path::new(program);
+    let found = if p.is_absolute() {
+        Some(p.to_path_buf())
+    } else {
+        path_var?
+            .split(':')
+            .map(|d| Path::new(d).join(program))
+            .find(|c| c.is_file())
+    }?;
+    let real = found.canonicalize().ok()?;
+    let home = std::env::var_os("HOME").map(PathBuf::from)?.canonicalize().ok()?;
+    if !real.starts_with(&home) {
+        return None;
+    }
+    // Two levels up from the binary covers bin/ and versions/x/.
+    let dir = real.parent()?.parent()?.to_path_buf();
+    (dir != home).then_some(dir)
+}
+
+/// `p` with the node's home folder written `~`, for what a run shows.
+pub(crate) fn tilde(p: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.and_then(|h| p.strip_prefix(&h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
+/// The checkout's folders a policy names, as absolute paths; `.` is all of
+/// it.
+pub(crate) fn under(checkout: &Path, rel: &[String]) -> Vec<PathBuf> {
+    rel.iter()
+        .map(|r| {
+            let r = r.trim_start_matches("./");
+            if r == "." {
+                checkout.to_path_buf()
+            } else {
+                checkout.join(r)
+            }
+        })
+        .collect()
+}
+
+/// A run's isolation on this node, set up and announced: the server's
+/// setting and the agent's policy are fetched, a backend is chosen, and
+/// what it enforces is signed on the run. `Ok(Err(why))` when this node
+/// can't meet the run's minimum: the run is refused, never run with less.
+/// `program` is the agent's command; `own_env` names the node's
+/// configuration gives this agent, given when the policy names no
+/// credentials of its own.
+pub fn for_run(
+    c: &crate::Client,
+    run: &serde_json::Value,
+    space: &str,
+    checkout: &Path,
+    program: &str,
+    own_env: &[String],
+) -> Result<std::result::Result<Wrapper, String>> {
+    // Fails closed: without an answer, the strict default.
+    let settings: Settings = c
+        .call(&serde_json::json!({"action": "isolation_settings"}))
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let agent = run["agent"]["id"].as_str().unwrap_or("");
+    let mut policy: Policy = c
+        .call(&serde_json::json!({"action": "agent_policy", "agent": agent, "space": space}))
+        .ok()
+        .and_then(|v| serde_json::from_value(v["effective"].clone()).ok())
+        .unwrap_or_default();
+    if policy.credentials.is_none() {
+        policy.credentials = Some(own_env.to_vec());
+    }
+    let all = backends();
+    let b = match choose(&all, &settings, &policy) {
+        Ok(b) => b,
+        Err(why) => return Ok(Err(why)),
+    };
+    let run_id = run["id"].as_str().context("run without id")?;
+    let home = c.dir().join("work").join(format!(".{run_id}.home"));
+    let ai_hosts = std::env::var("BLASTFURNACE_AI_HOSTS")
+        .ok()
+        .map(|h| h.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect())
+        .unwrap_or_else(|| AI_HOSTS.iter().map(|h| h.to_string()).collect());
+    let plan = Plan {
+        checkout: checkout.to_path_buf(),
+        home,
+        extra_read: program_dir(program, std::env::var("PATH").ok().as_deref()).into_iter().collect(),
+        policy,
+        ai_hosts,
+    };
+    let mut w = Wrapper::new(b, &plan, &|k| std::env::var(k).ok())?;
+    if b.level() > Level::None {
+        w.enforced.gaps.push(Gap::because(
+            "the agent can't call blastfurnace itself",
+            "the node's own folder and key stay outside the sandbox",
+        ));
+    }
+    w.announce(c, run, space, "running");
+    Ok(Ok(w))
+}
+
+/// Says a run's isolation is gone when dropped.
+pub struct Gone<'a> {
+    pub c: &'a crate::Client,
+    pub run: &'a serde_json::Value,
+    pub space: String,
+    pub w: std::sync::Arc<Wrapper>,
+}
+
+impl Drop for Gone<'_> {
+    fn drop(&mut self) {
+        self.w.announce(self.c, self.run, &self.space, "gone");
+    }
+}
+
+impl Wrapper {
+    /// Signs on the run what this node enforces, and how it stands.
+    pub fn announce(&self, c: &crate::Client, run: &serde_json::Value, space: &str, state: &str) {
+        let run_id = run["id"].as_str().unwrap_or("");
+        let op = blastfurnace_proto::Op::RunSandbox {
+            run: run_id.into(),
+            sandbox: format!("iso_{}", run_id.trim_start_matches("r_")),
+            name: format!("This node ({})", self.enforced.isolation.backend),
+            local: true,
+            state: state.into(),
+            ends_at: None,
+            skills: vec![],
+            left: None,
+            enforced: Some(self.enforced.clone()),
+        };
+        if let Err(e) = c.submit_now(space, op) {
+            eprintln!("blastfurnace worker: couldn't say how run {run_id} is isolated: {e:#}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

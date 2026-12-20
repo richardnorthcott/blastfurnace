@@ -452,21 +452,25 @@ pub(crate) fn cloud_enforced(x: &Sb, inbound_closed: bool) -> blastfurnace_proto
     gaps.push(
         "credentials: the server's AI key is in the sandbox while it runs; no git credential is (the server pushes)".into(),
     );
-    blastfurnace_proto::policy::Enforced {
-        isolation: "cloud".into(),
-        backend: x.kind.clone(),
-        network: "open".into(),
-        files: blastfurnace_proto::policy::Files {
-            read: Some(vec![".".into()]),
-            write: Some(vec![".".into()]),
-        },
+    use blastfurnace_proto::policy::{Enforced, Files, Gap, Level, Limits};
+    let mut e = Enforced::new(Level::Cloud, &x.kind, "open");
+    e.files = Files {
+        read: Some(vec![".".into()]),
+        write: Some(vec![".".into()]),
+    };
+    e.limits = Limits {
         max_minutes: Some(x.minutes),
         cpus: Some(x.cpus.ceil() as i64),
         memory_gb: Some(x.memory_gb.ceil() as i64),
+        disk_gb: None,
         processes: None,
-        credentials: vec![],
-        gaps,
-    }
+    };
+    e.gaps = gaps.into_iter().map(Gap::new).collect();
+    e.gaps.push(Gap::because(
+        "processes and disk aren't capped",
+        "the machine is the sandbox; it has a fixed size",
+    ));
+    e
 }
 
 fn react(srv: &Shared, x: &Sb, emoji: &str, on: bool) {

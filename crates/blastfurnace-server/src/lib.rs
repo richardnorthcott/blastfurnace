@@ -67,6 +67,7 @@ pub mod roles;
 pub mod scheduled;
 pub mod search;
 pub mod signpost;
+pub mod isolation;
 pub mod sandboxes;
 pub mod skills;
 pub mod slack;
@@ -372,6 +373,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(tools::routes())
         .merge(skills::routes())
         .merge(sandboxes::routes())
+        .merge(isolation::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(forge_prs::routes())
@@ -501,6 +503,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("hub", 2),
     ("integrations", 1),
     ("invites", 2),
+    ("isolation", 1),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),

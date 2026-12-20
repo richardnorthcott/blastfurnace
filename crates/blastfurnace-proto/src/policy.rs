@@ -302,17 +302,113 @@ impl Policy {
     }
 }
 
-/// What a node actually enforced on a run, signed with the run's
-/// `run_sandbox` event. `gaps` says plainly what wasn't.
+/// The server's setting (`isolation_settings`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Which level to use when several meet the minimum; absent: the
+    /// strongest the node can enforce.
+    #[serde(default)]
+    pub default: Option<Level>,
+    #[serde(default = "account")]
+    pub minimum: Level,
+    /// `none` may be used at all: an admin's explicit choice.
+    #[serde(default)]
+    pub allow_none: bool,
+}
+
+fn account() -> Level {
+    Level::Account
+}
+
+impl Default for Settings {
+    /// What a new server has: anything but none, the strongest the node
+    /// can do.
+    fn default() -> Self {
+        Self {
+            default: None,
+            minimum: Level::Account,
+            allow_none: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.minimum != Level::None || self.allow_none,
+            "invalid: a minimum of none needs allow_none"
+        );
+        if let Some(d) = self.default {
+            ensure!(d >= self.minimum, "invalid: the default is below the minimum");
+            ensure!(d != Level::None || self.allow_none, "invalid: a default of none needs allow_none");
+        }
+        Ok(())
+    }
+}
+
+/// The level a run needs at least: the server's minimum or the policy's,
+/// whichever is stronger, and never none unless an admin allowed it.
+pub fn minimum(settings: &Settings, policy: &Policy) -> Level {
+    let min = settings.minimum.max(policy.isolation_min.unwrap_or(Level::None));
+    if min == Level::None && !settings.allow_none {
+        Level::Account
+    } else {
+        min
+    }
+}
+
+/// Which of a node's offers a run would get, or why it can't run there.
+pub fn choose_offer(offers: &[Offer], settings: &Settings, policy: &Policy) -> std::result::Result<Offer, String> {
+    let min = minimum(settings, policy);
+    let ok: Vec<&Offer> = offers
+        .iter()
+        .filter(|o| o.ready && o.level >= min && (o.level != Level::None || settings.allow_none))
+        .collect();
+    settings
+        .default
+        .and_then(|d| ok.iter().find(|o| o.level == d))
+        .or_else(|| ok.iter().max_by_key(|o| o.level))
+        .map(|o| (*o).clone())
+        .ok_or_else(|| format!("no node here can keep the run apart at level {} or stronger", min.name()))
+}
+
+/// One isolation level a node offers, as nodes show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offer {
+    pub level: Level,
+    pub backend: String,
+    pub ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<String>,
+}
+
+impl Offer {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.backend.len() <= 64
+                && self.reason.as_ref().is_none_or(|r| r.len() <= 500)
+                && self.gaps.len() <= 30
+                && self.gaps.iter().all(|g| g.len() <= 500),
+            "invalid: a node's isolation is too long"
+        );
+        Ok(())
+    }
+}
+
+/// The level and what gave it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Enforced {
-    pub isolation: String,
+pub struct Placement {
+    /// A [`Level`] name.
+    pub level: String,
     /// What did it: `sandbox-exec`, `bubblewrap`, `docker`, `boat`…
     pub backend: String,
-    /// `none`, `ai_only`, `open` or the hosts, as enforced.
-    pub network: String,
-    #[serde(default)]
-    pub files: Files,
+}
+
+/// Limits as enforced; one left out isn't enforced (a gap says so).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_minutes: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -320,23 +416,97 @@ pub struct Enforced {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_gb: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_gb: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processes: Option<i64>,
+}
+
+/// Something not enforced, plainly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gap {
+    pub text: String,
+    /// Why, when it isn't obvious from the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Gap {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            reason: None,
+        }
+    }
+
+    pub fn because(text: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+/// What a node actually enforced on a run, signed with the run's
+/// `run_sandbox` event. `gaps` says plainly what wasn't.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Enforced {
+    pub isolation: Placement,
+    /// `none`, `ai_only`, `open` or the hosts, as enforced.
+    pub network: String,
+    #[serde(default)]
+    pub files: Files,
+    #[serde(default)]
+    pub limits: Limits,
     /// The credentials it was given, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credentials: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gaps: Vec<String>,
+    pub gaps: Vec<Gap>,
 }
 
 impl Enforced {
+    pub fn new(level: Level, backend: &str, network: &str) -> Self {
+        Self {
+            isolation: Placement {
+                level: level.name().into(),
+                backend: backend.into(),
+            },
+            network: network.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Adds a gap for each limit the policy asks for that isn't enforced.
+    pub fn note_unenforced(&mut self, asked: &Policy) {
+        let l = &self.limits;
+        for (name, want, got) in [
+            ("max_minutes", asked.max_minutes, l.max_minutes),
+            ("cpus", asked.cpus, l.cpus),
+            ("memory_gb", asked.memory_gb, l.memory_gb),
+            ("disk_gb", asked.disk_gb, l.disk_gb),
+            ("processes", asked.processes, l.processes),
+        ] {
+            if want.is_some() && got.is_none() {
+                self.gaps.push(Gap::because(
+                    format!("{name} isn't enforced"),
+                    format!("{} can't enforce it", self.isolation.backend),
+                ));
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
-        Level::parse(&self.isolation)?;
+        Level::parse(&self.isolation.level)?;
         ensure!(
-            self.backend.len() <= 64 && self.network.len() <= 2000,
+            self.isolation.backend.len() <= 64 && self.network.len() <= 2000,
             "invalid: enforced is too long"
         );
         ensure!(
-            self.gaps.len() <= 30 && self.gaps.iter().all(|g| g.len() <= 500),
+            self.gaps.len() <= 30
+                && self
+                    .gaps
+                    .iter()
+                    .all(|g| g.text.len() <= 500 && g.reason.as_ref().is_none_or(|r| r.len() <= 500)),
             "invalid: at most 30 gaps of 500 bytes"
         );
         ensure!(

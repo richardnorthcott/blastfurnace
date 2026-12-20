@@ -37,6 +37,7 @@ mod onboarding;
 mod projects;
 mod readsync;
 pub mod search;
+pub mod isolation;
 pub mod sandbox;
 pub mod skills;
 mod timework;
@@ -142,6 +143,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("hub", 2),
     ("integrations", 1),
     ("invites", 2),
+    ("isolation", 1),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),

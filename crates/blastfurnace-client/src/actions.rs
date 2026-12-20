@@ -97,10 +97,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("sandbox_connect", "{provider: \"boat\", name?, api_key, spaces?: [space ids] (none: every space), limits: {usd_month: number|null, minutes_per_run?, running?, agents_may_start?}}: server admins, in person: connect a cloud provider for agent sandboxes; the key is checked, stored encrypted and never shown again -> the provider's row"),
     ("sandbox_update", "{id, name?, api_key?, spaces?, limits?}: server admins, in person: change a sandbox provider's key, spaces or limits"),
     ("sandbox_disconnect", "{id}: server admins, in person: disconnect a sandbox provider; its running sandboxes are stopped and deleted, and its key forgotten once they are gone"),
-    ("sandbox_check", "{space, agents, sandbox: {provider, size?, minutes?, skills?, network?}, ask?, repo?, branch?, commission?}: what agent_start with this sandbox would send out and cost, without starting anything -> {sends: [{kind, name?}], usd_estimate?, can_start, reason?}"),
+    ("sandbox_check", "{space, agents, sandbox?: {provider, size?, minutes?, skills?, network?}, node?, ask?, repo?, branch?, commission?}: what agent_start would do, without starting anything: what a sandbox would send out and cost, and for every start the isolation runs would get (feature isolation) -> {sends: [{kind, name?}], usd_estimate?, isolation: level|null, enforced_preview: {isolation: {level, backend}, network, files, limits, credentials}|null, gaps: [{text, reason?}], can_start, reason?}"),
     ("sandboxes", "{space?, run?}: sandboxes of agent runs in your spaces, newest first: [{id, provider, provider_name, local, run, post, space, agent, started_by, asked_by?, state: starting|preparing|running|stopping|paused|gone|failed, started_at, ends_at, ending_soon, usd_estimate?, usd_at_end?, usd?, estimated, still_running, error?, skills, left?}]"),
     ("sandbox_stop", "{id}: who asked for the run, or an admin: save the run's work (a branch, else a patch) and delete its sandbox"),
     ("sandbox_extend", "{id, minutes}: who asked for the run, or an admin: give a sandbox more time, within the provider's limits"),
+    ("isolation_settings", "{}: the server's isolation setting (feature isolation): which level runs get when several are possible (null: the strongest a node can enforce), the minimum, and whether none is allowed at all -> {default, minimum, allow_none, can_change, warning?}; levels, weakest first: none, account, process, container, vm, cloud"),
+    ("isolation_set", "{default?: level|null, minimum?: level, allow_none?}: server admins, in person: change the isolation setting; none needs allow_none, and a node that can't meet a run's minimum refuses the run -> as isolation_settings"),
+    ("agent_policy", "{agent: id or @handle (or * for every agent, server-wide), space?}: an agent's policy (feature isolation): the one set in the space (or server-wide, without space), the floor's level, credentials it may be given, and the policy its runs get with the server's floor -> {agent, space, policy, floor: level, floor_policy, credentials_available: [names], effective, set_by?, updated_at?}"),
+    ("agent_policy_set", "{agent, space?, isolation_min?, files?: {read?: [paths], write?: [paths]} (inside the run's checkout), network?: none|ai_only|open|[hosts], credentials?: [variable names], max_minutes?, cpus?, memory_gb?, disk_gb?, processes?}: set an agent's policy: in a space, its admins (a signed event every member sees); without space, server admins in person for the server-wide floor that spaces can tighten but never loosen; never an agent, nor anyone for themselves -> {agent, space, ok} or as agent_policy"),
     ("commission", "{space or commission, title?, brief?, owner?: @handle, post?, archived?}: make a commission, agent runs in one space working toward one outcome (space and title), or change one (commission; fields left out keep, null clears owner and post). owner is the person who reviews it, by default whoever made it; post is its home post -> {commission}"),
     ("commissions", "{space?, commission?, archived?, status?: stopped|waiting|running|paused|queued|review|failed|done|empty}: commissions in your spaces, latest activity first: [{id, space, space_name, title, brief, owner, post, status, counts, runs, stopped?, review?, checks_summary?, can_manage, can_review, created_at, updated_at, archived}]"),
     ("commission_run", "{commission, run or runs: [ids], on?}: put runs in a commission, or take them out with on false (runs you asked for, or any as a space admin); a run is in one commission at a time, the last it was put in"),
@@ -1916,6 +1920,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "agent_start" if r.get("sandbox").is_some_and(|v| !v.is_null()) => crate::sandbox::actions::agent_start(c, r),
         "sandbox_providers" | "sandbox_connect" | "sandbox_update" | "sandbox_disconnect" | "sandbox_check" | "sandboxes"
         | "sandbox_stop" | "sandbox_extend" => crate::sandbox::actions::action(c, action, r),
+        "isolation_settings" | "isolation_set" | "agent_policy" | "agent_policy_set" => {
+            crate::isolation::actions::action(c, action, r)
+        }
         "agent_start" => {
             let sess = c.require_session()?;
             let agents: Vec<String> = match &r["agents"] {
@@ -2830,12 +2837,21 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 None => vec![],
             };
             let accepting = r["accepting"].as_bool().unwrap_or(true);
+            // How this node keeps runs apart: what it finds here, unless
+            // the caller says (feature `isolation`).
+            let isolation: Vec<blastfurnace_proto::policy::Offer> = match r.get("isolation").filter(|v| !v.is_null()) {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| anyhow!("invalid: isolation"))?,
+                None => crate::isolation::offers(),
+            };
             let spaces: Vec<String> = match os(r, "space") {
                 Some(sp) => vec![sp],
                 None => c.with_store(|st| Ok(st.spaces(&sess.account)?.into_iter().map(|x| x.id).collect()))?,
             };
             for sp in &spaces {
-                c.submit_now(sp, Op::NodeSet { name: name.clone(), runners: runners.clone(), accepting })?;
+                c.submit_now(
+                    sp,
+                    Op::NodeSet { name: name.clone(), runners: runners.clone(), accepting, isolation: isolation.clone() },
+                )?;
             }
             Ok(json!({ "node": sess.device, "spaces": spaces }))
         }

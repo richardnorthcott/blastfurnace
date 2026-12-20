@@ -269,6 +269,8 @@ pub struct NodeRow {
     pub updated_at: i64,
     /// Runs placed on it that haven't finished.
     pub active_runs: i64,
+    /// How it can keep runs apart (feature `isolation`).
+    pub isolation: Vec<blastfurnace_proto::policy::Offer>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1205,11 +1207,12 @@ impl Store {
     pub fn nodes(&self, viewer: &str, space: Option<&str>) -> Result<Vec<NodeRow>> {
         let mut st = self.conn.prepare(
             "SELECT n.space, n.device, n.account, n.name, n.runners, n.accepting, n.updated_at,
-                    (SELECT count(*) FROM runs r WHERE r.node = n.device AND r.space = n.space AND r.state IN ('queued','running'))
+                    (SELECT count(*) FROM runs r WHERE r.node = n.device AND r.space = n.space AND r.state IN ('queued','running')),
+                    n.isolation
              FROM nodes n JOIN members m ON m.space = n.space AND m.account = ?1
              WHERE (?2 IS NULL OR n.space = ?2) ORDER BY n.accepting DESC, n.updated_at DESC",
         )?;
-        type R = (String, String, String, String, String, bool, i64, i64);
+        type R = (String, String, String, String, String, bool, i64, i64, String);
         let rows: Vec<R> = st
             .query_map(rusqlite::params![viewer, space], |r| {
                 Ok((
@@ -1221,12 +1224,13 @@ impl Store {
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get(8)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
         rows.into_iter()
             .map(
-                |(space, device, account, name, runners, accepting, updated_at, active_runs)| {
+                |(space, device, account, name, runners, accepting, updated_at, active_runs, isolation)| {
                     Ok(NodeRow {
                         space,
                         device,
@@ -1236,6 +1240,7 @@ impl Store {
                         accepting,
                         updated_at,
                         active_runs,
+                        isolation: serde_json::from_str(&isolation).unwrap_or_default(),
                     })
                 },
             )

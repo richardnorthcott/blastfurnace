@@ -695,6 +695,9 @@ pub enum Op {
         #[serde(default)]
         runners: Vec<String>,
         accepting: bool,
+        /// How it can keep runs apart (feature `isolation`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        isolation: Vec<policy::Offer>,
     },
     /// Who asked for a finished run accepts its result, or sends it back
     /// with a new request comment, which queues it again (feature `floor`).
@@ -1395,11 +1398,20 @@ impl Op {
                 body(topic.as_deref().unwrap_or(""))
             }
             Op::MemberSet { account, .. } | Op::MemberRemove { account } => check_id(account),
-            Op::NodeSet { name, runners, .. } => {
+            Op::NodeSet {
+                name,
+                runners,
+                isolation,
+                ..
+            } => {
                 ensure!(
                     !name.trim().is_empty() && name.len() <= 100,
                     "a node needs a short name"
                 );
+                ensure!(isolation.len() <= 16, "invalid: at most 16 isolation levels");
+                for o in isolation {
+                    o.validate()?;
+                }
                 ensure!(
                     runners.len() <= 32 && runners.iter().all(|r| !r.is_empty() && r.len() <= 64),
                     "bad runners"

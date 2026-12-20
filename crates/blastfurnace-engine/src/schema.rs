@@ -631,6 +631,7 @@ CREATE TABLE agent_policies(
     seq INTEGER NOT NULL,
     PRIMARY KEY(space, agent)
 );
+ALTER TABLE nodes ADD COLUMN isolation TEXT NOT NULL DEFAULT '[]';
 "#,
 ];
 
