@@ -16,6 +16,7 @@ fn err(c: &Client, req: Value) -> String {
 }
 
 struct World {
+    server: String,
     ms: String,
     aiko: Client,
     ken: Client,
@@ -42,6 +43,7 @@ impl World {
             &aiko,
             json!({"action": "add_member", "space": space, "handle": "ken"}),
         );
+        let server = url.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
@@ -53,6 +55,7 @@ impl World {
             });
         });
         World {
+            server,
             ms: rx.recv().unwrap(),
             aiko,
             ken,
@@ -334,17 +337,12 @@ fn teams_deliveries_are_checked() {
         let r = w.deliver(b.clone());
         assert_eq!(r["status"], code, "{} {}", r["body"], b["claims"]);
     }
-    let http = reqwest::blocking::Client::new();
-    let url = ok(&w.aiko, json!({"action": "status"}));
-    let server = url["server"].as_str().unwrap_or_default().to_string();
-    if !server.is_empty() {
-        let r = http
-            .post(format!("{server}/v1/teams/events"))
-            .json(&json!({}))
-            .send()
-            .unwrap();
-        assert_eq!(r.status().as_u16(), 401);
-    }
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{}/v1/teams/events", w.server))
+        .json(&json!({}))
+        .send()
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 401);
     w.settle();
     assert_eq!(w.posts().len(), 1);
 }
