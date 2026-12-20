@@ -60,6 +60,7 @@ Where each section of this file went:
   - [Project tools (`tongs`)](protocol/integrations.md#project-tools-tongs)
   - [Basecamp (`basecamp`)](protocol/integrations.md#basecamp-basecamp)
   - [Slack (`slack`)](protocol/integrations.md#slack-slack)
+  - [Microsoft Teams (`teams`)](protocol/integrations.md#microsoft-teams-teams)
   - [Messaging channels (`channels`, `channels.inbound`)](protocol/integrations.md#messaging-channels-channels-channelsinbound)
   - [Integrations (`integrations`, `rest.writes`, `space_hooks`)](protocol/integrations.md#integrations-integrations-restwrites-space_hooks)
 - [Local tooling](protocol/local-tools.md)

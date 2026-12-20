@@ -276,7 +276,7 @@ const CONNECTORS: &[(&str, &str, &str)] = &[
     ("tongs", "Task tool", "SELECT name || ' (' || tool || ')', CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_sync, error FROM srv_tongs"),
     ("slack", "Slack", "SELECT team_name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_event, error FROM srv_slack"),
     ("teams", "Microsoft Teams", "SELECT tenant_name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_event,
-        coalesce(error, (SELECT l.error FROM srv_teams_links l WHERE l.conn = c.id AND l.error IS NOT NULL LIMIT 1)) FROM srv_teams c"),
+        CASE status WHEN 'connected' THEN coalesce(error, (SELECT l.error FROM srv_teams_links l WHERE l.conn = c.id AND l.error IS NOT NULL LIMIT 1)) END FROM srv_teams c"),
     ("weld", "Weld", "SELECT channel_name, CASE state WHEN 'active' THEN 'ok' ELSE 'pending' END, NULL, error FROM weld_links WHERE state IN ('active', 'pending', 'invited')"),
     ("flux", "Buzz", "SELECT grp_name, CASE state WHEN 'active' THEN 'ok' ELSE 'pending' END, last_event, error FROM srv_flux_links"),
     ("t3code", "T3 Code", "SELECT name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, last_sync, error FROM srv_t3"),

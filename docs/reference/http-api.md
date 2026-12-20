@@ -433,6 +433,15 @@ doc comment, if it has one.
 | `/v1/t3/{id}` | DELETE: `remove_route` | [Works with T3 Code (t3code)](../protocol/agents.md#works-with-t3-code-t3code) | [t3code.rs](../../crates/blastfurnace-server/src/t3code.rs) |
 | `/v1/t3/{id}/sign_in` | POST: `sign_in_route` | [Works with T3 Code (t3code)](../protocol/agents.md#works-with-t3-code-t3code) | [t3code.rs](../../crates/blastfurnace-server/src/t3code.rs) |
 | `/v1/t3/{id}/sync` | POST: `sync_route` | [Works with T3 Code (t3code)](../protocol/agents.md#works-with-t3-code-t3code) | [t3code.rs](../../crates/blastfurnace-server/src/t3code.rs) |
+| `/v1/teams` | GET: `status_route`<br>POST: `connect_route`<br>DELETE: `disconnect_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/channels` | GET: `channels_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/events` | POST: `events_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/link_me` | POST: `link_me_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/links` | GET: `links_route`<br>POST: `link_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/links/{id}` | DELETE: `unlink_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/links/{id}/backfill` | POST: `backfill_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/manifest` | GET: `manifest_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/teams/people` | GET: `people_route`<br>POST: `confirm_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
 | `/v1/tongs` | GET: `list_route`<br>POST: `add_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/action` | POST: `act_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/people` | GET: `people_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
