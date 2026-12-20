@@ -1121,13 +1121,10 @@ fn gitcafe_merges_what_was_seen_and_once() {
 #[test]
 fn gitcafe_accounts_sign_up() {
     let cafe = Cafe::start();
-    let (url, _sd) = start_server();
-    let dir = tempfile::tempdir().unwrap();
-    let aiko = client(&dir, "aiko");
-    ok(
-        &aiko,
-        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": PW}),
-    );
+    // People join this server by invite.
+    let sv = crate::tests_onboarding::server();
+    let url = sv.url.clone();
+    let aiko = sv.admin();
     let v = err(
         &aiko,
         json!({"action": "signup_settings", "git": [{"host": "git.example.com", "kind": "gitcafe", "orgs": ["kiln"]}]}),
@@ -1137,7 +1134,7 @@ fn gitcafe_accounts_sign_up() {
         &aiko,
         json!({"action": "signup_settings", "git": [{"url": cafe.url, "kind": "gitcafe", "orgs": ["kiln"], "repos": ["kiln/oven"]}]}),
     );
-    let ken = client(&dir, "ken");
+    let ken = sv.client("ken");
     let host = cafe.url.trim_start_matches("http://").to_string();
     let verify = |who: &str| {
         ok(

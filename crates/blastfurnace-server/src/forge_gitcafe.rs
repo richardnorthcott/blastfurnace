@@ -2023,7 +2023,16 @@ pub(crate) async fn merge(
         return Err(invalid(NO_DELETE));
     }
     let name = t.name();
-    let Some(_busy) = Busy::take(&t.hook, t.number) else {
+    // The background look at a merge takes a moment too.
+    let mut held = Busy::take(&t.hook, t.number);
+    for _ in 0..20 {
+        if held.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        held = Busy::take(&t.hook, t.number);
+    }
+    let Some(_busy) = held else {
         return Err(invalid(format!(
             "invalid: {name} is being merged right now"
         )));
