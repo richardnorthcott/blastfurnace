@@ -152,8 +152,8 @@ lost. Times are shown in Japan's time for cybozu.com and UTC for
 kintone.com.
 
 **Writing back.** `tool_statuses` answers only the moves the app's process
-allows from here, each `{id, name, done, extra}` with the action's name in
-`extra`; some ask who takes the record next (`assignee`). `assign` and
+allows from here; some ask who takes the record next (send `assignee`, a
+login name, with the status). `assign` and
 `due` write the mapped fields. Every write names the record's last known
 revision. If someone changed the record meanwhile Kintone refuses it:
 nothing is written, the post is brought up to date, and the answer is an
