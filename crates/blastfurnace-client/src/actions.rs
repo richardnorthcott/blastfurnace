@@ -312,7 +312,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("space_template", "{space}: a template from a space: topic, kind, pinned posts and lists' columns (no conversation)"),
     ("create_from_template", "{template: id or template, name, topic?, kind?}: make a space from a template, with its posts (pinned as marked) and lists"),
     ("find_server", "{query?, repo?, path?, via?: [server urls], hub?: {url, key}}: find a team's server by domain, address, company name or Git repository (an address such as https://git.example.com/team/app or git@host:team/app; repo says it is one, path is a checkout on this computer), before signing in; a repository names its server in .blastfurnace.json, {\"server\": \"https://...\"}, which is never verified: show the note and ask; an empty query lists servers on the local network (Bonjour) and your Tailscale network; [{name, url, company, software, how: dns|well_known|tailnet|local|dht_name|hub|repo, verified, note?}], best first. verified means the domain's _blastfurnace DNS record names the server's company. With hub (an optional hub you trust and its pinned key), the hub's directory is asked last"),
-    ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab, repo_url?}: webhook URL and secret, and where to paste them"),
+    ("connect_forge", "{space, forge: gitea|forgejo|github|gitlab|gitcafe, repo_url?}: webhook URL and secret, and where to paste them. gitcafe needs repo_url (https://git.cafe/owner/repo) and answers needs_secret: true with no secret: make the webhook on GitCafe (new_hook_page, then Webhooks) with the URL and events, and give the signing secret GitCafe shows once to forge_hook_secret; until then its deliveries are refused"),
+    ("forge_hook_secret", "{hook, secret}: the signing secret GitCafe showed for a connection's webhook, or a new one after rotating it there (space admins, in person; GitCafe connections only, whose needs_secret in forges says it is missing). It is never shown again; {ok, hook, secret_set, replaced}"),
     ("disconnect_forge", "{hook}: stop a forge posting into a space (space admins)"),
     ("connect_radicle", "{space, rid, httpd, web?}: follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI"),
     ("radicle_connections", "{space?}: the Radicle repositories followed in your spaces: [{hook, space, rid, name, httpd, url, write, last_sync, error, can_manage}]"),
@@ -507,7 +508,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("jj_publish", "{path, revset?, repo?}: tell the server which commits belong to which jj changes (and which change each sits on, for stacks), so pull request posts link to their change and keep it across rewrites; {repo, recorded, linked}"),
     ("link_change", "{post, repo, change}: link a post to a jj change (repo is owner/name as the forge names it); the link survives every rewrite of the change"),
     ("changes", "{post} | {repo, change} | {repo, commit}: the jj changes linked to a post, or one change: {change, commit (latest), title, history: [{commit, title, by, at}], posts}"),
-    ("forge_action", "{post, do: comment|close|reopen|label|merge|review|merge_stack|queue_add|queue_remove|swarm_approve|swarm_close|swarm_queue, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment, confirmed?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts \"confirm:\". Comments and reviews go through the secret firewall"),
+    ("forge_action", "{post, do: comment|close|reopen|label|merge|review|merge_stack|queue_add|queue_remove|swarm_approve|swarm_close|swarm_queue, body?, labels?, method?: merge|squash|rebase, delete_branch?, event?: approve|request_changes|comment, head?, base?, confirmed?}: act on the pull request or issue a post is linked to, on its forge (Gitea, Forgejo, GitHub, GitLab, GitCafe; Radicle through the server's rad command: comment, close = archive a patch, reopen, review; no merge). merge and review only on an open pull request; merge also when the forge says it can be merged; request_changes and comment reviews need a body. On GitCafe merge and approving are refused if the pull request moved since the thread showed it, or isn't at head and base (commits, from pull_requests) when given; method may also be fast_forward, delete_branch is refused (it is a repository setting there), a label must exist there, and a merge may answer merged: false, merging: true, operation: it goes on there and the thread says how it ended. merge_stack merges the stack the post is in, bottom first, and the swarm_ ones act on every open change of the swarm the post is (or whose task post it is): both need confirmed: true, else the error starts \"confirm:\". Comments and reviews go through the secret firewall"),
     ("stacks", "{space?, repo?}: stacked changes in your spaces (a pull request whose base is another's head branch, a jj change on another's change, a Radicle patch on another's head): [{post (the stack's post: the bottom change's), space, space_name, hook, forge, repo, via: branch|change|patch, title, changes: [{post, number, label, title, state, checks, mergeable, review, head, base, on, queued, url}] bottom first}]"),
     ("merge_queue", "{space?, repo?}: the merge queues of your spaces' forge connections (those with anything queued lately, or the one repo): [{hook, space, space_name, forge, repo, mode: server|github, items: [{post, number, label, title, state: queued|merging|forge, position, checks, mergeable, review, method, added_by, added_at, updated_at, reason, url}], recent: [the last 10 merged, dropped or removed, with reason]}]"),
     ("queue_add", "{post, method?: merge|squash|rebase}: put an open pull request in its repository's merge queue: GitHub's own when the base branch has one, else the server's, which merges queued pull requests one at a time once checks pass, dropping (with a note, and a run asked of the space's fixer agent if set) any that fail or conflict; {ok, post, mode, position, queue}"),
@@ -517,14 +518,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("release_create", "{space, repo, tag, name?, notes?, draft?, target?, confirmed}: publish (or draft) a release of a connected repository on its forge (Gitea, Forgejo, GitHub; GitLab without drafts) and make its Release post with a release card (changes since the last release, notes summary); anchored if the space anchors, and a retrospective asked of the space's Scribe agent if set. Needs confirmed: true, else the error starts \"confirm:\"; {ok, post, tag, url, draft, changes, anchored, retrospective (run id or null), as}"),
     ("releases", "{space?, repo?}: releases in your spaces, newest first: [{post, space, repo, tag, name, url, draft, changes, published_at, notes}]"),
     ("forge_settings", "{space, fixer?, scribe?, anchor_releases?}: the space's forge settings: the agent asked to fix pull requests the merge queue drops, the Scribe agent asked for release retrospectives (handles; null clears), and whether releases are anchored (null: when the space anchors anything). Reading needs membership, changing needs a space admin; {space, fixer, scribe, anchor_releases, anchors}"),
-    ("pull_requests", "{space?, state?: open|merged|closed, sort?: updated|heat, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first or hottest first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url, heat: {score, level: spark|flame|wildfire|none, label}}]"),
+    ("pull_requests", "{space?, state?: open|merged|closed, sort?: updated|heat, limit?}: pull requests (and Radicle patches) in your spaces, newest activity first or hottest first: [{post, space, space_name, forge, repo, number, title, author, state, checks?: pending|passed|failed, mergeable?, review?: approved|changes_requested, updated_at, url, heat: {score, level: spark|flame|wildfire|none, label}}]; GitCafe rows add head, base (commits), draft and merging"),
     ("forge_token", "{host, token?}: link your own token for a forge (such as github.com), so your forge actions show as you; no token unlinks it"),
     ("forge_tokens", "The forges you've linked a token for"),
     ("forge_connection_token", "{hook, token?}: the token a forge connection uses for people without their own (space admins); no token clears it"),
     ("activity", "A feel for what's moving: pulse, who's active, agents at work, hottest posts, latest happenings"),
     ("heat_map", "{range?: day|week|month}: activity per space and per person over time"),
     ("forges", "The forges on this Mac, the repositories connected to your spaces, and their settings pages"),
-    ("add_forge", "{kind: gitea|forgejo|github, url?, name?}"),
+    ("add_forge", "{kind: gitea|forgejo|github|gitcafe, url?, name?}"),
     ("remove_forge", "{forge}: forget a forge on this device (connections stay)"),
     ("federation_status", "Cross-company federation on this server: {enabled, domain, url, key_id, fingerprint, agent, admin, pending_requests}; agent is the federation agent's account, which a space admin makes an admin of a space before inviting"),
     ("federation_settings", "{enabled?, domain?, url?, hosts?: {domain: url}, rate_per_5min?}: turn federation on or off and set this server's domain and public address (server admins); hosts pins addresses for domains, tried before DNS. Federation is off until turned on, and then accepts only invites and peers it has a link with -> the settings, key id, fingerprint, pinned peers and blocks"),
@@ -564,7 +565,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("invite_revoke", "{invite}: end an invite; its link stops working and its mail isn't sent if it hasn't gone"),
     ("invite_accept", "{url | server + code | invite, handle?, name?, password?, ticket?}: use an invite link (or a community's join link, or the id of an invite mailed to your linked address); signed out, makes the account with handle and password first -> {account, handle, name, server, spaces}"),
     ("git_people", "{repo: https://host/owner/repo, token?}: a repository's collaborators, to invite (server admins, and admins of a space connected to it); asks with token, else your linked forge token or the connection's -> {repo, people: [{login, name, email?}]}"),
-    ("signup_settings", "{domains?: [example.com], git?: [{host | url, kind: github|gitea|forgejo|gitlab, orgs?, repos?}]}: who may register without an invite (server admins): addresses at these mail domains, and people in these organizations or with write access to these repositories. Each list given replaces the old one; with neither, shows them"),
+    ("signup_settings", "{domains?: [example.com], git?: [{host | url, kind: github|gitea|forgejo|gitlab|gitcafe, orgs?, repos?}]}: who may register without an invite (server admins): addresses at these mail domains, and people in these organizations or with write access to these repositories. Each list given replaces the old one; with neither, shows them"),
     ("account_emails", "The linked addresses of everyone's accounts (server admins) -> {emails: [{account, handle, email, verified_at}]}"),
     ("devices", "Your devices"),
     ("revoke_device", "{device}"),
@@ -818,6 +819,23 @@ fn forge_pages(kind: &str, base: &str, repo: Option<&str>) -> Value {
     if kind == "radicle" {
         // No settings pages: the repository's page on a Radicle explorer.
         return json!({ "repo": repo.unwrap_or(base) });
+    }
+    if kind == "gitcafe" {
+        // GitCafe documents its settings by name (Settings, then Webhooks or
+        // Tokens), not by address, so these open the Settings page.
+        return match repo {
+            Some(repo) => json!({
+                "repo": repo,
+                "hooks": format!("{repo}/settings"),
+                "new_hook": format!("{repo}/settings"),
+                "settings": format!("{repo}/settings"),
+            }),
+            None => json!({
+                "home": base,
+                "settings": format!("{base}/settings"),
+                "tokens": format!("{base}/settings"),
+            }),
+        };
     }
     match repo {
         Some(repo) => json!({
@@ -3716,12 +3734,16 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "forge_action" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
-            c.post(
+            // The forge can be slow, and "offline" would be wrong for a merge
+            // that is going on.
+            c.post_long(
                 &sess,
                 &format!("/v1/forge/{post}/action"),
                 &json!({"action": s(r, "do")?, "body": os(r, "body"), "labels": r.get("labels"),
                     "method": os(r, "method"), "delete_branch": r.get("delete_branch").and_then(|v| v.as_bool()), "event": os(r, "event"),
+                    "head": os(r, "head"), "base": os(r, "base"),
                     "confirmed": r.get("confirmed").and_then(|v| v.as_bool())}),
+                std::time::Duration::from_secs(90),
             )
         }
         "stacks" | "merge_queue" | "swarms" | "releases" => {
@@ -3808,6 +3830,11 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let hook = s(r, "hook")?;
             c.put(&sess, &format!("/v1/hooks/{hook}/token"), &json!({"token": os(r, "token")}))
         }
+        "forge_hook_secret" => {
+            let sess = c.require_session()?;
+            let hook = urlencoding(s(r, "hook")?);
+            c.put(&sess, &format!("/v1/hooks/{hook}/secret"), &json!({"secret": s(r, "secret")?}))
+        }
         "disconnect_forge" => {
             let sess = c.require_session()?;
             let hook = s(r, "hook")?;
@@ -3868,9 +3895,10 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "add_forge" => {
             let kind = s(r, "kind")?;
-            ensure!(matches!(kind, "gitea" | "forgejo" | "github"), "invalid: kind is gitea, forgejo or github");
+            ensure!(matches!(kind, "gitea" | "forgejo" | "github" | "gitcafe"), "invalid: kind is gitea, forgejo, github or gitcafe");
             let url = match (kind, os(r, "url")) {
                 ("github", None) => "https://github.com".to_string(),
+                ("gitcafe", None) => "https://git.cafe".to_string(),
                 (_, Some(u)) => normalize_server(&u).map_err(|e| anyhow!("invalid: {e}"))?,
                 (_, None) => bail!("invalid: enter the forge's address"),
             };

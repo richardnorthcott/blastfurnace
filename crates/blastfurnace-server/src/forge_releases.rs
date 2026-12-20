@@ -347,6 +347,25 @@ pub fn release_plan(
             body,
         });
     }
+    if forge == crate::forge_gitcafe::FORGE {
+        anyhow::ensure!(
+            !draft,
+            "invalid: GitCafe doesn't tell the server when a draft is published; publish it now, or draft it on GitCafe"
+        );
+        let mut body = json!({
+            "tagName": tag,
+            "name": if name.is_empty() { tag } else { name },
+            "body": notes,
+        });
+        if let Some(t) = target {
+            body["targetCommitish"] = json!(t);
+        }
+        return Ok(Call {
+            method: "POST",
+            url: format!("{api}/repos/{repo}/releases"),
+            body,
+        });
+    }
     let mut body = json!({
         "tag_name": tag,
         "name": if name.is_empty() { tag } else { name },

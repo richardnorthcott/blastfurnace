@@ -13,7 +13,8 @@
 //! audit log. Comments the server posted aren't echoed back into the thread
 //! when the forge's webhook reports them.
 //!
-//! Gitea, Forgejo and GitHub (including GitHub Enterprise) are supported.
+//! Gitea, Forgejo and GitHub (including GitHub Enterprise) are supported,
+//! and GitLab; GitCafe's calls are in `forge_gitcafe`.
 //! Posts from Radicle are handed to `radicle::act`, which runs `rad`.
 //! Merging and reviewing pull requests are in `forge_prs`.
 
@@ -72,6 +73,7 @@ pub(crate) fn api_base(forge: &str, web: &str) -> String {
         "github" if host_of(web) == "github.com" => "https://api.github.com".into(),
         "github" => format!("{web}/api/v3"),
         "gitlab" => format!("{web}/api/v4"),
+        "gitcafe" => format!("{web}/api"),
         _ => format!("{web}/api/v1"),
     }
 }
@@ -171,6 +173,8 @@ pub(crate) struct Target {
     pub(crate) token: String,
     pub(crate) personal: bool,
     pub(crate) who: String,
+    /// GitCafe: the id of the connected repository, once it is known.
+    pub(crate) repo_id: Option<String>,
 }
 
 impl Target {
@@ -225,12 +229,19 @@ pub(crate) fn target(s: &Store, actor: &str, post: &str) -> Result<Target> {
 /// target's number is 0 until the caller sets it.
 pub(crate) fn hook_target(s: &Store, actor: &str, hook: &str, repo: &str) -> Result<Target> {
     let hook = hook.to_string();
-    let (space, forge, repo_url, app_token): (String, String, Option<String>, Option<String>) = s
+    type HookRow = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let (space, forge, repo_url, app_token, repo_id): HookRow = s
         .conn()
         .query_row(
-            "SELECT space, forge, repo_url, api_token FROM srv_hooks WHERE id = ?1",
+            "SELECT space, forge, repo_url, api_token, repo_id FROM srv_hooks WHERE id = ?1",
             [&hook],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?
         .context("invalid: the forge connection for that post was removed")?;
@@ -272,6 +283,7 @@ pub(crate) fn hook_target(s: &Store, actor: &str, hook: &str, repo: &str) -> Res
         token,
         personal: is_personal,
         who,
+        repo_id,
     })
 }
 
@@ -291,6 +303,13 @@ pub(crate) struct ActionB {
     /// review: approve, request_changes or comment.
     #[serde(default)]
     pub(crate) event: Option<String>,
+    /// GitCafe, merge and review: the head commit the person saw; without
+    /// it, the one the thread shows.
+    #[serde(default)]
+    pub(crate) head: Option<String>,
+    /// GitCafe, merge and review: the base commit the person saw.
+    #[serde(default)]
+    pub(crate) base: Option<String>,
     /// merge_stack and the swarm actions: the person said yes.
     #[serde(default)]
     pub(crate) confirmed: Option<bool>,
@@ -306,6 +325,8 @@ impl ActionB {
             method: None,
             delete_branch: None,
             event: None,
+            head: None,
+            base: None,
             confirmed: None,
         }
     }
@@ -315,6 +336,9 @@ impl ActionB {
 /// it answered (`null` for an empty answer). A refusal becomes an error
 /// that says what the forge said.
 pub(crate) async fn send(t: &Target, call: &Call) -> Result<Value, ApiError> {
+    if t.forge == crate::forge_gitcafe::FORGE {
+        return crate::forge_gitcafe::send(t, call).await;
+    }
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
@@ -432,6 +456,8 @@ pub(crate) async fn simple_action(
             }
             let call = if t.forge == "gitlab" {
                 plan_gitlab(&t.api, &t.repo, t.mr, t.number, &action, &req)?
+            } else if t.forge == crate::forge_gitcafe::FORGE {
+                crate::forge_gitcafe::plan(&t, &action, &req)?
             } else {
                 plan(&t.api, &t.repo, t.number, &action, &req)?
             };
@@ -440,8 +466,15 @@ pub(crate) async fn simple_action(
     })
     .await?;
 
-    let out = send(&t, &call).await?;
-    let remote = out["id"].as_i64().map(|i| i.to_string());
+    let out = if t.forge == crate::forge_gitcafe::FORGE {
+        crate::forge_gitcafe::act(&t, &call).await?
+    } else {
+        send(&t, &call).await?
+    };
+    let remote = out["id"]
+        .as_i64()
+        .map(|i| i.to_string())
+        .or_else(|| out["id"].as_str().map(str::to_string));
     let (hook, actor, action, post2) = (
         t.hook.clone(),
         account.to_string(),
@@ -483,11 +516,11 @@ pub(crate) async fn simple_action(
 
 /// Whether the server itself posted this forge comment (so the webhook
 /// that reports it isn't turned into a duplicate note).
-pub fn sent_by_us(s: &Store, hook: &str, remote_id: i64) -> Result<bool> {
+pub fn sent_by_us(s: &Store, hook: &str, remote_id: &str) -> Result<bool> {
     Ok(s.conn()
         .query_row(
             "SELECT 1 FROM srv_forge_sent WHERE hook = ?1 AND remote_id = ?2",
-            params![hook, remote_id.to_string()],
+            params![hook, remote_id],
             |_| Ok(()),
         )
         .optional()?

@@ -11,6 +11,13 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **GitCafe** (`forge.gitcafe`): repositories on git.cafe as a forge, for
+  `connect_forge`, `add_forge`, `forge_action`, the merge queue, stacks,
+  releases and Git sign-up. GitCafe makes the webhook secret, so the new
+  action `forge_hook_secret` takes it, and nothing is accepted before that.
+  `forge_action` takes `head` and `base`, the commits the person saw; a
+  merge may answer `merging: true` until GitCafe has done it. Tried against
+  a stand-in only.
 - **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
   client and tries them together, restart included, then runs the
   conformance suite against them; `scripts/check.sh` runs it and lists any

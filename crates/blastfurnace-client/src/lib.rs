@@ -126,6 +126,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.gitcafe", 1),
     ("forge.merge", 2),
     ("forge.queue", 1),
     ("forge.radicle", 1),
@@ -657,6 +658,8 @@ mod tests_e2ee;
 mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
+#[cfg(test)]
+mod tests_gitcafe;
 #[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]

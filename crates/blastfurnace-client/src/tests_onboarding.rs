@@ -16,15 +16,15 @@ use std::time::Duration;
 type Answer = (u16, Vec<(String, String)>, String);
 const PW: &str = "correct horse battery";
 
-struct Srv {
-    url: String,
+pub(crate) struct Srv {
+    pub(crate) url: String,
     srv: Arc<blastfurnace_server::Server>,
     _dir: tempfile::TempDir,
     dir: tempfile::TempDir,
 }
 
 /// A server people join by invite, knowing its own address.
-fn server() -> Srv {
+pub(crate) fn server() -> Srv {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -66,12 +66,12 @@ fn server() -> Srv {
 }
 
 impl Srv {
-    fn client(&self, name: &str) -> Client {
+    pub(crate) fn client(&self, name: &str) -> Client {
         client(&self.dir, name)
     }
 
     /// The first account: a server admin.
-    fn admin(&self) -> Client {
+    pub(crate) fn admin(&self) -> Client {
         let c = self.client("aiko");
         ok(
             &c,

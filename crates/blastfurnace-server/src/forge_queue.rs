@@ -549,6 +549,9 @@ async fn live_checks(t: &Target, sha: &str) -> Result<String, ApiError> {
         }
         .into());
     }
+    if t.forge == crate::forge_gitcafe::FORGE {
+        return crate::forge_gitcafe::live_checks(t).await;
+    }
     if sha.is_empty() {
         return Ok("pending".into());
     }
@@ -619,7 +622,12 @@ async fn advance(srv: &Shared, hook: &str) -> Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!(e.1))?;
         let Some((it, pr)) = next else { return Ok(()) };
-        let checks = match pr.checks.clone() {
+        // GitCafe: a merge already sent whose answer was lost is sent again;
+        // its deliveries don't cover every check, so those are read.
+        let gitcafe = pr.forge == crate::forge_gitcafe::FORGE;
+        let resume = gitcafe && srv.with_store(|s| crate::forge_gitcafe::unsettled(s, &it.post))?;
+        let checks = match pr.checks.clone().filter(|_| !gitcafe) {
+            _ if resume => "passed".into(),
             Some(c) => c,
             None => {
                 let (s2, a2, p2) = (srv.clone(), it.added_by.clone(), it.post.clone());
@@ -658,6 +666,17 @@ async fn advance(srv: &Shared, hook: &str) -> Result<()> {
         let mut ab = ActionB::new("merge");
         ab.method = Some(it.method.clone());
         let r = crate::forge_prs::act(srv, &it.added_by, &it.post, ab).await;
+        // GitCafe is still merging: `settle_gitcafe` finishes it.
+        if r.as_ref().is_ok_and(|v| v["merging"] == true) {
+            return Ok(());
+        }
+        // Or never answered: ask again, the same way, in a minute.
+        if r.is_err()
+            && gitcafe
+            && srv.with_store(|s| crate::forge_gitcafe::unsettled(s, &it.post))?
+        {
+            return srv.with_store(|s| set_state(s, &it.id, "queued", None));
+        }
         let r = match r {
             Ok(_) => Ok(()),
             Err(e) if e.1.contains("can't be merged") => Err(
@@ -691,6 +710,45 @@ async fn finish(srv: &Shared, it: &Item, r: Result<(), String>) -> Result<()> {
     })
     .await
     .map_err(|e| anyhow::anyhow!(e.1))
+}
+
+/// Finishes queued merges that GitCafe did in the background.
+pub(crate) async fn settle_gitcafe(srv: &Shared) -> Result<()> {
+    let found: Vec<(String, String)> = srv.with_store(|s| {
+        Ok(s.conn()
+            .prepare(
+                "SELECT q.hook, q.post FROM srv_merge_queue q JOIN srv_hooks h ON h.id = q.hook
+                 WHERE q.state = 'merging' AND h.forge = 'gitcafe'",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    })?;
+    for (hook, post) in found {
+        // The queue is at it itself.
+        if busy()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&hook)
+        {
+            continue;
+        }
+        let (it, end) = srv.with_store(|s| {
+            Ok((
+                active_item(s, &post)?.filter(|i| i.state == "merging"),
+                crate::forge_gitcafe::ended(s, &post)?,
+            ))
+        })?;
+        if let (Some(it), Some(end)) = (it, end) {
+            finish(
+                srv,
+                &it,
+                end.map_err(|e| format!("the merge failed: {}", e.trim_start_matches("invalid: "))),
+            )
+            .await?;
+            kick(srv, &hook);
+        }
+    }
+    Ok(())
 }
 
 /// Moves every queue once a minute (for forges that don't say when

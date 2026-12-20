@@ -373,7 +373,13 @@ pub fn list(s: &Store, account: &str, space: Option<&str>, repo: Option<&str>) -
 /// GitHub and Gitea: `PATCH …/pulls/{n}` `{base}`; GitLab: `PUT
 /// …/merge_requests/{iid}` `{target_branch}`.
 pub fn retarget_plan(forge: &str, api: &str, repo: &str, number: i64, base: &str) -> Call {
-    if forge == "gitlab" {
+    if forge == crate::forge_gitcafe::FORGE {
+        Call {
+            method: "PATCH",
+            url: format!("{api}/repos/{repo}/pulls/{number}"),
+            body: json!({ "expectedVersion": null, "targetBranch": base }),
+        }
+    } else if forge == "gitlab" {
         Call {
             method: "PUT",
             url: crate::forge_prs::info_url(forge, api, repo, number),
@@ -419,6 +425,10 @@ pub(crate) async fn merge_stack(
             "invalid: method is merge, squash or rebase, not {method}"
         )));
     }
+    let gitcafe = st.members[0].forge == crate::forge_gitcafe::FORGE;
+    if gitcafe && b.delete_branch == Some(true) {
+        return Err(invalid(crate::forge_gitcafe::NO_DELETE));
+    }
     let labels: Vec<String> = st.members.iter().map(|m| m.label.clone()).collect();
     need_confirmed(
         &b,
@@ -457,12 +467,21 @@ pub(crate) async fn merge_stack(
                     "error": format!("couldn't move its base to `{into}`: {}", e.1)});
                 continue;
             }
+            if gitcafe {
+                // The merge below checks nothing moved since the thread was
+                // brought up to date.
+                crate::forge_gitcafe::reread(srv, &t).await?;
+            }
         }
         let has_above = st.parent.contains(&Some(i));
         let mut ab = ActionB::new("merge");
         ab.method = Some(method.clone());
         ab.delete_branch = Some(delete && !has_above);
         match crate::forge_prs::act(srv, account, &m.post, ab).await {
+            Ok(v) if v["merging"] == true => {
+                failed = json!({"post": m.post, "number": m.number, "label": m.label, "merging": true,
+                    "error": "GitCafe is still merging it; merge the rest of the stack once the thread says it's merged"});
+            }
             Ok(v) => {
                 let mut it = item;
                 it["sha"] = v["sha"].clone();

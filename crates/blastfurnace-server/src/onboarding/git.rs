@@ -19,7 +19,7 @@ use axum::extract::ConnectInfo;
 use axum::routing::post;
 use std::time::Duration;
 
-const KINDS: &[&str] = &["github", "gitea", "forgejo", "gitlab"];
+const KINDS: &[&str] = &["github", "gitea", "forgejo", "gitlab", "gitcafe"];
 const MAX_ANSWER: usize = 1024 * 1024;
 
 /// A forge whose accounts may sign in.
@@ -28,7 +28,7 @@ const MAX_ANSWER: usize = 1024 * 1024;
 pub struct Host {
     /// `git.example.com`, with the port if it isn't 443.
     pub host: String,
-    /// github, gitea, forgejo or gitlab.
+    /// github, gitea, forgejo, gitlab or gitcafe.
     pub kind: String,
     /// Where it is on the web; `https://` and the host unless given.
     pub url: String,
@@ -74,11 +74,17 @@ impl Host {
         let kind = match self.kind.trim().to_ascii_lowercase() {
             k if k.is_empty() && host == "github.com" => "github".to_string(),
             k if k.is_empty() && host == "gitlab.com" => "gitlab".to_string(),
+            k if k.is_empty() && host == "git.cafe" => "gitcafe".to_string(),
             k => k,
         };
         ensure!(
             KINDS.contains(&kind.as_str()),
-            "invalid: kind of {host} is github, gitea, forgejo or gitlab"
+            "invalid: kind of {host} is github, gitea, forgejo, gitlab or gitcafe"
+        );
+        // There is one GitCafe (debug builds: or a stand-in for it here).
+        ensure!(
+            kind != "gitcafe" || crate::forge_gitcafe::is_home(&url),
+            "invalid: GitCafe is at https://git.cafe"
         );
         let min = if matches!(kind.as_str(), "gitlab") {
             1
@@ -126,6 +132,12 @@ impl Host {
         let (scopes, page): (&[&str], &str) = match self.kind.as_str() {
             "github" => (&["read:user", "read:org"], "/settings/tokens"),
             "gitlab" => (&["read_api"], "/-/user_settings/personal_access_tokens"),
+            // The Settings page has the tokens; its own address isn't documented.
+            "gitcafe" if self.repos.is_empty() => (&["Organizations: Read"], "/settings"),
+            "gitcafe" => (
+                &["Organizations: Read", "Repository administration"],
+                "/settings",
+            ),
             _ => (
                 &["read:user", "read:organization", "read:repository"],
                 "/user/settings/applications",
@@ -182,6 +194,9 @@ struct Who {
 }
 
 async fn who(h: &Host, lan: &Lan, token: &str) -> Result<Who> {
+    if h.kind == "gitcafe" {
+        return gitcafe_who(h, lan, token).await;
+    }
     let u = get(h, lan, token, "/user").await?.with_context(|| {
         format!(
             "forbidden: that token may not say whose it is on {}; make one with the scopes asked for",
@@ -201,10 +216,84 @@ async fn who(h: &Host, lan: &Lan, token: &str) -> Result<Who> {
     })
 }
 
+/// GitCafe knows an account by its `actorId`, which never changes and is
+/// never given to anyone else.
+async fn gitcafe_who(h: &Host, lan: &Lan, token: &str) -> Result<Who> {
+    let u = get(h, lan, token, "/auth/principal")
+        .await?
+        .with_context(|| format!("forbidden: {} doesn't say whose token that is", h.host))?;
+    let id = u["actorId"]
+        .as_str()
+        .filter(|i| !i.is_empty() && i.len() <= 200)
+        .with_context(|| format!("unreachable: {} didn't say whose token that is", h.host))?;
+    Ok(Who {
+        id: id.into(),
+        login: crate::desk::clip(u["handle"].as_str().unwrap_or(""), 100),
+        name: crate::desk::clip(u["displayName"].as_str().unwrap_or(""), 100),
+    })
+}
+
+/// A cursor-paged GitCafe list; None when the token may not read it.
+async fn gitcafe_list(
+    h: &Host,
+    lan: &Lan,
+    token: &str,
+    path: &str,
+    mut each: impl FnMut(&Value) -> bool,
+) -> Result<Option<bool>> {
+    let mut after = String::new();
+    for _ in 0..40 {
+        let Some(v) = get(h, lan, token, &format!("{path}?limit=50{after}")).await? else {
+            return Ok(None);
+        };
+        if v["items"].as_array().into_iter().flatten().any(&mut each) {
+            return Ok(Some(true));
+        }
+        match v["next"].as_str() {
+            Some(n) => after = format!("&after={}", crate::forge_write::gitlab_project(n)),
+            None => break,
+        }
+    }
+    Ok(Some(false))
+}
+
+/// GitCafe has no "am I a member": the lists are read and the person's own
+/// id looked for. An outside collaborator isn't a member. A repository
+/// lists the people given access to it directly; access through an
+/// organization or team isn't there, so name the organization for those.
+async fn gitcafe_allowed(h: &Host, lan: &Lan, token: &str, w: &Who) -> Result<bool> {
+    const MEMBER: &[&str] = &[
+        "org-owner",
+        "org-admin",
+        "org-member-read",
+        "org-member-write",
+        "org-member-none",
+    ];
+    const WRITER: &[&str] = &["repo-writer", "repo-maintainer", "repo-admin"];
+    let orgs = h
+        .orgs
+        .iter()
+        .map(|o| (format!("/orgs/{o}/members/"), MEMBER));
+    let repos = h
+        .repos
+        .iter()
+        .map(|r| (format!("/repos/{r}/collaborators/"), WRITER));
+    for (path, roles) in orgs.chain(repos) {
+        let mine = |m: &Value| {
+            m["actorId"] == w.id.as_str() && m["role"].as_str().is_some_and(|r| roles.contains(&r))
+        };
+        if gitcafe_list(h, lan, token, &path, mine).await? == Some(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether the token's owner meets the admin's rule.
 async fn allowed(h: &Host, lan: &Lan, token: &str, w: &Who) -> Result<bool> {
     use crate::forge_write::gitlab_project as enc;
     match h.kind.as_str() {
+        "gitcafe" => return gitcafe_allowed(h, lan, token, w).await,
         "github" => {
             for o in &h.orgs {
                 let m = get(h, lan, token, &format!("/user/memberships/orgs/{o}")).await?;
@@ -406,6 +495,28 @@ async fn r_people(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PeopleB
         blocking(move || s2.with_store(|s| Ok((people_access(s, &a.account, &b)?, Lan::of(s)))))
             .await?;
     let mut out = vec![];
+    if host.kind == "gitcafe" {
+        let each = |u: &Value| {
+            let login = u["handle"].as_str().unwrap_or("");
+            if !login.is_empty() && out.len() < 1000 {
+                out.push(json!({"login": crate::desk::clip(login, 100),
+                    "name": crate::desk::clip(u["displayName"].as_str().unwrap_or(""), 100),
+                    "email": null}));
+            }
+            false
+        };
+        let p = format!("/repos/{path}/collaborators/");
+        if gitcafe_list(&host, &lan, &token, &p, each).await?.is_none() {
+            return Err(anyhow::anyhow!(
+                "forbidden: that token may not list the collaborators of {path} on {}",
+                host.host
+            )
+            .into());
+        }
+        return Ok(Json(
+            json!({"repo": format!("{}/{path}", host.url), "people": out}),
+        ));
+    }
     for page in 1..=10 {
         let p = match host.kind.as_str() {
             "gitlab" => format!(
