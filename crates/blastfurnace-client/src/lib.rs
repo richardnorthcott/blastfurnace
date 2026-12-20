@@ -186,6 +186,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("teams", 1),
     ("time", 1),
     ("tongs", 1),
+    ("tongs.kintone", 1),
     ("tools", 1),
     ("translate", 1),
     ("unfurl", 1),
@@ -662,6 +663,8 @@ mod tests_e2ee;
 mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
+#[cfg(test)]
+mod tests_kintone;
 #[cfg(test)]
 mod tests_linear;
 #[cfg(test)]

@@ -1545,7 +1545,7 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
 `scheduled`, `search`, `signin.email`, `signup.git`, `slack`, `smelter`,
 `space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
-`tongs`, `tools`, `translate`, `unfurl`, `usergroups`,
+`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
 `workflows.bellows`, `workflows.forms`, `workflows.simulate` and
 `workload`.
 <!-- generated:features-informative end -->

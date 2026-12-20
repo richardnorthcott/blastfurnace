@@ -3417,7 +3417,7 @@
       "roles.EmojiReq": {
         "properties": {
           "file": {
-            "description": "Rust type `FileRef`, not described here"
+            "$ref": "#/components/schemas/tongs.kintone.FileRef"
           },
           "name": {
             "type": "string"
@@ -3691,6 +3691,14 @@
             "description": "Add matched people to spaces the import creates (default true).",
             "type": "boolean"
           },
+          "fields": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/tongs.kintone.FieldMap"
+              }
+            ],
+            "description": "Kintone: which field is the title, body, assignee and due date."
+          },
           "people": {
             "additionalProperties": {
               "type": "string"
@@ -3739,7 +3747,7 @@
             "type": "string"
           },
           "email": {
-            "description": "Jira: the token's email and site.",
+            "description": "Jira: the token's email and site. Kintone: the site.",
             "type": "string"
           },
           "file": {
@@ -4098,7 +4106,7 @@
       "tongs.ActReq": {
         "properties": {
           "assignee": {
-            "description": "A person's id, email or name; empty to unassign.",
+            "description": "A person's id, email or name; empty to unassign. With a Kintone status, who takes the record next, where the app asks.",
             "type": "string"
           },
           "body": {
@@ -4135,6 +4143,14 @@
             "description": "Jira: the account's email.",
             "type": "string"
           },
+          "fields": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/tongs.kintone.FieldMap"
+              }
+            ],
+            "description": "Kintone: which field is the title, body, assignee and due date."
+          },
           "key": {
             "description": "Trello: the API key the token belongs to.",
             "type": "string"
@@ -4147,11 +4163,18 @@
             "type": "string"
           },
           "site": {
-            "description": "Jira: the site, such as `acme.atlassian.net`.",
+            "description": "Jira or Kintone: the site, such as `acme.atlassian.net` or `acme.cybozu.com`.",
             "type": "string"
           },
           "space": {
             "type": "string"
+          },
+          "status_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Kintone: each status → `todo`, `doing`, `done` or `cancelled`.",
+            "type": "object"
           },
           "token": {
             "type": "string"
@@ -4184,6 +4207,71 @@
         "required": [
           "post"
         ],
+        "type": "object"
+      },
+      "tongs.kintone.FieldMap": {
+        "description": "Which field is what. Codes, as Kintone has them.",
+        "properties": {
+          "assignee_field": {
+            "type": "string"
+          },
+          "body_field": {
+            "type": "string"
+          },
+          "due_field": {
+            "type": "string"
+          },
+          "title_field": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "tongs.kintone.FileRef": {
+        "properties": {
+          "field": {
+            "description": "The field it's in.",
+            "type": "string"
+          },
+          "key": {
+            "description": "What to ask Kintone for it with; empty from a CSV.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "field",
+          "key",
+          "name",
+          "size"
+        ],
+        "type": "object"
+      },
+      "tongs.kintone_sync.UpdateReq": {
+        "properties": {
+          "fields": {
+            "$ref": "#/components/schemas/tongs.kintone.FieldMap"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status_map": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "token": {
+            "description": "A new API token for the same app.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "tools.Files": {
@@ -4652,7 +4740,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 588 operations on 471 paths. Of 272 request bodies, 164 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 117 query extractors, 107 are typed. Answers are built with `json!`, so 366 of 541 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 589 operations on 471 paths. Of 273 request bodies, 165 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 117 query extractors, 107 are typed. Answers are built with `json!`, so 364 of 542 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -31876,19 +31964,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "id": {},
-                    "last_sync": {},
-                    "name": {},
-                    "project": {
-                      "type": "object"
-                    },
-                    "space": {},
-                    "status": {},
-                    "tool": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -31991,13 +32068,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    }
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -32217,6 +32289,62 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "tongs::remove_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Project tools (tongs)",
+          "url": "../protocol/integrations.md#project-tools-tongs"
+        },
+        "operationId": "post_v1_tongs_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tongs.kintone_sync.UpdateReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tongs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tongs::update_route"
       }
     },
     "/v1/tongs/{id}/sync": {

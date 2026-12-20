@@ -544,6 +544,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("teams", 1),
     ("time", 1),
     ("tongs", 1),
+    ("tongs.kintone", 1),
     ("tools", 1),
     ("translate", 1),
     ("unfurl", 1),

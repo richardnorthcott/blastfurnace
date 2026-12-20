@@ -693,8 +693,13 @@ fn body_of(cx: &Cx, m: &Value) -> String {
     for (from, to) in who {
         s = s.replace(&from, &to);
     }
-    // Anything else that reads as a mention (@everyone, @here, a name)
-    // mustn't reach anyone here: a word joiner after the @.
+    // Anything else that reads as a mention stays text.
+    quiet(&s)
+}
+
+/// Text with nothing in it that mentions anyone here (@everyone, @here, a
+/// name): a word joiner after each such @.
+pub(crate) fn quiet(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev: Option<char> = None;
     let mut it = s.chars().peekable();

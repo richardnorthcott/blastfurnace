@@ -4,9 +4,10 @@
 //! The Smelter: importers that bring a team's history into Blastfurnace.
 //!
 //! Sources are a Slack workspace export (ZIP), and Jira, Asana, Trello,
-//! monday.com, Linear, ClickUp and Basecamp, through their API (with the
+//! monday.com, Linear, ClickUp, Kintone and Basecamp, through their API (with the
 //! live connectors' clients, for the whole history) or an export file
-//! (Trello's board JSON; Jira, Asana, Linear, ClickUp and monday.com CSV).
+//! (Trello's board JSON; Jira, Asana, Linear, ClickUp, monday.com and
+//! Kintone CSV).
 //!
 //! `preview` reads the source and answers counts and the plan (which space
 //! each channel, project or board goes to, which people match accounts,
@@ -31,6 +32,8 @@
 pub mod api;
 pub mod csv;
 pub mod discord;
+mod kintone;
+mod kintone_csv;
 pub mod model;
 pub mod sheets;
 pub mod slack;
@@ -141,6 +144,9 @@ pub struct Mapping {
     /// Source status → `todo`, `doing`, `done` or `cancelled`.
     #[serde(default)]
     pub statuses: HashMap<String, String>,
+    /// Kintone: which field is the title, body, assignee and due date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<crate::tongs::kintone::FieldMap>,
     /// Add matched people to spaces the import creates (default true).
     #[serde(default)]
     pub add_members: Option<bool>,
@@ -161,7 +167,7 @@ pub struct Req {
     /// A tongs or Basecamp connection whose token to use.
     #[serde(default)]
     pub connection: Option<String>,
-    /// Jira: the token's email and site.
+    /// Jira: the token's email and site. Kintone: the site.
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
@@ -428,21 +434,7 @@ fn read_file(src: Source, path: &std::path::Path, team: Option<&str>) -> Result<
         ),
         _ => {
             let want = if src == Source::Trello { ".json" } else { ".csv" };
-            let bytes = if is_zip {
-                let mut a = zip::Archive::open(r, zip::Limits::default())?;
-                let e = a
-                    .entries
-                    .iter()
-                    .find(|e| e.name.to_ascii_lowercase().ends_with(want))
-                    .cloned()
-                    .with_context(|| format!("invalid: the ZIP has no {want} file"))?;
-                a.read(&e)?
-            } else {
-                ensure!(len <= MAX_TEXT, "too big: the file is over {MAX_TEXT} bytes");
-                let mut v = Vec::with_capacity(len as usize);
-                r.take(MAX_TEXT).read_to_end(&mut v)?;
-                v
-            };
+            let bytes = sheets_in(path, want, 1)?.swap_remove(0);
             let text = String::from_utf8_lossy(&bytes);
             match src {
                 Source::Trello => trello::read(
@@ -454,23 +446,68 @@ fn read_file(src: Source, path: &std::path::Path, team: Option<&str>) -> Result<
                 Source::Linear => sheets::linear(&text)?,
                 Source::ClickUp => sheets::clickup(&text)?,
                 Source::Monday => sheets::monday(&text)?,
-                Source::Slack | Source::Discord | Source::Basecamp => unreachable!(),
+                Source::Slack | Source::Discord | Source::Basecamp | Source::Kintone => {
+                    unreachable!()
+                }
             }
         }
     };
     Ok(b)
 }
 
+/// The `.csv` or `.json` files (`want`) at a path: the file itself, or those
+/// of a ZIP, at least one and `most` of them.
+fn sheets_in(path: &std::path::Path, want: &str, most: usize) -> Result<Vec<Vec<u8>>> {
+    let mut f = std::fs::File::open(path).context("not found: the import file")?;
+    let len = f.metadata()?.len();
+    let mut head = [0u8; 2];
+    let is_zip = f.read(&mut head)? == 2 && head == *b"PK";
+    f.seek(SeekFrom::Start(0))?;
+    let r = std::io::BufReader::new(f);
+    if is_zip {
+        let mut a = zip::Archive::open(r, zip::Limits::default())?;
+        let list: Vec<_> = a
+            .entries
+            .iter()
+            .filter(|e| e.name.to_ascii_lowercase().ends_with(want))
+            .take(most)
+            .cloned()
+            .collect();
+        ensure!(!list.is_empty(), "invalid: the ZIP has no {want} file");
+        return list.iter().map(|e| a.read(e)).collect();
+    }
+    ensure!(
+        len <= MAX_TEXT,
+        "too big: the file is over {MAX_TEXT} bytes"
+    );
+    let mut v = Vec::with_capacity(len as usize);
+    r.take(MAX_TEXT).read_to_end(&mut v)?;
+    Ok(vec![v])
+}
+
 /// Reads the source a request names: the file, or the tool's API. Answers
-/// the bundle and, for a connection, its space.
-async fn read(srv: &Shared, actor: &str, req: &Req) -> Result<(Bundle, Option<String>)> {
+/// the bundle, for a connection its space, and for Kintone's API what to
+/// fetch attachments with. `all` is off for a preview.
+async fn read(
+    srv: &Shared,
+    actor: &str,
+    req: &Req,
+    all: bool,
+) -> Result<(Bundle, Option<String>, Option<crate::tongs::Api>)> {
     let src = source_of(&req.source)?;
+    let mut api = None;
     let (b, space) = if let Some(f) = req.file.as_deref().filter(|f| !f.trim().is_empty()) {
         let path = file_path(srv, actor, f)?;
         let team = req.team_url.clone().filter(|t| t.starts_with("https://"));
-        let b = blocking(move || read_file(src, &path, team.as_deref()))
-            .await
-            .map_err(|e| anyhow!(e.1))?;
+        let (srv2, req2) = (srv.clone(), req.clone());
+        let b = blocking(move || {
+            if src == Source::Kintone {
+                return kintone::read_csv(&srv2, &req2, sheets_in(&path, ".csv", 3)?);
+            }
+            read_file(src, &path, team.as_deref())
+        })
+        .await
+        .map_err(|e| anyhow!(e.1))?;
         (b, None)
     } else {
         match src {
@@ -493,6 +530,14 @@ async fn read(srv: &Shared, actor: &str, req: &Req) -> Result<(Bundle, Option<St
                 )
                 .await?;
                 (api::from_basecamp(recs), space)
+            }
+            Source::Kintone => {
+                if let Some(c) = &req.connection {
+                    check_connection(srv, actor, "srv_tongs", c)?;
+                }
+                let (b, space, a) = kintone::read(srv, req, all).await?;
+                api = Some(a);
+                (b, space)
             }
             _ => {
                 let tool = src.tool().context("unknown tool")?;
@@ -522,6 +567,7 @@ async fn read(srv: &Shared, actor: &str, req: &Req) -> Result<(Bundle, Option<St
                             site: req.site.clone(),
                             key: req.key.clone(),
                             base: req.base.clone(),
+                            ..Default::default()
                         };
                         (None, crate::tongs::history_with_token(&add).await?)
                     }
@@ -535,7 +581,7 @@ async fn read(srv: &Shared, actor: &str, req: &Req) -> Result<(Bundle, Option<St
         "too big: {} items; one import takes at most {MAX_ITEMS}",
         b.items.len()
     );
-    Ok((b, space))
+    Ok((b, space, api))
 }
 
 fn check_connection(srv: &Shared, actor: &str, table: &str, id: &str) -> Result<()> {
@@ -1120,7 +1166,7 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
             done += 1;
         }
     }
-    Ok(json!({
+    let mut v = json!({
         "source": b.source.id(),
         "counts": {
             "containers": b.containers.len(),
@@ -1142,7 +1188,14 @@ fn preview_json(s: &Store, b: &Bundle, p: &Plan) -> Result<Value> {
         "warnings": b.warnings,
         "problems": p.problems,
         "ready": p.problems.is_empty(),
-    }))
+    });
+    for (k, x) in b.more.as_object().into_iter().flatten() {
+        v[k] = x.clone();
+    }
+    if b.source == Source::Kintone {
+        kintone::say_readers(s, &mut v)?;
+    }
+    Ok(v)
 }
 
 pub async fn preview(srv: &Shared, actor: &str, req: &Req) -> Result<Value> {
@@ -1151,7 +1204,7 @@ pub async fn preview(srv: &Shared, actor: &str, req: &Req) -> Result<Value> {
         srv.with_store(|s| may_import_own(s, actor, Some(&req.source)))?,
         "forbidden: space admins and server admins import"
     );
-    let (b, conn_space) = read(srv, actor, req).await?;
+    let (b, conn_space, _) = read(srv, actor, req, false).await?;
     let mut req = req.clone();
     if req.space.is_none() {
         req.space = conn_space;
@@ -1183,7 +1236,17 @@ struct Counts {
     members_added: usize,
     /// Files from the export attached.
     files: usize,
+    /// Files that stayed in the source (too big, or not given).
+    #[serde(skip_serializing_if = "is_zero")]
+    files_skipped: usize,
     errors: usize,
+    /// What was left out and why; a job answers them beside its counts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 struct W<'a> {
@@ -1463,6 +1526,12 @@ impl W<'_> {
             let r = c.reactions.clone();
             self.react(space, &cid, &r)?;
             self.attach_media(space, &c.id, &cid)?;
+        }
+        if it.comments_read {
+            let job = self.job;
+            map_set(
+                self.s, src, &scope, "read", &it.id, None, space, &post, None, None, job,
+            )?;
         }
         Ok(())
     }
@@ -2015,7 +2084,7 @@ async fn run(
 ) -> Result<()> {
     ensure!(!cancel.load(Ordering::SeqCst), "cancelled");
     save(srv, job, "running", &Counts::default(), &[], None);
-    let (b, conn_space) = read(srv, actor, req).await?;
+    let (b, conn_space, api) = read(srv, actor, req, true).await?;
     let mut req = req.clone();
     if req.space.is_none() {
         req.space = conn_space;
@@ -2026,7 +2095,7 @@ async fn run(
         actor.to_string(),
         cancel.clone(),
     );
-    blocking(move || write_all(&srv2, &job, &actor, &req, &b, &cancel))
+    blocking(move || write_all(&srv2, &job, &actor, &req, &b, api.as_ref(), &cancel))
         .await
         .map_err(|e| anyhow!(e.1))
 }
@@ -2037,12 +2106,16 @@ fn write_all(
     actor: &str,
     req: &Req,
     b: &Bundle,
+    api: Option<&crate::tongs::Api>,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let bot = &srv.bot;
     let p = srv.with_store(|s| plan(s, &bot.account, actor, req, b))?;
     ensure!(p.problems.is_empty(), "invalid: {}", p.problems.join("; "));
     let mut n = Counts::default();
+    if b.source == Source::Kintone {
+        n.notes = b.warnings.clone();
+    }
     let mut errors: Vec<String> = vec![];
     let spaces = srv.with_store(|s| make_spaces(s, bot, actor, b, &p, job, &mut n))?;
     if !b.roles.is_empty() {
@@ -2100,13 +2173,27 @@ fn write_all(
                 if let Err(e) = r {
                     n.errors += 1;
                     if errors.len() < MAX_ERRORS {
-                        errors.push(format!("{}: {e:#}", it.key.as_deref().unwrap_or(&it.id)));
+                        let key = it.key.as_deref().unwrap_or(&it.id);
+                        errors.push(if b.source == Source::Kintone {
+                            // The reason can quote what the record holds.
+                            format!("{key}: the record couldn't be written here")
+                        } else {
+                            format!("{key}: {e:#}")
+                        });
                     }
                 }
                 n.items_done += 1;
             }
             Ok(())
         })?;
+        if let Some(api) = api {
+            for it in chunk {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                kintone::attach(srv, api, it, job, &mut n, &mut errors)?;
+            }
+        }
         srv.notify();
         save(srv, job, "running", &n, &errors, None);
     }
@@ -2116,13 +2203,19 @@ fn write_all(
 
 fn job_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let parse = |t: String| serde_json::from_str::<Value>(&t).unwrap_or(Value::Null);
+    let mut counts = parse(r.get(5)?);
+    let notes = counts
+        .as_object_mut()
+        .and_then(|c| c.remove("notes"))
+        .unwrap_or_else(|| json!([]));
     Ok(json!({
         "id": r.get::<_, String>(0)?,
         "account": r.get::<_, String>(1)?,
         "source": r.get::<_, String>(2)?,
         "request": parse(r.get(3)?),
         "state": r.get::<_, String>(4)?,
-        "counts": parse(r.get(5)?),
+        "counts": counts,
+        "notes": notes,
         "errors": parse(r.get(6)?),
         "error": r.get::<_, Option<String>>(7)?,
         "created_at": r.get::<_, i64>(8)?,

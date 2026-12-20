@@ -233,7 +233,7 @@ fn the_dashboard_has_no_secrets_or_content() {
              INSERT INTO srv_tuyere_adapters(kind, config, secret, hook_key, updated_by, updated_at)
                VALUES ('telegram', 'Hush-cfg', 'Hush-bot', 'Hush-key', 'a', 1);
              INSERT INTO srv_mail_outbox(id, space, to_addr, from_name, subject, text, message_id, reply_to, purpose, status, attempts, not_before, created_at, updated_at)
-               VALUES ('e1', 's', 'hush-customer@example.net', 'n', 'Hush-subject', 'Hush-text', 'm', 'r', 'x', 'queued', 3, {now}, {now} - 3600000, {now}),
+               VALUES ('e1', 's', 'hush-customer@example.net', 'n', 'Hush-subject', 'Hush-text', 'm', 'r', 'x', 'queued', 3, {now} + 3600000, {now} - 3600000, {now}),
                       ('e2', 's', 'hush-customer@example.net', 'n', 'Hush-subject', 'Hush-text', 'm', 'r', 'x', 'failed', 3, {now}, {now}, {now});
              INSERT INTO fed_links(id, space, role, peer, state, pulled_at, error, created_at, updated_at)
                VALUES ('l1', 's', 'partner', 'partner.example', 'active', 7, 'offline: Hush-peer', 1, 1);

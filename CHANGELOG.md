@@ -892,6 +892,16 @@ All notable changes are recorded here. The format follows
   Slack's Retry-After is respected. `slack_backfill` imports recent
   history; `slack_link_me`, `slack_people` and `slack_confirm` link Slack
   people to accounts. Feature `slack`.
+- **Kintone** (feature `tongs.kintone`). `connect_tool` and the Smelter take
+  `kintone`: an app's records become posts with a task, with a mapping of its
+  fields and process statuses (`fields`, `status_map`; `tool_projects`
+  answers the form and a guess, and how many people could read the records).
+  Comments, status, assignee and due date are written back against the
+  record's revision. New action `tool_update` changes a connection's mapping,
+  name or token. Imports read the API, with comments and attachments, or the
+  CSV export in UTF-8 or Shift_JIS; import jobs answer `notes`, what was left
+  out and why. New direct dependency `encoding_rs` (already in the tree), for
+  Shift_JIS.
 - **Tongs: Linear, Jira Cloud, Asana, Trello, monday.com and ClickUp.**
   A space admin connects a tool with an API token and picks a team,
   project, board or list (`tool_projects`, `connect_tool`). Issues, tasks
