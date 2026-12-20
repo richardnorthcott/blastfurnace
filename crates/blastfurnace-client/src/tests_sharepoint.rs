@@ -1026,6 +1026,45 @@ fn limits_waiting_and_signing_in_again() {
 }
 
 #[test]
+fn text_in_files_is_found_only_by_the_spaces_members() {
+    let (url, _sd, _d, aiko, ken, space) = setup();
+    let ms = microsoft();
+    fill(&ms);
+    let private = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "board", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let follow = |space: &str, folder: &str| {
+        let id = connect(&aiko, &url, space, &ms, json!({}));
+        ok(
+            &aiko,
+            json!({"action": "files_choose", "id": id, "drive": "D1", "folder": folder, "confirm": true}),
+        );
+        sync(&aiko, &id);
+    };
+    let found = |c: &Client, word: &str| {
+        let r = ok(c, json!({"action": "find", "query": word}));
+        r["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["kind"] == "library")
+            .map(|h| h["space"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    follow(&private, "F3");
+    assert_eq!(found(&aiko, "secretpay"), [private]);
+    assert!(found(&ken, "secretpay").is_empty());
+    // In a space Ken is in, he finds it too.
+    follow(&space, "F1");
+    assert_eq!(found(&ken, "quokka"), [space]);
+    assert!(found(&ken, "secretpay").is_empty());
+}
+
+#[test]
 fn files_on_posts() {
     let (url, _sd, _d, aiko, ken, space) = setup();
     let ms = microsoft();

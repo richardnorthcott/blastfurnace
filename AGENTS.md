@@ -39,8 +39,9 @@ where to start and which tests cover it.
 ## Rules (`scripts/check.sh` checks most)
 
 - Before pushing, run `scripts/check.sh` (fmt, clippy `-D warnings`, the
-  generated-docs check, REUSE, workspace tests, `cargo deny`, the wasm
-  build; `-j2`; `--quick` skips tests, deny and wasm). There is no hosted
+  generated-docs check, REUSE, workspace tests, `scripts/smoke.sh`,
+  `cargo deny`, the wasm build; `-j2`; `--quick` stops before the tests;
+  what each covers: `docs/TESTING.md`). There is no hosted
   CI and no GitHub Actions: checks and releases run locally
   (`scripts/release.sh`, `docs/RELEASING.md`).
 - Every new source file starts with the SPDX header its crate uses

@@ -47,8 +47,8 @@ pub fn is_maester(s: &Store, account: &str) -> Result<bool> {
     Ok(db::is_admin(s, account)? || maesters(s)?.iter().any(|a| a == account))
 }
 
-/// The space a kept shelf's note belongs to.
-fn kept_space(path: &str) -> Option<&str> {
+/// The space a kept shelf's note belongs to, for reading and for search.
+pub(crate) fn kept_space(path: &str) -> Option<&str> {
     KEPT.iter()
         .find(|k| path.starts_with(*k))
         .map(|k| path[k.len()..].split('/').next().unwrap_or(""))
