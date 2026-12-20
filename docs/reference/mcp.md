@@ -103,9 +103,10 @@ don't edit by hand.
 | `react` | `{target, emoji, on?}` |  |  | no | yes |
 | `card_action` | `{target, id, confirmed?, ...input}` | press button id of the card on post or comment target. Buttons may run only ai_borrow_answer, app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, approves a skill, or approves a run on your lent AI, needs confirmed: true, else the error starts "confirm:". Other members are input, such as body |  | no | yes |
 | `run` | `{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}` | node is a device id or "here"; artifacts [{kind: plan\|screenshot\|walkthrough\|diff\|change_post\|file, title, url\|post\|comment}] adds what the run made |  | yes | yes |
-| `runs` | `{space?, state?: active\|queued\|running\|paused\|waiting\|done\|failed\|cancelled\|review, agent?, mine?, node?, limit?, before?}` | Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page |  | yes | yes |
+| `runs` | `{space?, state?: active\|queued\|running\|paused\|waiting\|done\|failed\|cancelled\|review, agent?, mine?, node?, commission?, limit?, before?}` | Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page |  | yes | yes |
 | `run_control` | `{run, do: pause\|resume\|stop\|retry, node?}` | control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or "here"), or on "any" node taking work |  | yes | yes |
-| `agent_start` | `{space, ask, agents: [id or @handle], node?: device id\|"here"\|"any", title?, post?, on?: @lender, repo?, branch?}` | ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request) |  | yes | yes |
+| `agent_start` | `{space, ask, agents: [id or @handle], node?: device id\|"here"\|"any", title?, post?, commission?, on?: @lender, repo?, branch?}` | ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with commission, the runs start in that commission (a stopped one is resumed first, if you may); with on, one agent on that teammate's lent AI (as ai_borrow_request) |  | yes | yes |
+| `commissions` | `{space?, commission?, archived?, status?: stopped\|waiting\|running\|paused\|queued\|review\|failed\|done\|empty}` | commissions in your spaces, latest activity first: [{id, space, space_name, title, brief, owner, post, status, counts, runs, stopped?, review?, checks_summary?, can_manage, can_review, created_at, updated_at, archived}] | read-only | yes | yes |
 | `run_review` | `{run, verdict: accept\|send_back, note?, at?}` | accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link |  | yes | yes |
 | `review_inbox` |  | Finished runs you asked for that wait for your review |  | no | yes |
 | `run_check` | `{run, name, kind: test\|build\|lint\|typecheck\|ui\|e2e\|manual\|ci\|other, status: running\|pass\|fail\|skipped\|error, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}` | record a check on a run you're the agent, node or asker of, as a signed event; the same id again changes it (running, then pass). counts is [passed, failed, skipped] as an object; evidence is a list of [kind?: video\|screenshot\|log\|file\|url\|trace, title?, local_file or file (f_ id) or url, mime?, duration_ms?, poster?, markers?: list of t_ms, label, step?, status?: pass\|fail; captured_at?, device?]; a local_file is uploaded first and its sha256 signed -> {run, check, status, events} |  | yes | yes |
@@ -343,7 +344,7 @@ don't edit by hand.
 | `tool_sync` | `{connection}` | read what changed in the tool now -> {events} |  | no | yes |
 | `disconnect_tool` | `{connection}` | stop following a project tool (space admins); its posts stay |  | no | yes |
 | `connect_t3` | `{space, url, project?, name?, token?}` | connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts |  | yes | yes |
-| `t3_connections` | `{space?}` | T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error}] |  | yes | yes |
+| `t3_connections` | `{space?}` | T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error, groups: [{id, name, commission, runs}]}]; groups are T3 Code thread groups, each a commission in the space |  | yes | yes |
 | `t3_sign_in` | `{t3}` | a fresh T3 Code sign-in link (space admins) |  | no | yes |
 | `t3_sync` | `{t3}` | read what changed in T3 Code now |  | no | yes |
 | `disconnect_t3` | `{t3}` | stop following a T3 Code environment (space admins) |  | no | yes |
@@ -588,10 +589,11 @@ A `tools/call` for one answers "no tool called …".
 <!-- generated:mcp-person-only begin -->
 `account_emails`, `agent_transcript_read`, `agent_transcripts`,
 `ai_borrow_answer`, `ai_offer_set`, `app_create`, `app_rotate`,
-`change_password`, `code_workspace_read`, `community_join`,
-`dashboard_link`, `devices`, `discard`, `email_start`, `email_verify`,
-`files_browse`, `files_choose`, `git_people`, `git_verify`, `help`,
-`identity`, `identity_link`, `identity_unlink`,
+`change_password`, `code_workspace_read`, `commission`,
+`commission_control`, `commission_review`, `commission_run`,
+`community_join`, `dashboard_link`, `devices`, `discard`, `email_start`,
+`email_verify`, `files_browse`, `files_choose`, `git_people`,
+`git_verify`, `help`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `memory_folder`,
 `noise_apply`, `noise_undo`, `pair_approve`, `pair_claim`,

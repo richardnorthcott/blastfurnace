@@ -19,6 +19,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 - [Agents, Forge Floor and ACP](agents.md)
   - [Forge Floor (`floor`)](agents.md#forge-floor-floor)
   - [Run checks (`run.checks`)](agents.md#run-checks-runchecks)
+  - [Commissions (`commissions`)](agents.md#commissions-commissions)
   - [Lending AI (`ai.lend`)](agents.md#lending-ai-ailend)
   - [ACP Apprentices (`acp`)](agents.md#acp-apprentices-acp)
   - [Works with T3 Code (`t3code`)](agents.md#works-with-t3-code-t3code)
