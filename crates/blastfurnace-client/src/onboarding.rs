@@ -45,7 +45,12 @@ fn body(r: &Value, drop: &[&str]) -> Value {
 /// POSTs to a server without a session.
 fn open_post(c: &Client, server: &str, path: &str, body: &Value) -> Result<Value> {
     let server = crate::normalize_server(server)?;
-    c.send(c.http.post(c.url(&server, path)).json(body).timeout(T))
+    c.send(
+        c.http
+            .post(c.url(&server, path))
+            .json(body)
+            .timeout(crate::net::patient(T)),
+    )
 }
 
 pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
@@ -266,7 +271,7 @@ fn accept(c: &Client, r: &Value) -> Result<Value> {
     let info = c.send(
         c.http
             .get(c.url(&at, &format!("/v1/public/join/{}", enc(&code))))
-            .timeout(T),
+            .timeout(crate::net::patient(T)),
     )?;
     if info["kind"] != "invite" {
         let mut b = body(r, &["url", "server", "code"]);

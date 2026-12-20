@@ -269,8 +269,8 @@ impl Client {
         }
         let http = reqwest::blocking::Client::builder()
             .user_agent(concat!("Blastfurnace/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(80))
+            .connect_timeout(net::patient(std::time::Duration::from_secs(10)))
+            .timeout(net::patient(std::time::Duration::from_secs(80)))
             .https_only(false)
             .build()?;
         Ok(Self {
