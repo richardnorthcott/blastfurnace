@@ -30,8 +30,6 @@ pub mod code;
 pub mod manager;
 #[cfg(debug_assertions)]
 pub mod standin;
-#[cfg(test)]
-mod tests;
 
 use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -344,7 +342,7 @@ pub fn has_sandbox(s: &Store, run: &str) -> Result<bool> {
 }
 
 /// This server's name for itself on providers, kept forever.
-pub(crate) fn instance(s: &Store) -> Result<String> {
+pub fn instance(s: &Store) -> Result<String> {
     if let Some(i) = s.meta_get("sandbox_instance")? {
         return Ok(i);
     }

@@ -48,6 +48,24 @@ const SILENT_MS: i64 = 10 * 60_000;
 const MAX_BACKOFF_MS: i64 = 10 * 60_000;
 
 static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Servers whose sandboxes a test moves by hand ([`tick`] with `inline`).
+static MANUAL: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+
+/// Tests only: this server's sandboxes move only when the test calls
+/// [`tick`].
+pub fn manual(srv: &Shared) {
+    MANUAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(std::sync::Arc::as_ptr(srv) as usize);
+}
+
+fn is_manual(srv: &Shared) -> bool {
+    MANUAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&(std::sync::Arc::as_ptr(srv) as usize))
+}
 
 /// What to do next with a sandbox.
 enum Next {
@@ -168,6 +186,10 @@ pub fn spawn(srv: Shared) {
         let mut seq = srv.seq.subscribe();
         let mut last_reconcile: Option<std::time::Instant> = None;
         loop {
+            if is_manual(&srv) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let s2 = srv.clone();
             let reconcile_now =
                 last_reconcile.is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
@@ -195,7 +217,7 @@ pub fn spawn(srv: Shared) {
 
 /// One round: runs that came back want a new sandbox, and every sandbox
 /// whose time has come takes a step. `inline` does the steps here, one
-/// after another (tests).
+/// after another, whatever their time (tests).
 pub fn tick(srv: &Shared, inline: bool) -> Result<()> {
     let now = now_ms();
     resume(srv, now)?;
@@ -203,9 +225,9 @@ pub fn tick(srv: &Shared, inline: bool) -> Result<()> {
     let due: Vec<String> = srv.with_store(|s| {
         Ok(s.conn()
             .prepare(
-                "SELECT id FROM srv_sandboxes WHERE phase NOT IN ('done') AND next_at <= ?1 ORDER BY created_at",
+                "SELECT id FROM srv_sandboxes WHERE phase != 'done' AND (next_at <= ?1 OR ?2) ORDER BY created_at",
             )?
-            .query_map([now], |r| r.get(0))?
+            .query_map(params![now, inline], |r| r.get(0))?
             .collect::<Result<_, _>>()?)
     })?;
     for id in due {
