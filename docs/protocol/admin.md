@@ -57,7 +57,7 @@ it, never zero. Times are Unix milliseconds.
 | `counts` | `{people, agents, devices: {total, active_24h}, spaces: {total}}` |
 | `events` | `{last_hour, last_24h}` |
 | `runs` | `{queued, running, failed_24h, by_state: {state: n}}` |
-| `queues` | `[{id, label, waiting, failed_24h, oldest_at}]` for `push`, `email`, `channels`, `webhooks` (bot app deliveries), `schedules`, `federation`, `buzz`. Push wake-ups aren't queued, so `push` has `devices` and `last_at` instead |
+| `queues` | `[{id, label, waiting, failed_24h, oldest_at}]` for `push`, `email`, `channels`, `webhooks` (bot app deliveries), `schedules`, `federation`, `teams`, `buzz`. Push wake-ups aren't queued, so `push` has `devices` and `last_at` instead |
 | `connectors` | `{total, failing, ai_apps, items: [{kind, label, name, state: ok\|error\|sign_in\|pending\|off, last_success_at, error: {code, message} or null}]}`: at most 100 items, those with problems first; `ai_apps` counts people's Claude and ChatGPT connectors |
 | `federation` | `{on, peers: [{domain, spaces, state: ok\|error\|pending, last_sync_at, waiting, error}]}` |
 | `ai` | `{on, provider, model, month_start, spend: [{currency, amount}], tokens_in, tokens_out, unpriced_calls}` for this calendar month (UTC) |

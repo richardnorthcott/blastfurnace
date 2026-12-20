@@ -1,0 +1,53 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.25",
+  "version": "1.0.0",
+  "id": "00000000-0000-0000-0000-000000000000",
+  "developer": {
+    "name": "Your organisation",
+    "websiteUrl": "https://blastfurnace.example.com",
+    "privacyUrl": "https://blastfurnace.example.com",
+    "termsOfUseUrl": "https://blastfurnace.example.com"
+  },
+  "name": {
+    "short": "Blastfurnace",
+    "full": "Blastfurnace for Microsoft Teams"
+  },
+  "description": {
+    "short": "Links Teams channels with Blastfurnace spaces.",
+    "full": "Messages and replies in a linked channel become posts and comments in a Blastfurnace space of your own organisation, and what people write there comes back to the channel under their names. Only teams this app is added to are read, and only channels an admin links are kept. Send the app a code from Blastfurnace in a chat to link your own name."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#B4531A",
+  "bots": [
+    {
+      "botId": "00000000-0000-0000-0000-000000000000",
+      "scopes": [
+        "team",
+        "personal"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false
+    }
+  ],
+  "validDomains": [
+    "blastfurnace.example.com"
+  ],
+  "webApplicationInfo": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "resource": "https://RscBasedStoreApp"
+  },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        {
+          "name": "ChannelMessage.Read.Group",
+          "type": "Application"
+        }
+      ]
+    }
+  }
+}

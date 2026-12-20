@@ -307,6 +307,40 @@ minutes) sent from the Slack account itself, or a server admin's
 confirmation; a link only changes how messages are attributed and
 mentioned, never what anyone may do.
 
+## Microsoft Teams
+
+Activities reach `/v1/teams/events` with a token that is checked in full
+before anything is kept: RS256 only, a key from Microsoft's published Bot
+Connector list that is endorsed for Teams (the list is kept 12 hours, at
+most 24, and read again for an unknown key at most once a minute), the
+issuer, the audience (this app's id), the dates, and a `serviceurl` claim
+equal to the activity's. The activity's tenant must be the connected one
+everywhere it is named. Activities are kept once by a hash of their id and
+time for 48 hours, longer than a token lives, so a captured delivery can't
+be replayed. Bodies are cut off at 1 MB.
+
+`serviceUrl` says where answers go, so it decides where the app's token is
+sent: only to a fixed list of Microsoft's hosts, over https, without
+redirects, checked when an activity arrives and again when something is
+sent. Graph's paging links are followed only on Graph's own host. The
+stand-in used by tests is accepted only by debug builds, and only on
+`127.0.0.1`.
+
+The app asks for one permission, for one team at a time, given by that
+team's owner: reading its channel messages. There is no
+organisation-wide permission. The client secret stays in the server's
+encrypted database and is never answered or logged; only server admins
+connect, disconnect, see the manifest or see people. Messages from Teams
+are signed by @furnace (Teams people have no device keys and never become
+accounts), pass the firewall both ways, reach agents fenced as untrusted
+and can't trigger workflows. Only `http`, `https` and `mailto` links are
+kept. What is sent to Teams has `<` escaped, so text can't forge a mention.
+Linking a person needs a one-time code from the account (hashed, single
+use, 15 minutes) sent from the Teams account itself, or a server admin's
+confirmation; it changes attribution and mentions, never what anyone may
+do. Who can read a linked space can read what the channel gets, and the
+other way round: link with that in mind.
+
 ## Weld
 
 A weld links a space with another company's Slack channel through a

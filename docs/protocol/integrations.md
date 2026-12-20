@@ -1,6 +1,6 @@
 # Integrations
 
-Integration tokens, REST writes, space hooks, Slack, project tools, Basecamp and messaging channels.
+Integration tokens, REST writes, space hooks, Slack, Microsoft Teams, project tools, Basecamp and messaging channels.
 Part of the [protocol reference](README.md).
 
 ## Project tools (`tongs`)
@@ -223,6 +223,85 @@ same way, and `disconnect` or a dropped socket reconnects.
 **Rate limits.** A Web API call answered 429 (or `ratelimited`) waits for
 its `Retry-After` and tries again, up to three times (a wait over 60
 seconds fails the call and is recorded on the connection).
+
+## Microsoft Teams (`teams`)
+
+A live bridge between channels of the organisation's own Microsoft Teams
+and spaces, the sister of the [Slack bridge](#slack-slack): the same
+links, cards, codes and firewall. A server admin connects a Teams app
+once; someone adds the app to each team it should see; space admins link
+channels to their spaces (several channels may feed one space, a channel
+feeds one space). The client secret is kept in the server's encrypted
+database and never answered.
+
+| Route | |
+|---|---|
+| `POST /v1/teams {tenant, client_id, client_secret}` | server admins; signs in to the tenant to check the secret. `tenant` is its id or one of its domains. Connecting again replaces the secret. `{id, tenant, tenant_name, status, events_url, consent_url, manifest, how}`; `consent_url` is null, as no organisation-wide consent is needed |
+| `GET /v1/teams` | `{connected, connections: [{id, tenant, tenant_name, status, links, teams, last_event}], events_url?}`; server admins also see `error`, `events_url` and `consent_url`. `status` is `connected` or `sign_in` (Microsoft refuses the secret) |
+| `DELETE /v1/teams?connection` | server admins; unlinks its channels too (posts stay) |
+| `GET /v1/teams/manifest?connection` | server admins; `{manifest, events_url, how}`: the Teams app's `manifest.json` |
+| `GET /v1/teams/channels?connection&query` | space admins; channels of the teams the app is in: `[{connection, team, team_name, channel, channel_name, kind, available, reason?, linked}]`. `kind` is `standard`, `private` or `shared`; only standard channels are `available` |
+| `POST /v1/teams/links {space, team, channel, connection?, outbound?}` | space admins, with @furnace in the space. `{id, connection, space, team, team_name, channel, channel_name, outbound, note?}`. End-to-end encrypted spaces can't be linked |
+| `GET /v1/teams/links?space` | `[{id, connection, space, team, team_name, channel, channel_name, outbound, error, created_at}]` |
+| `DELETE /v1/teams/links/{id}` | space admins |
+| `POST /v1/teams/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent threads and, unless `replies` is false, the replies of up to 50, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |
+| `POST /v1/teams/link_me {unlink?}` | `{code, expires_at, how}`: a one-time code (15 minutes) to send the app in a Teams chat; `unlink` forgets your Teams identity. Agents can't |
+| `GET /v1/teams/people?connection` | server admins; `[{connection, user, name, account, handle}]` |
+| `POST /v1/teams/people {user, account?, connection?}` | server admins; links a Teams person to an account (id or `@handle`), or unlinks without `account` |
+| `POST /v1/teams/events` | the bot's messaging endpoint (see below); no Blastfurnace token |
+
+`connection` may be left out while only one is connected.
+
+**What the app sees.** The app asks for one permission,
+`ChannelMessage.Read.Group`, which the owner of a team gives for that team
+alone when adding the app (resource-specific consent). It reads nothing in
+teams it isn't in, and the server keeps only linked channels' messages.
+No organisation-wide Microsoft Graph permission is used.
+
+**Inbound.** A message that starts a thread becomes a Discussion post
+signed by @furnace (its title the subject, else the first line); a reply
+becomes a comment. A reply to a thread that hasn't been seen brings the
+thread's first message along; if that can't be read, the reply starts a
+post. Teams' HTML becomes Markdown: bold, italic, strike, links, lists,
+quotes, code, tables and emoji are kept; `<at>` becomes `@handle` for a
+linked person, otherwise the name in bold; colours, sizes and layout are
+dropped. Files become links (`📎 [name](url)`, opened with the reader's
+Microsoft account); cards, inline images, polls and the like become a line
+saying to open them in Teams. Each carries a `teams_message` card with
+the fields `Source` (`Microsoft Teams`), `Channel`, `From` and `Link`, as
+Slack's. Edits follow; a delete makes the body `_Deleted in Microsoft
+Teams._` with a `State` field, and undoing it in Teams brings the text
+back. Reactions (like, heart, laugh, surprised, sad, angry) are mirrored
+as @furnace's. Messages of other bots and of Workflows aren't delivered by
+Microsoft, so they arrive only through a backfill.
+
+**Outbound.** A post goes to the space's first linked channel with
+`outbound`, a comment to its post's thread; edits and deletes follow.
+Teams lets an app write only as itself, so the first line is the writer's
+name in bold (with "AI agent" for an agent). Linked people can be
+mentioned; nobody else and no channel can. Text is cut at 20,000 bytes
+with a link-free end; files aren't carried. Messages wait in a queue in
+the database and leave one at a time per channel, in order: `429` waits
+for its `Retry-After`, other passing failures back off from 2 seconds to
+an hour, and after a day a message is given up and the link's `error` says
+why. If Microsoft accepts a message but the answer is lost, it can arrive
+twice. @furnace's own events aren't sent and the app's own messages aren't
+filed, so nothing echoes.
+
+**Events endpoint.** Every request must carry a token Microsoft signed
+(RS256, with a key from the Bot Connector's published list endorsed for
+`msteams`), issued by `https://api.botframework.com` for this app's id, in
+date (five minutes of leeway) and naming the activity's own `serviceUrl`;
+otherwise 401. The activity must come from Teams and from the connected
+tenant, and `serviceUrl` must be one of Microsoft's hosts over https;
+otherwise 403. A body over 1 MB is 413. Accepted activities are queued and
+answered at once; a repeated delivery is dropped.
+
+**Not carried.** Private and shared channels (listed with the reason),
+group chats, other organisations' Teams (Microsoft allows this kind of
+app only in the organisation that registered it), and the US Government
+and China clouds.
+
 ## Messaging channels (`channels`, `channels.inbound`)
 
 Tuyeres send Bellows nudges, reminders, digests and @mentions to the
