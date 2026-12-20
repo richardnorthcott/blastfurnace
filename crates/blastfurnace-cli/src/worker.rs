@@ -81,8 +81,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         }
         None => None,
     };
-    if command.is_none() && acp.is_none() {
-        bail!("worker needs command='…' (what to run for each job) or acp=<agents>|all (ACP agents from acp.json)")
+    // Containers for runs given a sandbox (feature `sandboxes`).
+    let sandbox = blastfurnace_client::sandbox::local::Config::from_args(&get)?;
+    if command.is_none() && acp.is_none() && sandbox.is_none() {
+        bail!("worker needs command='…' (what to run for each job), acp=<agents>|all (ACP agents from acp.json) or sandbox=docker|container|auto with sandbox_image=… and sandbox_command=…")
     }
     let name = get("name").unwrap_or_else(|| "Worker".into());
     let runner = get("runner").unwrap_or_else(|| "shell".into());
@@ -90,6 +92,9 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     let mut runners = acp.as_ref().map(AcpConfig::runners).unwrap_or_default();
     if command.is_some() {
         runners.push(runner);
+    }
+    if let Some(s) = &sandbox {
+        runners.push(s.runner());
     }
     let mut offer =
         json!({"action": "offer_node", "name": name, "runners": runners, "accepting": true});
@@ -102,6 +107,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         me["node"].as_str().unwrap_or("?"),
         me["spaces"].as_array().map_or(0, |a| a.len())
     );
+    let sandbox = match sandbox {
+        Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
+        None => None,
+    };
     let mut last_wipe = 0i64;
     // Borrowed runs waiting to start (feature ai.lend): when to ask again.
     let mut waiting: std::collections::HashMap<String, i64> = Default::default();
@@ -127,7 +136,7 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             }
             // Someone else's run on this node: only through an offer of
             // this AI that the server says has room (feature ai.lend).
-            let gate = match call(c, json!({"action": "ai_borrow_check", "run": id})) {
+            let gate = match call(c, json!({"action": "ai_borrow_check", "run": id, "sandbox": sandbox.is_some()})) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("blastfurnace worker: run {id}: couldn't check it: {e:#}");
@@ -148,6 +157,16 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
                 continue;
             }
             waiting.remove(&id);
+            if let Some(node) = &sandbox {
+                match blastfurnace_client::sandbox::local::work(c, &r, node) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => {
+                        eprintln!("blastfurnace worker: run {id}: {e:#}");
+                        continue;
+                    }
+                }
+            }
             let lent = (gate["borrowed"] == true).then_some(&gate);
             let handle = r["agent"]["handle"].as_str().unwrap_or("");
             let agent = acp.as_ref().and_then(|a| {

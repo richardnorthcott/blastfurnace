@@ -128,6 +128,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     crate::files::migrate(s)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
     s.conn().execute_batch(crate::skills::SCHEMA)?;
+    s.conn().execute_batch(crate::sandboxes::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
@@ -177,6 +178,8 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_hooks", "repo_url", "TEXT"),
         ("srv_hooks", "last_delivery_at", "INTEGER"),
         ("srv_hooks", "api_token", "TEXT"),
+        ("srv_spend", "run", "TEXT"),
+        ("srv_spend", "estimated", "INTEGER NOT NULL DEFAULT 0"),
     ]
     .iter()
     .chain(crate::onboarding::invites::COLUMNS)

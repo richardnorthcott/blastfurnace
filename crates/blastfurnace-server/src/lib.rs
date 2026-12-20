@@ -67,6 +67,7 @@ pub mod roles;
 pub mod scheduled;
 pub mod search;
 pub mod signpost;
+pub mod sandboxes;
 pub mod skills;
 pub mod slack;
 pub mod smelter;
@@ -370,6 +371,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(calendar::community_routes())
         .merge(tools::routes())
         .merge(skills::routes())
+        .merge(sandboxes::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(forge_prs::routes())
@@ -1883,6 +1885,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
+    sandboxes::manager::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
     federation::spawn(srv.clone());
     hub::spawn(srv.clone());

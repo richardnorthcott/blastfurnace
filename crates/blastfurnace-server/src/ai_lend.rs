@@ -1496,7 +1496,7 @@ pub fn requests(s: &Store, viewer: &str, dir: Option<&str>, status: Option<&str>
 /// request was approved and the offer is still live and has room. A run
 /// someone else placed on a node lent with `exclusive` (the default) but
 /// outside any offer is refused. Starting is recorded (usage, audit).
-pub fn check(s: &Store, account: &str, device: &str, run: &str) -> Result<Value> {
+pub fn check(s: &Store, account: &str, device: &str, run: &str, sandbox: bool) -> Result<Value> {
     let r = s
         .run(run)?
         .ok_or_else(|| anyhow!("not found: no such run"))?;
@@ -1508,6 +1508,11 @@ pub fn check(s: &Store, account: &str, device: &str, run: &str) -> Result<Value>
     if r.held {
         return Ok(json!({"allowed": false, "borrowed": false, "wait": true,
                          "reason": "the run's commission is stopped"}));
+    }
+    // A run given a sandbox works only in one, never straight on the node.
+    if !sandbox && crate::sandboxes::has_sandbox(s, run)? {
+        return Ok(json!({"allowed": false, "borrowed": false, "wait": false,
+                         "reason": "this run works in a sandbox, and this worker doesn't make them (start it with sandbox=docker)"}));
     }
     if r.requested_by.id == account {
         return Ok(json!({"allowed": true, "borrowed": false}));
@@ -1845,12 +1850,15 @@ async fn post_answer(
 #[derive(Deserialize)]
 struct CheckB {
     run: String,
+    /// The worker makes sandboxes (feature `sandboxes`).
+    #[serde(default)]
+    sandbox: bool,
 }
 
 async fn post_check(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<CheckB>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| check(s, &a.account, &a.device, &b.run))).await?,
+        blocking(move || srv.with_store(|s| check(s, &a.account, &a.device, &b.run, b.sandbox))).await?,
     ))
 }
 

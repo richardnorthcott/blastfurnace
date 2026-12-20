@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS srv_spend(
 CREATE INDEX IF NOT EXISTS srv_spend_at ON srv_spend(at);
 "#;
 
-pub const KINDS: &[&str] = &["ai", "saas", "seat", "infra", "other"];
+pub const KINDS: &[&str] = &["ai", "saas", "seat", "infra", "sandbox", "other"];
 
 /// Price per million tokens, in millionths of the currency unit.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -405,7 +405,7 @@ pub fn report(s: &Store, viewer: &str, by: &str, from: i64, to: i64) -> Result<V
 pub fn lines(s: &Store, viewer: &str, limit: i64) -> Result<Value> {
     let admin = db::is_admin(s, viewer)?;
     let mut q = s.conn().prepare(&format!(
-        "SELECT e.id, e.at, a.handle, sp.name, e.vendor, e.item, e.kind, e.amount_micros, e.currency, e.tokens_in, e.tokens_out, e.source, e.note
+        "SELECT e.id, e.at, a.handle, sp.name, e.vendor, e.item, e.kind, e.amount_micros, e.currency, e.tokens_in, e.tokens_out, e.source, e.note, e.run, e.estimated
          FROM srv_spend e LEFT JOIN accounts a ON a.id = e.account LEFT JOIN spaces sp ON sp.id = e.space
          WHERE {} ORDER BY e.at DESC LIMIT ?2",
         if admin { "?1 = ?1" } else { "(e.account = ?1 OR e.space IN (SELECT space FROM members WHERE account = ?1 AND role IN ('owner', 'admin')))" }
@@ -414,7 +414,8 @@ pub fn lines(s: &Store, viewer: &str, limit: i64) -> Result<Value> {
         .query_map(params![viewer, limit.clamp(1, 1000)], |r| {
             Ok(json!({ "id": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)?, "person": r.get::<_, Option<String>>(2)?, "space": r.get::<_, Option<String>>(3)?,
                 "vendor": r.get::<_, String>(4)?, "item": r.get::<_, String>(5)?, "kind": r.get::<_, String>(6)?, "amount": r.get::<_, i64>(7)? as f64 / 1e6,
-                "currency": r.get::<_, String>(8)?, "tokens_in": r.get::<_, i64>(9)?, "tokens_out": r.get::<_, i64>(10)?, "source": r.get::<_, String>(11)?, "note": r.get::<_, String>(12)? }))
+                "currency": r.get::<_, String>(8)?, "tokens_in": r.get::<_, i64>(9)?, "tokens_out": r.get::<_, i64>(10)?, "source": r.get::<_, String>(11)?, "note": r.get::<_, String>(12)?,
+                "run": r.get::<_, Option<String>>(13)?, "estimated": r.get::<_, Option<bool>>(14)?.unwrap_or(false) }))
         })?
         .collect::<Result<_, _>>()?;
     Ok(json!(v))

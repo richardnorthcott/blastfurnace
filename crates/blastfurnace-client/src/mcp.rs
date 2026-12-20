@@ -97,6 +97,10 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "teams_connect",
     "teams_confirm",
     "teams_link_me",
+    // Paid cloud machines and their keys and limits: server admins'.
+    "sandbox_connect",
+    "sandbox_disconnect",
+    "sandbox_update",
 ];
 
 /// Parameters only a person gives, on actions agents may call.
@@ -152,6 +156,9 @@ const READ_ONLY: &[&str] = &[
     "firewall_scan",
     "nodes",
     "node_runs",
+    "sandbox_check",
+    "sandbox_providers",
+    "sandboxes",
     "search",
     "find",
     "versions",
@@ -401,6 +408,11 @@ pub fn handle_in(c: &Client, msg: &Value, scope: Option<&str>) -> Option<Value> 
             // An agent never overrides the firewall's warning for itself.
             if let Some(o) = req.as_object_mut() {
                 o.remove("allow_secrets");
+            }
+            // An agent asking for a sandbox is one, whoever's account it
+            // uses: limits and agents_may_start apply (feature `sandboxes`).
+            if let Some(sb) = req.get_mut("sandbox").filter(|v| v.is_object()) {
+                sb["agent"] = json!(true);
             }
             if let Some(sp) = scope {
                 if let Err(e) = confine(c, sp, name, &mut req) {

@@ -599,10 +599,8 @@ fn cloud_refusal(s: &Store, p: &Prov, space: &str, viewer: &str) -> Result<Optio
     if is_agent(s, viewer)? && !p.agents {
         return Ok(Some("Agents may not start sandboxes on this provider".into()));
     }
-    let bot = s
-        .meta_get(blastfurnace_engine::INTEGRATION_KEY)?
-        .unwrap_or_else(|| "a_furnace".into());
-    if s.role(space, &bot)?.is_none() {
+    let bot = "a_furnace";
+    if s.role(space, bot)?.is_none() {
         return Ok(Some("Add @furnace to this space: the server runs cloud sandboxes as it".into()));
     }
     Ok(None)
@@ -976,6 +974,8 @@ pub(crate) struct Look {
     reason: Option<String>,
     started_by: String,
     asked_by: Option<String>,
+    /// Skills the agent must have.
+    need: Vec<String>,
 }
 
 /// The agent's account id from an id or handle.
@@ -1153,6 +1153,7 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
             reason,
             started_by: viewer.into(),
             asked_by,
+            need: b.sandbox.skills.clone(),
         });
     }
     let p = prov(s, want)?
@@ -1238,21 +1239,12 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
             p.running
         ));
     }
-    let bot_device: Option<String> = s
-        .conn()
-        .query_row(
-            "SELECT id FROM devices WHERE account = 'a_furnace' AND name = 'server' AND revoked = 0 LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .unwrap_or(None);
     Ok(Look {
         provider: p.id.clone(),
         kind: p.kind.clone(),
         name: p.name.clone(),
         local: false,
-        node: bot_device.unwrap_or_default(),
+        node: String::new(),
         size,
         minutes,
         offline,
@@ -1263,6 +1255,7 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         reason,
         started_by: viewer.into(),
         asked_by,
+        need: b.sandbox.skills.clone(),
     })
 }
 
@@ -1324,6 +1317,9 @@ fn insert(s: &Store, l: &Look, agent: &str, run: &str, node: &str, now: i64) -> 
             l.repo.as_ref().map(|r| json!(r).to_string()), now, now + RESERVE_MS + l.minutes * 60_000
         ],
     )?;
+    if !l.need.is_empty() {
+        s.meta_set(&format!("sandbox_skills:{id}"), &json!(l.need).to_string())?;
+    }
     Ok(id)
 }
 
@@ -1379,9 +1375,6 @@ pub(crate) fn renew(s: &Store, old: &Sb, now: i64) -> Result<Result<String, Stri
         "UPDATE srv_sandboxes SET post = ?2, space = ?3 WHERE id = ?1",
         params![id, old.post, old.space],
     )?;
-    if !b.sandbox.skills.is_empty() {
-        s.meta_set(&format!("sandbox_skills:{id}"), &json!(b.sandbox.skills).to_string())?;
-    }
     Ok(Ok(id))
 }
 
@@ -1633,7 +1626,8 @@ pub fn alive(s: &Store, device: &str, id: &str, now: i64) -> Result<Value> {
         "UPDATE srv_sandboxes SET seen_at = ?2 WHERE id = ?1",
         params![id, now],
     )?;
-    Ok(json!({"ends_at": x.ends_at, "stop": x.stop.is_some()}))
+    let held = s.run_held(&x.run).unwrap_or(false);
+    Ok(json!({"ends_at": x.ends_at, "stop": x.stop.is_some() || held}))
 }
 
 fn node_sandbox(s: &Store, device: &str, id: &str) -> Result<Sb> {

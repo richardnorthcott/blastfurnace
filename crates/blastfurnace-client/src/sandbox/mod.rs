@@ -15,6 +15,7 @@
 //! that comes out is trusted: paths are checked, sizes are capped, and
 //! nothing is run outside.
 
+pub(crate) mod actions;
 pub mod container;
 pub mod job;
 pub mod local;
