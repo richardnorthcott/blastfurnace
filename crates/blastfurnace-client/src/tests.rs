@@ -34,6 +34,7 @@ pub(crate) fn start_server() -> (String, tempfile::TempDir) {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    note_setup(&srv, &format!("http://{addr}"));
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(srv, listener, None))
             .unwrap();
@@ -41,17 +42,51 @@ pub(crate) fn start_server() -> (String, tempfile::TempDir) {
     (format!("http://{addr}"), dir)
 }
 
+/// The setup tokens of the servers these tests start, by URL. The first
+/// registration on each uses it and so becomes the server admin, as on a
+/// real server (`blastfurnace_server::setup`).
+fn setup_tokens() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static T: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// Makes a test server's setup token and keeps it for registering at `url`.
+pub(crate) fn note_setup(srv: &blastfurnace_server::Shared, url: &str) {
+    let t = srv
+        .with_store(|s| blastfurnace_server::setup::issue_at(s, blastfurnace_proto::now_ms()))
+        .unwrap();
+    setup_tokens()
+        .lock()
+        .unwrap()
+        .insert(url.trim_end_matches('/').to_string(), t);
+}
+
+/// A `register` request with its server's setup token added (the server
+/// ignores it once it has an admin).
+pub(crate) fn with_setup(mut req: serde_json::Value) -> serde_json::Value {
+    if req["action"] == "register" && req.get("setup_token").is_none() {
+        let url = req["server"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+        if let Some(t) = setup_tokens().lock().unwrap().get(&url) {
+            req["setup_token"] = json!(t);
+        }
+    }
+    req
+}
+
 pub(crate) fn client(dir: &tempfile::TempDir, name: &str) -> Client {
     Client::open(&dir.path().join(name), &[3u8; 32]).unwrap()
 }
 
 pub(crate) fn ok(c: &Client, req: serde_json::Value) -> serde_json::Value {
+    let req = with_setup(req);
     let out: serde_json::Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], true, "{req} -> {out}");
     out["result"].clone()
 }
 
 pub(crate) fn err(c: &Client, req: serde_json::Value) -> serde_json::Value {
+    let req = with_setup(req);
     let out: serde_json::Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], false, "{req} -> {out}");
     out
@@ -1287,6 +1322,7 @@ fn start_named_server(name: &str) -> (String, tempfile::TempDir) {
         },
     )
     .unwrap();
+    note_setup(&srv, &url);
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(srv, listener, None))
             .unwrap();

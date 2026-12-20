@@ -52,6 +52,7 @@ pub(crate) fn server() -> Srv {
         },
     )
     .unwrap();
+    crate::tests::note_setup(&srv, &url);
     let s2 = srv.clone();
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(s2, listener, None))

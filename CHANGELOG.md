@@ -7,6 +7,34 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **No first-come admin.** The first account registered no longer becomes
+  the server admin. A new server waits for setup: it listens on loopback
+  only (Tailscale, `--https-listen`, Bonjour and a non-loopback `--listen`
+  start once setup is done, without a restart), refuses every
+  registration with `setup_required`, and says `"setup": {"needed": true}`
+  in its capability document. Finish with `blastfurnace-server admin
+  create`, or register with the single-use setup token (`setup_token`, or
+  as `invite` for older clients) that the server prints and writes to
+  `<data>/setup-token` (0600, 24 hours; `blastfurnace-server setup-token`
+  makes a new one). `admin grant` makes another admin.
+- **Session lifetimes by type.** Sessions end when idle and at an
+  absolute limit: web 12 h / 7 days, app 30 / 90 days, dashboard 15 min /
+  8 h, MCP access 1 h; agent sessions, admin keys, integration and bot app
+  tokens last 90 days (180 at most) and are rotated with an overlap
+  (`POST /v1/session/rotate`, `/v1/admin/keys/{id}/rotate`,
+  `/v1/integrations/{id}/rotate`, `/v1/integration/rotate`). The server
+  decides the type. Old sessions end at their creation time plus their
+  type's limit. Limits are admin settings (Sessions) within bounds.
+- **Fresh authentication** for sensitive admin changes: 403
+  `reauth_required` unless the password was typed in the last 10 minutes
+  (`POST /v1/session/reauth`). `GET /v1/session` describes the session.
+  Client actions `reauthenticate`, `session_info` and
+  `integration_token_rotate`; `register` takes `setup_token`; error codes
+  `reauth_required` and `setup_required`. An agent's client rotates its
+  session before it ends.
+
 ### Added
 
 #### The protocol and the server

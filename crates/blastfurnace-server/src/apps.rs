@@ -344,6 +344,21 @@ fn app_json(s: &Store, a: &App, full: bool) -> Result<Value> {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         v["installs"] = json!(installs);
+        // Its token's end (`sessions`): rotate before it.
+        let exp: Option<i64> = s
+            .conn()
+            .query_row(
+                "SELECT token_expires_at FROM srv_apps WHERE id = ?1",
+                [&a.id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(e) = exp {
+            let soon = crate::sessions::expiry_json(now_ms(), a.updated_at.min(e), e);
+            v["token_expires_at"] = json!(e);
+            v["token_expires_soon"] = soon["expires_soon"].clone();
+        }
     }
     Ok(v)
 }
@@ -496,9 +511,10 @@ pub fn create(
     let token = format!("{APP_TOKEN_PREFIX}{}", db::random_token());
     let secret = db::random_token();
     let now = now_ms();
+    let until = crate::sessions::automation_expiry(&crate::sessions::policy(), now, None)?;
     s.conn().execute(
-        &format!("INSERT INTO srv_apps({COLS}, token_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)"),
-        params![id, handle, m.name.trim(), actor, team, acc.id, dev, lib, secret, serde_json::to_string(&m)?, state, now, sha(&token)],
+        &format!("INSERT INTO srv_apps({COLS}, token_hash, token_expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)"),
+        params![id, handle, m.name.trim(), actor, team, acc.id, dev, lib, secret, serde_json::to_string(&m)?, state, now, sha(&token), until],
     )?;
     db::audit(
         s,
@@ -556,12 +572,18 @@ pub fn rotate(s: &Store, actor: &str, id: &str) -> Result<Value> {
     );
     let token = format!("{APP_TOKEN_PREFIX}{}", db::random_token());
     let secret = db::random_token();
+    let now = now_ms();
+    let p = crate::sessions::policy();
+    let until = crate::sessions::automation_expiry(&p, now, None)?;
+    // The old token keeps working for the overlap (`sessions`); the new
+    // webhook secret signs from now on.
     s.conn().execute(
-        "UPDATE srv_apps SET token_hash = ?2, secret = ?3, updated_at = ?4 WHERE id = ?1",
-        params![a.id, sha(&token), secret, now_ms()],
+        "UPDATE srv_apps SET prev_token_hash = token_hash, prev_until = MIN(?5, COALESCE(token_expires_at, ?5)),
+           token_hash = ?2, secret = ?3, updated_at = ?4, token_expires_at = ?6 WHERE id = ?1",
+        params![a.id, sha(&token), secret, now, now + p.overlap, until],
     )?;
     db::audit(s, actor, "app_keys_rotated", &a.id)?;
-    Ok(json!({"app": a.id, "token": token, "secret": secret}))
+    Ok(json!({"app": a.id, "token": token, "secret": secret, "token_expires_at": until, "old_ends_at": now + p.overlap}))
 }
 
 pub fn approve(s: &Store, actor: &str, id: &str) -> Result<Value> {
@@ -1932,7 +1954,21 @@ fn app_by_token(s: &Store, tok: &str) -> Result<Option<App>> {
     if !tok.starts_with(APP_TOKEN_PREFIX) {
         return Ok(None);
     }
-    Ok(app_where(s, "token_hash = ?1", &sha(tok))?.filter(|a| a.state != "deleted"))
+    // Live: unexpired, or the token it replaced during the overlap.
+    let id: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT id FROM srv_apps
+             WHERE (token_hash = ?1 AND (token_expires_at IS NULL OR token_expires_at > ?2))
+                OR (prev_token_hash = ?1 AND prev_until > ?2)",
+            params![sha(tok), now_ms()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(app_where(s, "id = ?1", &id)?.filter(|a| a.state != "deleted"))
 }
 
 use crate::bearer;

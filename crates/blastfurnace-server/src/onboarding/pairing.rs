@@ -325,7 +325,7 @@ struct StatusB {
 }
 
 /// What the new device sees; its session, once, after the approval.
-fn new_view(s: &Store, r: &Row) -> Result<Value> {
+fn new_view(s: &Store, r: &Row, kind: crate::sessions::Kind) -> Result<Value> {
     let mut v = json!({"pair": r.id, "state": r.state(), "expires_at": r.expires_at});
     if let Some(n) = &r.old_nonce {
         v["old_nonce"] = json!(n);
@@ -347,7 +347,10 @@ fn new_view(s: &Store, r: &Row) -> Result<Value> {
             [&r.id],
         )?;
         ensure!(n == 1, "invalid: that pairing is finished");
-        let token = db::issue_token(s, &r.account, &new.id())?;
+        let agent = s.account(&r.account)?.is_some_and(|a| a.agent);
+        let kind = if agent { crate::sessions::Kind::Agent } else { kind };
+        // No password was typed: not fresh for sensitive admin requests.
+        let token = crate::sessions::issue(s, &r.account, &new.id(), kind, false)?;
         let account = s.account(&r.account)?.context("account vanished")?;
         db::audit(
             s,
@@ -449,12 +452,13 @@ async fn r_nonce(State(srv): State<Shared>, Json(b): Json<NonceB>) -> ApiResult 
 }
 
 /// How the pairing stands for the new device; its session once approved.
-async fn r_status(State(srv): State<Shared>, Json(b): Json<StatusB>) -> ApiResult {
+async fn r_status(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StatusB>) -> ApiResult {
+    let kind = crate::sessions::Kind::of_request(&h, false);
     Ok(Json(
         blocking(move || {
             srv.with_store(|s| {
                 let r = claimed(s, &b.pair, &b.claim)?;
-                new_view(s, &r)
+                new_view(s, &r, kind)
             })
         })
         .await?,

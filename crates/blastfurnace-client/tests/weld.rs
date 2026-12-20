@@ -49,6 +49,7 @@ fn start(dir: &Path) -> Node {
         .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))
         .unwrap();
     let port = listener.local_addr().unwrap().port();
+    note_setup(&srv, &format!("http://127.0.0.1:{port}"));
     rt.spawn(async move {
         let _ = blastfurnace_server::serve(srv, listener, None).await;
     });
@@ -62,7 +63,29 @@ fn client(dir: &Path, name: &str) -> Client {
     Client::open(&dir.join(name), &[3u8; 32]).unwrap()
 }
 
-fn call(c: &Client, req: Value) -> Value {
+/// The setup tokens of the servers this test starts, by URL: the first
+/// registration on each uses it and becomes the server admin
+/// (`blastfurnace_server::setup`).
+fn setup_tokens() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static T: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+fn note_setup(srv: &blastfurnace_server::Shared, url: &str) {
+    let t = srv
+        .with_store(|s| blastfurnace_server::setup::issue_at(s, blastfurnace_proto::now_ms()))
+        .unwrap();
+    setup_tokens().lock().unwrap().insert(url.to_string(), t);
+}
+
+fn call(c: &Client, mut req: Value) -> Value {
+    if req["action"] == "register" && req.get("setup_token").is_none() {
+        let url = req["server"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+        if let Some(t) = setup_tokens().lock().unwrap().get(&url) {
+            req["setup_token"] = Value::from(t.as_str());
+        }
+    }
     serde_json::from_str(&c.call_json(&req.to_string())).unwrap()
 }
 

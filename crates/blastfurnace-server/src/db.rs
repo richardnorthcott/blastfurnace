@@ -107,8 +107,6 @@ CREATE TABLE IF NOT EXISTS srv_cal_cache(
 );
 "#;
 
-/// Session tokens last 90 days from their last use.
-pub const TOKEN_TTL_MS: i64 = 90 * 24 * 3600 * 1000;
 pub const BOT_HANDLE: &str = "furnace";
 
 pub fn migrate(s: &Store) -> Result<()> {
@@ -179,6 +177,19 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_hooks", "last_delivery_at", "INTEGER"),
         ("srv_hooks", "api_token", "TEXT"),
         ("srv_hooks", "repo_id", "TEXT"),
+        // Session kinds and fresh sign-in (`sessions`).
+        ("srv_tokens", "kind", "TEXT"),
+        ("srv_tokens", "reauth_at", "INTEGER"),
+        ("srv_tokens", "ends_at", "INTEGER"),
+        // Automation credentials end and rotate with an overlap.
+        ("srv_admin_keys", "expires_at", "INTEGER"),
+        ("srv_admin_keys", "prev_hash", "TEXT"),
+        ("srv_admin_keys", "prev_until", "INTEGER"),
+        ("srv_integrations", "prev_hash", "TEXT"),
+        ("srv_integrations", "prev_until", "INTEGER"),
+        ("srv_apps", "token_expires_at", "INTEGER"),
+        ("srv_apps", "prev_token_hash", "TEXT"),
+        ("srv_apps", "prev_until", "INTEGER"),
     ]
     .iter()
     .chain(crate::onboarding::invites::COLUMNS)
@@ -194,6 +205,8 @@ pub fn migrate(s: &Store) -> Result<()> {
                 .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
         }
     }
+    crate::sessions::migrate(s)?;
+    crate::setup::migrate(s)?;
     Ok(())
 }
 
@@ -371,45 +384,10 @@ pub fn revoke_device(s: &Store, account: &str, device: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn issue_token(s: &Store, account: &str, device: &str) -> Result<String> {
-    let t = random_token();
-    let now = now_ms();
-    s.conn().execute(
-        "INSERT INTO srv_tokens(hash, account, device, created_at, last_used, expires_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-        params![sha_hex(&t), account, device, now, now + TOKEN_TTL_MS],
-    )?;
-    Ok(t)
-}
-
-/// (account, device) for a bearer token; refreshes its expiry.
+/// (account, device) for a bearer token, if its session is live; ended
+/// sessions are forgotten (see `sessions`).
 pub fn authenticate(s: &Store, token: &str) -> Result<Option<(String, String)>> {
-    let h = sha_hex(token);
-    let now = now_ms();
-    let row: Option<(String, String, i64, i64, bool)> = s
-        .conn()
-        .query_row(
-            "SELECT t.account, t.device, t.expires_at, t.last_used, a.disabled FROM srv_tokens t
-             JOIN srv_accounts a ON a.id = t.account WHERE t.hash = ?1",
-            [&h],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()?;
-    let Some((account, device, expires, last_used, disabled)) = row else {
-        return Ok(None);
-    };
-    if expires < now || disabled {
-        s.conn()
-            .execute("DELETE FROM srv_tokens WHERE hash = ?1", [&h])?;
-        return Ok(None);
-    }
-    // Write at most once a minute.
-    if now - last_used > 60_000 {
-        s.conn().execute(
-            "UPDATE srv_tokens SET last_used = ?2, expires_at = ?3 WHERE hash = ?1",
-            params![h, now, now + TOKEN_TTL_MS],
-        )?;
-    }
-    Ok(Some((account, device)))
+    Ok(crate::sessions::live_at(s, token, now_ms())?.map(|r| (r.account, r.device)))
 }
 
 pub fn drop_token(s: &Store, token: &str) -> Result<()> {

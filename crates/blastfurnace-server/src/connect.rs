@@ -67,8 +67,8 @@ CREATE TABLE IF NOT EXISTS srv_connector_tokens(
 );
 "#;
 
+/// An access token lasts an hour, used or not.
 const ACCESS_TTL_MS: i64 = 3_600_000;
-const REFRESH_TTL_MS: i64 = 60 * 86_400_000;
 
 fn sha(t: &str) -> String {
     hex::encode(Sha256::digest(t.as_bytes()))
@@ -433,13 +433,27 @@ fn oauth_error(code: &str, desc: &str) -> Response {
         .into_response()
 }
 
+/// A refresh token turns over at each use, so it lasts the app idle limit
+/// (30 days) unused; the chain ends at the app absolute limit (90 days)
+/// after the person allowed the connector, who then allows it again.
+fn refresh_until(s: &Store, connector: &str, now: i64) -> Result<i64> {
+    let p = crate::sessions::policy();
+    let made: i64 = s.conn().query_row(
+        "SELECT created_at FROM srv_connectors WHERE id = ?1",
+        [connector],
+        |r| r.get(0),
+    )?;
+    Ok((now + p.app_idle).min(made + p.app_absolute))
+}
+
 fn issue(s: &Store, connector: &str) -> Result<Value> {
     let access = db::random_token();
     let refresh = db::random_token();
     let now = now_ms();
+    let until = refresh_until(s, connector, now)?;
     s.conn().execute(
         "INSERT INTO srv_connector_tokens(hash, connector, kind, expires_at) VALUES (?1, ?2, 'access', ?3), (?4, ?2, 'refresh', ?5)",
-        params![sha(&access), connector, now + ACCESS_TTL_MS, sha(&refresh), now + REFRESH_TTL_MS],
+        params![sha(&access), connector, now + ACCESS_TTL_MS, sha(&refresh), until],
     )?;
     s.conn().execute(
         "DELETE FROM srv_connector_tokens WHERE expires_at < ?1",
@@ -480,7 +494,7 @@ fn create_connector(
     let a = s.account(account)?.context("no such account")?;
     let sess = Session {
         server: self_url(srv),
-        token: db::issue_token(s, account, &device)?,
+        token: crate::sessions::issue_internal(s, account, &device)?,
         account: account.into(),
         handle: a.handle,
         name: a.name,
@@ -559,6 +573,9 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
                     let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
                         return Ok(Err(("invalid_grant", "sign in again")));
                     };
+                    if refresh_until(s, &id, now_ms())? <= now_ms() {
+                        return Ok(Err(("invalid_grant", "allowed too long ago; sign in again")));
+                    }
                     // Refresh tokens turn over each time.
                     s.conn().execute("DELETE FROM srv_connector_tokens WHERE hash = ?1", [sha(&rt)])?;
                     Ok(Ok(issue(s, &id)?))
@@ -661,7 +678,7 @@ fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, 
     let mut sess = c
         .session()?
         .context("the connector lost its session; add it again")?;
-    sess.token = db::issue_token(s, &account, &device)?;
+    sess.token = crate::sessions::issue_internal(s, &account, &device)?;
     sess.server = self_url(srv);
     c.adopt_session(&sess)?;
     let c = Arc::new(c);

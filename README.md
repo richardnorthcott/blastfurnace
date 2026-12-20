@@ -56,11 +56,13 @@ brew services start blastfurnace
 
 It listens on 127.0.0.1:8640 and keeps its encrypted data in
 `$(brew --prefix)/var/blastfurnace`. Back up `db.key` from there somewhere
-separate: without it the data can't be read. Then register the first
-account, which becomes the server admin:
+separate: without it the data can't be read. Until it has an admin the
+server waits for setup (loopback only, no registrations); register the
+admin with the setup token it wrote to its data folder:
 
 ```bash
-BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me" \
+  setup_token="$(cat "$(brew --prefix)/var/blastfurnace/setup-token")"
 ```
 
 `brew upgrade blastfurnace` updates it, and `brew services stop blastfurnace`
@@ -86,11 +88,15 @@ cargo build -p blastfurnace-server -p blastfurnace-cli
 ./target/debug/blastfurnace-server --data ./dev-data serve --listen 127.0.0.1:8640 --name "Dev"
 ```
 
-Register the first account (it becomes the server admin):
+Make the server admin (a new server waits for this before it lets anyone
+register or listens beyond loopback):
 
 ```bash
-BLASTFURNACE_PASSWORD='a long passphrase' ./target/debug/blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+BLASTFURNACE_PASSWORD='a long passphrase' ./target/debug/blastfurnace-server --data ./dev-data admin create --handle me --name "Me"
 ```
+
+Or register with the setup token it printed and wrote to
+`./dev-data/setup-token` (`setup_token=…`).
 
 On a machine short of memory, add `-j2` to the cargo commands.
 

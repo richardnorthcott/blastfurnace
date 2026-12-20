@@ -34,7 +34,9 @@ blastfurnace-server --data /var/lib/blastfurnace serve \
   --public-url https://community.kiln.example --name "Kiln" --open-registration
 ```
 
-The first account you register is the server's admin.
+Make the server's admin first: `blastfurnace-server admin create`, or
+register with the setup token the new server wrote to `<data>/setup-token`
+([RUNNING.md](RUNNING.md)).
 
 ### Quickstart: a product launching with its own bot
 

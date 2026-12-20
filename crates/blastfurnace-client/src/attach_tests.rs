@@ -42,6 +42,7 @@ fn start() -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    crate::tests::note_setup(&srv, &format!("http://{addr}"));
     let s2 = srv.clone();
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(s2, listener, None))

@@ -37,7 +37,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::now_ms;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -77,7 +77,6 @@ const MAX_CONNECTORS: usize = 100;
 /// A dashboard session's token starts with this.
 pub const SESSION_PREFIX: &str = "bfdash_";
 const LINK_TTL_MS: i64 = 60_000;
-const SESSION_TTL_MS: i64 = HOUR;
 /// Links and sessions alive at once; the oldest goes first.
 const MAX_GRANTS: usize = 200;
 
@@ -88,7 +87,10 @@ struct Grant {
     hash: String,
     account: String,
     parent: String,
+    /// A link's end, or a session's absolute end.
     expires_at: i64,
+    /// A session's last use: it ends when idle too long (`sessions`).
+    last_used: i64,
 }
 
 /// The dashboard's state in memory, one per server.
@@ -156,6 +158,7 @@ impl Live {
             account: account.into(),
             parent: sha(token),
             expires_at: now + LINK_TTL_MS,
+            last_used: now,
         };
         keep(&self.links, g, now);
         code
@@ -170,39 +173,39 @@ impl Live {
         (g.expires_at > now).then_some(g)
     }
 
-    /// A read-only session for a used link: `(token, expires_at)`.
+    /// A read-only session for a used link: `(token, expires_at)`, the
+    /// absolute end; it also ends after a while unused.
     fn new_session(&self, link: &Grant, now: i64) -> (String, i64) {
         let token = format!("{SESSION_PREFIX}{}", db::random_token());
+        let until = now + crate::sessions::policy().dashboard_absolute;
         let g = Grant {
             hash: sha(&token),
-            expires_at: now + SESSION_TTL_MS,
+            expires_at: until,
+            last_used: now,
             ..link.clone()
         };
         keep(&self.sessions, g, now);
-        (token, now + SESSION_TTL_MS)
+        (token, until)
     }
 
+    /// The live session of a token, its last use brought up to date.
     fn session(&self, token: &str, now: i64) -> Option<Grant> {
         let hash = sha(token);
-        locked(&self.sessions)
-            .iter()
-            .find(|g| g.hash == hash && g.expires_at > now)
-            .cloned()
+        let idle = crate::sessions::policy().dashboard_idle;
+        let mut l = locked(&self.sessions);
+        let g = l
+            .iter_mut()
+            .find(|g| g.hash == hash && g.expires_at > now && now - g.last_used < idle)?;
+        g.last_used = now;
+        Some(g.clone())
     }
 }
 
 /// Whether the admin behind a link or session is still one, still has an
 /// account, and is still signed in where they made it.
 fn still_good(s: &Store, g: &Grant) -> Result<bool> {
-    Ok(s.conn()
-        .query_row(
-            "SELECT 1 FROM srv_accounts a JOIN srv_tokens t ON t.account = a.id
-             WHERE a.id = ?1 AND a.admin = 1 AND a.disabled = 0 AND t.hash = ?2 AND t.expires_at > ?3",
-            params![g.account, g.parent, now_ms()],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+    let parent = crate::sessions::live_hash_at(s, &g.parent, now_ms())?;
+    Ok(parent.is_some_and(|p| p.account == g.account) && db::is_admin(s, &g.account)?)
 }
 
 /// Whether the page at `/dashboard` is on (setting `dashboard_page`).
@@ -1127,11 +1130,22 @@ mod tests {
         assert!(l.take_link(&code, 1002).is_none(), "used twice");
         let late = l.new_link("a_1", "parent", 1000);
         assert!(l.take_link(&late, 1000 + LINK_TTL_MS).is_none());
-        // Its session: an hour, and only with its own token.
+        // Its session: 8 hours at most, 15 minutes idle, and only with
+        // its own token.
+        let p = crate::sessions::policy();
         let (t, until) = l.new_session(&g, 2000);
-        assert!(t.starts_with(SESSION_PREFIX) && until == 2000 + SESSION_TTL_MS);
-        assert_eq!(l.session(&t, until - 1).unwrap().account, "a_1");
-        assert!(l.session(&t, until).is_none());
+        assert!(t.starts_with(SESSION_PREFIX) && until == 2000 + p.dashboard_absolute);
+        assert_eq!(p.dashboard_absolute, 8 * HOUR);
+        assert_eq!(p.dashboard_idle, 15 * 60_000);
+        let mut n = 2000;
+        while n + 10 * 60_000 < until {
+            n += 10 * 60_000;
+            assert_eq!(l.session(&t, n).unwrap().account, "a_1", "in use at {n}");
+        }
+        assert!(l.session(&t, until).is_none(), "absolute");
+        let (t2, _) = l.new_session(&g, 2000);
+        assert!(l.session(&t2, 2000 + 14 * 60_000).is_some());
+        assert!(l.session(&t2, 2000 + 30 * 60_000).is_none(), "idle");
         assert!(l.session(&code, 2001).is_none());
         // Neither list grows without end.
         for _ in 0..MAX_GRANTS + 20 {

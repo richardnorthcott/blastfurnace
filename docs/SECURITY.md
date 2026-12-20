@@ -61,12 +61,104 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - Passwords: at least 10 characters, hashed with **Argon2id** (19 MiB,
   2 passes). Failed sign-ins take the same time whether or not the
   account exists.
-- Sessions: random bearer tokens, stored only as SHA-256, 90-day sliding
-  expiry. Changing a password signs out every device.
-- Registration: the first account becomes the admin; after that only by
-  invite, or by an address or Git account the admin's rules let in (next
-  section; none until an admin sets them), unless the server runs with
-  `--open-registration`.
+- Sessions: random bearer tokens, stored only as SHA-256. Each ends when
+  idle and at an absolute limit from when it was made, by type (below).
+  Changing a password signs out every device.
+- Registration: nobody becomes admin by registering first (see "First
+  administrator"). After setup, only by invite, or by an address or Git
+  account the admin's rules let in (next section; none until an admin sets
+  them), unless the server runs with `--open-registration`.
+
+### First administrator
+
+Threat: whoever reaches a fresh server first would own it. A new server
+has no admin and **waits for setup**:
+
+- It listens on loopback only. Tailscale, `--https-listen`, Bonjour and a
+  non-loopback `--listen` stay off, whatever is configured, and the log
+  says why and how to finish. Once an admin exists they start, without a
+  restart (the server notices a CLI-made admin within seconds).
+- Every registration is refused (403, `code: "setup_required"`), from
+  loopback too, except one carrying the **setup token**. The capability
+  document says `"setup": {"needed": true, …}`.
+- Two ways to finish, both needing the server's machine:
+  `blastfurnace-server admin create` (the data folder and its key), or the
+  setup token: 32 random bytes (`bfsetup_…`), made at each start without an
+  admin, printed to the server's console (not the in-memory log the
+  dashboard shows) and written to `<data>/setup-token` with mode 0600. Only
+  its SHA-256 is stored; it is compared in constant time, lasts 24 hours,
+  and is spent by a conditional delete inside the registration's
+  transaction, so of two racing uses exactly one makes an account. A
+  restart or `blastfurnace-server setup-token` makes a new one; making an
+  admin deletes the token and its file.
+- Not chosen: "first request from loopback wins". A reverse proxy, an SSH
+  tunnel or another user on the same machine all arrive from loopback.
+- Docker: loopback inside the container isn't published, so finish with
+  `docker compose exec … blastfurnace-server admin create` or with the
+  token from `docker compose logs`.
+
+### Session lifetimes
+
+The server decides a session's type from how it was made, never from what
+the client says: an agent account's sign-in is **agent**; a sign-in or
+registration whose request carries browser headers (`Origin`,
+`Sec-Fetch-Site`/`Sec-Fetch-Mode`) is **web**; others are **app**; sessions
+the server makes for its own connectors, integrations and apps are
+**internal**. A native app can't pass as web to get longer (web is the
+shorter), and a page can't drop the browser's headers.
+
+| Type | Idle | Absolute | Setting (bounds) |
+| --- | --- | --- | --- |
+| web | 12 h | 7 days | `session_web_idle_hours` (1–72), `session_web_days` (1–30) |
+| app | 30 days | 90 days | `session_app_idle_days` (1–90), `session_app_days` (1–365) |
+| dashboard | 15 min | 8 h | `session_dashboard_idle_minutes` (5–120), `session_dashboard_hours` (1–24) |
+| MCP access token | 1 h | 1 h | fixed; its refresh token follows the app limits |
+| agent (worker sign-in) | none | automation lifetime | below |
+
+Admins change them in Settings ▸ Sessions (`PUT /v1/admin/settings`);
+values outside the bounds are clamped, idle never exceeds absolute. An
+ended session answers 401 `signed_out`, as before. `GET /v1/session`
+shows a session's type, limits and freshness.
+
+Migration: sessions made before this change get a type from how they were
+made (the server's own: internal; an agent account's: agent; everything
+else: web, the shortest) and end at their creation time plus that type's
+absolute limit: they don't get a new lifetime.
+
+### Automation credentials
+
+Admin keys (`bfadm_`), integration tokens (`bfit_`), bot app tokens
+(`bfapp_`) and agent (worker/node) sessions all end. Default lifetime 90
+days (`automation_days`, 1–365), never more than `automation_max_days`
+(default 180, at most 365), even when one asks for longer. Within a
+quarter of its lifetime (at most 14 days) before the end, it is listed
+with `expires_soon: true` and `rotate_by`, and the dashboard's health
+check lists it. Rotating (`POST /v1/admin/keys/{id}/rotate`,
+`/v1/integrations/{id}/rotate`, `/v1/integration/rotate` with the token
+itself, `/v1/apps/{id}/rotate`, `/v1/session/rotate` for an agent's
+session) gives a new secret with a full lifetime; the old one keeps
+working for `automation_overlap_minutes` (default 60, 1–1440; 5 minutes
+for agent sessions), so running automation can switch without a gap.
+Rotating twice ends the first overlap. Connector (MCP) tokens: access 1 h,
+refresh within the app limits. Old credentials made before this change
+end 90 days after they were made.
+
+### Fresh authentication
+
+Some admin changes need the password typed within the last
+`reauth_minutes` (default 10, 1–60). Signing in or registering counts;
+otherwise `POST /v1/session/reauth {password}` (rate limited like
+sign-in, audited). Without it the answer is 403
+`{"error": "reauth_required: …", "code": "reauth_required"}`.
+They are: making or rotating admin keys; changing admins (`/v1/admin/maesters`)
+and server settings, sign-up, directory, firewall, anchor, AI, mail and
+channel settings; federation (settings, accepting requests, links, blocks,
+key rotation); hub settings and publishing; Weld requests and gateway;
+downloading log segments; exporting a whole space or community
+(`scope` other than `mine`). Admin keys are exempt (a supervisor has no
+password; a key can't make keys, and it expires); the server's own
+sessions (connectors, integrations) are never fresh, so an AI connector
+can't do any of these.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes;
   changing a password counts too, since it checks the old one. Every
   limit answers 429 with `Retry-After`.
@@ -120,6 +212,7 @@ hold to:
 ## Admin keys
 
 An admin key (`bfadm_…`) is for a supervisor on the server's machine. It
+ends after the automation lifetime and is rotated in place (above). It
 is stored hashed, reaches `/v1/admin/` only (anything else answers 403),
 acts as the admin who made it, can't make another key, and stops working
 when revoked or when that person is no longer an admin. The program that

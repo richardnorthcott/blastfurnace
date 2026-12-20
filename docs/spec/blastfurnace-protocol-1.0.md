@@ -1353,7 +1353,8 @@ authentication, with its capability document:
 | `features` | REQUIRED | feature name to version number (≥ 1) |
 | `digest` | REQUIRED | [§7.3](#73-digest) |
 | `server` | REQUIRED | the server's display name |
-| `registration` | REQUIRED | `"open"` (anyone may register) or `"invite"` (the first account, or with an invite) |
+| `registration` | REQUIRED | `"open"` (anyone may register) or `"invite"` (with an invite) |
+| `setup` | OPTIONAL | `{"needed": true, "message": "…"}` while the server has no admin and registers only with its setup token ([§8.4](#84-accounts-sessions-and-devices)); `{"needed": false}` after. Clients MAY ignore it |
 | `bot` | OPTIONAL | the account id of the server's own agent, which signs what integrations bring in |
 | `signatures` | OPTIONAL | when present, `"ed25519+ml-dsa-65"` |
 | `federation` | OPTIONAL | present when federation is on ([§14.2](#142-discovery)) |
@@ -1568,15 +1569,22 @@ already that account's), so every event the device signs can be checked.
   unique on the server. `furnace` is reserved.
 - `name` (optional, default the handle), `invite` (optional), `agent`
   (optional, default false: an account for a bot).
+- `setup_token` (optional): a server's setup token, the only way to
+  register while it has no admin; that account becomes the server's admin.
+  The reference server also accepts it as `invite`, and ignores it after
+  setup.
 - `ticket` (optional, features `signin.email` and `signup.git`): proof of a
   mail address or Git account, which can stand in for an invite. The answer
   may then also say which spaces were joined, in `spaces`
   ([protocol/onboarding.md](../protocol/onboarding.md#tickets)).
 - The server MUST refuse a malformed device key, and a key that already
   belongs to another account.
-- Registration is allowed for the first account on the server, when
-  registration is open, with a valid, unused, unexpired invite, or with a
-  ticket the server's rules accept; otherwise 403. The first account becomes the server's admin.
+- While the server has no admin, registration MUST be refused (403,
+  `"code": "setup_required"`) except with a valid setup token, which is
+  single-use; that account becomes the server's admin. No account becomes
+  admin by being first. After that, registration is allowed when it is
+  open, with a valid, unused, unexpired invite, or with a ticket the
+  server's rules accept; otherwise 403.
 - Password rules are the server's; the reference server needs at least 10
   characters.
 
@@ -1613,8 +1621,21 @@ replicas can check signatures:
 
 `version` increases whenever an account or device is added or changed.
 
-A device belongs to one account for ever. Sessions of the reference server
-expire after 90 days without use.
+A device belongs to one account for ever. Sessions end when idle and at an
+absolute limit counted from when they were made, by a type the server
+decides from how the session was made (the reference server: web 12 h /
+7 days, app 30 / 90 days, agent 90 days; [SECURITY.md](../SECURITY.md#session-lifetimes)).
+An ended session answers 401. The register and login answers MAY carry
+`session` (`GET /v1/session`): `kind`, `expires_at`,
+`absolute_expires_at`, `fresh`, `fresh_until`, and for agent sessions
+`rotate_after`, after which a client rotates it with
+`POST /v1/session/rotate` (answer `{token, session, old_ends_at}`; the old
+token works until `old_ends_at`).
+
+A server MAY require a recent password for sensitive admin requests and
+answer 403 `{"error": "reauth_required: …", "code": "reauth_required"}`;
+the client asks for the password, sends `POST /v1/session/reauth
+{"password": …}` and retries.
 
 ### 8.5 Sync
 
@@ -1685,8 +1706,8 @@ SHOULD delete what it holds of the space.
 
 ### 8.6 Invites and administration
 
-Server admins are accounts flagged admin (the first account, and those an
-admin makes so). Non-admins get 403.
+Server admins are accounts flagged admin (the one made at setup, and those
+an admin or the server's operator makes so). Non-admins get 403.
 
 - *Feature `invites`*: **`POST /v1/admin/invites`** answers
   `{"code", "expires_in_days"}`: a one-time code for `POST /v1/register`.

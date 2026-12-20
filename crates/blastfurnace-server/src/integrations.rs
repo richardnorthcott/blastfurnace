@@ -170,7 +170,7 @@ pub(crate) fn new_device(
     let a = s.account(account)?.context("no such account")?;
     let sess = Session {
         server: crate::connect::self_url(srv),
-        token: db::issue_token(s, account, &device)?,
+        token: crate::sessions::issue_internal(s, account, &device)?,
         account: account.into(),
         handle: a.handle,
         name: a.name,
@@ -213,7 +213,7 @@ pub(crate) fn server_client(
     let mut sess = c
         .session()?
         .context("the integration lost its session; make a new one")?;
-    sess.token = db::issue_token(s, account, device)?;
+    sess.token = crate::sessions::issue_internal(s, account, device)?;
     sess.server = crate::connect::self_url(srv);
     c.adopt_session(&sess)?;
     let c = Arc::new(c);
@@ -399,6 +399,11 @@ fn row_json(srv: &crate::Server, s: &Store, r: &Row) -> Result<Value> {
         v["scopes"] = json!(r.scopes);
         v["expires_at"] = json!(r.expires_at);
         v["expired"] = json!(r.expires_at.is_some_and(|e| e <= now_ms()));
+        if let Some(e) = r.expires_at {
+            let soon = crate::sessions::expiry_json(now_ms(), r.created_at, e);
+            v["expires_soon"] = soon["expires_soon"].clone();
+            v["rotate_by"] = soon["rotate_by"].clone();
+        }
     }
     Ok(v)
 }
@@ -528,14 +533,17 @@ pub fn create_token(
         );
     }
     scopes.sort();
-    let expires = match &req["expires"] {
+    // Every token ends: when asked, or after the automation lifetime,
+    // never past the server's maximum (`sessions`).
+    let asked = match &req["expires"] {
         Value::Null => None,
-        v => {
-            let e = v.as_i64().context("invalid: expires is ms since 1970")?;
-            ensure!(e > now_ms(), "invalid: that expiry has passed");
-            Some(e)
-        }
+        v => Some(v.as_i64().context("invalid: expires is ms since 1970")?),
     };
+    let expires = Some(crate::sessions::automation_expiry(
+        &crate::sessions::policy(),
+        now_ms(),
+        asked,
+    )?);
     let id = new_id("it");
     let token = format!("{TOKEN_PREFIX}{}", db::random_token());
     let (dev, lib) = new_device(srv, s, account, &format!("{name} (integration)"), &id)?;
@@ -556,6 +564,48 @@ pub fn create_token(
     )?;
     let row = get_row(s, &id)?.context("lost the token")?;
     Ok(json!({"token": token, "integration": row_json(srv, s, &row)?}))
+}
+
+/// A new token in place of integration token `id`, for the automation
+/// lifetime; the old one keeps working for the overlap. `actor`: who asks
+/// (its maker, a space admin of a space it names, a server admin), or
+/// None when the token rotates itself.
+pub fn rotate_token_at(
+    srv: &crate::Server,
+    s: &Store,
+    actor: Option<(&str, bool)>,
+    id: &str,
+    now: i64,
+) -> Result<Value> {
+    let r = get_row(s, id)?
+        .filter(|r| r.kind == "token")
+        .context("not found: no such integration token")?;
+    if let Some((actor, server_admin)) = actor {
+        let allowed = server_admin
+            || r.account == actor
+            || r.spaces
+                .iter()
+                .any(|sp| is_space_admin(s, sp, actor).unwrap_or(false));
+        ensure!(allowed, "not found: no such integration token");
+    }
+    ensure!(usable(s, &r)?, "invalid: that token was revoked or has ended; make a new one");
+    let p = crate::sessions::policy();
+    let token = format!("{TOKEN_PREFIX}{}", db::random_token());
+    let until = crate::sessions::automation_expiry(&p, now, None)?;
+    let old_until = (now + p.overlap).min(r.expires_at.unwrap_or(i64::MAX));
+    s.conn().execute(
+        "UPDATE srv_integrations SET prev_hash = hash, prev_until = ?2, hash = ?3, expires_at = ?4, created_at = ?5
+         WHERE id = ?1",
+        params![id, old_until, sha(&token), until, now],
+    )?;
+    db::audit(
+        s,
+        actor.map_or(r.account.as_str(), |a| a.0),
+        "integration_token_rotated",
+        &format!("{id} {}", r.name),
+    )?;
+    let row = get_row(s, id)?.context("lost the token")?;
+    Ok(json!({"token": token, "integration": row_json(srv, s, &row)?, "old_ends_at": old_until}))
 }
 
 /// `integration_tokens`: yours, and those naming spaces you're an admin of.
@@ -785,8 +835,9 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
         let id: Option<String> = s
             .conn()
             .query_row(
-                "SELECT id FROM srv_integrations WHERE hash = ?1 AND kind = 'token'",
-                [sha(tok)],
+                "SELECT id FROM srv_integrations WHERE kind = 'token'
+                   AND (hash = ?1 OR (prev_hash = ?1 AND prev_until > ?2))",
+                params![sha(tok), now_ms()],
                 |r| r.get(0),
             )
             .optional()?;
@@ -891,6 +942,7 @@ fn token_path(path: &str) -> bool {
     matches!(
         p.as_slice(),
         ["", "v1", "integration"]
+            | ["", "v1", "integration", "rotate"]
             | ["", "v1", "files", "uploads", ..]
             | ["", "v1", "spaces", _, "posts" | "tasks"]
             | ["", "v1", "posts", _]
@@ -1477,6 +1529,51 @@ async fn create_route(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Val
     ))
 }
 
+/// `POST /v1/integrations/{id}/rotate`.
+async fn rotate_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = person(&srv, &h).await?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let admin = db::is_admin(s, &a.account)?;
+                rotate_token_at(&s2, s, Some((&a.account, admin)), &id, now_ms())
+            })
+        })
+        .await?,
+    ))
+}
+
+/// `POST /v1/integration/rotate`: a token renews itself before it ends.
+async fn self_rotate_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let tok = crate::bearer(&h)
+        .filter(|t| t.starts_with(TOKEN_PREFIX))
+        .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unauthorized: give an integration token".into()))?;
+    let s2 = srv.clone();
+    Ok(Json(
+        blocking(move || {
+            s2.with_store(|s| {
+                let now = now_ms();
+                let id: String = s
+                    .conn()
+                    .query_row(
+                        "SELECT id FROM srv_integrations WHERE kind = 'token' AND hash = ?1",
+                        [sha(&tok)],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .context("unauthorized: that token was revoked, rotated or has ended")?;
+                rotate_token_at(&s2, s, None, &id, now)
+            })
+        })
+        .await?,
+    ))
+}
+
 async fn revoke_route(
     State(srv): State<Shared>,
     h: HeaderMap,
@@ -1603,6 +1700,8 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/integration", get(whoami))
         .route("/v1/integrations", get(mine_route).post(create_route))
         .route("/v1/integrations/{id}", axum::routing::delete(revoke_route))
+        .route("/v1/integrations/{id}/rotate", post(rotate_route))
+        .route("/v1/integration/rotate", post(self_rotate_route))
         .route("/v1/admin/integrations", get(admin_list_route))
         .route(
             "/v1/admin/integrations/{id}",

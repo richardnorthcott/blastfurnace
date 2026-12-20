@@ -20,7 +20,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{new_id, now_ms};
@@ -667,6 +667,25 @@ pub(crate) fn health(srv: &crate::Server, s: &Store, sizes: Sizes) -> Result<Val
         c = with_detail(c, l.clone());
     }
     checks.push(c);
+    // Automation credentials to rotate before they end.
+    let soon = crate::sessions::ending_soon(s, now)?;
+    let mut c = check(
+        "credentials",
+        "Keys and tokens to rotate",
+        soon.len(),
+        if soon.is_empty() { "ok" } else { "warning" },
+    );
+    if !soon.is_empty() {
+        let list: Vec<String> = soon
+            .iter()
+            .take(5)
+            .map(|(what, id, name, exp)| {
+                format!("{what} {name} ({id}) ends in {} days", (exp - now).div_euclid(86_400_000))
+            })
+            .collect();
+        c = with_detail(c, list.join("; "));
+    }
+    checks.push(c);
     let worst = checks
         .iter()
         .map(|c| match c["status"].as_str() {
@@ -812,6 +831,16 @@ const FIELDS: &[Field] = &[
     Field { key: "counter_gravatar_default", label: "Counter customers use Gravatar unless they choose", group: "Counter", kind: "bool", restart: false, help: "Off: a customer has no picture until they pick one. On: customers who haven't chosen show their Gravatar, which this server fetches (sending Gravatar a hash of their address) and serves itself.", options: &[] },
     Field { key: "link_schemes", label: "App links in cards", group: "Integrations", kind: "text", restart: false, help: "Schemes besides http and https that apps open from a card without asking, separated by commas. javascript, data, file and vbscript are never allowed.", options: &[] },
     Field { key: "log_retention_days", label: "Keep encrypted logs for (days)", group: "Logs", kind: "number", restart: false, help: "Older log segments are shredded.", options: &[] },
+    Field { key: "session_web_idle_hours", label: "Browser sign-in: hours unused", group: "Sessions", kind: "number", restart: false, help: "A web client's session ends after this long unused. 1 to 72.", options: &[] },
+    Field { key: "session_web_days", label: "Browser sign-in: days at most", group: "Sessions", kind: "number", restart: false, help: "A web client's session ends this long after sign-in, however much it is used. 1 to 30.", options: &[] },
+    Field { key: "session_app_idle_days", label: "App sign-in: days unused", group: "Sessions", kind: "number", restart: false, help: "An app's (or the command line's) session ends after this long unused. 1 to 90.", options: &[] },
+    Field { key: "session_app_days", label: "App sign-in: days at most", group: "Sessions", kind: "number", restart: false, help: "An app's session ends this long after sign-in. 1 to 365.", options: &[] },
+    Field { key: "session_dashboard_idle_minutes", label: "Dashboard: minutes unused", group: "Sessions", kind: "number", restart: false, help: "A dashboard session ends after this long unused. 5 to 120.", options: &[] },
+    Field { key: "session_dashboard_hours", label: "Dashboard: hours at most", group: "Sessions", kind: "number", restart: false, help: "A dashboard session ends this long after its link was opened. 1 to 24.", options: &[] },
+    Field { key: "reauth_minutes", label: "Password stays fresh for (minutes)", group: "Sessions", kind: "number", restart: false, help: "Sensitive admin changes (admin keys, sign-up, federation, secrets, exports) need the password typed this recently. 1 to 60.", options: &[] },
+    Field { key: "automation_days", label: "Keys and tokens last (days)", group: "Sessions", kind: "number", restart: false, help: "How long a new admin key, integration token, app token or agent sign-in lasts unless asked for less. Rotate before it ends. 1 to 365.", options: &[] },
+    Field { key: "automation_max_days", label: "Keys and tokens last at most (days)", group: "Sessions", kind: "number", restart: false, help: "Nobody can make a key or token that lasts longer. 1 to 365.", options: &[] },
+    Field { key: "automation_overlap_minutes", label: "Old key works after rotating (minutes)", group: "Sessions", kind: "number", restart: false, help: "After a key or token is rotated the old one keeps working this long, so automation can switch. 1 to 1440.", options: &[] },
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
     Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
     Field { key: "anchor_explorer", label: "Transaction link", group: "Anchoring", kind: "text", restart: false, help: "For chains without a built-in one, with {txid}.", options: &[] },
@@ -829,7 +858,10 @@ fn range(key: &str) -> (i64, i64) {
         "digest_hour" => (0, 23),
         "log_retention_days" => (1, 3650),
         "anchor_every_minutes" => (1, 10_080),
-        _ => (0, 1_000_000),
+        k => match crate::sessions::setting(k) {
+            Some(st) => (st.min, st.max),
+            None => (0, 1_000_000),
+        },
     }
 }
 
@@ -872,6 +904,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "anchor_chain" => json!(crate::anchor::config(s)?.chain),
         "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
         "anchor_explorer" => json!(crate::anchor::config(s)?.explorer),
+        k if crate::sessions::setting(k).is_some() => crate::sessions::current(s, k),
         _ => Value::Null,
     })
 }
@@ -1031,6 +1064,9 @@ pub fn set_settings(
             "counter_gravatar_default" | "dashboard_page" => {
                 saved.insert(k.clone(), clean.clone());
             }
+            k if crate::sessions::setting(k).is_some() => {
+                saved.insert(k.to_string(), clean.clone());
+            }
             "anchor_chain" => {
                 anchor.chain = clean.as_str().unwrap_or("bch").to_string();
                 anchor_changed = true;
@@ -1060,6 +1096,7 @@ pub fn set_settings(
         crate::anchor::set_config(s, &anchor)?;
     }
     s.meta_set("admin_settings", &Value::Object(saved).to_string())?;
+    crate::sessions::load(s);
     Ok(json!({"restart_needed": restart}))
 }
 
@@ -1069,32 +1106,69 @@ fn sha(t: &str) -> String {
     hex::encode(Sha256::digest(t.as_bytes()))
 }
 
-/// Makes an admin key for `account` (a server admin). Shown once.
-pub fn create_key(s: &Store, account: &str, name: &str) -> Result<Value> {
+/// Makes an admin key for `account` (a server admin). Shown once. It ends
+/// at `expires` (ms since 1970) or after the automation lifetime, never
+/// past the server's maximum (`sessions`).
+pub fn create_key(s: &Store, account: &str, name: &str, expires: Option<i64>) -> Result<Value> {
     ensure!(
         db::is_admin(s, account)?,
         "forbidden: server admins make admin keys"
     );
     let name: String = name.trim().chars().take(60).collect();
     ensure!(!name.is_empty(), "invalid: name the key (who holds it)");
+    let now = now_ms();
+    let until = crate::sessions::automation_expiry(&crate::sessions::policy(), now, expires)?;
     let key = format!("{KEY_PREFIX}{}", db::random_token());
     let id = new_id("ak");
     s.conn().execute(
-        "INSERT INTO srv_admin_keys(id, hash, name, account, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, sha(&key), name, account, now_ms()],
+        "INSERT INTO srv_admin_keys(id, hash, name, account, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, sha(&key), name, account, now, until],
     )?;
     db::audit(s, account, "admin_key_created", &format!("{id} {name}"))?;
-    Ok(json!({"id": id, "name": name, "key": key}))
+    Ok(json!({"id": id, "name": name, "key": key, "expires_at": until}))
+}
+
+/// A new key in place of admin key `id`, for the automation lifetime; the
+/// old one keeps working for the overlap (an hour unless changed), so a
+/// supervisor can switch without a gap. Shown once.
+pub fn rotate_key_at(s: &Store, actor: &str, id: &str, now: i64) -> Result<Value> {
+    let (name, hash): (String, String) = s
+        .conn()
+        .query_row(
+            "SELECT name, hash FROM srv_admin_keys WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("not found: no such admin key")?;
+    let p = crate::sessions::policy();
+    let key = format!("{KEY_PREFIX}{}", db::random_token());
+    let until = crate::sessions::automation_expiry(&p, now, None)?;
+    s.conn().execute(
+        "UPDATE srv_admin_keys SET hash = ?2, prev_hash = ?3, prev_until = MIN(?4, COALESCE(expires_at, ?4)),
+           expires_at = ?5, created_at = ?6 WHERE id = ?1",
+        params![id, sha(&key), hash, now + p.overlap, until, now],
+    )?;
+    db::audit(s, actor, "admin_key_rotated", &format!("{id} {name}"))?;
+    Ok(json!({"id": id, "name": name, "key": key, "expires_at": until, "old_ends_at": now + p.overlap}))
 }
 
 pub fn list_keys(s: &Store) -> Result<Value> {
+    let now = now_ms();
     let mut q = s.conn().prepare(
-        "SELECT id, name, account, created_at, last_used FROM srv_admin_keys ORDER BY created_at",
+        "SELECT id, name, account, created_at, last_used, expires_at FROM srv_admin_keys ORDER BY created_at",
     )?;
     let v: Vec<Value> = q
         .query_map([], |r| {
-            Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "account": r.get::<_, String>(2)?,
-                      "created_at": r.get::<_, i64>(3)?, "last_used": r.get::<_, Option<i64>>(4)?}))
+            let (made, exp): (i64, Option<i64>) = (r.get(3)?, r.get(5)?);
+            let mut v = json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "account": r.get::<_, String>(2)?,
+                      "created_at": made, "last_used": r.get::<_, Option<i64>>(4)?});
+            if let Some(e) = exp {
+                if let (Some(o), Value::Object(m)) = (v.as_object_mut(), crate::sessions::expiry_json(now, made, e)) {
+                    o.extend(m);
+                }
+            }
+            Ok(v)
         })?
         .collect::<Result<_, _>>()?;
     Ok(json!(v))
@@ -1110,11 +1184,19 @@ pub fn revoke_key(s: &Store, actor: &str, id: &str) -> Result<()> {
 
 /// The admin an admin key acts as, if it's live and they're still an admin.
 pub fn key_account(s: &Store, key: &str) -> Result<Option<String>> {
+    Ok(key_at(s, key, now_ms())?.map(|(_, a)| a))
+}
+
+/// `(id, account)` of a live admin key at `now`: unexpired, or the key it
+/// replaced, during the overlap.
+pub fn key_at(s: &Store, key: &str, now: i64) -> Result<Option<(String, String)>> {
     let row: Option<(String, String)> = s
         .conn()
         .query_row(
-            "SELECT id, account FROM srv_admin_keys WHERE hash = ?1",
-            [sha(key)],
+            "SELECT id, account FROM srv_admin_keys
+             WHERE (hash = ?1 AND (expires_at IS NULL OR expires_at > ?2))
+                OR (prev_hash = ?1 AND prev_until > ?2)",
+            params![sha(key), now],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -1126,9 +1208,9 @@ pub fn key_account(s: &Store, key: &str) -> Result<Option<String>> {
     }
     s.conn().execute(
         "UPDATE srv_admin_keys SET last_used = ?2 WHERE id = ?1",
-        params![id, now_ms()],
+        params![id, now],
     )?;
-    Ok(Some(account))
+    Ok(Some((id, account)))
 }
 
 /// Admin keys reach `/v1/admin/…` and nothing else.
@@ -1242,6 +1324,9 @@ async fn segments_route(
 #[derive(Deserialize)]
 struct KeyB {
     name: String,
+    /// When it ends (ms since 1970); default: the automation lifetime.
+    #[serde(default)]
+    expires: Option<i64>,
 }
 
 async fn keys_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
@@ -1264,7 +1349,31 @@ async fn create_key_route(
         ));
     }
     Ok(Json(
-        blocking(move || srv.with_store(|s| create_key(s, &a, &b.name))).await?,
+        blocking(move || srv.with_store(|s| create_key(s, &a, &b.name, b.expires))).await?,
+    ))
+}
+
+/// `POST /v1/admin/keys/{id}/rotate`: an admin (with a fresh password),
+/// or the key itself, rotates it.
+async fn rotate_key_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let a = admin(&srv, &h).await?;
+    let own = crate::bearer(&h).filter(|t| t.starts_with(KEY_PREFIX));
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                let now = now_ms();
+                if let Some(k) = own {
+                    let mine = key_at(s, &k, now)?.is_some_and(|(kid, _)| kid == id);
+                    ensure!(mine, "forbidden: an admin key rotates only itself");
+                }
+                rotate_key_at(s, &a, &id, now)
+            })
+        })
+        .await?,
     ))
 }
 
@@ -1293,4 +1402,5 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/admin/logs/segments", get(segments_route))
         .route("/v1/admin/keys", get(keys_route).post(create_key_route))
         .route("/v1/admin/keys/{id}", delete(revoke_key_route))
+        .route("/v1/admin/keys/{id}/rotate", post(rotate_key_route))
 }

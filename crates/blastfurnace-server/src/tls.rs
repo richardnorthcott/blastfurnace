@@ -121,11 +121,26 @@ pub async fn serve_tls(
     app: Router,
     cfg: Arc<rustls::ServerConfig>,
 ) -> Result<()> {
+    serve_tls_until(listener, app, cfg, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+}
+
+/// [`serve_tls`] until `stop`; the listener closes then, and connections
+/// already open finish on their own.
+pub async fn serve_tls_until(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    cfg: Arc<rustls::ServerConfig>,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<()> {
     let acceptor = TlsAcceptor::from(cfg);
+    let mut stop = std::pin::pin!(stop);
     loop {
         let (tcp, addr): (_, SocketAddr) = tokio::select! {
             r = listener.accept() => r?,
-            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = &mut stop => return Ok(()),
         };
         let acceptor = acceptor.clone();
         let app = app.clone();
