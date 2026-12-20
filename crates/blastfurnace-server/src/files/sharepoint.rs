@@ -1822,8 +1822,8 @@ fn cut(t: &str, bytes: usize) -> String {
 
 fn size_words(n: i64) -> String {
     match n {
-        ..1024 => format!("{n} bytes"),
-        ..1_048_576 => format!("{} KB", n / 1024),
+        0..=1023 => format!("{n} bytes"),
+        1024..=1_048_575 => format!("{} KB", n / 1024),
         _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
     }
 }

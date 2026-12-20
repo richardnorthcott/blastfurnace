@@ -84,11 +84,11 @@ fn text_until(kind: Kind, bytes: &[u8], max: usize, until: Instant) -> Result<St
 /// UTF-8, or UTF-16 that says so with a byte order mark.
 fn plain(bytes: &[u8], max: usize) -> Result<String> {
     let wide = |le: bool| -> String {
-        let units = bytes[2..].chunks_exact(2).map(|c| {
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|c| {
             if le {
-                u16::from_le_bytes([c[0], c[1]])
+                u16::from_le_bytes(*c)
             } else {
-                u16::from_be_bytes([c[0], c[1]])
+                u16::from_be_bytes(*c)
             }
         });
         char::decode_utf16(units)
