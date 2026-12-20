@@ -13,6 +13,7 @@ pub enum Source {
     Slack,
     Discord,
     Jira,
+    Kintone,
     Asana,
     Trello,
     Monday,
@@ -22,12 +23,13 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 9] = [
+    pub const ALL: [Source; 10] = [
         Source::Asana,
         Source::Basecamp,
         Source::ClickUp,
         Source::Discord,
         Source::Jira,
+        Source::Kintone,
         Source::Linear,
         Source::Monday,
         Source::Slack,
@@ -44,6 +46,7 @@ impl Source {
             Source::Slack => "slack",
             Source::Discord => "discord",
             Source::Jira => "jira",
+            Source::Kintone => "kintone",
             Source::Asana => "asana",
             Source::Trello => "trello",
             Source::Monday => "monday",
@@ -58,6 +61,7 @@ impl Source {
             Source::Slack => "Slack",
             Source::Discord => "Discord",
             Source::Jira => "Jira",
+            Source::Kintone => "Kintone",
             Source::Asana => "Asana",
             Source::Trello => "Trello",
             Source::Monday => "monday.com",
@@ -150,6 +154,11 @@ pub struct Item {
     pub files: Vec<(String, String)>,
     /// More facts for the imported card, such as a Discord embed.
     pub extra: Vec<(String, String)>,
+    /// Files to fetch and attach while importing (Kintone's).
+    pub get: Vec<crate::tongs::kintone::FileRef>,
+    /// Its comments were asked for, so a later import can ask for others'
+    /// first (Kintone).
+    pub comments_read: bool,
     /// Pinned in the source; the import pins it too (feature `pins`).
     pub pinned: bool,
 }
@@ -187,6 +196,8 @@ pub struct Bundle {
     /// Files that came in the export, to attach: (item or comment id,
     /// name, bytes).
     pub media: Vec<(String, String, Vec<u8>)>,
+    /// More for the preview's answer, such as a Kintone app's fields.
+    pub more: Value,
 }
 
 impl Bundle {
@@ -203,6 +214,7 @@ impl Bundle {
             dms: Default::default(),
             owner: None,
             media: vec![],
+            more: Value::Null,
         }
     }
 

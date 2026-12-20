@@ -135,12 +135,14 @@ pub fn map_item(cols: &Cols, v: &Value) -> Item {
                     id: sid(&u["id"]),
                     author: opt(&u["creator"]["name"]).unwrap_or_else(|| "Someone".into()),
                     body: u["text_body"].as_str().unwrap_or("").trim().to_string(),
+                    ..Comment::default()
                 })
                 .collect();
             // monday answers newest first.
             cs.reverse();
             cs
         }),
+        ..Item::default()
     }
 }
 

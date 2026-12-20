@@ -149,6 +149,7 @@ fn map_comments(nodes: &[Value]) -> Vec<Comment> {
                 .or_else(|| opt(&c["botActor"]["name"]))
                 .unwrap_or_else(|| "Someone".into()),
             body: c["body"].as_str().unwrap_or("").trim().to_string(),
+            ..Comment::default()
         })
         .collect()
 }
@@ -179,6 +180,7 @@ pub fn map_item(v: &Value) -> Item {
         comments: v["comments"]["nodes"].as_array().map(|c| map_comments(c)),
         pm: Some(Box::new(pm)),
         group: false,
+        ..Item::default()
     }
 }
 

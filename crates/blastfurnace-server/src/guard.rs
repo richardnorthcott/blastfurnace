@@ -169,6 +169,8 @@ pub const UNTRUSTED_CARDS: &[&str] = &[
     "app_reply",
     "email",
     "email_approval",
+    "kintone_comment",
+    "kintone_record",
     "slack_message",
     "space_hook",
     "weld_message",
@@ -178,6 +180,11 @@ pub const UNTRUSTED_CARDS: &[&str] = &[
 pub fn untrusted_card(card: Option<&serde_json::Value>) -> Option<String> {
     let c = card?;
     let kind = c["kind"].as_str()?;
+    // Kintone's records are often filled in by customers through a form; so
+    // are the ones an import brought.
+    if kind.starts_with("kintone_") || (kind == "imported" && from_kintone(c)) {
+        return Some("Kintone".into());
+    }
     UNTRUSTED_CARDS.contains(&kind).then(|| {
         c["fields"]
             .as_array()
@@ -185,6 +192,17 @@ pub fn untrusted_card(card: Option<&serde_json::Value>) -> Option<String> {
             .and_then(|f| f["value"].as_str())
             .unwrap_or("outside")
             .to_string()
+    })
+}
+
+fn from_kintone(card: &serde_json::Value) -> bool {
+    card["fields"].as_array().is_some_and(|f| {
+        f.iter().any(|f| {
+            f["label"] == "Source"
+                && f["value"]
+                    .as_str()
+                    .is_some_and(|v| v == "Kintone" || v.starts_with("Kintone "))
+        })
     })
 }
 
