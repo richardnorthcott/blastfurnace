@@ -8,7 +8,8 @@
 use crate::{Client, Session};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_proto::files::sanitize_name;
-use blastfurnace_proto::{FileRef, Op};
+use blastfurnace_proto::{new_id, Card, FileRef, Op};
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -388,6 +389,70 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
             };
             let off = r["off"].as_bool().unwrap_or(false) || r["on"].as_bool() == Some(false);
             Ok(json!({"target": target, "files": c.attach_files(&space, target, &files, !off)?}))
+        }
+        "files_attach" => {
+            let target = r["target"]
+                .as_str()
+                .or(r["comment"].as_str())
+                .or(r["post"].as_str())
+                .ok_or_else(|| anyhow!("invalid: target (a post or comment) is required"))?;
+            let space = c.space_of_target(target)?;
+            // Under a comment, it's a reply to it.
+            let under: Option<String> = c.with_store(|st| {
+                Ok(st
+                    .conn()
+                    .query_row("SELECT post FROM comments WHERE id = ?1", [target], |r| {
+                        r.get(0)
+                    })
+                    .optional()?)
+            })?;
+            let copy = r["copy"].as_bool().unwrap_or(false);
+            let got = c.post_long(
+                &sess,
+                &format!("/v1/files/{}/attach", path_enc(s(r, "source")?)),
+                &json!({"file": s(r, "file")?, "target": target, "copy": copy}),
+                Duration::from_secs(600),
+            )?;
+            let card: Card = serde_json::from_value(got["card"].clone())
+                .context("the server's answer had no card")?;
+            card.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            // Only ever a file the server has just kept, never a path here.
+            let file: Option<FileRef> = match copy {
+                true => Some(
+                    serde_json::from_value(got["file"].clone())
+                        .context("the server didn't copy the file")?,
+                ),
+                false => None,
+            };
+            let url = got["url"].as_str().unwrap_or("");
+            let name = card.title.replace(['[', ']'], " ");
+            let link = if url.starts_with("https://") {
+                format!("[{}]({url})", name.trim())
+            } else {
+                name.trim().to_string()
+            };
+            let body = match r["body"].as_str().map(str::trim).filter(|b| !b.is_empty()) {
+                Some(b) => format!("{b}\n\n{link}"),
+                None => link,
+            };
+            let comment = new_id("c");
+            let mut out = c.submit_now(
+                &space,
+                Op::CommentCreate {
+                    comment: comment.clone(),
+                    post: under.clone().unwrap_or_else(|| target.to_string()),
+                    parent: under.map(|_| target.to_string()),
+                    body,
+                    comment_kind: Default::default(),
+                    anchor: None,
+                    card: Some(card),
+                },
+            )?;
+            out["comment"] = json!(comment);
+            if let Some(f) = file {
+                out["files"] = json!(c.attach_files(&space, &comment, &[json!(f)], true)?);
+            }
+            Ok(out)
         }
         "file_download" => {
             let id = s(r, "file")?;

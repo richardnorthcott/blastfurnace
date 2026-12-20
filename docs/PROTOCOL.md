@@ -62,6 +62,7 @@ Where each section of this file went:
   - [Slack (`slack`)](protocol/integrations.md#slack-slack)
   - [Messaging channels (`channels`, `channels.inbound`)](protocol/integrations.md#messaging-channels-channels-channelsinbound)
   - [Integrations (`integrations`, `rest.writes`, `space_hooks`)](protocol/integrations.md#integrations-integrations-restwrites-space_hooks)
+  - [File stores: OneDrive and SharePoint (`files.browse`)](protocol/integrations.md#file-stores-onedrive-and-sharepoint-filesbrowse)
 - [Local tooling](protocol/local-tools.md)
   - [Opening Blastfurnace from another app (a client convention)](protocol/local-tools.md#opening-blastfurnace-from-another-app-a-client-convention)
   - [Local tooling: a Mac app's UI map (`uimap/1`, a client convention)](protocol/local-tools.md#local-tooling-a-mac-apps-ui-map-uimap1-a-client-convention)

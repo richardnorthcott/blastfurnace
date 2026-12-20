@@ -11,6 +11,16 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **OneDrive and SharePoint by name** (`files.browse`): after signing in, a
+  space admin picks a site, library or folder, or pastes its address, and
+  is told who will be able to read it before anything is followed. Whole
+  libraries are followed through Graph's delta query, with the text of
+  docx, xlsx, pptx, Markdown, CSV and text files. Limits are said in the
+  connection's status, and a sign-in that ran out as `needs sign-in`. Files
+  go on posts as links, or as copies when asked. New actions
+  `files_browse`, `files_choose`, `files_search` and `files_attach`. New
+  connections ask Microsoft for `Sites.Read.All` alone. Connections made
+  before go on listing their one folder, now all of its pages.
 - **The protocol specification**, as its own versioned document:
   [Blastfurnace Protocol 1.0 (draft)](docs/spec/blastfurnace-protocol-1.0.md),
   written from the code with RFC 2119 requirements: canonical JSON, hybrid

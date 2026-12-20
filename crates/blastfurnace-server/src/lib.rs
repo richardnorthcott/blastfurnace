@@ -473,6 +473,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("fields", 1),
     ("files", 1),
     ("files.attachments", 2),
+    ("files.browse", 1),
     ("floor", 1),
     ("flux", 1),
     ("folders", 1),

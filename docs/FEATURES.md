@@ -220,6 +220,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   keeps a card per file in the Library (link, who changed it, and the text
   of documents), readable by the space's members and searchable. Blastfurnace
   only reads. `files`, `files_connect`, `files_sync`.
+- **OneDrive and SharePoint**: pick a site, library or folder by name or by
+  pasting its address, after seeing how many people will be able to read
+  it. The whole of it is followed, with subfolders, renames, moves and
+  deletions, and the text of Word, Excel, PowerPoint, Markdown, CSV and
+  text files is searchable (not PDFs). Put a file on a post as a link, or as a copy when
+  you ask. `files_browse`, `files_choose`, `files_search`, `files_attach`.
 - **Attachments**: any file on a post, a comment or a Library document,
   sent in pieces and checked by its SHA-256, kept encrypted on the server,
   readable only by the space's members, and gone when the post is.

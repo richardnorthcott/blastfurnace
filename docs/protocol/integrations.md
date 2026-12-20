@@ -553,3 +553,100 @@ Client actions: `integration_tokens {all?}`, `integration_token_create
 `integration_token_create` and `space_hook_create` are person-only: never
 offered over MCP.
 
+## File stores: OneDrive and SharePoint (`files.browse`)
+
+A file store of provider `microsoft` signs in as one person and only reads.
+It follows nothing until a space admin chooses a library or folder.
+
+**Connecting.** `POST /v1/files` (`files_connect`) with `{space, provider:
+"microsoft", name, config: {client_id, client_secret, tenant, access?}}`
+answers `{id, status, sign_in, redirect_uri}`. `tenant` is the Directory
+(tenant) ID or a domain of it; without one it is `common`, which a
+single-tenant app refuses. `access` is what Microsoft is asked for:
+
+| `access` | Delegated scopes | Reaches |
+| --- | --- | --- |
+| `sharepoint` (default) | `offline_access Sites.Read.All` | Every site, library and OneDrive the person who signed in can open |
+| `selected` | `offline_access Sites.Selected` | Only sites a SharePoint admin granted this app, and the person can open. Microsoft has no site search for it: paste an address |
+| `onedrive` | `offline_access Files.Read` | The person's own OneDrive |
+
+Sign-in uses PKCE and a state signed for the admin who asked. After it
+the status is `choose a folder`.
+
+**Looking around.** `POST /v1/files/{id}/browse` (`files_browse`), space
+admins on their own device, `{site?, drive?, folder?, query?, url?, next?}`
+answers `{items: [{id, name, kind, url, drive?, site?, size?, modified?,
+by?}], next?, note?}`. `kind` is `site`, `library`, `folder` or `file`.
+
+- With nothing: "My files" (a `library`: the OneDrive of whoever signed
+  in, shown only to them), then the sites the account can see.
+- `site`: its libraries. `drive` (a library's id), and `folder`: what is
+  in it. `query` searches the sites, or the library or folder given.
+- `url`: a SharePoint address pasted from a browser, for a site, library or
+  folder. The answer has that one row. A folder's `drive` is its library.
+  Sharing links (`/:f:/s/…`) may be refused by Microsoft; the address the
+  browser shows after opening one works.
+- `next` is opaque, and good for that connection and person only.
+
+**Choosing.** `POST /v1/files/{id}/choose` (`files_choose`), the same
+people, `{drive, folder? | url, confirm?}`. Without `confirm: true`
+nothing changes and the answer says what following it would mean:
+
+```json
+{"signed_in_as": "Aiko M.", "files": 214, "readers": 12,
+ "readable": {"by": {"space": "s_…", "space_name": "Launch", "count": 11,
+   "people": ["aiko"], "guests": [], "agents": [], "server": ["mori"]},
+   "what": ["the name, folder, link, …"]},
+ "following": {"kind": "folder", "name": "Specs", "url": "https://…", "drive": "b!…", "folder": "01…"},
+ "warning": "Blastfurnace reads as Aiko M. …", "replaces": null, "confirmed": false}
+```
+
+`files` is a count; with `truncated: true` counting stopped there.
+`readers` counts people: the space's members and guests, and the server's
+Maesters and admins, who can read every shelf. With `confirm: true` the
+choice is kept, the answer has no `files`, and reading starts. Choosing
+again takes the old choice's cards out first.
+
+**Whose permissions.** The cards and text are readable by everyone in the
+space, now and later, whether or not SharePoint would let them open the
+file. SharePoint's permissions are those of the person who signed in, and
+are not checked again for each reader. `warning` says so; an app shows it
+before it sends `confirm: true`.
+
+**Following.** The whole library or folder with its subfolders, through
+Graph's delta query: after the first listing only changes are fetched,
+every 30 minutes or on `files_sync`. Renames, moves and deletions are
+followed. When Microsoft forgets the delta link (410) everything is listed
+again. Each file is a card in the Library under `Files/`, with the first
+16,384 characters of the text of txt, md, csv, docx, xlsx and pptx files up
+to 20 MB. PDFs and older Office files get a card without text. `files_sync` answers within 25
+seconds, or `{running: true, status}` while a long listing goes on.
+
+A connection keeps at most 2,000 cards, the newest files first (fewer when
+the Library is nearly full), and keeps track of 100,000 files and folders.
+
+**`GET /v1/files`** (`files`) adds to each store: `browse` (it chooses by
+name), `following`, `signed_in_as`, `notes` (every limit reached and
+anything left unread, in words) and `problem` (why it needs sign-in).
+`status` is `choose a folder`, `needs sign-in`, `waiting`, `error: …`, or a
+count such as `2000 files; limit reached: only the 2000 newest of 5120
+files are kept; …`.
+
+Connections made with `drive` (a path such as `/sites/{site-id}/drive`) or
+`folder`, as before this feature, still list that one folder, without text
+or subfolders, until someone chooses with `files_choose`.
+
+**Files on posts.** `POST /v1/files/search` (`files_search`) `{query?,
+space?, source?, limit?}` finds files by name, folder and who changed them,
+in stores of spaces the caller is in. Each has a `card` (kind `file_link`)
+for `post` or `comment`. `POST /v1/files/{id}/attach` `{file, target,
+copy?}` answers `{card, name, url, file?}`; the action `files_attach`
+signs a comment with it. With `copy: true` the server fetches the file as
+it is now and keeps it like an upload by the caller, under the upload limit,
+and the client signs the `attach`. A store's files go only on posts in its
+own space. Guests and agents attach links, not copies.
+
+A development build (never a release) takes `base`, an
+`http://127.0.0.1:<port>` address, in `config` to stand in for both
+Microsoft's sign-in (`{base}/{tenant}/oauth2/v2.0/…`) and Graph
+(`{base}/v1.0/…`).
