@@ -679,15 +679,12 @@ impl Work<'_> {
                     woke: 0,
                 };
                 bring_comments(&mut cx, Tool::Kintone, &post, list.iter())?;
-                let n = cx.applied.len();
-                if n > 0 {
-                    srv.notify();
-                }
-                Ok(n)
+                Ok(cx.applied.len())
             })
         })
         .await
         .map_err(|_| anyhow!("a comment couldn't be written here"))?;
+        self.srv.notify();
         Ok(())
     }
 
@@ -783,13 +780,12 @@ impl Work<'_> {
                 for k in &gone {
                     deleted(&mut cx, k)?;
                 }
-                let n = cx.applied.len();
-                srv.notify();
-                Ok(n)
+                Ok(cx.applied.len())
             })
         })
         .await
         .map_err(|_| anyhow!("a deleted record's post couldn't be closed"))?;
+        self.srv.notify();
         Ok(())
     }
 }

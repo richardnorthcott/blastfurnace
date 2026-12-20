@@ -292,7 +292,7 @@ fn sync(c: &Client, id: &str) -> Value {
 
 fn feed(c: &Client, space: &str) -> Vec<Value> {
     ok(c, json!({"action": "sync"}));
-    ok(c, json!({"action": "feed", "space": space, "limit": 100}))["posts"]
+    ok(c, json!({"action": "feed", "space": space, "limit": 100}))
         .as_array()
         .unwrap()
         .clone()
@@ -312,6 +312,7 @@ fn post(c: &Client, space: &str, title: &str) -> Value {
 }
 
 fn tasks(c: &Client, space: &str) -> Vec<Value> {
+    ok(c, json!({"action": "sync"}));
     ok(
         c,
         json!({"action": "tasks", "space": space, "include_closed": true}),
@@ -602,7 +603,7 @@ fn an_app_is_mapped_followed_and_written_back() {
         (p["state"].as_str(), card_field(&p, "Status").as_str()),
         (Some("resolved"), "Deleted in Kintone")
     );
-    assert_eq!(p["card"]["actions"], json!([]));
+    assert!(p["card"]["actions"].is_null(), "no buttons left: {p}");
     let t = tasks(&aiko, &space);
     assert_eq!(
         t.iter().find(|t| t["title"] == "急ぎ").unwrap()["status"],
