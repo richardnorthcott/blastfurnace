@@ -144,3 +144,70 @@ fn nodes_show_their_isolation() {
     assert_eq!(v["isolation"][0]["level"], "process");
     assert_eq!(v["isolation"][1]["reason"], "no account");
 }
+
+#[test]
+fn only_the_node_says_what_it_enforced_and_it_stays() {
+    use blastfurnace_proto::policy::{Enforced, Gap};
+    let mut s = Store::memory().unwrap();
+    let (aiko, ken, bot) = (User::new(&s, "aiko"), User::new(&s, "ken"), User::new(&s, "bot"));
+    agent(&s, &bot);
+    space(&mut s, &aiko, S);
+    join(&mut s, &aiko, &ken, Role::Member);
+    join(&mut s, &aiko, &bot, Role::Agent);
+    s.host_apply(&ken.ev(S, post("p_i", "Fix it"))).unwrap();
+    s.host_apply(&ken.ev(
+        S,
+        Op::NodeSet {
+            name: "Mac".into(),
+            runners: vec!["shell".into()],
+            accepting: true,
+            isolation: vec![],
+        },
+    ))
+    .unwrap();
+    let node = ken.key.public().id();
+    s.host_apply(&aiko.ev(
+        S,
+        Op::RunSet {
+            run: "r_i".into(),
+            post: "p_i".into(),
+            request_comment: None,
+            agent: bot.id.clone(),
+            state: RunState::Queued,
+            steps: vec![],
+            summary: None,
+            result_comment: None,
+            node: Some(node),
+        },
+    ))
+    .unwrap();
+    let mut e = Enforced::new(Level::Process, "sandbox-exec", "none");
+    e.gaps.push(Gap::because("memory_gb isn't enforced", "sandbox-exec can't enforce it"));
+    let say = |state: &str, enforced: Option<Enforced>| Op::RunSandbox {
+        run: "r_i".into(),
+        sandbox: "iso_i".into(),
+        name: "This node (sandbox-exec)".into(),
+        local: true,
+        state: state.into(),
+        ends_at: None,
+        skills: vec![],
+        left: None,
+        enforced,
+    };
+    // Not who asked, nor the agent: only the node.
+    let err = s.host_apply(&aiko.ev(S, say("running", Some(e.clone())))).unwrap_err().to_string();
+    assert!(err.contains("only the node"), "{err}");
+    assert!(s.host_apply(&bot.ev(S, say("running", Some(e.clone())))).is_err());
+    s.host_apply(&ken.ev(S, say("running", Some(e.clone())))).unwrap();
+    // "gone" without it keeps what was enforced.
+    s.host_apply(&ken.ev(S, say("gone", None))).unwrap();
+    let w = s.run_work("r_i").unwrap();
+    assert_eq!(w.sandbox.unwrap().state, "gone");
+    let v = w.enforced.unwrap();
+    assert_eq!(v["isolation"]["level"], "process");
+    assert_eq!(v["gaps"][0]["reason"], "sandbox-exec can't enforce it");
+    // A bad level is refused before it's applied.
+    let mut bad = e;
+    bad.isolation.level = "magic".into();
+    assert!(say("running", Some(bad)).validate().is_err());
+}
