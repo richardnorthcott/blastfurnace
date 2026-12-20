@@ -107,7 +107,11 @@ impl Builder {
             pm: it.pm,
             labels: it.labels,
             extra: rec.facts,
-            get: rec.files.into_iter().filter(|f| !f.key.is_empty()).collect(),
+            get: rec
+                .files
+                .into_iter()
+                .filter(|f| !f.key.is_empty())
+                .collect(),
             ..Item::default()
         });
     }
@@ -164,9 +168,10 @@ pub(super) async fn read(
     let (space, api, form) = match &req.connection {
         Some(id) => {
             let (space, api) = kintone_sync::connected(srv, id)?;
-            let form = kintone::read_form(&api).await;
-            kintone_sync::spent(srv, id, &api);
-            (Some(space), api, form?)
+            // An import's requests have their own limit, so a large one
+            // doesn't stop the connection's syncs for the day.
+            let form = kintone::read_form(&api).await?;
+            (Some(space), api, form)
         }
         None => {
             let add = AddReq {
@@ -359,20 +364,12 @@ pub(super) fn attach(
     Ok(())
 }
 
-fn keep(
-    srv: &Shared,
-    api: &Api,
-    f: &FileRef,
-    limit: u64,
-    space: &str,
-    post: &str,
-) -> Result<bool> {
+fn keep(srv: &Shared, api: &Api, f: &FileRef, limit: u64, space: &str, post: &str) -> Result<bool> {
     let got = tokio::runtime::Handle::current().block_on(kintone::download(api, &f.key, limit))?;
     let Some(bytes) = got else { return Ok(false) };
     srv.with_store(|s| {
         let bot = &srv.bot;
-        let file =
-            crate::attachments::keep_bytes(srv, s, &bot.account, &f.name, None, &bytes)?;
+        let file = crate::attachments::keep_bytes(srv, s, &bot.account, &f.name, None, &bytes)?;
         super::apply(
             s,
             bot,

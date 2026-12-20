@@ -127,7 +127,8 @@ statuses mean. A token belongs to one app.
 `site` is `acme.cybozu.com` or `acme.kintone.com`, one name under either
 and nothing else. `project` is the app's number (`12` in
 `https://acme.cybozu.com/k/12/`), `guest/5/12` for an app in guest space 5,
-or the app's whole address.
+or the app's whole address (`https://acme.cybozu.com/k/guest/5/12/`), whose
+host must be `site`'s. Answers have it as `12` or `guest/5/12`.
 
 **A record** is a Request post with a `kintone_record` card and a task.
 

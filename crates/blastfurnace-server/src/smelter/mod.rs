@@ -476,7 +476,10 @@ fn sheets_in(path: &std::path::Path, want: &str, most: usize) -> Result<Vec<Vec<
         ensure!(!list.is_empty(), "invalid: the ZIP has no {want} file");
         return list.iter().map(|e| a.read(e)).collect();
     }
-    ensure!(len <= MAX_TEXT, "too big: the file is over {MAX_TEXT} bytes");
+    ensure!(
+        len <= MAX_TEXT,
+        "too big: the file is over {MAX_TEXT} bytes"
+    );
     let mut v = Vec::with_capacity(len as usize);
     r.take(MAX_TEXT).read_to_end(&mut v)?;
     Ok(vec![v])

@@ -86,25 +86,42 @@ pub fn host_of(site: &str) -> Result<String> {
     Ok(parts.join("."))
 }
 
-/// An app's number and its guest space's, from `12`, `guest/5/12` or the
-/// app's address (`https://example.cybozu.com/k/guest/5/12/`).
+/// An app's number and its guest space's: `12` or `guest/5/12`, as a
+/// connection keeps them.
 pub fn app_of(project: &str) -> Result<(Option<u64>, u64)> {
-    let p = project.trim();
-    let p = p.split_once("/k/").map_or(p, |(_, rest)| rest);
-    let p = p.split(['#', '?']).next().unwrap_or("");
-    let mut parts = p.split('/').filter(|x| !x.is_empty());
-    let mut num = || -> Option<u64> { parts.next()?.parse().ok().filter(|n| *n > 0) };
-    let guest = p.trim_start_matches('/').starts_with("guest/");
-    let found = if guest {
-        let mut rest = p.trim_start_matches('/').split('/').skip(1);
-        let mut num = || -> Option<u64> { rest.next()?.parse().ok().filter(|n| *n > 0) };
-        num().and_then(|g| Some((Some(g), num()?)))
-    } else {
-        num().map(|a| (None, a))
-    };
-    found.context(
-        "invalid: project is the app's number: the 12 in https://example.cybozu.com/k/12/, or guest/5/12 for an app in guest space 5. A Kintone API token belongs to one app and can't list apps",
+    let parts: Vec<&str> = project.trim().trim_matches('/').split('/').collect();
+    let num = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0);
+    match parts[..] {
+        [app] => num(app).map(|a| (None, a)),
+        ["guest", g, app] => num(g).zip(num(app)).map(|(g, a)| (Some(g), a)),
+        _ => None,
+    }
+    .context(
+        "invalid: project is the app's number (the 12 in https://example.cybozu.com/k/12/), or the app's whole address. A Kintone API token belongs to one app and can't list apps",
     )
+}
+
+/// The same from an app's whole address, and its host, checked as a site's
+/// is: `https://example.cybozu.com/k/guest/5/12/`. Pages inside the app
+/// (`show#record=3`) and the mobile address (`/k/m/12/`) name the app too.
+fn address_of(url: &str) -> Result<(String, Option<u64>, u64)> {
+    let odd = "invalid: that isn't a Kintone app's address; open the app and copy its address, such as https://example.cybozu.com/k/12/ or https://example.cybozu.com/k/guest/5/12/";
+    let rest = url.trim();
+    let rest = rest.strip_prefix("https://").unwrap_or(rest);
+    let rest = rest.split(['#', '?']).next().unwrap_or("");
+    let (host, path) = rest.split_once('/').context(odd)?;
+    let host = host_of(host).context(odd)?;
+    let parts: Vec<&str> = path.split('/').filter(|x| !x.is_empty()).collect();
+    let num = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0);
+    let found = match parts[..] {
+        ["k", "guest", g, "m", app, ..] | ["k", "guest", g, app, ..] => {
+            num(g).zip(num(app)).map(|(g, a)| (Some(g), a))
+        }
+        ["k", "m", app, ..] | ["k", app, ..] => num(app).map(|a| (None, a)),
+        _ => None,
+    };
+    let (guest, app) = found.context(odd)?;
+    Ok((host, guest, app))
 }
 
 /// Which app a connection (or an import) is about.
@@ -116,13 +133,21 @@ pub struct Place {
 }
 
 impl Place {
+    /// From a site and an app's number, or its whole address, which has to be
+    /// on that site.
     pub fn parse(site: &str, project: &str) -> Result<Place> {
-        let (guest, app) = app_of(project)?;
-        Ok(Place {
-            host: host_of(site)?,
-            guest,
-            app,
-        })
+        let host = host_of(site)?;
+        let (guest, app) = if project.contains("://") || project.contains("/k/") {
+            let (there, guest, app) = address_of(project)?;
+            ensure!(
+                there == host,
+                "invalid: the app's address is on {there}, not on {host}; site and the address must be the same Kintone"
+            );
+            (guest, app)
+        } else {
+            app_of(project)?
+        };
+        Ok(Place { host, guest, app })
     }
 
     pub fn of(a: &Api) -> Result<Place> {

@@ -243,6 +243,7 @@ fn pm_of(f: &Value, meta: &Fields) -> Pm {
                 })
             })
             .collect(),
+        ..Pm::default()
     }
 }
 

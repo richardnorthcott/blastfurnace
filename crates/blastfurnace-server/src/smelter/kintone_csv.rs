@@ -114,11 +114,7 @@ pub(super) fn read(
     let mut records: Vec<Vec<Vec<String>>> = vec![];
     let mut unnumbered = 0;
     for r in rows {
-        let more = if starts {
-            r[0].trim() != "*"
-        } else {
-            false
-        };
+        let more = if starts { r[0].trim() != "*" } else { false };
         if let (true, Some(last)) = (more, records.last_mut()) {
             last.push(r);
         } else if r.get(num).is_some_and(|v| number(v).is_some()) {
@@ -235,17 +231,16 @@ pub(super) fn read(
         }
     }
     let form = Form {
-        name: known.map_or_else(
-            || format!("Kintone app {}", place.app),
-            |k| k.name.clone(),
-        ),
+        name: known.map_or_else(|| format!("Kintone app {}", place.app), |k| k.name.clone()),
         fields: fields.clone(),
         states,
         actions,
     };
     let r = reader(place, form)?;
     let mut out = Builder::new(&r, limit);
-    out.b.warnings.retain(|w| !w.starts_with("Process management"));
+    out.b
+        .warnings
+        .retain(|w| !w.starts_with("Process management"));
     let mut at: HashMap<u64, usize> = HashMap::new();
     let mut twice = 0;
     for rec in &records {
@@ -261,7 +256,12 @@ pub(super) fn read(
             let list: Vec<Value> = rec
                 .iter()
                 .map(|row| values(&columns, &table.fields, row, &r.place))
-                .filter(|row| row.values().any(|v| !matches!(&v["value"], Value::String(s) if s.is_empty()) && v["value"] != json!([])))
+                .filter(|row| {
+                    row.values().any(|v| {
+                        !matches!(&v["value"], Value::String(s) if s.is_empty())
+                            && v["value"] != json!([])
+                    })
+                })
                 .map(|row| json!({"value": row}))
                 .collect();
             v.insert(table.code.clone(), json!({"value": list}));
@@ -371,9 +371,9 @@ fn values(
         }
         let lines = || v.lines().map(str::trim).filter(|l| !l.is_empty());
         let x = match f.ty.as_str() {
-            "USER_SELECT" | "ORGANIZATION_SELECT" | "GROUP_SELECT" | "STATUS_ASSIGNEE" => lines()
-                .map(|l| json!({"code": l, "name": l}))
-                .collect(),
+            "USER_SELECT" | "ORGANIZATION_SELECT" | "GROUP_SELECT" | "STATUS_ASSIGNEE" => {
+                lines().map(|l| json!({"code": l, "name": l})).collect()
+            }
             "CREATOR" | "MODIFIER" => json!({"code": v, "name": v}),
             "CATEGORY" | "CHECK_BOX" | "MULTI_SELECT" => lines().collect(),
             "FILE" => lines().map(|l| json!({"name": l})).collect(),
@@ -400,7 +400,12 @@ fn comments(
     let col = |names: &[&str]| head.iter().position(|h| is(h, names));
     let (rec, num) = (col(NUMBER), col(COMMENT_NUMBER));
     let who = col(&["posted by", "created by", "投稿者", "作成者"]);
-    let when = col(&["posted datetime", "created datetime", "投稿日時", "作成日時"]);
+    let when = col(&[
+        "posted datetime",
+        "created datetime",
+        "投稿日時",
+        "作成日時",
+    ]);
     let text = col(&["comment", "コメント"]);
     let mut lost = 0;
     for r in &rows[1..] {
@@ -459,17 +464,29 @@ mod tests {
         assert_eq!(it.title, "見積もり①");
         assert_eq!(it.url, "https://example.cybozu.com/k/12/show#record=7");
         let t = it.task.as_ref().unwrap();
-        assert_eq!((t.status.as_str(), t.due.as_deref()), ("処理中", Some("2026-12-25")));
+        assert_eq!(
+            (t.status.as_str(), t.due.as_deref()),
+            ("処理中", Some("2026-12-25"))
+        );
         assert_eq!(b.name_of(&t.assignees[0]), "tanaka");
         assert_eq!(it.pm.as_ref().unwrap().category, "doing");
-        assert!(it.body.contains("| 品名 | 数量 |\n| --- | --- |\n| 椅子 | 4 |\n| 机\\|大 | 2 |"), "{}", it.body);
+        assert!(
+            it.body
+                .contains("| 品名 | 数量 |\n| --- | --- |\n| 椅子 | 4 |\n| 机\\|大 | 2 |"),
+            "{}",
+            it.body
+        );
         assert!(it.body.starts_with("一行目\n二行目"), "{}", it.body);
         assert!(it.body.contains("| 種別 | 新規 |"), "{}", it.body);
         // 9:30 in Japan.
         assert_eq!(iso_of(it.created), "2026-12-01T00:30:00.000Z");
         assert_eq!(it.comments[0].id, "example.cybozu.com:12:7#1");
         assert_eq!(it.comments[0].body, "確認しました @\u{2060}aiko");
-        assert!(b.warnings.iter().any(|w| w.starts_with("1 comments")), "{:?}", b.warnings);
+        assert!(
+            b.warnings.iter().any(|w| w.starts_with("1 comments")),
+            "{:?}",
+            b.warnings
+        );
         let two = &b.items[1];
         assert_eq!(two.task.as_ref().unwrap().assignees.len(), 2);
         assert_eq!(two.pm.as_ref().unwrap().category, "done");

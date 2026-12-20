@@ -136,6 +136,7 @@ fn pm_of(v: &Value) -> Pm {
             .then(|| estimate(v["estimate"].clone()))
             .into_iter()
             .collect(),
+        ..Pm::default()
     }
 }
 

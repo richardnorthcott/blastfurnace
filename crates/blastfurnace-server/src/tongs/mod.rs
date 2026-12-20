@@ -50,7 +50,7 @@ pub mod asana;
 pub mod clickup;
 pub mod jira;
 pub mod kintone;
-mod kintone_sync;
+pub(crate) mod kintone_sync;
 pub mod linear;
 pub mod monday;
 pub(crate) mod pm;

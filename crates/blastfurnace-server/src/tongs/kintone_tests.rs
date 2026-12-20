@@ -112,19 +112,53 @@ fn only_kintones_own_hosts() {
 
 #[test]
 fn apps_and_guest_spaces() {
-    assert_eq!(app_of("12").unwrap(), (None, 12));
-    assert_eq!(app_of("https://example.cybozu.com/k/12/").unwrap(), (None, 12));
-    assert_eq!(app_of("/k/12/show#record=3").unwrap(), (None, 12));
-    assert_eq!(app_of("guest/5/12").unwrap(), (Some(5), 12));
-    assert_eq!(
-        app_of("https://example.cybozu.com/k/guest/5/12/?view=1").unwrap(),
-        (Some(5), 12)
-    );
-    for bad in ["", "abc", "0", "guest/5", "../12", "-1", "guest/x/12"] {
-        assert!(app_of(bad).is_err(), "{bad}");
+    let at = |project: &str| Place::parse("Example.cybozu.com", project);
+    for (p, guest, app) in [
+        ("12", None, 12),
+        ("guest/5/12", Some(5), 12),
+        ("https://example.cybozu.com/k/12/", None, 12),
+        ("https://example.cybozu.com/k/12", None, 12),
+        ("example.cybozu.com/k/12/show#record=3", None, 12),
+        ("https://example.s.cybozu.com/k/12/?view=20", None, 12),
+        ("https://example.cybozu.com/k/m/12/", None, 12),
+        ("https://example.cybozu.com/k/guest/5/12/", Some(5), 12),
+        ("https://example.cybozu.com/k/guest/5/12/?view=1", Some(5), 12),
+        ("https://example.cybozu.com/k/guest/5/m/12/", Some(5), 12),
+    ] {
+        let got = at(p).unwrap();
+        assert_eq!((got.guest, got.app), (guest, app), "{p}");
+        assert_eq!(got.host, "example.cybozu.com");
     }
-    let p = Place::parse("example.cybozu.com", "guest/5/12").unwrap();
-    assert_eq!(p.url(7), "https://example.cybozu.com/k/guest/5/12/show#record=7");
+    for bad in [
+        "",
+        "abc",
+        "0",
+        "-1",
+        "12/13",
+        "guest/5",
+        "guest/x/12",
+        "../12",
+        "https://example.cybozu.com/",
+        "https://example.cybozu.com/k/",
+        "https://example.cybozu.com/k/guest/5/",
+        "https://example.cybozu.com/k/admin/app/flow?app=12",
+        "https://example.cybozu.com/o/12/",
+        "http://example.cybozu.com/k/12/",
+        "https://evil.com/k/12/",
+        "https://evil.com/https://example.cybozu.com/k/12/",
+        "https://example.cybozu.com@evil.com/k/12/",
+        "https://example.cybozu.com:8443/k/12/",
+    ] {
+        assert!(at(bad).is_err(), "{bad}");
+    }
+    let e = at("https://other.cybozu.com/k/12/").unwrap_err().to_string();
+    assert!(e.contains("on other.cybozu.com, not on example.cybozu.com"), "{e}");
+    assert!(at("https://example.kintone.com/k/12/").is_err());
+    let p = at("guest/5/12").unwrap();
+    assert_eq!(
+        p.url(7),
+        "https://example.cybozu.com/k/guest/5/12/show#record=7"
+    );
     assert_eq!(record_of(&p.item(7)).unwrap(), 7);
 }
 
@@ -144,14 +178,20 @@ fn guesses_a_mapping_and_takes_another() {
     let names: Vec<&str> = f.states.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["未処理", "処理中", "完了"]);
     let cats = f.status_map(&HashMap::from([("未処理".into(), "doing".into())]));
-    assert_eq!((cats["未処理"].as_str(), cats["完了"].as_str()), ("doing", "done"));
+    assert_eq!(
+        (cats["未処理"].as_str(), cats["完了"].as_str()),
+        ("doing", "done")
+    );
     let m = FieldMap {
         title_field: Some("kind".into()),
         due_field: Some("".into()),
         ..FieldMap::default()
     };
     let m = f.check_map(Some(&m)).unwrap();
-    assert_eq!((m.title_field.as_deref(), m.due_field), (Some("kind"), None));
+    assert_eq!(
+        (m.title_field.as_deref(), m.due_field),
+        (Some("kind"), None)
+    );
     for bad in [
         json!({"title_field": "papers"}),
         json!({"title_field": "memo", "due_field": "price"}),
@@ -194,7 +234,10 @@ fn a_record_keeps_everything() {
     let it = r.item(&rec(), true);
     assert_eq!(it.id, "example.cybozu.com:12:7");
     assert_eq!(it.key.as_deref(), Some("SALES-7"));
-    assert_eq!(it.title, "見積もり①｜全角 @\u{2060}aiko", "nobody is mentioned");
+    assert_eq!(
+        it.title, "見積もり①｜全角 @\u{2060}aiko",
+        "nobody is mentioned"
+    );
     assert_eq!(it.url, "https://example.cybozu.com/k/12/show#record=7");
     assert_eq!((it.status.as_str(), it.done), ("処理中", false));
     assert_eq!(it.assignees, ["田中 花子"]);
@@ -251,7 +294,10 @@ fn numbers_links_and_lengths_that_dont_fit_stay_in_the_body() {
     v["memo"]["value"] = json!("文".repeat(40_000));
     let it = r.item(&v, true);
     let pm = it.pm.as_ref().unwrap();
-    assert!(!pm.fields.iter().any(|f| f.name == "金額（税込）" || f.name == "Web"));
+    assert!(!pm
+        .fields
+        .iter()
+        .any(|f| f.name == "金額（税込）" || f.name == "Web"));
     assert!(it.body.len() <= 60_000 && it.body.ends_with("the rest is in Kintone.*"));
     let m = it.record.as_ref().unwrap();
     assert!(!m.facts.iter().any(|f| f.1.contains("javascript")));
@@ -269,15 +315,24 @@ fn errors_name_the_permission_and_never_the_content() {
         .to_string()
     };
     let e = refused(403, &body("CB_NO02"), EDIT).to_string();
-    assert!(e.contains("Edit records") && e.contains("Update app"), "{e}");
+    assert!(
+        e.contains("Edit records") && e.contains("Update app"),
+        "{e}"
+    );
     let e = refused(409, &body("GAIA_CO02"), EDIT);
     assert!(e.is::<Conflict>());
     assert!(refused(400, &body("GAIA_CO02"), EDIT).is::<Conflict>());
-    assert!(refused(404, &body("GAIA_RE01"), VIEW).to_string().starts_with("not found"));
-    assert!(refused(302, "", VIEW).to_string().contains("another address"));
+    assert!(refused(404, &body("GAIA_RE01"), VIEW)
+        .to_string()
+        .starts_with("not found"));
+    assert!(refused(302, "", VIEW)
+        .to_string()
+        .contains("another address"));
     for s in [400, 401, 403, 404, 500, 520] {
         let e = refused(s, &body("CB_VA01"), VIEW).to_string();
         assert!(!e.contains("田中"), "{e}");
     }
-    assert!(refused(400, &body("CB_VA01"), EDIT).to_string().contains("about by"));
+    assert!(refused(400, &body("CB_VA01"), EDIT)
+        .to_string()
+        .contains("about by"));
 }
