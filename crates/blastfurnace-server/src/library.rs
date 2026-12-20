@@ -202,6 +202,8 @@ pub fn scribe(srv: &Server, s: &Store) -> Result<usize> {
          LEFT JOIN accounts ag ON ag.id = r.agent LEFT JOIN accounts rq ON rq.id = r.requested_by
          LEFT JOIN nodes nd ON nd.space = r.space AND nd.device = r.node
          WHERE r.state IN ('done', 'failed', 'stopped') AND r.updated_at > ?1
+           -- not runs that only follow a T3 Code thread
+           AND NOT (r.agent = r.requested_by AND coalesce(json_extract(p.card, '$.kind'), '') = 't3_thread')
          ORDER BY r.updated_at LIMIT 100",
     )?;
     type Row = (

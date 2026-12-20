@@ -647,10 +647,15 @@ impl crate::Server {
                 result_comment: result,
                 node: None,
             };
-            self.apply_as_bot(
+            // Refused when it was paused, or its commission stopped, just now:
+            // leave it, and go on with the others.
+            if let Err(e) = self.apply_as_bot(
                 &space,
                 set(RunState::Running, "Working on it on the server", None),
-            )?;
+            ) {
+                crate::report!("ai: run {} didn't start: {e:#}", run.id);
+                continue;
+            }
             // Status reactions on the ask: 👀 picked up, then ✅ or ❌.
             let target = run
                 .request_comment

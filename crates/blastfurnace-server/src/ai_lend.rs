@@ -1504,6 +1504,11 @@ pub fn check(s: &Store, account: &str, device: &str, run: &str) -> Result<Value>
         r.node.as_deref() == Some(device),
         "forbidden: that run isn't placed on this device"
     );
+    // Its commission is stopped: wait, whoever asked for the run.
+    if r.held {
+        return Ok(json!({"allowed": false, "borrowed": false, "wait": true,
+                         "reason": "the run's commission is stopped"}));
+    }
     if r.requested_by.id == account {
         return Ok(json!({"allowed": true, "borrowed": false}));
     }

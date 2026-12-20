@@ -21,6 +21,7 @@ mod avatars;
 mod cards;
 mod chat;
 mod checks;
+mod commissions;
 mod communities;
 pub mod discover;
 mod e2ee;
@@ -100,6 +101,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("code_workspace", 1),
     ("comments", 1),
+    ("commissions", 1),
     ("community", 1),
     ("community.directory", 2),
     ("community.templates", 1),
@@ -646,6 +648,8 @@ mod tests_ai_lend;
 mod tests_avatars;
 #[cfg(test)]
 mod tests_checks;
+#[cfg(test)]
+mod tests_commissions;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

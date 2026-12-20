@@ -783,6 +783,11 @@ impl Store {
 
     /// The `commission_set` that only stops a commission or starts it again.
     fn stop_op(&self, r: &Row, stopped: bool) -> Result<Op> {
+        // The event carries the words too, and mustn't wipe them.
+        ensure!(
+            !r.title.is_empty() && r.title != UNREADABLE && r.brief != UNREADABLE,
+            "invalid: this device can't read the commission's words, so it can't sign for it; use another device, or control its runs one by one"
+        );
         let keep = |p: &String| self.live_post(&r.space, p);
         Ok(Op::CommissionSet {
             commission: r.id.clone(),

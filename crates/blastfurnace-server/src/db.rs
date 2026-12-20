@@ -521,6 +521,9 @@ pub fn bot(s: &Store) -> Result<Bot> {
     if s.account("a_furnace")?.is_none() {
         create_account(s, BOT_HANDLE, "Furnace", None, false, true)?;
     }
+    // The engine lets this account, alone of the agents, make commissions
+    // for groups it brings in (T3 Code's).
+    s.meta_set(blastfurnace_engine::INTEGRATION_KEY, "a_furnace")?;
     register_device(s, "a_furnace", &key.public().to_b64(), "server")?;
     Ok(Bot {
         account: "a_furnace".into(),

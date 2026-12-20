@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// The answer for a plan: what it says, and the ops to sign.
-fn signable(plan: FloorPlan) -> Value {
+pub(crate) fn signable(plan: FloorPlan) -> Value {
     let mut out = plan.out;
     out["sign"] = json!(plan
         .ops
@@ -131,6 +131,9 @@ struct StartB {
     title: Option<String>,
     #[serde(default)]
     post: Option<String>,
+    /// The commission the runs join (feature `commissions`).
+    #[serde(default)]
+    commission: Option<String>,
 }
 
 async fn start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>) -> ApiResult {
@@ -147,6 +150,7 @@ async fn start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>) -
                     node.as_deref(),
                     b.title.as_deref(),
                     b.post.as_deref(),
+                    b.commission.as_deref(),
                 )
                 .map(signable)
             })

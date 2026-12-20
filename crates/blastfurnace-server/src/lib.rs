@@ -24,6 +24,7 @@ pub mod budgets;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
+pub mod commissions;
 pub mod community;
 pub mod connect;
 pub mod dashboard;
@@ -69,6 +70,7 @@ pub mod skills;
 pub mod slack;
 pub mod smelter;
 pub mod spend;
+pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
 pub mod tls;
@@ -393,6 +395,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(onboarding::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
+        .merge(commissions::routes())
         .merge(floor::routes())
         .merge(tuyeres::routes())
         .merge(radicle::routes())
@@ -453,6 +456,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("code_workspace", 1),
     ("comments", 1),
+    ("commissions", 1),
     ("community", 1),
     ("community.directory", 2),
     ("community.templates", 1),

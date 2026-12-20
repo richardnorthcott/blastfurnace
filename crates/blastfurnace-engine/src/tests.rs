@@ -1863,6 +1863,8 @@ fn floor_pause_is_kept_and_reviews_requeue() {
     assert_eq!(f[0].review.as_ref().unwrap().state, "accepted");
 }
 
+#[path = "commissions_tests.rs"]
+mod commissions_tests;
 #[path = "roles_tests.rs"]
 mod roles_tests;
 

@@ -14,7 +14,7 @@ const SECRET: &str = "launch codes tango-foxtrot";
 
 /// Every text value in every table of a server's database, decrypted with
 /// its key: what the server could read.
-fn server_text(dir: &std::path::Path) -> String {
+pub(crate) fn server_text(dir: &std::path::Path) -> String {
     let s = blastfurnace_engine::Store::open(&dir.join("server.db"), &[9u8; 32]).unwrap();
     let tables: Vec<String> = s
         .conn()
