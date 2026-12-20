@@ -279,6 +279,50 @@ with the redirect address `<public-url>/v1/files/oauth`, and give the client
 id and secret when connecting. Notion can also use an integration secret,
 and Confluence an API token with the account's email.
 
+#### OneDrive and SharePoint
+
+Blastfurnace needs an app registration of your own in Microsoft Entra. It
+only reads. Someone who may register apps does this once:
+
+1. Open [entra.microsoft.com](https://entra.microsoft.com), then **Entra
+   ID** > **App registrations** > **New registration**.
+2. Give it a name people will recognise on Microsoft's consent page, such
+   as "Blastfurnace file reader". Under supported account types choose
+   **Single tenant only**. Register.
+3. On the app's **Overview**, copy the **Application (client) ID** and the
+   **Directory (tenant) ID**.
+4. **Authentication** > **Add Redirect URI** > **Web**, and enter
+   `<public-url>/v1/files/oauth` exactly, for example
+   `https://forge.example.com/v1/files/oauth`.
+5. **Certificates & secrets** > **New client secret**. Copy its **Value**
+   at once (not the Secret ID); it is shown only then. It lasts 24 months
+   at most: note the date, because the connection stops when it ends.
+6. **API permissions** > **Add a permission** > **Microsoft Graph** >
+   **Delegated permissions**, and add `offline_access` and one of:
+   - `Sites.Read.All`, for any site the person who signs in can open
+     (`access: sharepoint`, the default);
+   - `Sites.Selected`, for only the sites an admin lists (`access:
+     selected`). A SharePoint admin must also grant the app `read` on each
+     site (`POST /sites/{site-id}/permissions` in Graph), and you paste the
+     site's address, as Microsoft has no search for this permission;
+   - `Files.Read`, for one person's own OneDrive (`access: onedrive`).
+
+   `User.Read`, which Microsoft adds by itself, isn't needed.
+7. **Grant admin consent for (your organization)** on the same page. In
+   most organizations `Sites.Read.All` needs this, because Microsoft's
+   default policy doesn't let people approve it themselves.
+
+Then, in Smithy or with `files_connect`, give the client ID, the secret's
+Value and the Directory (tenant) ID, and sign in. **Sign in with an
+account that can open only what the space should read**: Blastfurnace reads
+as that person, and everyone in the space can read what it brings. Last,
+choose a library or folder. Before anything is read you see how many files
+it holds and how many people will be able to read them.
+
+If the status becomes `needs sign-in`, the sign-in ran out or was
+withdrawn; sign in again and it carries on. "The app's client secret has
+expired" means step 5 again, then connecting again.
+
 ### Uploads and screen recordings
 
 Files go up in pieces and are encrypted as they reach the disk; a request

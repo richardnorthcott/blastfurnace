@@ -125,7 +125,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::ai_lend::SCHEMA)?;
     s.conn().execute_batch(crate::workflow::SCHEMA)?;
     s.conn().execute_batch(crate::forms::SCHEMA)?;
-    s.conn().execute_batch(crate::files::SCHEMA)?;
+    crate::files::migrate(s)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
     s.conn().execute_batch(crate::skills::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
