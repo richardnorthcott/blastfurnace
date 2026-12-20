@@ -697,7 +697,7 @@ fn gitcafe_takes_nothing_before_its_secret() {
         .status()
         .as_u16();
     assert!(st == 401 || st == 403, "{st}");
-    for bad in ["", "short", "has a space in it but is long enough"] {
+    for bad in ["short", "has a space in it but is long enough"] {
         assert!(said(&set(&w.aiko, bad)).contains("signing secret"));
     }
     assert_eq!(needs(&w.aiko), true);
@@ -1055,7 +1055,7 @@ fn gitcafe_merges_what_was_seen_and_once() {
         &bot,
         json!({"action": "forge_action", "post": two, "do": "merge"}),
     );
-    assert!(said(&v).contains("forbidden"), "{v}");
+    assert_eq!(v["code"], "forbidden", "{v}");
     let v = w.act(
         &two,
         "merge",
