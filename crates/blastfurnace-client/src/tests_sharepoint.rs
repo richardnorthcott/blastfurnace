@@ -524,6 +524,14 @@ fn names(v: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Whether an error is of this kind: its code, or how it starts.
+fn is(e: &Value, kind: &str) -> bool {
+    e["code"]
+        .as_str()
+        .is_some_and(|c| c.replace('_', " ") == kind)
+        || e["error"].as_str().unwrap().starts_with(kind)
+}
+
 #[test]
 fn choosing_by_name_or_address() {
     let (url, _sd, _d, aiko, ken, space) = setup();
@@ -672,12 +680,12 @@ fn choosing_by_name_or_address() {
     // Only someone who runs the space looks around and chooses.
     for a in [choose.clone(), b(json!({}))] {
         let e = err(&ken, a);
-        assert!(e["error"].as_str().unwrap().starts_with("forbidden"), "{e}");
+        assert!(is(&e, "forbidden"), "{e}");
     }
     // Another admin: the libraries, but not Aiko's own OneDrive.
     ok(
         &aiko,
-        json!({"action": "set_role", "space": space, "account": "ken", "handle": "ken", "role": "admin"}),
+        json!({"action": "add_member", "space": space, "handle": "ken", "role": "admin"}),
     );
     let t = ok(&ken, b(json!({})));
     assert_eq!(names(&t), ["Team", "Sales"], "{t}");
@@ -1073,7 +1081,7 @@ fn files_on_posts() {
     assert!(a["files"].is_null());
     assert_eq!(ms.lock().unwrap().downloads.len(), before);
     ok(&aiko, json!({"action": "sync"}));
-    let t = ok(&aiko, json!({"action": "thread", "post": post}));
+    let t = ok(&aiko, json!({"action": "tree", "post": post}));
     assert!(t.to_string().contains("file_link"), "{t}");
     let b = comment_bodies(&aiko, post.as_str().unwrap());
     assert!(
@@ -1117,7 +1125,7 @@ fn files_on_posts() {
         &ken,
         json!({"action": "files_attach", "post": post, "source": id, "file": "A8", "copy": true}),
     );
-    assert!(e["error"].as_str().unwrap().starts_with("too big"), "{e}");
+    assert!(is(&e, "too big"), "{e}");
     assert_eq!(ms.lock().unwrap().downloads.len(), n);
 
     // Another space's post, and someone who isn't in the space.
@@ -1131,7 +1139,7 @@ fn files_on_posts() {
         &ken,
         json!({"action": "files_attach", "post": p2, "source": id, "file": "A2"}),
     );
-    assert!(e["error"].as_str().unwrap().starts_with("forbidden"), "{e}");
+    assert!(is(&e, "forbidden"), "{e}");
     err(
         &ken,
         json!({"action": "files_attach", "post": post, "source": id, "file": "A5"}),
@@ -1148,7 +1156,7 @@ fn files_on_posts() {
         &ken,
         json!({"action": "files_attach", "post": p2, "source": id, "file": "A2"}),
     );
-    assert!(e["error"].as_str().unwrap().starts_with("not found"), "{e}");
+    assert!(is(&e, "not found"), "{e}");
     err(&ken, json!({"action": "files_browse", "id": id}));
 }
 

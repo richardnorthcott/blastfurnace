@@ -1432,7 +1432,7 @@ fn settle(s: &Store, job: &Job, st: &mut Progress) -> Result<bool> {
         } else if *path != was {
             s.conn().execute(
                 "UPDATE srv_sp_items SET path = ?3 WHERE source = ?1 AND item = ?2",
-                params![id, item, path],
+                params![id, item, &*path],
             )?;
         }
     }
