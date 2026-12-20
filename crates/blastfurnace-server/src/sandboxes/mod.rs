@@ -263,6 +263,8 @@ pub(crate) struct Sb {
     pub still: bool,
     pub stop: Option<String>,
     pub left: Option<blastfurnace_proto::RunLeft>,
+    /// The result comment, once posted (kept for a retried collect).
+    #[allow(dead_code)]
     pub comment: Option<String>,
 }
 
@@ -711,7 +713,7 @@ pub struct ConnectB {
 }
 
 /// Present (even as null) versus left out.
-pub(crate) fn some<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     d: D,
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
@@ -1500,7 +1502,7 @@ pub fn stop(s: &Store, who: &str, id: &str) -> Result<Value> {
 }
 
 /// `sandbox_extend`: more time, within the provider's limits.
-pub fn extend(s: &Store, who: &str, id: &str, minutes: i64, now: i64) -> Result<(Value, Option<(Sb, Prov)>)> {
+pub(crate) fn extend(s: &Store, who: &str, id: &str, minutes: i64, now: i64) -> Result<(Value, Option<(Sb, Prov)>)> {
     let x = sb(s, id)?.context("not found: no such sandbox")?;
     ensure!(
         s.role(&x.space, who)?.is_some() || db::is_admin(s, who)?,

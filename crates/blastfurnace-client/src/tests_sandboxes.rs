@@ -498,3 +498,95 @@ fn a_revoked_skill_or_a_stopped_commission_ends_the_sandbox() {
     let est = ok(&w.aiko, json!({"action": "commissions", "commission": cm}));
     assert!(est[0]["usd_estimate"].is_number(), "{est}");
 }
+
+/// Isolation (feature `isolation`): server floors a space can't loosen,
+/// agents never setting a policy, the setting kept to admins, and starts
+/// refused when no node can meet the minimum.
+#[test]
+fn isolation_floors_policies_and_refusals() {
+    let w = world(json!(null));
+    // The setting: a new server never runs without isolation.
+    let st = ok(&w.ken, json!({"action": "isolation_settings"}));
+    assert_eq!(st["minimum"], "account");
+    assert_eq!(st["allow_none"], false);
+    assert_eq!(st["can_change"], false);
+    assert_eq!(ok(&w.aiko, json!({"action": "isolation_settings"}))["can_change"], true);
+    let e = err(&w.ken, json!({"action": "isolation_set", "minimum": "vm"}));
+    assert!(e.to_string().contains("forbidden"), "{e}");
+    let e = err(&w.aiko, json!({"action": "isolation_set", "minimum": "none"}));
+    assert!(e.to_string().contains("allow_none"), "{e}");
+    let st = ok(&w.aiko, json!({"action": "isolation_set", "minimum": "process"}));
+    assert_eq!(st["minimum"], "process");
+
+    // The server's floor for every agent, then a looser space policy.
+    ok(
+        &w.aiko,
+        json!({"action": "agent_policy_set", "agent": "*", "network": "none", "max_minutes": 30,
+               "credentials": ["GITHUB_TOKEN"]}),
+    );
+    ok(
+        &w.aiko,
+        json!({"action": "agent_policy_set", "agent": "@builder", "space": w.space, "network": "open",
+               "max_minutes": 600, "credentials": ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"],
+               "files": {"write": ["src"]}}),
+    );
+    let p = ok(&w.ken, json!({"action": "agent_policy", "agent": "@builder", "space": w.space}));
+    assert_eq!(p["policy"]["network"], "open", "the space's own, as set");
+    assert_eq!(p["effective"]["network"], "none", "the floor holds");
+    assert_eq!(p["effective"]["max_minutes"], 30);
+    assert_eq!(p["effective"]["credentials"], json!(["GITHUB_TOKEN"]));
+    assert_eq!(p["effective"]["files"]["write"], json!(["src"]), "the space tightened it");
+    assert_eq!(p["effective"]["isolation_min"], "process");
+    assert_eq!(p["floor"], "process");
+    assert_eq!(p["credentials_available"], json!(["GITHUB_TOKEN"]));
+
+    // An agent never sets a policy: not its own, not over MCP, not
+    // server-wide.
+    let e = err(
+        &w.builder,
+        json!({"action": "agent_policy_set", "agent": "@builder", "space": w.space, "network": "open"}),
+    );
+    assert!(e.to_string().contains("own policy") || e.to_string().contains("agent"), "{e}");
+    let e = err(&w.builder, json!({"action": "agent_policy_set", "agent": "*", "network": "open"}));
+    assert!(e.to_string().contains("forbidden"), "{e}");
+    let mcp = crate::mcp::handle(
+        &w.aiko,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_policy_set",
+            "arguments": {"agent": "@builder", "space": w.space, "network": "open"}}}),
+    );
+    assert!(mcp.to_string().contains("gents may not") || mcp.to_string().contains("person"), "{mcp}");
+    // A member who isn't an admin can't either.
+    let e = err(
+        &w.ken,
+        json!({"action": "agent_policy_set", "agent": "@builder", "space": w.space, "network": "open"}),
+    );
+    assert!(e.to_string().contains("admins"), "{e}");
+    let p = ok(&w.aiko, json!({"action": "agent_policy", "agent": "@builder", "space": w.space}));
+    assert_eq!(p["effective"]["network"], "none");
+
+    // No node here can keep a run apart: the check says so before
+    // anything starts.
+    let c = ok(
+        &w.aiko,
+        json!({"action": "sandbox_check", "space": w.space, "agents": ["@builder"], "ask": "x"}),
+    );
+    assert_eq!(c["can_start"], false, "{c}");
+    assert!(c["reason"].as_str().unwrap().contains("process"), "{c}");
+    // A node that offers sandbox-exec meets it.
+    ok(
+        &w.ken,
+        json!({"action": "offer_node", "name": "Mac", "runners": ["shell"], "space": w.space,
+               "isolation": [{"level": "process", "backend": "sandbox-exec", "ready": true,
+                              "gaps": ["can't cap memory"]}]}),
+    );
+    let nodes = ok(&w.aiko, json!({"action": "nodes", "space": w.space}));
+    assert_eq!(nodes[0]["isolation"][0]["backend"], "sandbox-exec");
+    let c = ok(
+        &w.aiko,
+        json!({"action": "sandbox_check", "space": w.space, "agents": ["@builder"], "ask": "x"}),
+    );
+    assert_eq!(c["can_start"], true, "{c}");
+    assert_eq!(c["isolation"], "process");
+    assert_eq!(c["enforced_preview"]["isolation"]["backend"], "sandbox-exec");
+    assert_eq!(c["gaps"][0]["text"], "can't cap memory");
+}

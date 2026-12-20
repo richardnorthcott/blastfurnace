@@ -113,7 +113,7 @@ impl Backend for NoIsolation {
     fn can_hold_to_proxy(&self) -> bool {
         false
     }
-    fn prepare(&self, plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
+    fn prepare(&self, _plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
         Ok(Prepared {
             prefix: vec![],
             enforced: enforced(Level::None, "none", "open", Files::default(), Limits::default(), vec![NONE_GAP.into()]),
@@ -181,11 +181,10 @@ pub fn choose<'a>(
             && b.offer().ready
     };
     let ok: Vec<&Box<dyn Backend>> = all.iter().filter(fits).collect();
-    let pick = settings
+    let by_default = settings
         .default
-        .and_then(|d| ok.iter().find(|b| b.level() == d))
-        .or_else(|| ok.iter().max_by_key(|b| b.level()));
-    if let Some(b) = pick {
+        .and_then(|d| ok.iter().copied().find(|b| b.level() == d));
+    if let Some(b) = by_default.or_else(|| ok.iter().copied().max_by_key(|b| b.level())) {
         return Ok(b.as_ref());
     }
     let why: Vec<String> = all
@@ -434,7 +433,19 @@ pub fn for_run(
     let plan = Plan {
         checkout: checkout.to_path_buf(),
         home,
-        extra_read: program_dir(program, std::env::var("PATH").ok().as_deref()).into_iter().collect(),
+        // The agent's own program, and folders the node's owner names
+        // (`BLASTFURNACE_ISOLATION_READ`, separated by `:`), say for a
+        // runtime under the home folder.
+        extra_read: program_dir(program, std::env::var("PATH").ok().as_deref())
+            .into_iter()
+            .chain(
+                std::env::var("BLASTFURNACE_ISOLATION_READ")
+                    .unwrap_or_default()
+                    .split(':')
+                    .filter(|p| p.starts_with('/'))
+                    .map(PathBuf::from),
+            )
+            .collect(),
         policy,
         ai_hosts,
     };

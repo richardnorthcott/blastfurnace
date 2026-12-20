@@ -63,7 +63,7 @@ pub fn ok_branch(b: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'_' | b'.' | b'+' | b'#'))
 }
 
-pub fn target(s: &Store, who: &str, r: &Repo) -> Result<Target> {
+pub(crate) fn target(s: &Store, who: &str, r: &Repo) -> Result<Target> {
     hook_target(s, who, &r.hook, &r.repo)
 }
 
@@ -115,7 +115,7 @@ async fn tip(t: &Target, branch: Option<&str>) -> Result<(String, String)> {
 
 /// An archive of the code as it is now, with the branch and commit noted
 /// in `r`.
-pub async fn fetch(t: &Target, r: &mut Repo) -> Result<Vec<u8>> {
+pub(crate) async fn fetch(t: &Target, r: &mut Repo) -> Result<Vec<u8>> {
     let (branch, base) = tip(t, r.branch.as_deref()).await?;
     let u = repo_url(t);
     let url = match t.forge.as_str() {
@@ -163,7 +163,7 @@ pub async fn fetch(t: &Target, r: &mut Repo) -> Result<Vec<u8>> {
 }
 
 /// Puts the changes on a new branch, as one commit.
-pub async fn push(
+pub(crate) async fn push(
     t: &Target,
     r: &Repo,
     branch: &str,

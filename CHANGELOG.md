@@ -20,6 +20,19 @@ All notable changes are recorded here. The format follows
   `sandbox_update`, `sandbox_disconnect`, `sandbox_check`, `sandboxes`,
   `sandbox_stop`, `sandbox_extend`; spend kind `sandbox`; worker options
   `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`.
+- **Agent isolation** (`isolation`): every run on a node is kept apart by
+  the operating system at a level (`none`, `account`, `process`,
+  `container`, `vm`, `cloud`); new servers use the strongest a node can
+  enforce and never none unless an admin allows it, and a node that can't
+  meet the minimum refuses the run. New op `agent_policy_set` (a space's
+  policy for an agent: files, network, credentials, time and resources;
+  never set by an agent), `node_set` gains `isolation` (what a node can
+  enforce), `run_sandbox` gains `enforced` (what it did, with gaps; runs
+  show it); both in engine migration 18. Actions `isolation_settings`,
+  `isolation_set`, `agent_policy`, `agent_policy_set`; `sandbox_check`
+  answers for any start. macOS `sandbox-exec` with a host filter for
+  `ai_only`; a dedicated macOS account, Linux bubblewrap with seccomp and
+  Windows Sandbox are built but not yet tried on a real machine.
 - **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
   client and tries them together, restart included, then runs the
   conformance suite against them; `scripts/check.sh` runs it and lists any

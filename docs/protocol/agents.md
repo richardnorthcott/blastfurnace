@@ -1142,6 +1142,70 @@ Binary files (images and the like) can't be carried yet.
 
 
 
+## Isolation (`isolation`)
+
+Every run is kept apart from the rest of its node by the operating system,
+at a **level**, weakest first: `none` (the node's own account), `account`
+(a dedicated account), `process` (macOS `sandbox-exec`), `container`
+(Linux bubblewrap with seccomp; Docker sandboxes), `vm` (Apple's
+`container`; Windows Sandbox, configuration only), `cloud` (Boat).
+
+**The setting** (`isolation_settings`, `isolation_set`, server admins in
+person): `{default: level|null, minimum: level, allow_none: bool}`. A new
+server: `{default: null, minimum: account, allow_none: false}`, which is
+the strongest level the node can enforce and never none. `none` needs
+`allow_none`, and every such run carries a warning in its gaps.
+
+**A policy per agent**, `{isolation_min?, files?: {read?, write?},
+network?: none|ai_only|open|[hosts], credentials?: [names], max_minutes?,
+cpus?, memory_gb?, disk_gb?, processes?}`. Paths are inside the run's
+checkout (`.` is all of it); home folders, keys, keychains and other
+repositories are never given. In a space it's the event below; server-wide
+it's kept by the server (`agent_policy_set` without `space`, for one agent
+or `*`). What a run gets is the stricter of the two, limit by limit:
+lists intersect, numbers take the smaller, network the narrower
+(`none` < hosts < `ai_only` < `open`), the level the higher, and at least
+the server's minimum. Left out means no limit from there; a network left
+out everywhere is `ai_only`; credentials left out everywhere are none
+(an ACP agent then gets those its `acp.json` names).
+
+`agent_policy_set {agent, policy}` (space event, not sealable: the host
+enforces it). Rules, on every replica: the author is not an agent, and not
+the agent named. On the host: the author is a space admin, and the agent
+is one in the space. The latest by sequence number stands.
+
+**Nodes** add `isolation: [{level, backend, ready, reason?, gaps:
+[text]}]` to `node_set`: what the node can enforce, ready or not and why.
+
+**Enforcement** is the node's: before a run it fetches the setting and the
+effective policy (`agent_policy`), picks the level (the setting's default
+if it has it, else its strongest, never below the minimum), and refuses
+the run with the reason when it can't. It then signs a `run_sandbox` for
+the run (sandbox `iso_…`, `local: true`, state `running`, then `gone`)
+with `enforced`:
+
+```json
+{"isolation": {"level": "process", "backend": "sandbox-exec"},
+ "network": "ai_only",
+ "files": {"read": ["."], "write": ["src"]},
+ "limits": {"max_minutes": 60},
+ "credentials": ["ANTHROPIC_API_KEY"],
+ "gaps": [{"text": "memory_gb isn't enforced", "reason": "sandbox-exec can't enforce it"}]}
+```
+
+A limit is left out of `limits` when it isn't enforced, with a gap saying
+so. Sandboxes (below) sign `enforced` too: `container`/`vm` for local
+ones, `cloud` for Boat, with their open network as a gap. `runs` rows show
+it as `enforced`. `sandbox_check` answers for any start, sandbox or not:
+`{isolation, enforced_preview, gaps: [{text, reason?}], can_start,
+reason?}` from the nodes' offers and the effective policy.
+
+Not yet tried on a real machine: the `account` level, bubblewrap and
+Windows Sandbox (their configuration is checked by unit tests). macOS
+`sandbox-exec` is tested for real: a write outside the checkout fails, a
+neighbouring file can't be read, and with `network: "none"` nothing
+connects.
+
 ## Sandboxes (`sandboxes`)
 
 An agent run can work in a **sandbox**: a machine of its own for that one

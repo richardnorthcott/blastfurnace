@@ -71,7 +71,7 @@ fn admin_in_person(s: &Store, who: &str, device: &str, what: &str) -> Result<()>
 
 #[derive(Deserialize, Default)]
 pub struct SetB {
-    #[serde(default, deserialize_with = "crate::sandboxes::some")]
+    #[serde(default, deserialize_with = "crate::sandboxes::present")]
     pub default: Option<Option<Level>>,
     #[serde(default)]
     pub minimum: Option<Level>,
@@ -248,7 +248,13 @@ pub fn preview(s: &Store, viewer: &str, agent: &str, space: &str, node: Option<&
     let mut why = String::new();
     for n in nodes
         .iter()
-        .filter(|n| n.accepting && node.is_none_or(|d| d == n.device))
+        // Nodes that only run sandboxes don't take ordinary runs.
+        .filter(|n| {
+            n.accepting
+                && node.is_none_or(|d| d == n.device)
+                && (n.runners.is_empty()
+                    || !n.runners.iter().all(|r| r.starts_with(blastfurnace_engine::SANDBOX_RUNNER)))
+        })
     {
         match choose_offer(&n.isolation, &st, &p) {
             Ok(o) if best.as_ref().is_none_or(|b| o.level > b.level) => best = Some(o),

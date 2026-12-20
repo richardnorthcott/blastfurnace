@@ -747,9 +747,11 @@ the node keeps it to the run:
   needs the person's confirmation in apps, and no answer within ten
   minutes is a no. Anyone could post a lookalike card; `run_permission`
   only answers the newest card from the run's own node.
-- The agent can still do anything its operating-system user can within
-  what it's allowed: use a checkout and an account you're happy for it to
-  use, and prefer the private folder for runs that don't need one.
+- Without isolation, the agent can do anything its operating-system
+  account can. That is no longer the default: every run is kept apart at
+  the strongest level its node can enforce, at least the server's minimum,
+  or refused (see Agent isolation below). Only an admin's explicit
+  `allow_none` lets a run go without, and such runs show a warning.
 
 ## Lent AI
 
@@ -813,6 +815,54 @@ A member can lend the AI on one of their nodes to teammates (feature
   the lender stops their run.
 - **Audit.** Offers set, paused and withdrawn, requests, approvals,
   declines, each start and each finish are in the server's audit log.
+
+## Agent isolation
+
+Runs on nodes are kept apart from the rest of the node by the operating
+system (feature `isolation`, [agents.md](protocol/agents.md#isolation-isolation)).
+The server's setting says the minimum level and which to prefer; each
+agent has a policy (files, network, credentials, time, CPUs, memory,
+disk, processes) that space admins set as a signed event and server admins
+floor server-wide. The stricter of the floor and the space's policy wins,
+limit by limit, so a space can tighten the floor but never loosen it. No
+agent can set a policy, its own least of all: every replica refuses it, not
+only the host (OWASP's excessive agency and privilege escalation).
+
+A node enforces it, since it runs the agent, and signs what it actually
+enforced on the run (`enforced`), gaps included, so a reviewer sees it. A
+node that can't meet a run's minimum refuses the run with the reason; it
+never runs it with less. Without an answer from the server, a node uses
+the strict default.
+
+| Level | How | Keeps out | Still possible |
+| --- | --- | --- | --- |
+| `none` | The node's own account | Nothing | Everything the account can do. Only with `allow_none`; a warning on every run |
+| `account` | A dedicated macOS account through `sudo`, the run's folders shared with one group | Other accounts' private files, the keychain and home of the node's account | World-readable files; any network; no caps on memory, CPUs or processes. Not yet tried on a real machine |
+| `process` | macOS `sandbox-exec`, a profile per run | Reading home folders, other users, volumes, per-user temporary folders and keychains; writing anywhere but the checkout's allowed folders and the run's home; the keychain service, the pasteboard, signals to other processes; the network (none, or only the host filter) | Whether a file exists, its size and dates; memory, CPUs and processes aren't capped; a flaw in the macOS sandbox or kernel |
+| `container` | Linux bubblewrap with a seccomp filter; Docker for sandboxes | The host's files but a read-only system and the checkout; other processes; mounting, debugging, kernel keys and modules, namespaces, BPF; the network with `none` | CPUs (needs cgroups); memory is per process; a kernel flaw. Bubblewrap is not yet tried on a real machine |
+| `vm` | Apple's `container` for sandboxes; Windows Sandbox (configuration only, not used for runs yet) | The node's kernel too | What the machine's network reaches |
+| `cloud` | A disposable cloud machine (Boat) | The node entirely | The code and the ask go to the provider; outbound network is open |
+
+`network: "ai_only"` (the default) and named hosts are enforced on macOS
+with a host filter: a CONNECT proxy on 127.0.0.1 that tunnels only to the
+allowed names, and the sandbox lets the agent connect to that port and
+nothing else, so a program that ignores the proxy reaches nothing. On
+bubblewrap, `ai_only` can't be held (a new network namespace can't reach
+the host's filter) and the run says so in its gaps; `none` is enforced.
+
+Credentials: the agent gets the few variables every run needs, its own
+home and temporary folder (removed after the run), and the variables its
+policy names, from the node's environment. Nothing else of the node's
+environment, not `SSH_AUTH_SOCK`, not the node's Blastfurnace folder or
+key (so an isolated agent can't call `blastfurnace` itself). When the
+policy names none, an ACP agent gets the variables its `acp.json` entry
+names (its AI key), and a shell worker none.
+
+What remains: ACP file requests are answered by the worker itself, held to
+the run's folder in code but not to a policy's narrower `files`; the
+account level and the Linux and Windows backends are built and checked by
+unit tests only; Windows nodes refuse isolated runs until runs can be
+handed to Windows Sandbox; no backend here caps CPUs.
 
 ## Agent sandboxes
 

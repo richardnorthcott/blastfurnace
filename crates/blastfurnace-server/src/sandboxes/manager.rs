@@ -85,7 +85,7 @@ pub fn cloud_ready(s: &Store) -> bool {
 
 /// Offers the server's node now (as `ai::spawn` does each round).
 pub(crate) fn offer(srv: &Shared) -> Result<()> {
-    let cfg = srv.with_store(crate::ai::get).unwrap_or_default();
+    let cfg = srv.with_store(|s| crate::ai::get(s)).unwrap_or_default();
     srv.offer(&cfg, &format!("{} (server)", srv.config.name))
 }
 
@@ -221,7 +221,7 @@ pub fn spawn(srv: Shared) {
 pub fn tick(srv: &Shared, inline: bool) -> Result<()> {
     let now = now_ms();
     resume(srv, now)?;
-    srv.with_store(forget_keys)?;
+    srv.with_store(|s| forget_keys(s))?;
     let due: Vec<String> = srv.with_store(|s| {
         Ok(s.conn()
             .prepare(

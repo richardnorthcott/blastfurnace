@@ -1226,6 +1226,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::MemberSet { .. }
         | Op::MemberRemove { .. }
         | Op::NodeSet { .. }
+        | Op::AgentPolicySet { .. }
         | Op::GoalSet { .. }
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }

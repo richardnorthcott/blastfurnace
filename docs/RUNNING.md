@@ -1138,6 +1138,59 @@ option the server passes is taken from radicle-cli's source and hasn't
 been tried against every release; if your `rad` refuses it, the error
 shows on the action.
 
+### Isolation for agent runs
+
+Every run on a node is kept apart from the rest of the machine (feature
+`isolation`). A new server uses the strongest level each node can enforce
+and refuses runs on a node that can't do better than none. Look and change
+it as a server admin, in the app or the CLI:
+
+```bash
+blastfurnace isolation_settings
+blastfurnace isolation_set minimum=process        # or account, container, vm, cloud
+blastfurnace isolation_set allow_none=true minimum=none   # not recommended: a warning on every run
+blastfurnace agent_policy_set agent='*' network=ai_only max_minutes=120   # the floor for every agent
+blastfurnace agent_policy_set agent=@builder space=s_… credentials='["GITHUB_TOKEN"]' files='{"write":["src","tests"]}'
+```
+
+`nodes` shows what each node offers (`isolation: [{level, backend, ready,
+reason?, gaps}]`); `sandbox_check` shows what a start would get before
+anything starts. Per platform:
+
+- **macOS: `process` works out of the box** (`/usr/bin/sandbox-exec`).
+  The agent reads its own program if it's installed under your home
+  folder (a gap on the run says which folder); a runtime it needs there
+  too (Node under `~/.nvm`, say) goes in `BLASTFURNACE_ISOLATION_READ`
+  (folders separated by `:`), readable, never writable. Give it its AI key through
+  the policy's `credentials` or the ACP agent's `env`. For `ai_only` the
+  worker runs a host filter on 127.0.0.1; set `BLASTFURNACE_AI_HOSTS` to
+  change the hosts (default: the Anthropic, OpenAI, Google and Mistral
+  APIs).
+- **macOS, a dedicated account (`account`), once, by an admin.** Not yet
+  tried on a real machine. Blastfurnace finds it but never makes it:
+
+  ```bash
+  sudo sysadminctl -addUser blastfurnace-agent -fullName "Blastfurnace agent" -password -   # asks; no login use
+  sudo dseditgroup -o create blastfurnace
+  sudo dseditgroup -o edit -a blastfurnace-agent -t user blastfurnace
+  sudo dseditgroup -o edit -a "$USER" -t user blastfurnace
+  echo "$USER ALL=(blastfurnace-agent) NOPASSWD:SETENV: ALL" | sudo tee /etc/sudoers.d/blastfurnace-agent
+  sudo chmod 0440 /etc/sudoers.d/blastfurnace-agent
+  ```
+
+  Log out and in (for the group), then restart the worker. Other names:
+  `BLASTFURNACE_AGENT_ACCOUNT`, `BLASTFURNACE_AGENT_GROUP`.
+- **Linux: `container` with bubblewrap** (`apt install bubblewrap`,
+  `prlimit` from util-linux for process and memory caps). Not yet tried on
+  a real machine: check a run's `enforced` before relying on it. Needs
+  unprivileged user namespaces (on by default on most distributions; on
+  Ubuntu 24.04 and later, AppArmor may need a profile allowing `bwrap`).
+- **Windows: not yet.** Windows Sandbox's configuration is made and
+  checked, but runs aren't handed to it, so a Windows node refuses isolated
+  runs (or runs them with none, if an admin allowed it). For now, use a
+  node on macOS or Linux, or a sandbox (Docker, Boat).
+- **Sandboxes** (below) are `container`, `vm` or `cloud` by themselves.
+
 ### Sandboxes for agent runs
 
 Agent runs can each work in a machine of their own (feature `sandboxes`).

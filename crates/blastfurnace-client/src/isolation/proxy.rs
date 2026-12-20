@@ -91,11 +91,10 @@ fn serve(mut c: TcpStream, hosts: &[String]) -> Result<()> {
     let first = line.lines().next().unwrap_or("");
     let mut parts = first.split(' ');
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let ok = method == "CONNECT"
-        && target
-            .rsplit_once(':')
-            .and_then(|(h, p)| Some((h.trim_matches(['[', ']']), p.parse::<u16>().ok()?)))
-            .filter(|(h, p)| allowed(hosts, h, *p));
+    let ok = target
+        .rsplit_once(':')
+        .and_then(|(h, p)| Some((h.trim_matches(['[', ']']), p.parse::<u16>().ok()?)))
+        .filter(|(h, p)| method == "CONNECT" && allowed(hosts, h, *p));
     let Some((host, port)) = ok else {
         c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(());

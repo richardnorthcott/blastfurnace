@@ -659,6 +659,7 @@ agents in the space.
 | `name` | string | always | 1 to 100 bytes, not only whitespace |
 | `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
 | `accepting` | boolean | always | |
+| `isolation` | array | omit when empty | *feature `isolation`*: at most 16 of `{level, backend, ready, reason?, gaps?}`: `level` one of `none`, `account`, `process`, `container`, `vm`, `cloud`; `backend` at most 64 bytes; `ready` boolean; `reason` at most 500 bytes; `gaps` at most 30 strings of at most 500 bytes |
 
 **`run_review`** (*feature `floor`*): who asked for a finished run accepts
 its result or sends it back.
@@ -711,6 +712,16 @@ what it left. Described in
 | `ends_at` | integer | omit when absent | ms since 1970 |
 | `skills` | array | omit when empty | at most 200 skill names, each 1 to 200 bytes |
 | `left` | object | omit when absent | `{branch?, pushed, uncommitted, patch?}`: `branch` 1 to 255 bytes, present when `pushed`; `pushed` and `uncommitted` booleans; `patch` a file id |
+| `enforced` | object | omit when absent | *feature `isolation`*: what the node enforced, `{isolation: {level, backend}, network, files: {read?, write?}, limits: {max_minutes?, cpus?, memory_gb?, disk_gb?, processes?}, credentials?, gaps?: [{text, reason?}]}`: `level` as in `node_set`; `backend` at most 64 bytes; `network` at most 2000 bytes; `credentials` at most 50 names; `gaps` at most 30, each `text` and `reason` at most 500 bytes |
+
+**`agent_policy_set`** (*feature `isolation`*): an agent's policy in the
+space, what its runs may use. Described in
+[protocol/agents.md](../protocol/agents.md#isolation-isolation).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `agent` | id | always | an agent in the space |
+| `policy` | object | always | `{isolation_min?, files?: {read?, write?}, network?, credentials?, max_minutes?, cpus?, memory_gb?, disk_gb?, processes?}`: paths relative inside the run's checkout (no leading `/` or `~`, no `..`, no `\`, `:`, `$`, `*`, `?`), at most 100; `network` `none`, `ai_only`, `open` or at most 50 host names; `credentials` at most 50 variable names (letters, digits, `_`); integers from 1 (`max_minutes` to 10080, `cpus` to 256, `memory_gb` to 4096, `disk_gb` to 65536, `processes` to 1000000) |
 
 **`commission_set`** (*feature `commissions`*): create or replace a
 commission, agent runs in one space working toward one outcome. Described
@@ -1107,6 +1118,7 @@ starts `forbidden:`.
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
+| `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
 | `delete` | the author of the post or comment, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
@@ -1173,9 +1185,11 @@ each op says.
   id on the same run (keeping when it was first recorded); a check never
   moves to another run, and a run keeps at most 200 checks. A replica
   keeps the event's id with the check, so readers can verify it again.
-- `run_sandbox`: the latest by `seq` stands for the run. `left` is kept
-  while later events name the same `sandbox` without it, and cleared by
-  one that names another.
+- `run_sandbox`: the latest by `seq` stands for the run. `left` and
+  `enforced` are kept while later events name the same `sandbox` without
+  them, and cleared by one that names another.
+- `agent_policy_set`: the latest by `seq` stands for the agent in the
+  space.
 - `commission_set`: replaces `title`, `brief`, `owner`, `post` and
   `archived`; `stopped` keeps its value when absent. Who made it is the
   author of its first `commission_set`. It stays in its space.
@@ -1517,6 +1531,7 @@ the core ops whether or not it does.
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `run.checks` | `run_check`, `run_review.at`; verdicts, summaries and video evidence ([protocol/agents.md](../protocol/agents.md#run-checks-runchecks)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `isolation` | `agent_policy_set`; `isolation` on `node_set`, `enforced` on `run_sandbox`: runs kept apart by the operating system, to each agent's policy ([protocol/agents.md](../protocol/agents.md#isolation-isolation)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `sandboxes` | `run_sandbox`: runs in machines of their own, deleted at the end ([protocol/agents.md](../protocol/agents.md#sandboxes-sandboxes)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
