@@ -929,6 +929,26 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
 - File stores are read-only; their tokens stay in the server's encrypted
   database and never reach devices. OAuth sign-in uses a signed state that
   expires in 15 minutes.
+- **OneDrive and SharePoint read as one person.** Everyone in the space can
+  read the cards, the text and (as copies) the files of what is followed,
+  including files SharePoint wouldn't let them open. SharePoint's
+  permissions aren't checked for each reader. So nothing is followed until
+  a space admin, on their own device, has been told who will read it and
+  confirms; agents can't browse or choose. Someone's own OneDrive is shown
+  to and chosen by only the person who signed in with it. Files outside
+  the chosen folder are dropped as the listing is read.
+- Microsoft is asked for one read scope (`Sites.Read.All`,
+  `Sites.Selected` or `Files.Read`) with PKCE. The token goes only to
+  Graph: next-page and delta links that point elsewhere are refused, and a
+  download's redirect is followed without the token, over https, to public
+  addresses only. Tokens, download addresses and Microsoft's own error
+  texts aren't logged or answered, only its error codes.
+- Documents are untrusted. Office files are read with a strict ZIP reader
+  and a small XML scanner that refuses declarations (so no entities):
+  20 MB packed, 5,000 entries, 32 MiB an entry and 128 MiB in all unpacked,
+  a limit on how tightly an entry is packed, and 5 seconds. Text is marked
+  as coming from the file, and passes the secret firewall on its way into
+  the Library. Files Microsoft marks as malware are neither read nor copied.
 
 ## Communities and bot apps
 

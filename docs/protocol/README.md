@@ -68,6 +68,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Slack (`slack`)](integrations.md#slack-slack)
   - [Messaging channels (`channels`, `channels.inbound`)](integrations.md#messaging-channels-channels-channelsinbound)
   - [Integrations (`integrations`, `rest.writes`, `space_hooks`)](integrations.md#integrations-integrations-restwrites-space_hooks)
+  - [File stores: OneDrive and SharePoint (`files.browse`)](integrations.md#file-stores-onedrive-and-sharepoint-filesbrowse)
 - [Local tooling](local-tools.md)
   - [Opening Blastfurnace from another app (a client convention)](local-tools.md#opening-blastfurnace-from-another-app-a-client-convention)
   - [Local tooling: a Mac app's UI map (`uimap/1`, a client convention)](local-tools.md#local-tooling-a-mac-apps-ui-map-uimap1-a-client-convention)

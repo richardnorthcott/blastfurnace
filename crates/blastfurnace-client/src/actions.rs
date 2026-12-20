@@ -217,8 +217,12 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_publish", "{id}: a Master Smith puts an approved tool on the server's shelf (Tools/<name>.md in the Library)"),
     ("tool_install", "{id, dest?}: install an approved tool on this device: CLIs and MCP servers to ~/.blastfurnace/tools/<name>, skills to ~/.claude/skills/<name>, memory into your notes"),
     ("files", "{space?}: file stores connected to spaces (Google Drive, OneDrive and SharePoint, Dropbox, Box, Notion, Confluence); their files are cards in the Library under Files/"),
-    ("files_connect", "{space, provider: google|microsoft|dropbox|box|notion|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, drive?}: connect one (space admins); returns a sign-in address for OAuth providers"),
+    ("files_connect", "{space, provider: google|microsoft|dropbox|box|notion|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, access?: sharepoint|selected|onedrive, drive?}: connect one (space admins); returns a sign-in address for OAuth providers. A microsoft one follows nothing until files_choose"),
     ("files_sign_in", "{id}: a fresh sign-in address"),
+    ("files_browse", "{id, site?, drive?, folder?, query?, url?, next?}: look around SharePoint and your own OneDrive to choose what a microsoft file store follows (space admins): sites and \"My files\" first, a site's libraries with site, a library's folders and files with drive (and folder); query searches there; url is a pasted SharePoint address, answered as one row -> {items: [{id, name, kind: site|library|folder|file, url, drive?, size?, modified?, by?}], next?}"),
+    ("files_choose", "{id, drive, folder? | url, confirm?}: what following a library or folder would let the space's members read -> {signed_in_as, files, truncated?, readers, warning}; with confirm: true follow it from now on, instead of what it followed before (space admins)"),
+    ("files_search", "{query?, space?, source?, limit?}: files in the connected OneDrive and SharePoint libraries of your spaces, newest first, each with a card to put on a post or comment -> {files: [{file, source, name, kind, url, folder, size, modified, by, card}]}"),
+    ("files_attach", "{target | post | comment, source, file, body?, copy?}: put a file from files_search on a post or comment, as a comment with a link card; copy: true also copies the file itself into Blastfurnace (people who aren't guests, under the upload limit)"),
     ("files_sync", "{id}: fetch changes now"),
     ("files_disconnect", "{id}: disconnect and take its cards out of the Library"),
     ("workflows", "{space?}: workflows you can see, with their webhook secret if you run the space"),
@@ -1333,7 +1337,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(v)
         }
         "run_check" | "record_check" | "attach_evidence" | "run_checks" | "file_url" | "evidence_fetch" => crate::checks::action(c, action, r),
-        "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" => {
+        "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" | "files_attach" => {
             crate::attach::action(c, action, r)
         }
         "post" => {
@@ -2365,7 +2369,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "files_connect" => {
             let sess = c.require_session()?;
             let mut cfg = r.get("config").cloned().unwrap_or_else(|| json!({}));
-            for k in ["client_id", "client_secret", "token", "api_token", "email", "base_url", "folder", "tenant", "drive"] {
+            for k in ["client_id", "client_secret", "token", "api_token", "email", "base_url", "folder", "tenant", "access", "drive", "base"] {
                 if let Some(v) = os(r, k) {
                     cfg[k] = json!(v);
                 }
@@ -2375,6 +2379,25 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "files_sign_in" => {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/files/{}/sign-in", s(r, "id")?), std::time::Duration::from_secs(20))
+        }
+        "files_browse" | "files_choose" => {
+            let sess = c.require_session()?;
+            let mut b = json!({});
+            for k in ["site", "drive", "folder", "query", "url", "next"] {
+                if let Some(v) = os(r, k) {
+                    b[k] = json!(v);
+                }
+            }
+            if action == "files_choose" {
+                // Anything but a plain true only asks what it would mean.
+                b["confirm"] = json!(r.get("confirm").and_then(Value::as_bool).unwrap_or(false));
+            }
+            let what = action.trim_start_matches("files_");
+            c.post_long(&sess, &format!("/v1/files/{}/{what}", s(r, "id")?), &b, std::time::Duration::from_secs(90))
+        }
+        "files_search" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/files/search", &json!({"space": os(r, "space"), "source": os(r, "source"), "query": os(r, "query"), "limit": r.get("limit").and_then(Value::as_u64)}))
         }
         "files_sync" => {
             let sess = c.require_session()?;

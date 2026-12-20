@@ -222,8 +222,10 @@ don't edit by hand.
 | `tool_publish` | `{id}` | a Master Smith puts an approved tool on the server's shelf (Tools/&lt;name>.md in the Library) |  | no | yes |
 | `tool_install` | `{id, dest?}` | install an approved tool on this device: CLIs and MCP servers to ~/.blastfurnace/tools/&lt;name>, skills to ~/.claude/skills/&lt;name>, memory into your notes |  | no | no (LOCAL_ONLY) |
 | `files` | `{space?}` | file stores connected to spaces (Google Drive, OneDrive and SharePoint, Dropbox, Box, Notion, Confluence); their files are cards in the Library under Files/ |  | yes | yes |
-| `files_connect` | `{space, provider: google\|microsoft\|dropbox\|box\|notion\|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, drive?}` | connect one (space admins); returns a sign-in address for OAuth providers |  | yes | yes |
+| `files_connect` | `{space, provider: google\|microsoft\|dropbox\|box\|notion\|confluence, name, client_id?, client_secret?, token?, api_token?, email?, base_url?, folder?, tenant?, access?: sharepoint\|selected\|onedrive, drive?}` | connect one (space admins); returns a sign-in address for OAuth providers. A microsoft one follows nothing until files_choose |  | yes | yes |
 | `files_sign_in` | `{id}` | a fresh sign-in address |  | no | yes |
+| `files_search` | `{query?, space?, source?, limit?}` | files in the connected OneDrive and SharePoint libraries of your spaces, newest first, each with a card to put on a post or comment -> {files: [{file, source, name, kind, url, folder, size, modified, by, card}]} | read-only | yes | yes |
+| `files_attach` | `{target \| post \| comment, source, file, body?, copy?}` | put a file from files_search on a post or comment, as a comment with a link card; copy: true also copies the file itself into Blastfurnace (people who aren't guests, under the upload limit) |  | no | yes |
 | `files_sync` | `{id}` | fetch changes now |  | no | yes |
 | `files_disconnect` | `{id}` | disconnect and take its cards out of the Library |  | no | yes |
 | `workflows` | `{space?}` | workflows you can see, with their webhook secret if you run the space |  | yes | yes |
@@ -578,12 +580,12 @@ A `tools/call` for one answers "no tool called …".
 `ai_borrow_answer`, `ai_offer_set`, `app_create`, `app_rotate`,
 `change_password`, `code_workspace_read`, `community_join`,
 `dashboard_link`, `devices`, `discard`, `email_start`, `email_verify`,
-`git_people`, `git_verify`, `help`, `identity`, `identity_link`,
-`identity_unlink`, `integration_token_create`, `invite`,
-`invite_accept`, `invite_link`, `invite_revoke`, `invites`,
-`invites_send`, `memory_folder`, `noise_apply`, `noise_undo`,
-`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
-`pair_status`, `register`, `revoke_device`, `run_permission`,
-`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `signup_settings`,
-`skill_pull`, `skills_sync` and `space_hook_create`.
+`files_browse`, `files_choose`, `git_people`, `git_verify`, `help`,
+`identity`, `identity_link`, `identity_unlink`,
+`integration_token_create`, `invite`, `invite_accept`, `invite_link`,
+`invite_revoke`, `invites`, `invites_send`, `memory_folder`,
+`noise_apply`, `noise_undo`, `pair_approve`, `pair_claim`,
+`pair_reject`, `pair_start`, `pair_status`, `register`, `revoke_device`,
+`run_permission`, `set_firewall`, `set_maester`, `sign_in`, `sign_out`,
+`signup_settings`, `skill_pull`, `skills_sync` and `space_hook_create`.
 <!-- generated:mcp-person-only end -->

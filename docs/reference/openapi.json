@@ -1799,6 +1799,9 @@
           "error": {
             "type": "string"
           },
+          "error_description": {
+            "type": "string"
+          },
           "state": {
             "type": "string"
           }
@@ -1828,6 +1831,86 @@
       },
       "files.SpaceQ": {
         "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "files.sharepoint.AttachReq": {
+        "properties": {
+          "copy": {
+            "description": "Also copy the file's bytes into Blastfurnace.",
+            "type": "boolean"
+          },
+          "file": {
+            "description": "The file's id, from a search.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The post or comment it goes on (or under).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "target"
+        ],
+        "type": "object"
+      },
+      "files.sharepoint.BrowseReq": {
+        "properties": {
+          "drive": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "files.sharepoint.ChooseReq": {
+        "properties": {
+          "confirm": {
+            "description": "Without it nothing changes: the answer says what choosing means.",
+            "type": "boolean"
+          },
+          "drive": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "files.sharepoint.SearchReq": {
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
           "space": {
             "type": "string"
           }
@@ -4452,7 +4535,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 571 operations on 458 paths. Of 262 request bodies, 155 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 112 query extractors, 102 are typed. Answers are built with `json!`, so 356 of 524 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 575 operations on 462 paths. Of 266 request bodies, 159 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 112 query extractors, 102 are typed. Answers are built with `json!`, so 357 of 528 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -16411,13 +16494,18 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "browse": {},
                     "files": {},
                     "folder": {},
+                    "following": {},
                     "id": {},
                     "last_sync": {},
                     "name": {},
+                    "notes": {},
+                    "problem": {},
                     "provider": {},
                     "provider_name": {},
+                    "signed_in_as": {},
                     "space": {},
                     "space_name": {},
                     "status": {}
@@ -16588,6 +16676,14 @@
           },
           {
             "in": "query",
+            "name": "error_description",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "state",
             "required": false,
             "schema": {
@@ -16616,6 +16712,58 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "files::oauth_back"
+      }
+    },
+    "/v1/files/search": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_files_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/files.sharepoint.SearchReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "files": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Files of the connected stores in the caller's spaces, by name.",
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::sharepoint::post_search"
       }
     },
     "/v1/files/uploads": {
@@ -16993,6 +17141,183 @@
         "x-blastfurnace-handler": "attachments::download_route"
       }
     },
+    "/v1/files/{id}/attach": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_files_id_attach",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/files.sharepoint.AttachReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The card, and with `copy` the file, for a post or comment.",
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::sharepoint::post_attach"
+      }
+    },
+    "/v1/files/{id}/browse": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_files_id_browse",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/files.sharepoint.BrowseReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sites, libraries, folders and files to choose from.",
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::sharepoint::post_browse"
+      }
+    },
+    "/v1/files/{id}/choose": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_files_id_choose",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/files.sharepoint.ChooseReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Says what following a library or folder means; with `confirm`, does it.",
+        "tags": [
+          "files"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "files::sharepoint::post_choose"
+      }
+    },
     "/v1/files/{id}/info": {
       "get": {
         "externalDocs": {
@@ -17187,11 +17512,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "added": {},
-                    "changed": {},
-                    "complete": {},
-                    "files": {},
-                    "removed": {}
+                    "running": {
+                      "type": "boolean"
+                    },
+                    "status": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"

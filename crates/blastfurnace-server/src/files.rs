@@ -17,6 +17,15 @@
 //! Confluence. Tokens are kept in the server's encrypted database and
 //! never sent to devices. Everything written to the Library passes the
 //! prompt firewall.
+//!
+//! OneDrive and SharePoint go further (`sharepoint.rs`): the admin chooses a
+//! library or folder by name after signing in, the whole of it is followed
+//! with Graph's delta query, and the text of Office documents is read
+//! (`office.rs`). `graph.rs` is how the server talks to Microsoft.
+
+mod graph;
+mod office;
+mod sharepoint;
 
 use crate::{db, library, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -50,6 +59,24 @@ CREATE TABLE IF NOT EXISTS srv_file_items(
 );
 "#;
 
+pub fn migrate(s: &Store) -> Result<()> {
+    s.conn().execute_batch(SCHEMA)?;
+    s.conn().execute_batch(sharepoint::SCHEMA)?;
+    Ok(())
+}
+
+/// The connection needs someone to sign in again; why, in words.
+#[derive(Debug)]
+pub(crate) struct NeedsSignIn(pub String);
+
+impl std::fmt::Display for NeedsSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid: needs sign-in: {}", self.0)
+    }
+}
+
+impl std::error::Error for NeedsSignIn {}
+
 pub const PROVIDERS: &[(&str, &str)] = &[
     ("google", "Google Drive"),
     ("microsoft", "OneDrive and SharePoint"),
@@ -66,8 +93,45 @@ struct OAuth {
     extra: &'static str,
 }
 
+/// A stand-in for Microsoft, in development builds' tests only.
+fn stand_in(cfg: &Value) -> Option<&str> {
+    cfg["base"]
+        .as_str()
+        .filter(|b| cfg!(debug_assertions) && local_base(b))
+}
+
+/// `http://127.0.0.1:<port>` and nothing more.
+fn local_base(b: &str) -> bool {
+    b.strip_prefix("http://127.0.0.1:")
+        .is_some_and(|p| p.parse::<u16>().is_ok())
+}
+
+/// Microsoft Graph's address, for reading.
+fn graph_base(cfg: &Value) -> Result<String> {
+    ensure!(
+        cfg["base"].is_null() || stand_in(cfg).is_some(),
+        "invalid: base is only for tests"
+    );
+    Ok(format!(
+        "{}/v1.0",
+        stand_in(cfg).unwrap_or("https://graph.microsoft.com")
+    ))
+}
+
+/// What a Microsoft connection asks to read (`access`). Connections from
+/// before it was a choice keep what they asked for.
+fn microsoft_scope(cfg: &Value) -> &'static str {
+    match cfg["access"].as_str() {
+        Some("sharepoint") => "offline_access Sites.Read.All",
+        Some("selected") => "offline_access Sites.Selected",
+        Some("onedrive") => "offline_access Files.Read",
+        _ => "offline_access Files.Read.All Sites.Read.All",
+    }
+}
+
 fn oauth(provider: &str, cfg: &Value) -> Option<OAuth> {
     let tenant = cfg["tenant"].as_str().unwrap_or("common");
+    let login = stand_in(cfg).unwrap_or("https://login.microsoftonline.com");
     Some(match provider {
         "google" => OAuth {
             authorize: "https://accounts.google.com/o/oauth2/v2/auth".into(),
@@ -76,10 +140,10 @@ fn oauth(provider: &str, cfg: &Value) -> Option<OAuth> {
             extra: "&access_type=offline&prompt=consent",
         },
         "microsoft" => OAuth {
-            authorize: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"),
-            token: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
-            scope: "offline_access Files.Read.All Sites.Read.All",
-            extra: "",
+            authorize: format!("{login}/{tenant}/oauth2/v2.0/authorize"),
+            token: format!("{login}/{tenant}/oauth2/v2.0/token"),
+            scope: microsoft_scope(cfg),
+            extra: "&response_mode=query&prompt=select_account",
         },
         "dropbox" => OAuth {
             authorize: "https://www.dropbox.com/oauth2/authorize".into(),
@@ -148,6 +212,15 @@ fn state_key(s: &Store) -> Result<Vec<u8>> {
     Ok(k.into_bytes())
 }
 
+/// PKCE: the secret half for one sign-in, made from its signed state, so
+/// there's nothing to keep.
+fn verifier(s: &Store, state: &str) -> Result<String> {
+    let mut m = Hmac::<sha2::Sha256>::new_from_slice(&state_key(s)?)?;
+    m.update(format!("pkce.{state}").as_bytes());
+    Ok(hex::encode(m.finalize().into_bytes()))
+}
+
+/// `source` is the connection's id and, after `~`, who is signing in.
 fn sign_state(s: &Store, source: &str, exp: i64) -> Result<String> {
     let mut m = Hmac::<sha2::Sha256>::new_from_slice(&state_key(s)?)?;
     m.update(format!("{source}.{exp}").as_bytes());
@@ -180,8 +253,10 @@ fn check_state(s: &Store, state: &str) -> Result<String> {
 
 /// Adds a source. `config`: client_id and client_secret (OAuth), or token
 /// (Notion integration secret; Confluence API token with email and
-/// base_url); folder to list (optional); tenant for Microsoft; drive for a
-/// SharePoint site's drive path (e.g. /sites/{site-id}/drive).
+/// base_url); folder to list (optional). For Microsoft: tenant, access
+/// (what to ask for), and nothing to follow yet: that is chosen after
+/// sign-in (a drive path or folder given here follows that one folder the
+/// old way).
 pub fn add(
     srv: &Server,
     s: &Store,
@@ -238,6 +313,11 @@ pub fn add(
         );
     }
     let id = new_id("fs");
+    if provider == "microsoft" {
+        microsoft_config(&mut cfg)?;
+    } else {
+        cfg.remove("base");
+    }
     let ready = has(&secret, "token") || has(&secret, "api_token");
     s.conn().execute(
         "INSERT INTO srv_file_sources(id, space, provider, name, config, secret, created_by, created_at, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -257,6 +337,47 @@ pub fn add(
     Ok(out)
 }
 
+/// Checks and tidies a new Microsoft connection's settings.
+fn microsoft_config(cfg: &mut serde_json::Map<String, Value>) -> Result<()> {
+    cfg.retain(|k, v| {
+        !v.is_null()
+            && v != ""
+            && (["client_id", "tenant", "access", "base", "drive", "folder"].contains(&k.as_str())
+                || (cfg!(debug_assertions) && k.starts_with("test_")))
+    });
+    let text = |k: &str| cfg.get(k).map(|v| v.as_str().unwrap_or("?").to_string());
+    if let Some(b) = text("base") {
+        ensure!(
+            cfg!(debug_assertions) && local_base(&b),
+            "invalid: base is only for tests"
+        );
+    }
+    if let Some(t) = text("tenant") {
+        ensure!(
+            t.len() <= 253
+                && !t.starts_with('.')
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b)),
+            "invalid: tenant is the Directory (tenant) ID, your domain, or common"
+        );
+    }
+    let access = text("access").unwrap_or_else(|| "sharepoint".into());
+    ensure!(
+        ["sharepoint", "selected", "onedrive"].contains(&access.as_str()),
+        "invalid: access is sharepoint (every site the person can open), selected (sites an admin allowed the app) or onedrive (their own files)"
+    );
+    if !cfg.contains_key("drive") && !cfg.contains_key("folder") {
+        cfg.insert("browse".into(), json!(true));
+        cfg.insert("access".into(), json!(access));
+    }
+    Ok(())
+}
+
+/// Microsoft connections that choose by name; older ones don't.
+fn chooses(provider: &str, cfg: &Value) -> bool {
+    provider == "microsoft" && cfg["browse"] == true
+}
+
 /// The address to open in a browser to give Blastfurnace read access.
 pub fn sign_in_url(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<String> {
     let (space, provider, cfg): (String, String, String) = s
@@ -274,7 +395,7 @@ pub fn sign_in_url(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<Str
     );
     let cfg: Value = serde_json::from_str(&cfg)?;
     let o = oauth(&provider, &cfg).context("this provider signs in with a token, not a browser")?;
-    let state = sign_state(s, id, now_ms() + 15 * 60_000)?;
+    let state = sign_state(s, &format!("{id}~{actor}"), now_ms() + 15 * 60_000)?;
     let mut u = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&state={}{}",
         o.authorize,
@@ -285,6 +406,14 @@ pub fn sign_in_url(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<Str
     );
     if !o.scope.is_empty() {
         u.push_str(&format!("&scope={}", enc(o.scope)));
+    }
+    if provider == "microsoft" {
+        use sha2::Digest;
+        let c = base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            sha2::Sha256::digest(verifier(s, &state)?.as_bytes()),
+        );
+        u.push_str(&format!("&code_challenge={c}&code_challenge_method=S256"));
     }
     Ok(u)
 }
@@ -326,7 +455,10 @@ async fn token_request(
 ) -> Result<Value> {
     let id = cfg["client_id"].as_str().unwrap_or("");
     let sec = secret["client_secret"].as_str().unwrap_or("");
-    let http = reqwest::Client::new();
+    // The client secret goes to the provider's own address only.
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
     let req = if provider == "notion" {
         let body: serde_json::Map<String, Value> = pairs
             .iter()
@@ -341,9 +473,34 @@ async fn token_request(
             .header("content-type", "application/x-www-form-urlencoded")
             .body(form(&p))
     };
-    let r = req.timeout(Duration::from_secs(20)).send().await?;
+    let r = req
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
     let st = r.status();
     let v: Value = r.json().await.unwrap_or_default();
+    if !st.is_success() {
+        let code = v["error"].as_str().unwrap_or("");
+        let why = match provider {
+            "microsoft" => microsoft_says(code, v["error_description"].as_str().unwrap_or("")),
+            _ => format!("the sign-in is no longer valid ({code})"),
+        };
+        // Only a person signing in again helps with these.
+        if [
+            "invalid_grant",
+            "interaction_required",
+            "consent_required",
+            "login_required",
+        ]
+        .contains(&code)
+        {
+            return Err(NeedsSignIn(why).into());
+        }
+        if provider == "microsoft" {
+            bail!("sign-in failed at Microsoft: {why}");
+        }
+    }
     ensure!(
         st.is_success(),
         "sign-in failed at {provider}: {}",
@@ -355,38 +512,130 @@ async fn token_request(
     Ok(v)
 }
 
+/// Microsoft's sign-in errors in our words. Its own text names accounts,
+/// apps and traces, so only its code is passed on.
+fn microsoft_says(code: &str, description: &str) -> String {
+    let n: String = description
+        .split("AADSTS")
+        .nth(1)
+        .unwrap_or("")
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .take(10)
+        .collect();
+    let code: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(40)
+        .collect();
+    let why = match n.as_str() {
+        "50194" => "the app is registered for one organization only; connect it again with your Directory (tenant) ID as the tenant",
+        "90002" => "there is no tenant (organization) of that name or id",
+        "700016" => "there is no app with that client ID in this tenant",
+        "65001" | "90094" | "90095" => "an administrator of your Microsoft 365 must approve the app first (Grant admin consent, on the app's API permissions page)",
+        "7000215" => "the client secret is wrong; use the secret's Value, not its ID",
+        "7000222" => "the app's client secret has expired; make a new one and connect again",
+        "50020" => "that account belongs to another organization than the app",
+        "50105" => "that account isn't assigned to the app",
+        "53003" => "your organization's Conditional Access rules blocked it",
+        "700082" | "70000" | "50173" => "the sign-in has expired or was withdrawn",
+        _ => match code.as_str() {
+            "access_denied" => "it was cancelled, or the app isn't approved for that account",
+            "invalid_client" => "the client ID or secret is wrong or has expired",
+            _ => "it was refused",
+        },
+    };
+    if n.is_empty() {
+        format!("{why} ({code})")
+    } else {
+        format!("{why} (AADSTS{n})")
+    }
+}
+
 /// The OAuth callback: swaps the code for tokens.
 pub async fn finish(srv: &Shared, state: &str, code: &str) -> Result<String> {
-    let id = srv.with_store(|s| check_state(s, state))?;
-    let (_, provider, name, cfg, mut secret) = srv.with_store(|s| load(s, &id))?;
+    let (who, pkce) = srv.with_store(|s| Ok((check_state(s, state)?, verifier(s, state)?)))?;
+    let (id, actor) = match who.split_once('~') {
+        Some((id, a)) => (id.to_string(), a.to_string()),
+        None => (who, String::new()),
+    };
+    let (space, provider, name, cfg, mut secret) = srv.with_store(|s| load(s, &id))?;
+    ensure!(
+        actor.is_empty() || srv.with_store(|s| can_manage(s, &space, &actor))?,
+        "forbidden: space admins connect file stores"
+    );
     let o = oauth(&provider, &cfg).context("not an OAuth source")?;
     let uri = redirect(srv)?;
-    let v = token_request(
-        &provider,
-        &cfg,
-        &secret,
-        &o.token,
-        &[
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", &uri),
-        ],
-    )
-    .await?;
+    let mut pairs = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", uri.as_str()),
+    ];
+    if provider == "microsoft" {
+        pairs.push(("code_verifier", &pkce));
+    }
+    let v = token_request(&provider, &cfg, &secret, &o.token, &pairs).await?;
     store_tokens(&mut secret, &v);
+    let idle = chooses(&provider, &cfg) && cfg["choice"].is_null();
     srv.with_store(|s| {
         s.conn().execute(
-            "UPDATE srv_file_sources SET secret = ?2, status = 'waiting' WHERE id = ?1",
-            params![id, secret.to_string()],
+            "UPDATE srv_file_sources SET secret = ?2, status = ?3, config = json_remove(json_set(config, '$.signed_by', ?4), '$.problem') WHERE id = ?1",
+            params![
+                id,
+                secret.to_string(),
+                if idle { CHOOSE } else { "waiting" },
+                Some(&actor).filter(|a| !a.is_empty())
+            ],
         )?;
-        db::audit(s, "oauth", "file_source_signed_in", &id)
+        if chooses(&provider, &cfg) {
+            // It may be another account, which sees other files.
+            sharepoint::restart(s, &id)?;
+        }
+        let who = if actor.is_empty() { "oauth" } else { &actor };
+        db::audit(s, who, "file_source_signed_in", &id)
     })?;
+    if idle {
+        return Ok(format!("Blastfurnace can now read {name}. Go back and choose which library or folder it follows; until then it reads nothing. You can close this window."));
+    }
     let s2 = srv.clone();
     let id2 = id.clone();
     tokio::spawn(async move {
         let _ = sync_one(&s2, &id2).await;
     });
-    Ok(name)
+    Ok(format!("Blastfurnace can now read {name}. Its files will appear in the Library in a minute; you can close this window."))
+}
+
+/// The status of a connection that follows nothing yet.
+const CHOOSE: &str = "choose a folder";
+
+/// One at a time per connection and kind of work: two syncs would undo each
+/// other, and two renewals would each spend the refresh token.
+fn one_at_a_time(what: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    type Locks = std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>;
+    static LOCKS: std::sync::Mutex<Option<Locks>> = std::sync::Mutex::new(None);
+    let mut l = LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let l = l.get_or_insert_with(Locks::new);
+    // Forget the ones nobody holds.
+    l.retain(|_, m| std::sync::Arc::strong_count(m) > 1);
+    l.entry(what.to_string()).or_default().clone()
+}
+
+/// Puts a failed sign-in into the connection's status, so the app offers
+/// to sign in again.
+fn noting<T>(srv: &Shared, id: &str, r: Result<T>) -> Result<T> {
+    if let Err(e) = &r {
+        if let Some(n) = e.downcast_ref::<NeedsSignIn>() {
+            let _ = srv.with_store(|s| {
+                Ok(s.conn().execute(
+                    "UPDATE srv_file_sources SET status = 'needs sign-in', config = json_set(config, '$.problem', ?2) WHERE id = ?1",
+                    params![id, n.0],
+                )?)
+            });
+        }
+    }
+    r
 }
 
 fn store_tokens(secret: &mut Value, v: &Value) {
@@ -400,39 +649,38 @@ fn store_tokens(secret: &mut Value, v: &Value) {
     secret["expires_at"] = json!(now_ms() + (exp - 60).max(60) * 1000);
 }
 
-async fn access(
-    srv: &Shared,
-    id: &str,
-    provider: &str,
-    cfg: &Value,
-    secret: &mut Value,
-) -> Result<String> {
+/// A token to read with, renewed when it has run out (or `renew`).
+async fn access(srv: &Shared, id: &str, renew: bool) -> Result<String> {
+    let lock = one_at_a_time(&format!("token {id}"));
+    let _one = lock.lock().await;
+    let (_, provider, _, cfg, mut secret) = srv.with_store(|s| load(s, id))?;
     if let Some(t) = secret["token"].as_str().or(secret["api_token"].as_str()) {
         return Ok(t.to_string());
     }
     let fresh = secret["expires_at"].as_i64().is_some_and(|e| e > now_ms());
-    if let (true, Some(a)) = (fresh, secret["access_token"].as_str()) {
+    if let (true, false, Some(a)) = (fresh, renew, secret["access_token"].as_str()) {
         return Ok(a.to_string());
     }
     let refresh = secret["refresh_token"]
         .as_str()
-        .context("needs sign-in again")?
+        .ok_or_else(|| NeedsSignIn("nobody has signed in, or the sign-in has run out".into()))?
         .to_string();
-    let o = oauth(provider, cfg).context("not an OAuth source")?;
+    let o = oauth(&provider, &cfg).context("not an OAuth source")?;
     let v = token_request(
-        provider,
-        cfg,
-        secret,
+        &provider,
+        &cfg,
+        &secret,
         &o.token,
         &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
     )
     .await?;
-    store_tokens(secret, &v);
+    store_tokens(&mut secret, &v);
     let sv = secret.to_string();
     srv.with_store(|s| {
+        // Not over a sign-in that came in between.
         Ok(s.conn().execute(
-            "UPDATE srv_file_sources SET secret = ?2 WHERE id = ?1",
-            params![id, sv],
+            "UPDATE srv_file_sources SET secret = ?2 WHERE id = ?1 AND json_extract(secret, '$.refresh_token') = ?3",
+            params![id, sv, refresh],
         )?)
     })?;
     secret["access_token"]
@@ -536,44 +784,6 @@ async fn list(
                     }
                 }
                 items.push(it);
-            }
-        }
-        "microsoft" => {
-            let base = cfg["drive"].as_str().unwrap_or("/me/drive");
-            let u = if folder.is_empty() {
-                format!("https://graph.microsoft.com/v1.0{base}/root/children?$top=200")
-            } else {
-                format!(
-                    "https://graph.microsoft.com/v1.0{base}/items/{}/children?$top=200",
-                    enc(folder)
-                )
-            };
-            let v: Value = http
-                .get(u)
-                .bearer_auth(token)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
-            complete = v["@odata.nextLink"].is_null();
-            for f in v["value"].as_array().into_iter().flatten() {
-                items.push(Item {
-                    id: f["id"].as_str().unwrap_or("").into(),
-                    name: f["name"].as_str().unwrap_or("").into(),
-                    link: f["webUrl"].as_str().unwrap_or("").into(),
-                    kind: if f["folder"].is_object() {
-                        "folder".into()
-                    } else {
-                        f["file"]["mimeType"].as_str().unwrap_or("file").into()
-                    },
-                    modified: f["lastModifiedDateTime"].as_str().unwrap_or("").into(),
-                    by: f["lastModifiedBy"]["user"]["displayName"]
-                        .as_str()
-                        .unwrap_or("")
-                        .into(),
-                    text: None,
-                });
             }
         }
         "dropbox" => {
@@ -766,10 +976,23 @@ fn card(source: &str, provider: &str, it: &Item) -> String {
 }
 
 pub async fn sync_one(srv: &Shared, id: &str) -> Result<Value> {
-    let (space, provider, name, cfg, mut secret) = srv.with_store(|s| load(s, id))?;
+    let lock = one_at_a_time(&format!("sync {id}"));
+    let _one = lock.lock().await;
+    let (space, provider, name, cfg, secret) = srv.with_store(|s| load(s, id))?;
+    ensure!(
+        !chooses(&provider, &cfg) || !cfg["choice"].is_null(),
+        "invalid: choose which library or folder it follows first (files_choose)"
+    );
     let r: Result<Value> = async {
-        let token = access(srv, id, &provider, &cfg, &mut secret).await?;
-        let (items, complete) = list(&provider, &cfg, &secret, &token).await?;
+        if chooses(&provider, &cfg) {
+            return sharepoint::sync(srv, id, &name, &space, &cfg).await;
+        }
+        let (items, complete) = if provider == "microsoft" {
+            sharepoint::list_old(srv, id, &cfg).await?
+        } else {
+            let token = access(srv, id, false).await?;
+            list(&provider, &cfg, &secret, &token).await?
+        };
         let dir = format!("Files/{space}/{}", slug(&name));
         srv.with_store(|s| {
             let known: std::collections::HashMap<String, (String, String)> = {
@@ -816,7 +1039,12 @@ pub async fn sync_one(srv: &Shared, id: &str) -> Result<Value> {
         })
     }
     .await;
-    if let Err(e) = &r {
+    let r = noting(srv, id, r);
+    if let Some(e) = r
+        .as_ref()
+        .err()
+        .filter(|e| e.downcast_ref::<NeedsSignIn>().is_none())
+    {
         let msg = format!("{e:#}").chars().take(300).collect::<String>();
         let _ = srv.with_store(|s| {
             Ok(s.conn().execute(
@@ -847,12 +1075,25 @@ pub fn sources(s: &Store, viewer: &str, space: Option<&str>) -> Result<Value> {
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "space": r.get::<_, String>(1)?, "space_name": r.get::<_, String>(2)?,
                 "provider": provider, "provider_name": PROVIDERS.iter().find(|p| p.0 == provider).map(|p| p.1).unwrap_or(""),
-                "name": r.get::<_, String>(4)?, "folder": cfg["folder"], "last_sync": r.get::<_, Option<i64>>(6)?,
+                "name": r.get::<_, String>(4)?,
+                "folder": if cfg["folder"].is_null() { &cfg["choice"]["folder"] } else { &cfg["folder"] },
+                "following": following(&cfg), "browse": chooses(&provider, &cfg),
+                "signed_in_as": cfg["choice"]["signed_in_as"], "notes": cfg["notes"].as_array().cloned().unwrap_or_default(),
+                "problem": cfg["problem"], "last_sync": r.get::<_, Option<i64>>(6)?,
                 "status": r.get::<_, String>(7)?, "files": r.get::<_, i64>(8)?,
             }))
         })?
         .collect::<Result<_, _>>()?;
     Ok(json!(v))
+}
+
+/// What a chosen connection follows, for its space's members.
+fn following(cfg: &Value) -> Value {
+    let c = &cfg["choice"];
+    if c.is_null() {
+        return Value::Null;
+    }
+    json!({"kind": c["kind"], "name": c["name"], "url": c["url"], "drive": c["drive"], "folder": c["folder"]})
 }
 
 pub fn remove(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<()> {
@@ -861,17 +1102,9 @@ pub fn remove(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<()> {
         can_manage(s, &space, actor)?,
         "forbidden: space admins disconnect file stores"
     );
-    let paths: Vec<String> = s
-        .conn()
-        .prepare("SELECT path FROM srv_file_items WHERE source = ?1")?
-        .query_map([id], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    let book = library::book(srv, s);
-    for p in paths {
-        let _ = book.delete(&p);
-    }
+    sharepoint::clear(srv, s, id)?;
     s.conn()
-        .execute("DELETE FROM srv_file_items WHERE source = ?1", [id])?;
+        .execute("DELETE FROM srv_sp_state WHERE source = ?1", [id])?;
     s.conn()
         .execute("DELETE FROM srv_file_sources WHERE id = ?1", [id])?;
     db::audit(s, actor, "file_source_removed", id)
@@ -880,22 +1113,39 @@ pub fn remove(srv: &Server, s: &Store, actor: &str, id: &str) -> Result<()> {
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(20)).await;
+        // Every half hour each one; a minute later those with more to read.
+        let mut more: Vec<String> = vec![];
+        let mut all_at = std::time::Instant::now();
         loop {
-            let ids: Vec<String> = srv
-                .with_store(|s| {
+            let now = std::time::Instant::now();
+            let ids = if now < all_at {
+                std::mem::take(&mut more)
+            } else {
+                all_at = now + Duration::from_secs(30 * 60);
+                more.clear();
+                srv.with_store(|s| {
                     let mut q = s.conn().prepare(
-                        "SELECT id FROM srv_file_sources WHERE status != 'needs sign-in'",
+                        "SELECT id FROM srv_file_sources WHERE status NOT IN ('needs sign-in', 'choose a folder')",
                     )?;
                     let v = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
                     Ok(v)
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+            };
             for id in ids {
-                if let Err(e) = sync_one(&srv, &id).await {
-                    crate::report!("files {id}: {e:#}");
+                match sync_one(&srv, &id).await {
+                    Ok(v) if v["more"] == true => more.push(id),
+                    Ok(_) => {}
+                    Err(e) => crate::report!("files {id}: {e:#}"),
                 }
             }
-            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+            let left = all_at.saturating_duration_since(std::time::Instant::now());
+            tokio::time::sleep(if more.is_empty() {
+                left
+            } else {
+                left.min(Duration::from_secs(60))
+            })
+            .await;
         }
     });
 }
@@ -919,6 +1169,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/files/{id}/sync", post(post_sync))
         .route("/v1/files/{id}/sign-in", get(get_sign_in))
         .route("/v1/files/oauth", get(oauth_back))
+        .merge(sharepoint::routes())
 }
 
 #[derive(Deserialize)]
@@ -997,7 +1248,26 @@ async fn post_sync(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<Strin
         }
     })
     .await?;
-    Ok(Json(sync_one(&srv, &id).await?))
+    // A first listing can take minutes; it goes on without the caller.
+    let s2 = srv.clone();
+    let id2 = id.clone();
+    let run = tokio::spawn(async move { sync_one(&s2, &id2).await });
+    match tokio::time::timeout(Duration::from_secs(25), run).await {
+        Ok(r) => Ok(Json(r.map_err(|_| anyhow!("internal error"))??)),
+        Err(_) => {
+            let status: String = blocking(move || {
+                srv.with_store(|s| {
+                    Ok(s.conn().query_row(
+                        "SELECT status FROM srv_file_sources WHERE id = ?1",
+                        [&id],
+                        |r| r.get(0),
+                    )?)
+                })
+            })
+            .await?;
+            Ok(Json(json!({"running": true, "status": status})))
+        }
+    }
 }
 
 async fn get_sign_in(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
@@ -1011,6 +1281,7 @@ struct Back {
     state: Option<String>,
     code: Option<String>,
     error: Option<String>,
+    error_description: Option<String>,
 }
 
 fn page(title: &str, text: &str) -> Html<String> {
@@ -1028,6 +1299,11 @@ fn page(title: &str, text: &str) -> Html<String> {
 
 async fn oauth_back(State(srv): State<Shared>, Query(b): Query<Back>) -> Html<String> {
     if let Some(e) = b.error {
+        // Microsoft's description has the code that says what to do.
+        let e = match b.error_description.as_deref() {
+            Some(d) if d.contains("AADSTS") => microsoft_says(&e, d),
+            _ => e.chars().take(200).collect(),
+        };
         return page(
             "Not connected",
             &format!(
@@ -1037,10 +1313,13 @@ async fn oauth_back(State(srv): State<Shared>, Query(b): Query<Back>) -> Html<St
     }
     match (b.state, b.code) {
         (Some(st), Some(code)) => match finish(&srv, &st, &code).await {
-            Ok(name) => page("Connected", &format!("Blastfurnace can now read {name}. Its files will appear in the Library in a minute; you can close this window.")),
+            Ok(text) => page("Connected", &text),
             Err(e) => page("Not connected", &format!("{e:#}")),
         },
-        _ => page("Not connected", "Something was missing from the sign-in. Start again from Blastfurnace."),
+        _ => page(
+            "Not connected",
+            "Something was missing from the sign-in. Start again from Blastfurnace.",
+        ),
     }
 }
 

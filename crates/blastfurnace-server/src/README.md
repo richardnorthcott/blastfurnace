@@ -28,7 +28,8 @@ Flat files, by area (folders have their own README):
 - **Getting people in:** folder `onboarding/` (sign-in by email, invites,
   pairing, Git signup).
 - **Work and workflows:** `workflow.rs`, `bellows.rs`, `forms.rs`,
-  `portfolios.rs`, `spend.rs`, `library.rs`, `files.rs`,
+  `portfolios.rs`, `spend.rs`, `library.rs`, `files.rs` (folder
+  `files/`: OneDrive and SharePoint),
   `attachments.rs`, `desk.rs` (The Counter); folder `desk/`.
 - **Other tools:** `integrations.rs`, `basecamp.rs`, `mail.rs`; folders
   `mail/`, `slack/`, `smelter/`, `tongs/`, `tuyeres/`.
