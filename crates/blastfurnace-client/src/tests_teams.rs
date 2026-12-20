@@ -523,6 +523,9 @@ fn teams_channels_bridge_both_ways() {
         &w.aiko,
         json!({"action": "comment", "post": mine["post"], "body": "Nobody hears"}),
     );
+    // Time for the queue to pass it by before the app is back.
+    std::thread::sleep(Duration::from_secs(2));
+    w.did("sent", 3);
     w.install("add");
     assert!(ok(&w.aiko, json!({"action": "teams_links"}))[0]["error"].is_null());
     // Found out by a refused send, too.

@@ -223,7 +223,11 @@ fn events_url(srv: &crate::Server) -> String {
 
 /// The Teams app to upload: what `manifest.json` in the package says.
 pub fn manifest(srv: &crate::Server, client_id: &str) -> Value {
-    let site = Some(srv.config.public_url.trim_end_matches('/'))
+    manifest_at(&srv.config.public_url, client_id)
+}
+
+fn manifest_at(public_url: &str, client_id: &str) -> Value {
+    let site = Some(public_url.trim_end_matches('/'))
         .filter(|u| u.starts_with("https://"))
         .unwrap_or("https://blastfurnace.example.com");
     let host = site
@@ -1193,4 +1197,23 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/teams/links/{id}/backfill", post(backfill_route))
         .route("/v1/teams/link_me", post(link_me_route))
         .route("/v1/teams/people", get(people_route).post(confirm_route))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_documented_manifest_is_this_one() {
+        let doc: Value =
+            serde_json::from_str(include_str!("../../../../docs/teams-app/manifest.json")).unwrap();
+        let id = "00000000-0000-0000-0000-000000000000";
+        assert_eq!(manifest_at("https://blastfurnace.example.com/", id), doc);
+        // Teams' own limits.
+        assert!(doc["description"]["short"].as_str().unwrap().len() <= 80);
+        assert!(doc["name"]["short"].as_str().unwrap().len() <= 30);
+        assert_eq!(manifest_at("http://127.0.0.1:8787", id), doc);
+        let own = manifest_at("https://bf.example.com:8443/x", id);
+        assert_eq!(own["validDomains"][0], "bf.example.com:8443");
+    }
 }
