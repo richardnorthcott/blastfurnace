@@ -82,6 +82,7 @@ fi
 grep -q setup_required "$DIR/early.json" || { echo "the refusal didn't say setup_required" >&2; cat "$DIR/early.json" >&2; exit 1; }
 TOKEN_FILE="$DIR/server/setup-token"
 [ "$(ls -l "$TOKEN_FILE" | cut -c1-10)" = "-rw-------" ] || { echo "setup-token isn't 0600" >&2; ls -l "$TOKEN_FILE" >&2; exit 1; }
+grep -q "setup token.*$(cat "$TOKEN_FILE")" "$DIR/server.log" || { echo "the server didn't print its setup token" >&2; exit 1; }
 rm -rf "$DIR/client"
 BLASTFURNACE_PASSWORD="smoke test only $$" bf register server="$URL" handle=smoke name=Smoke \
     setup_token="$(cat "$TOKEN_FILE")" >"$DIR/reg.json"

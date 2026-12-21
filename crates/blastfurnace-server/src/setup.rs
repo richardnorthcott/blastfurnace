@@ -270,6 +270,108 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap().trim(), "bfsetup_again");
     }
 
+    fn fresh_server(dir: &Path) -> crate::Shared {
+        let store = Store::open(&dir.join("t.db"), &[1u8; 32]).unwrap();
+        crate::Server::new(
+            store,
+            crate::Config {
+                name: "t".into(),
+                open_registration: true,
+                public_url: String::new(),
+                memory_vault: None,
+                library_vault: None,
+                signpost: false,
+                signpost_keys: vec![],
+                data_dir: Some(dir.to_path_buf()),
+                dht_peers: vec![],
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_first_start_writes_a_token_that_registers() {
+        let d = tempfile::tempdir().unwrap();
+        let srv = fresh_server(d.path());
+        assert!(srv.setup_needed());
+        announce(&srv).unwrap();
+        let t = std::fs::read_to_string(file(d.path())).unwrap();
+        let t = t.trim();
+        assert!(t.starts_with(TOKEN_PREFIX));
+        srv.with_store(|s| take_at(s, t, now_ms())).unwrap();
+        // Setup done: the file goes, and a later start announces nothing.
+        srv.with_store(|s| {
+            db::create_account(s, "boss", "", Some("a long test password"), true, false)?;
+            Ok(())
+        })
+        .unwrap();
+        srv.mark_setup_done();
+        assert!(!file(d.path()).exists());
+        announce(&srv).unwrap();
+        assert!(!file(d.path()).exists());
+    }
+
+    /// Before setup only the loopback stand-in answers; once an admin
+    /// exists it stops and the waiting listeners start, with no restart.
+    #[test]
+    fn waiting_listeners_start_after_setup() {
+        let d = tempfile::tempdir().unwrap();
+        let srv = fresh_server(d.path());
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let stand_in = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let stand_in_port = stand_in.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel::<u16>();
+        let later: crate::Later = Box::pin(async move {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            tx.send(l.local_addr().unwrap().port()).unwrap();
+            vec![(l, None)]
+        });
+        let s2 = srv.clone();
+        rt.spawn(async move {
+            let _ = crate::serve_staged(s2, vec![], vec![(stand_in, None)], Some(later)).await;
+        });
+        let get = |port: u16| {
+            reqwest::blocking::Client::new()
+                .get(format!("http://127.0.0.1:{port}/.well-known/blastfurnace"))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .ok()
+                .and_then(|r| r.json::<Value>().ok())
+        };
+        let hello = get(stand_in_port).expect("the stand-in answers");
+        assert_eq!(hello["setup"]["needed"], true, "{hello}");
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(),
+            "nothing else listens before setup"
+        );
+
+        // `blastfurnace-server admin create` beside the running server.
+        srv.with_store(|s| {
+            db::create_account(s, "boss", "", Some("a long test password"), true, false)?;
+            Ok(())
+        })
+        .unwrap();
+        let port = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the waiting listener starts");
+        let hello = get(port).expect("it answers");
+        assert_eq!(hello["setup"]["needed"], false, "{hello}");
+        let mut gone = false;
+        for _ in 0..50 {
+            if get(stand_in_port).is_none() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(gone, "the stand-in stops");
+        rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    }
+
     #[test]
     fn an_admin_ends_setup() {
         let (_d, s) = store();

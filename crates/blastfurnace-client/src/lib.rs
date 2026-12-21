@@ -659,6 +659,8 @@ mod tests_checks;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]
+mod auth_tests;
+#[cfg(test)]
 mod tests_dashboard;
 #[cfg(test)]
 mod tests_e2ee;
