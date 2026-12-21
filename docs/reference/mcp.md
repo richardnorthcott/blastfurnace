@@ -610,6 +610,6 @@ A `tools/call` for one answers "no tool called …".
 `rotate_admin_key`, `run_permission`, `sandbox_connect`,
 `sandbox_disconnect`, `sandbox_update`, `set_firewall`, `set_maester`,
 `sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
-`space_hook_create`, `teams_confirm`, `teams_connect` and
-`teams_link_me`.
+`space_hook_create`, `teams_confirm`, `teams_connect`, `teams_link_me`
+and `worktree_remove`.
 <!-- generated:mcp-person-only end -->
