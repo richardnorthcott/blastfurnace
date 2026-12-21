@@ -355,6 +355,7 @@ fn limits_hold_under_concurrent_starts_and_roll_over_with_the_month() {
     // A short start still fits, so the provider can start; what's used or
     // reserved shows.
     assert_eq!(p["used"]["running"], 1, "{p}");
+    assert_eq!(p["sizes"][1]["usd_per_hour"], json!(0.036), "{p}");
     // Last month's sandbox doesn't count this month.
     let month_ago = blastfurnace_proto::now_ms() - 40 * 86_400_000;
     w.srv

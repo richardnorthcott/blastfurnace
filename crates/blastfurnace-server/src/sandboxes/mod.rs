@@ -600,8 +600,12 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
 }
 
 fn size_json(z: &Size) -> Value {
-    json!({"id": z.id, "label": z.label, "cpus": z.cpus, "memory_gb": z.memory_gb,
-           "usd_per_hour": z.micros_per_hour.map(usd)})
+    let mut v = json!({"id": z.id, "label": z.label, "cpus": z.cpus, "memory_gb": z.memory_gb});
+    // The exact rate, not rounded to cents; left out when it isn't known.
+    if let Some(m) = z.micros_per_hour {
+        v["usd_per_hour"] = json!(m as f64 / 1e6);
+    }
+    v
 }
 
 /// Why a cloud sandbox can't be had in this space, by this caller.
