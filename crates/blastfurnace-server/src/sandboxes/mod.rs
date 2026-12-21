@@ -559,12 +559,8 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
         _ => None,
     };
     let mut sends = vec![json!({"kind": "thread"}), json!({"kind": "skills"})];
-    let mut ai = vec![];
     match harness(s) {
-        Ok((_, env, name)) => {
-            sends.push(json!({"kind": "ai_key", "name": name}));
-            ai = env.into_iter().map(|(k, _)| k).collect();
-        }
+        Ok((_, _, name)) => sends.push(json!({"kind": "ai_key", "name": name})),
         Err(e) => {
             reason.get_or_insert(e);
         }
@@ -1333,8 +1329,12 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
                 .join(", ")
         )
     })?;
+    let mut ai = vec![];
     match harness(s) {
-        Ok((_, _, name)) => sends.push(json!({"kind": "ai_key", "name": name})),
+        Ok((_, env, name)) => {
+            sends.push(json!({"kind": "ai_key", "name": name}));
+            ai = env.into_iter().map(|(k, _)| k).collect();
+        }
         Err(e) => {
             reason.get_or_insert(e);
         }

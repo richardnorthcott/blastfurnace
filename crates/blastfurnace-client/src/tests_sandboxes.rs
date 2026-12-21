@@ -237,9 +237,9 @@ fn a_cloud_sandbox_works_pushes_is_deleted_and_paid_for() {
     let w = world(json!(5.0));
     w.fake.knobs().dollars = Some(0.0123);
     // The agent prints the AI key: it mustn't reach the thread.
-    w.fake.knobs().agent = format!(
+    w.fake.knobs().agent =
         "cat > /dev/null\nprintf 'hello\\n' > NOTES.md\necho \"Done. key=$ANTHROPIC_API_KEY\"\n"
-    );
+            .to_string();
     let rows = ok(
         &w.aiko,
         json!({"action": "sandbox_providers", "space": w.space}),
