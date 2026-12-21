@@ -8,8 +8,8 @@ import { el, when } from "/web/text.js";
 import { Device } from "/web/bf.js";
 
 const STATE = {
-  queued: "Waiting for a machine", running: "Working", waiting: "Needs your approval",
-  needs_approval: "Needs your approval", paused: "Paused", done: "Done", failed: "Failed",
+  queued: "Waiting for a machine", running: "Working", waiting: "Needs approval",
+  needs_approval: "Needs approval", paused: "Paused", done: "Done", failed: "Failed",
   stopped: "Stopped", cancelled: "Stopped", review: "Ready to review",
 };
 const LOOK = { running: "ok", waiting: "warn", needs_approval: "warn", review: "warn", failed: "critical" };
@@ -76,24 +76,39 @@ export async function answerPermission(app, detail, comment, action) {
   });
 }
 
-export function startForm(app, spaces, agents) {
-  const names = agents.length ? agents : [];
-  return el("form", { class: "card", onsubmit: (e) => {
+// Starts agents: those in the chosen space, since only they may work there.
+export function startForm(app, spaces, members) {
+  const list = el("fieldset", {}, el("legend", {}, "Agents"));
+  const start = el("button", { class: "main" }, "Start");
+  let turn = 0;
+  const load = async (space) => {
+    const mine = ++turn;
+    start.disabled = true;
+    let agents = [];
+    try { agents = (await members(space)).map((m) => m.person).filter((p) => p.agent); } catch (err) { app.fail(err); }
+    if (mine !== turn) return;
+    list.replaceChildren(el("legend", {}, "Agents"), ...(agents.length
+      ? agents.map((a, i) => el("label", { class: "row" }, el("input", { type: "checkbox", name: "agent", value: a.handle, checked: i === 0 && agents.length === 1 }), a.name))
+      : [el("p", { class: "muted small" }, "No agents are in this space. A space admin can add one from its members.")]));
+    start.disabled = !agents.length;
+  };
+  const pick = el("select", { name: "space", onchange: (e) => load(e.target.value) }, spaces.map((s) => el("option", { value: s.id }, s.name)));
+  if (spaces.length) load(spaces[0].id);
+  const box = el("details", { class: "start card" }, el("summary", {}, "Start an agent"), el("form", { onsubmit: (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const chosen = f.getAll("agent");
     if (!chosen.length) return app.fail(new Error("Choose at least one agent."));
-    app.go(e.submitter, async () => {
+    app.go(start, async () => {
       const r = await app.api("POST", "/v1/agents/start", { space: f.get("space"), ask: f.get("ask").trim(), agents: chosen });
       await app.sendAll(r);
       e.target.reset();
+      box.open = false;
       if (r.post) app.open(r.post);
     });
   } },
-    el("h2", {}, "Start an agent"),
-    names.length ? null : el("p", { class: "muted" }, "No agents are in your spaces yet. A space admin can add one from its members."),
-    el("label", {}, "Space ", el("select", { name: "space" }, spaces.map((s) => el("option", { value: s.id }, s.name)))),
+    el("label", {}, "Space ", pick),
     el("label", {}, "What should it do? ", el("textarea", { name: "ask", rows: 3, required: true })),
-    el("fieldset", {}, el("legend", {}, "Agents"), names.map((a) => el("label", { class: "row" }, el("input", { type: "checkbox", name: "agent", value: a.handle }), a.name))),
-    el("button", { class: "main", disabled: !names.length }, "Start"));
+    list, start));
+  return box;
 }

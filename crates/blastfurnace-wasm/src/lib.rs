@@ -75,7 +75,7 @@ pub fn call(req: &Value) -> Result<Value> {
         }
         "new_id" => {
             let prefix = req["prefix"].as_str().unwrap_or("x");
-            anyhow::ensure!(matches!(prefix, "p" | "c" | "t"), "unknown id prefix");
+            anyhow::ensure!(matches!(prefix, "p" | "c" | "s" | "t"), "unknown id prefix");
             Ok(json!({ "id": blastfurnace_proto::new_id(prefix) }))
         }
         other => Err(anyhow!("unknown fn {other:?}")),

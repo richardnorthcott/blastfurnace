@@ -1090,6 +1090,9 @@ fn a_browser_signs_its_own_posts_and_reads_through_views() {
     assert_eq!(code, 200);
     assert_eq!(t["body"], "Signed in the browser");
 
+    let (_, f) = get(&format!("/v1/view/feed?whole=true&space={space}"), &token);
+    assert_eq!(f["posts"][0]["body"], "Signed in the browser");
+
     // Someone outside the space sees nothing of it.
     let ken_key = web(json!({"fn": "generate"}));
     let kl: serde_json::Value = http
@@ -1107,6 +1110,73 @@ fn a_browser_signs_its_own_posts_and_reads_through_views() {
     assert_eq!(code, 404);
     let (_, f) = get("/v1/view/feed", kt);
     assert_eq!(f["posts"].as_array().map(|a| a.len()), Some(0));
+
+    // Who is in a space, for its members only.
+    let members = format!("/v1/view/space/{space}/members");
+    let (_, m) = get(&members, &token);
+    assert_eq!(m["members"][0]["person"]["handle"], "aiko");
+    assert_eq!(m["members"][0]["role"], "owner");
+    assert_eq!(get(&members, kt).0, 404);
+
+    // What needs you follows each person's own settings, which the host
+    // keeps for everyone: Ken's keyword and mute are his alone.
+    ok(
+        &mac,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    let needs = |t: &str| get("/v1/view/lanes", t).1["needs_you"].clone();
+    assert_eq!(needs(kt), json!([]));
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "set_keywords", "keywords": ["glaze"]}),
+    );
+    ok(
+        &mac,
+        json!({"action": "comment", "post": post, "body": "The glaze is dry"}),
+    );
+    assert_eq!(needs(kt)[0]["card"]["id"], post);
+    assert_eq!(needs(kt)[0]["reasons"][0], "mentions \"glaze\"");
+    assert_eq!(needs(&token), json!([]));
+    ok(&ken, json!({"action": "mute", "target": space}));
+    assert_eq!(needs(kt), json!([]));
+    let (_, s) = get("/v1/view/spaces", kt);
+    assert_eq!(s["spaces"][0]["muted"], true);
+    assert!(s["seq"].as_i64().unwrap() > 0);
+    ok(
+        &mac,
+        json!({"action": "comment", "post": post, "body": "@ken please look"}),
+    );
+    assert_eq!(needs(kt).as_array().unwrap().len(), 1);
+    let (_, s) = get("/v1/view/spaces", &token);
+    assert!(s["spaces"][0]["muted"].is_null(), "{s}");
+
+    // Search finds what's in your own spaces, short words too.
+    let find = |q: &str, t: &str| get(&format!("/v1/view/search?q={q}"), t).1["hits"].clone();
+    assert_eq!(find("glaze", kt)[0]["kind"], "comment");
+    assert_eq!(find("glaze%20from:aiko%20in:%23kiln", kt)[0]["post"], post);
+    assert_eq!(find("glaze%20from:ken", kt), json!([]));
+    assert_eq!(find("is%20dr", kt)[0]["kind"], "comment");
+    assert_eq!(find("no%20dr", kt), json!([]));
+    assert_eq!(find("dr", kt)[0]["kind"], "comment");
+    ok(
+        &mac,
+        json!({"action": "remove_member", "space": space, "handle": "ken"}),
+    );
+    assert_eq!(find("glaze", kt), json!([]));
+
+    // A direct message says who it's with.
+    ok(&mac, json!({"action": "sync"}));
+    ok(&mac, json!({"action": "dm", "handles": ["ken"]}));
+    let (_, s) = get("/v1/view/spaces", kt);
+    let dm = s["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "dm")
+        .unwrap()
+        .clone();
+    assert_eq!(dm["people"].as_array().unwrap().len(), 2);
     let (code, _) = get("/v1/view/feed", "not-a-token");
     assert_eq!(code, 401);
 

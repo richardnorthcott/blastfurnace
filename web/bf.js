@@ -32,7 +32,11 @@ function call(req) {
   const out = wasm.exports.bf_call(p, enc.length);
   const bytes = new Uint8Array(wasm.exports.memory.buffer, out, wasm.exports.bf_out_len());
   const v = JSON.parse(new TextDecoder().decode(bytes));
-  if (v && v.error) throw new Error(v.error);
+  if (v && v.error) {
+    // The page is newer than the module beside it.
+    if (/^unknown (variant|fn|id prefix)/.test(v.error)) throw new Error("This server's signing module is older than its web page. Ask its admin to run scripts/build-web.sh.");
+    throw new Error(v.error);
+  }
   return v;
 }
 

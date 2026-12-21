@@ -155,6 +155,13 @@ export function codeBlock(text, lang) {
     el("pre", { tabindex: "0" }, el("code", {}, ...body)));
 }
 
+// The words alone, for a line or two in a list.
+export const plain = (text) => (text || "")
+  .replace(/\[([^\]\n]+)\]\([^()\s]+\)/g, "$1")
+  .replace(/(\*\*|~~|`)/g, "")
+  .replace(/\|(\s*:?-+:?\s*\|)+/g, " ").replace(/\s*\|\s*/g, " ")
+  .replace(/(^|\s)(#{1,6}|>)\s/g, "$1").trim();
+
 export function ago(ms) {
   const s = (Date.now() - ms) / 1000;
   if (s < 60) return "just now";

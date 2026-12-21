@@ -10,7 +10,7 @@
 // news can redraw the page without touching it.
 
 import { Device } from "/web/bf.js";
-import { ago, el, markdown, size, when } from "/web/text.js";
+import { ago, el, markdown, plain, size, when } from "/web/text.js";
 import { answerPermission, runView, startForm } from "/web/agents.js";
 
 const $ = (id) => document.getElementById(id);
@@ -137,16 +137,30 @@ const filesOf = (target) => {
 };
 
 function cardView(card, comment) {
-  if (!card) return null;
+  // What an answer says is in its words; its card is for the machine.
+  if (!card || card.kind === "acp_permission_answer") return null;
+  const asks = card.kind === "acp_permission";
+  const fields = (card.fields || []).filter((f) => !(asks && f.label === "Run"));
+  if (asks && !waits(card, comment)) card = { ...card, actions: [] };
   const can = (card.actions || []).filter((a) => ["forge_action", "react", "run_permission"].includes(a.action));
   const other = (card.actions || []).length - can.length;
   return el("div", { class: "card inset" }, el("strong", {}, card.title),
-    card.fields?.length ? el("dl", {}, card.fields.flatMap((f) => [el("dt", {}, f.label), el("dd", {}, f.value)])) : null,
+    fields.length ? el("dl", {}, fields.flatMap((f) => [el("dt", {}, f.label), el("dd", {}, f.value)])) : null,
     can.length ? el("div", { class: "row" }, can.map((a) => el("button", {
       class: `small ${/^(allow|merge|approve)/.test(a.params?.kind || a.params?.do || "") ? "main" : "quiet"}`,
       onclick: (e) => go(e.target, () => cardAction(a, comment)),
     }, a.label))) : null,
     other > 0 ? el("p", { class: "muted small" }, "More can be done with this in the Mac and iPhone apps.") : null);
+}
+
+// Whether an agent still waits for the answer to this request: the last
+// one its run made, while the run needs approval.
+function waits(card, comment) {
+  const of = (c) => (c?.fields || []).find((f) => f.label === "Run")?.value;
+  const run = state.detail?.runs.find((r) => r.id === of(card));
+  const last = state.detail?.comments.filter((c) => c.card?.kind === "acp_permission" && of(c.card) === run?.id)
+    .reduce((a, b) => (!a || b.created_at >= a.created_at ? b : a), null);
+  return run?.state === "needs_approval" && last?.id === comment?.id;
 }
 
 async function cardAction(a, comment) {
@@ -315,7 +329,7 @@ async function loadSpaces() {
 
 function drawSide() {
   const here = where();
-  const at = here.kind === "p" ? `s/${state.detail?.card.space}` : location.hash.slice(1);
+  const at = here.kind === "p" ? `s/${state.detail?.card.space}` : here.kind === "s" ? `s/${here.id}` : here.kind;
   const item = (hash, label, count, quiet) => el("li", {}, el("a", { href: `#${hash}`, "aria-current": at === hash ? "page" : null, class: count && !quiet ? "unread" : "" },
     label, count ? el("span", { class: "badge", "aria-label": `${count} unread` }, String(count)) : null));
   $("me").replaceChildren(state.me ? person(state.me) : "");
@@ -375,13 +389,15 @@ async function show() {
   $("menu").setAttribute("aria-expanded", "false");
   $("view").setAttribute("aria-busy", "true");
   $("composer").hidden = true;
+  if (at.kind !== "find") $("search").q.value = "";
   $("tools").replaceChildren();
   state.detail = null;
   state.feed = null;
+  state.feedMore = false;
   try {
     await draw(at, turn);
     if (turn !== state.turn) return;
-    $("view").scrollTop = 0;
+    if (!$("view").querySelector(".chat")) $("view").scrollTop = 0;
     if (at.kind === "p") $("view").querySelector(".new")?.scrollIntoView({ block: "center" });
     $("main").focus({ preventScroll: true });
   } catch (err) {
@@ -415,7 +431,7 @@ async function refresh() {
   const open = new Set([...v.querySelectorAll("[data-run] details[open]")].map((d) => d.closest("[data-run]").dataset.run));
   await draw(where(), state.turn);
   for (const d of v.querySelectorAll("[data-run] details")) if (open.has(d.closest("[data-run]").dataset.run)) d.open = true;
-  v.scrollTop = end && where().kind === "p" ? v.scrollHeight : top;
+  v.scrollTop = end && (where().kind === "p" || v.querySelector(".chat")) ? v.scrollHeight : top;
 }
 $("view").addEventListener("focusout", () => { if (state.stale) setTimeout(() => refresh().catch(fail), 200); });
 
@@ -426,7 +442,7 @@ function postRow(c, why) {
     el("a", { href: `#p/${c.id}`, class: "post" },
       el("span", { class: "row" }, face(c.author), el("span", { class: "headline" }, c.title), c.unread_comments ? el("span", { class: "badge" }, `${c.unread_comments} new`) : null),
       why?.length ? el("span", { class: "why small" }, why.join(" · ")) : null,
-      c.preview && c.preview !== c.title ? el("span", { class: "preview" }, c.preview) : null,
+      c.preview && c.preview !== c.title ? el("span", { class: "preview" }, plain(c.preview)) : null,
       el("span", { class: "muted small" }, [c.author.name, where().kind === "s" ? null : c.space_name, ago(c.activity_at),
         c.comment_count ? `${c.comment_count} ${c.comment_count === 1 ? "reply" : "replies"}` : null,
         c.active_runs ? `${c.active_runs} ${c.active_runs === 1 ? "agent" : "agents"} working` : null].filter(Boolean).join(" · "))));
@@ -449,6 +465,7 @@ async function viewFeed(id, now) {
   const s = id ? space(id) : null;
   if (id && !s) throw new Error("You're not in that space, or it's gone.");
   const count = Math.max(50, state.feed?.length || 0);
+  if (s?.kind === "dm" && !s.e2ee) return viewDm(s, now);
   const r = await api("GET", `/v1/view/feed?limit=${Math.min(200, count)}${id ? `&space=${enc(id)}` : ""}`);
   if (!now()) return null;
   let posts = r.posts;
@@ -481,15 +498,49 @@ async function viewFeed(id, now) {
   ].filter(Boolean);
 }
 
+// A direct message reads as a chat: oldest first, whole messages.
+async function viewDm(s, now) {
+  const first = $("title").textContent !== spaceName(s) || !$("view").querySelector(".chat");
+  const want = Math.min(200, state.feedMore || 50);
+  const r = await api("GET", `/v1/view/feed?whole=true&limit=${want}&space=${enc(s.id)}`);
+  if (!now()) return null;
+  heading(spaceName(s), s.people?.length > 2 ? `${s.people.length} people` : "");
+  compose({ mode: "post", space: s.id });
+  const list = r.posts.filter((p) => !p.deleted).sort((a, b) => a.created_at - b.created_at);
+  const mine = (p) => p.author.id === session.account.id;
+  const unread = r.posts.filter((p) => p.unread);
+  if (unread.length && !document.hidden) {
+    api("PUT", "/v1/readstate", { marks: unread.map((p) => ({ post: p.id, seen: { value: p.activity_seq, at: Date.now() } })) }).then(() => session && loadSpaces()).catch(() => {});
+  }
+  if (first) setTimeout(() => { if (now()) $("view").scrollTop = $("view").scrollHeight; }, 0);
+  let before = null;
+  return [
+    r.posts.length >= want && want < 200 ? el("button", { class: "quiet", onclick: () => { state.feedMore = want + 50; refresh().catch(fail); } }, "Show older") : null,
+    list.length ? el("ol", { class: "chat" }, list.map((p) => {
+      const joined = before && before.author.id === p.author.id && p.created_at - before.created_at < 300000;
+      before = p;
+      return el("li", { class: joined ? "joined" : "" },
+        joined ? null : el("div", { class: "row" }, person(p.author), el("span", { class: "muted small" }, when(p.created_at))),
+        words(p.body ? (p.body.startsWith(p.title.replace(/…$/, "")) ? p.body : `${p.title}\n\n${p.body}`) : p.title),
+        p.files?.length ? el("div", { class: "files" }, p.files.map(fileView)) : null,
+        el("span", { class: "row tools" }, reactions(p.id, p.reactions, s.id),
+          el("a", { href: `#p/${p.id}`, class: "small" }, p.comment_count ? `${p.comment_count} ${p.comment_count === 1 ? "reply" : "replies"}` : "Reply"),
+          mine(p) ? el("button", { class: "link small", onclick: async (e) => { if (await sure("Delete this message? This can't be undone.", "Delete")) go(e.target, () => send(s.id, { kind: "delete", target: p.id })); } }, "Delete") : null));
+    })) : empty("Say hello."),
+  ].filter(Boolean);
+}
+
 async function viewFind(q, now) {
   heading(`“${q}”`, "Searching…");
   $("search").q.value = q;
-  const r = await api("GET", `/v1/search?q=${enc(q)}&limit=50`);
+  // What people wrote, then the Library, the team's memory and the calendar.
+  const [said, team] = await Promise.all([api("GET", `/v1/view/search?q=${enc(q)}`), api("GET", `/v1/search?q=${enc(q)}&limit=20`).catch(() => ({ hits: [] }))]);
   if (!now()) return null;
-  heading(`“${q}”`, `${r.total ?? r.hits.length} found`);
-  if (!r.hits.length) return [empty("Nothing matches. Try fewer words, or from:handle and in:#space.")];
-  return [el("ul", { class: "posts" }, r.hits.map((h) => el("li", {}, el(h.post ? "a" : "div", { href: h.post ? `#p/${h.post}` : null, class: "post" },
-    el("span", { class: "headline" }, h.post_title), el("span", { class: "preview" }, h.snippet),
+  const hits = [...said.hits, ...team.hits];
+  heading(`“${q}”`, `${hits.length} found`);
+  if (!hits.length) return [empty("Nothing matches. Try fewer words, or from:handle and in:#space.")];
+  return [el("ul", { class: "posts" }, hits.map((h) => el("li", {}, el(h.post ? "a" : "div", { href: h.post ? `#p/${h.post}` : null, class: "post" },
+    el("span", { class: "headline" }, h.post_title), el("span", { class: "preview" }, plain(h.snippet)),
     el("span", { class: "muted small" }, [h.author?.name, h.space_name, h.at ? ago(h.at) : null].filter(Boolean).join(" · "))))))];
 }
 
@@ -502,21 +553,18 @@ async function viewAgents(_, now) {
   const part = (title, runs) => (runs.length ? [el("h2", {}, title), ...runs.map((r) => runView(r, app))] : []);
   const out = [...part("At work", live.runs), ...part("Ready for you to review", review.runs), ...part("Earlier", rest)];
   // The form stays as it is while someone fills it in.
-  const old = $("view").querySelector("form.start");
-  if (old) return [old, ...out];
   const spaces = state.spaces.filter((s) => canWrite(s) && s.kind !== "dm");
-  const agents = (await people()).filter((p) => p.agent);
-  const form = startForm(app, spaces, agents);
-  form.classList.add("start");
-  return [form, ...out];
+  return [$("view").querySelector(".start") || startForm(app, spaces, loadMembers), ...out];
 }
 
 async function viewPost(id, now) {
   const d = await api("GET", `/v1/view/post/${enc(id)}`);
   if (!now()) return null;
   const first = !state.detail;
-  const seen = first ? d.seen_seq : state.detail.firstSeen;
-  state.detail = Object.assign(d, { firstSeen: seen });
+  // What was new when you came stays marked while you're here.
+  const news = first ? new Set() : state.detail.news;
+  for (const x of d.comments) if (x.unread && x.author.id !== session.account.id) news.add(x.id);
+  state.detail = Object.assign(d, { news });
   const c = d.card, s = space(c.space);
   heading(c.title, "", { back: `s/${c.space}` });
   $("subtitle").replaceChildren(el("a", { href: `#s/${c.space}` }, s ? spaceName(s) : c.space_name));
@@ -530,14 +578,14 @@ async function viewPost(id, now) {
         if (!(await sure(isPost ? "Delete this post and hide its replies? This can't be undone." : "Delete this reply? This can't be undone.", "Delete"))) return;
         go(e.target, async () => { await send(c.space, { kind: "delete", target: target.id }); if (isPost) to(`s/${c.space}`); });
       } }, "Delete")] : null);
-  const comment = (x) => (x.deleted && !x.replies ? null : el("li", { id: `c-${x.id}`, class: `${x.kind === "system" ? "system" : ""} ${x.unread && !mine(x.author) ? "new" : ""} d${Math.min(x.depth, 6)}` },
+  const comment = (x) => (x.deleted && !x.replies ? null : el("li", { id: `c-${x.id}`, class: `${x.kind === "system" ? "system" : ""} ${news.has(x.id) ? "new" : ""} d${Math.min(x.depth, 6)}` },
     x.deleted ? el("p", { class: "muted small" }, "Deleted") : [
       el("div", { class: "row" }, person(x.author), el("span", { class: "muted small" }, when(x.created_at), x.edited_at ? " · edited" : ""), x.id === d.answer ? el("span", { class: "tag ok" }, "Answer") : null),
       words(x.body), cardView(x.card, x), filesOf(x.id), x.moved_to ? el("a", { href: `#p/${x.moved_to}`, class: "small" }, "This went on in its own post") : null,
       tools(x, x.author, x.body, false)]));
   // Read on this device: read everywhere.
   if (!document.hidden && c.activity_seq > d.seen_seq) {
-    api("PUT", "/v1/readstate", { marks: [{ post: id, seen: { value: c.activity_seq, at: Date.now() } }] }).catch(() => {});
+    api("PUT", "/v1/readstate", { marks: [{ post: id, seen: { value: c.activity_seq, at: Date.now() } }] }).then(() => session && loadSpaces()).catch(() => {});
   }
   return [
     el("article", {},
@@ -546,7 +594,7 @@ async function viewPost(id, now) {
       words(d.body), cardView(c.card, null), filesOf(c.id), tools(c, c.author, d.body, true)),
     d.tasks.length ? el("section", {}, el("h2", {}, "Tasks"), el("ul", { class: "tasks" }, d.tasks.map((t) => taskRow(t, s)))) : null,
     d.runs.length ? el("section", {}, el("h2", {}, "Agents"), d.runs.map((r) => runView(r, app, { link: false }))) : null,
-    d.branches.length ? el("section", {}, el("h2", {}, "Went on in"), el("ul", {}, d.branches.map((b) => el("li", {}, el("a", { href: `#p/${b.post || b.id}` }, b.title))))) : null,
+    d.branches.length ? el("section", {}, el("h2", {}, "Went on in"), el("ul", {}, d.branches.map((b) => el("li", {}, el("a", { href: `#p/${b.post}` }, b.title))))) : null,
     d.comments.length ? el("ol", { class: "comments" }, d.comments.map(comment).filter(Boolean)) : null,
   ].filter(Boolean);
 }

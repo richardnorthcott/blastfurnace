@@ -177,7 +177,7 @@ async fn wasm(State(srv): State<Shared>) -> Response {
 fn as_viewer<T>(s: &Store, account: &str, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
     let mine = crate::chat::mine(s, account)?;
     let mutes = crate::everyday::personal::mutes(s, account)?;
-    let noise = serde_json::to_value(crate::noise::settings(s, account)?)?;
+    let noise = serde_json::to_value(crate::everyday::noise::settings(s, account)?)?;
     s.conn().execute_batch("SAVEPOINT as_viewer")?;
     let out = (|| {
         s.meta_set("mention_groups", &mine["mention_groups"].to_string())?;
@@ -217,6 +217,58 @@ async fn members(State(srv): State<Shared>, h: HeaderMap, Path(space): Path<Stri
     .await
     .map_err(hidden)?;
     Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct SearchQ {
+    q: String,
+    space: Option<String>,
+    limit: Option<usize>,
+}
+
+/// `GET /v1/view/search?q=&space=&limit=`: posts and comments in your
+/// spaces, best first, for a client with no index of its own. `from:handle`
+/// and `in:#name` narrow it. Nothing from an encrypted space: the host
+/// holds only sealed words.
+async fn search(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<SearchQ>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    if q.q.chars().count() > 200 {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid: a search is at most 200 characters".into(),
+        ));
+    }
+    let (mut from, mut within, mut words) = (vec![], vec![], vec![]);
+    for w in q.q.split_whitespace() {
+        let after = |p: &str| {
+            w.get(..p.len())
+                .filter(|s| s.eq_ignore_ascii_case(p))
+                .map(|_| w[p.len()..].trim_start_matches(['@', '#']).to_lowercase())
+                .filter(|v| !v.is_empty())
+        };
+        match (after("from:"), after("in:")) {
+            (Some(v), _) => from.push(v),
+            (_, Some(v)) => within.push(v),
+            _ => words.push(w),
+        }
+    }
+    let words = words.join(" ");
+    let limit = q.limit.unwrap_or(50).clamp(1, 100);
+    let mut hits = blocking(move || {
+        srv.with_store(|s| {
+            crate::integrations::sync_via(s)?;
+            s.search(&a.account, &words, q.space.as_deref(), 200)
+        })
+    })
+    .await?;
+    hits.retain(|x| {
+        (from.is_empty() || from.contains(&x.author.handle.to_lowercase()))
+            && (within.is_empty()
+                || within.contains(&x.space_name.to_lowercase())
+                || within.contains(&x.space.to_lowercase()))
+    });
+    hits.truncate(limit);
+    Ok(Json(json!({ "hits": hits })))
 }
 
 /// Something you can't see isn't there.
@@ -266,6 +318,9 @@ struct FeedQ {
     space: Option<String>,
     before: Option<i64>,
     limit: Option<i64>,
+    /// Each post with all its words and files, as a chat shows them.
+    #[serde(default)]
+    whole: bool,
 }
 
 async fn feed(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<FeedQ>) -> ApiResult {
@@ -284,7 +339,26 @@ async fn feed(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<FeedQ>) -
                     Some(sp) => crate::voice::presence(&srv, s, &a.account, Some(sp))?,
                     None => json!([]),
                 };
-                Ok(json!({ "posts": s.feed(&a.account, &fq)?, "voice": voice }))
+                let mut posts = serde_json::to_value(s.feed(&a.account, &fq)?)?;
+                if q.whole {
+                    for p in posts.as_array_mut().into_iter().flatten() {
+                        let id = p["id"].as_str().unwrap_or("").to_string();
+                        let body: String = s.conn().query_row(
+                            "SELECT body FROM posts WHERE id = ?1 AND deleted = 0
+                             UNION ALL SELECT '' LIMIT 1",
+                            [&id],
+                            |r| r.get(0),
+                        )?;
+                        p["body"] = json!(body);
+                        p["files"] = json!(s
+                            .attachments(None, Some(&id), None)?
+                            .into_iter()
+                            .filter(|f| f.target == id)
+                            .map(|f| f.file)
+                            .collect::<Vec<_>>());
+                    }
+                }
+                Ok(json!({ "posts": posts, "voice": voice }))
             })
         })
         .await?,
@@ -323,6 +397,7 @@ pub fn routes() -> Router<Shared> {
         .route("/web/style.css", get(style))
         .route("/web/blastfurnace.wasm", get(wasm))
         .route("/v1/view/lanes", get(lanes))
+        .route("/v1/view/search", get(search))
         .route("/v1/view/space/{space}/members", get(members))
         .route("/v1/view/spaces", get(spaces))
         .route("/v1/view/feed", get(feed))

@@ -93,6 +93,11 @@ a.post:hover { background: var(--page); }
 .face i { position: absolute; right: -1px; bottom: -1px; width: .6em; height: .6em; border-radius: 50%; background: var(--ok); border: 2px solid var(--surface); box-sizing: content-box; }
 .face i.dnd { background: var(--critical); }
 
+.chat > li { padding: .7em 0 0; }
+.chat > li.joined { padding-top: 0; }
+.chat > li .tools { opacity: .7; }
+.chat > li:hover .tools, .chat > li:focus-within .tools { opacity: 1; }
+
 article { padding: .6em 0 1em; border-bottom: 1px solid var(--line); }
 .comments > li { padding: .6em 0 .6em .8em; border-left: 2px solid transparent; }
 .comments > li.new { border-left-color: var(--accent); }
@@ -124,6 +129,12 @@ figure { margin: 0; display: grid; gap: .3em; }
 .tasks .done { text-decoration: line-through; color: var(--muted); }
 
 .run { border: 1px solid var(--line); border-radius: 10px; padding: .8em 1em; margin: .6em 0; display: grid; gap: .45em; }
+summary { cursor: pointer; }
+.start { margin: .6em 0; }
+.start summary { font-weight: 600; }
+.start form { display: grid; gap: .6em; margin-top: .6em; justify-items: start; }
+.start form > * { width: 100%; }
+.start form > button { width: auto; }
 .steps { font-size: .92em; padding-top: .3em; }
 .steps .failed { color: var(--critical); }
 .steps .running { font-weight: 600; }
