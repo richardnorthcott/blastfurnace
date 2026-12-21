@@ -132,7 +132,8 @@ BRANCH="$(gitr for-each-ref --format='%(refname:short)' refs/heads/blastfurnace/
     cat "$DIR/worker.log" "$DIR/run.json" >&2
     exit 1
 }
-RUN="$(grep -o 'r_[A-Za-z0-9_-]*' "$DIR/run.json" | head -n 1)"
+# With its quote: an event's id may have "r_" in it too.
+RUN="$(grep -o '"r_[A-Za-z0-9_-]*' "$DIR/run.json" | head -n 1 | tr -d '"')"
 if bf worktree_remove run="$RUN" >"$DIR/remove.json" 2>&1; then
     echo "a copy with work in it was removed" >&2
     exit 1
