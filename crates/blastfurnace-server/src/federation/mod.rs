@@ -1226,6 +1226,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::MemberSet { .. }
         | Op::MemberRemove { .. }
         | Op::NodeSet { .. }
+        | Op::AgentPolicySet { .. }
         | Op::GoalSet { .. }
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }
@@ -1261,12 +1262,13 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::Delete { target }
         | Op::GoalLink { target, .. }
         | Op::Attach { target, .. } => on(target)?,
-        Op::RunReview { run, .. } | Op::RunArtifacts { run, .. } | Op::RunCheck { run, .. } => {
-            match s.run(run)? {
-                Some(r) => post_visible(s, &r.post, from, 0)?,
-                None => false,
-            }
-        }
+        Op::RunReview { run, .. }
+        | Op::RunArtifacts { run, .. }
+        | Op::RunSandbox { run, .. }
+        | Op::RunCheck { run, .. } => match s.run(run)? {
+            Some(r) => post_visible(s, &r.post, from, 0)?,
+            None => false,
+        },
         // A run's comes before the run itself, and then says only an id.
         Op::CommissionRun { run, .. } => match s.run(run)? {
             Some(r) => post_visible(s, &r.post, from, 0)?,

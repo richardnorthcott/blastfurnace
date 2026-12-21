@@ -13,6 +13,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
+base64.workspace = true
 sha2.workspace = true
 rusqlite.workspace = true
 hex.workspace = true
@@ -46,7 +47,6 @@ zstd = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
-base64.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "form", "query"] }
 tempfile.workspace = true
 blastfurnace-server = { path = "../blastfurnace-server", version = "0.9.0" }

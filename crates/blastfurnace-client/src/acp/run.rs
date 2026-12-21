@@ -267,8 +267,24 @@ pub fn work_lent(
     set("running", &format!("Working on it ({})", agent.runner()))?;
     let started = blastfurnace_proto::now_ms();
     let prompt = super::prompt(c, &detail, run, &root, agent);
+    // Says the run's isolation is gone when this ends, however it ends.
+    let gone: std::cell::RefCell<Option<crate::isolation::Gone<'_>>> = Default::default();
     let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
-        let sb = Sandbox::new(&root, cfg.max_file_bytes, cfg.max_output_bytes as usize)?;
+        let mut sb = Sandbox::new(&root, cfg.max_file_bytes, cfg.max_output_bytes as usize)?;
+        // Kept apart as the server's setting and the agent's policy say,
+        // or refused (feature `isolation`).
+        let mut iso = match crate::isolation::for_run(
+            c,
+            run,
+            &space,
+            &sb.root,
+            agent.command.as_deref().unwrap_or(""),
+            &agent.env,
+        )? {
+            Ok(w) => w,
+            Err(why) => anyhow::bail!("refused: {why}"),
+        };
+        let isolated = iso.enforced.isolation.level != "none";
         let mut env: Vec<(String, String)> = BASE_ENV
             .iter()
             .chain(["BLASTFURNACE_KEY"].iter())
@@ -298,11 +314,43 @@ pub fn work_lent(
                 sb.root.display().to_string(),
             ),
         ]);
-        let mut cmd = Command::new(agent.command.as_deref().unwrap_or(""));
-        cmd.args(&agent.args)
-            .current_dir(&sb.root)
-            .env_clear()
-            .envs(env.iter().map(|(k, v)| (k, v)));
+        if isolated {
+            // Only the run's own variables and the credentials its policy
+            // names: not the node's folder, key or home.
+            let given: Vec<String> = iso.enforced.credentials.clone();
+            env.retain(|(k, _)| {
+                k.starts_with("BLASTFURNACE_")
+                    && !matches!(k.as_str(), "BLASTFURNACE_HOME" | "BLASTFURNACE_KEY")
+                    || agent.vars.iter().any(|(v, _)| v == k)
+                    || given.contains(k)
+            });
+            iso.with_env(&env);
+            env = iso.env.clone();
+        }
+        let limit = match (limit, iso.enforced.limits.max_minutes) {
+            (Some(s), Some(m)) => Some(s.min(m as u64 * 60)),
+            (s, m) => s.or(m.map(|m| m as u64 * 60)),
+        };
+        let iso = std::sync::Arc::new(iso);
+        *gone.borrow_mut() = Some(crate::isolation::Gone {
+            c,
+            run,
+            space: space.clone(),
+            w: iso.clone(),
+        });
+        let mut cmd = if isolated {
+            iso.command(agent.command.as_deref().unwrap_or(""), &agent.args)
+        } else {
+            let mut cmd = Command::new(agent.command.as_deref().unwrap_or(""));
+            cmd.args(&agent.args)
+                .env_clear()
+                .envs(env.iter().map(|(k, v)| (k, v)));
+            cmd
+        };
+        cmd.current_dir(&sb.root);
+        if isolated {
+            sb.iso = Some(iso.clone());
+        }
         // Its own process group, so pausing or stopping reaches everything
         // it starts.
         #[cfg(unix)]

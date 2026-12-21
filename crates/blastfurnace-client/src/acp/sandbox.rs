@@ -28,6 +28,8 @@ pub(crate) struct Sandbox {
     pub root: PathBuf,
     pub max_file: u64,
     pub max_output: usize,
+    /// The run's isolation: terminals start inside it too.
+    pub iso: Option<std::sync::Arc<crate::isolation::Wrapper>>,
 }
 
 impl Sandbox {
@@ -41,6 +43,7 @@ impl Sandbox {
             root: canon,
             max_file,
             max_output,
+            iso: None,
         })
     }
 
@@ -60,6 +63,24 @@ impl Sandbox {
         Ok(self.root.join(rel))
     }
 
+    /// `real` is in a folder the agent's policy lets it read or write:
+    /// this process does the file work, outside the run's isolation.
+    fn allowed(&self, real: &Path, write: bool) -> Result<()> {
+        let Some(iso) = &self.iso else { return Ok(()) };
+        let f = &iso.enforced.files;
+        let Some(list) = (if write { &f.write } else { &f.read }) else {
+            return Ok(());
+        };
+        ensure!(
+            crate::isolation::under(&self.root, list)
+                .iter()
+                .any(|d| real.starts_with(d)),
+            "outside: this agent's policy doesn't let it {} there",
+            if write { "write" } else { "read" }
+        );
+        Ok(())
+    }
+
     fn inside(&self, real: &Path) -> Result<()> {
         ensure!(
             real.starts_with(&self.root),
@@ -73,6 +94,7 @@ impl Sandbox {
         let path = self.lexical(p)?;
         let real = path.canonicalize().map_err(|_| anyhow!("not found: {p}"))?;
         self.inside(&real)?;
+        self.allowed(&real, false)?;
         ensure!(real.is_file(), "not a file: {p}");
         Ok(real)
     }
@@ -87,6 +109,7 @@ impl Sandbox {
                 anyhow!("outside: {p} is a link that leads nowhere in this run's folder")
             })?;
             self.inside(&real)?;
+            self.allowed(&real, true)?;
             ensure!(real.is_file(), "not a file: {p}");
             return Ok(real);
         }
@@ -99,6 +122,9 @@ impl Sandbox {
         let mut real = base.canonicalize()?;
         self.inside(&real)?;
         ensure!(real.is_dir(), "not a folder: {}", base.display());
+        let mut whole = real.clone();
+        whole.extend(rest.iter().rev());
+        self.allowed(&whole, true)?;
         let file = rest.remove(0);
         for dir in rest.into_iter().rev() {
             real.push(dir);
@@ -231,9 +257,15 @@ impl Terminals {
             .map(|l| (l as usize).min(sb.max_output))
             .unwrap_or(sb.max_output);
         let build = |group: Option<u32>| {
-            let mut cmd = Command::new(command);
-            cmd.args(&args)
-                .current_dir(&cwd)
+            let mut cmd = match &sb.iso {
+                Some(w) => w.command(command, &args),
+                None => {
+                    let mut c = Command::new(command);
+                    c.args(&args);
+                    c
+                }
+            };
+            cmd.current_dir(&cwd)
                 .env_clear()
                 .envs(env.iter().map(|(k, v)| (k, v)))
                 .stdin(Stdio::null())

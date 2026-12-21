@@ -81,8 +81,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         }
         None => None,
     };
-    if command.is_none() && acp.is_none() {
-        bail!("worker needs command='…' (what to run for each job) or acp=<agents>|all (ACP agents from acp.json)")
+    // Containers for runs given a sandbox (feature `sandboxes`).
+    let sandbox = blastfurnace_client::sandbox::local::Config::from_args(&get)?;
+    if command.is_none() && acp.is_none() && sandbox.is_none() {
+        bail!("worker needs command='…' (what to run for each job), acp=<agents>|all (ACP agents from acp.json) or sandbox=docker|container|auto with sandbox_image=… and sandbox_command=…")
     }
     let name = get("name").unwrap_or_else(|| "Worker".into());
     let runner = get("runner").unwrap_or_else(|| "shell".into());
@@ -90,6 +92,9 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     let mut runners = acp.as_ref().map(AcpConfig::runners).unwrap_or_default();
     if command.is_some() {
         runners.push(runner);
+    }
+    if let Some(s) = &sandbox {
+        runners.push(s.runner());
     }
     let mut offer =
         json!({"action": "offer_node", "name": name, "runners": runners, "accepting": true});
@@ -102,6 +107,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         me["node"].as_str().unwrap_or("?"),
         me["spaces"].as_array().map_or(0, |a| a.len())
     );
+    let sandbox = match sandbox {
+        Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
+        None => None,
+    };
     let mut last_wipe = 0i64;
     // Borrowed runs waiting to start (feature ai.lend): when to ask again.
     let mut waiting: std::collections::HashMap<String, i64> = Default::default();
@@ -127,7 +136,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             }
             // Someone else's run on this node: only through an offer of
             // this AI that the server says has room (feature ai.lend).
-            let gate = match call(c, json!({"action": "ai_borrow_check", "run": id})) {
+            let gate = match call(
+                c,
+                json!({"action": "ai_borrow_check", "run": id, "sandbox": sandbox.is_some()}),
+            ) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("blastfurnace worker: run {id}: couldn't check it: {e:#}");
@@ -148,6 +160,16 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
                 continue;
             }
             waiting.remove(&id);
+            if let Some(node) = &sandbox {
+                match blastfurnace_client::sandbox::local::work(c, &r, node) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => {
+                        eprintln!("blastfurnace worker: run {id}: {e:#}");
+                        continue;
+                    }
+                }
+            }
             let lent = (gate["borrowed"] == true).then_some(&gate);
             let handle = r["agent"]["handle"].as_str().unwrap_or("");
             let agent = acp.as_ref().and_then(|a| {
@@ -249,7 +271,41 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     }
     let started = blastfurnace_proto::now_ms();
     let mut sent_prompt = String::new();
-    let mut cmd = Command::new("/bin/sh");
+    // Kept apart as the server's setting and the agent's policy say, or
+    // refused (feature `isolation`). Only the run's own variables and the
+    // credentials the policy names reach the command.
+    let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
+    let mut iso =
+        match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
+            Ok(w) => w,
+            Err(why) => {
+                react(c, r, "👀", false);
+                react(c, r, "❌", true);
+                let _ = std::fs::remove_dir_all(&workdir);
+                return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
+            }
+        };
+    iso.with_env(&[
+        ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
+        (
+            "BLASTFURNACE_RUN".into(),
+            r["id"].as_str().unwrap_or("").into(),
+        ),
+        ("BLASTFURNACE_POST".into(), post.into()),
+        ("BLASTFURNACE_SPACE".into(), space.clone()),
+        (
+            "BLASTFURNACE_AGENT".into(),
+            r["agent"]["handle"].as_str().unwrap_or("").into(),
+        ),
+    ]);
+    let iso = std::sync::Arc::new(iso);
+    let _gone = blastfurnace_client::isolation::Gone {
+        c,
+        run: r,
+        space: space.clone(),
+        w: iso.clone(),
+    };
+    let mut cmd = iso.command("/bin/sh", &["-c".to_string(), command.to_string()]);
     // Its own process group, so pausing or stopping reaches everything it starts.
     #[cfg(unix)]
     {
@@ -257,20 +313,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         cmd.process_group(0);
     }
     let mut child = cmd
-        .arg("-c")
-        .arg(command)
         .current_dir(&workdir)
-        .env("BLASTFURNACE_WORKDIR", &workdir)
-        .env("BLASTFURNACE_RUN", r["id"].as_str().unwrap_or(""))
-        .env("BLASTFURNACE_POST", post)
-        .env(
-            "BLASTFURNACE_SPACE",
-            detail["card"]["space"].as_str().unwrap_or(""),
-        )
-        .env(
-            "BLASTFURNACE_AGENT",
-            r["agent"]["handle"].as_str().unwrap_or(""),
-        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -312,9 +355,14 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         let _ = stdin.write_all(p.as_bytes());
         sent_prompt = p;
     }
-    let limit = lent
-        .and_then(|g| g["max_minutes"].as_u64())
-        .map(|m| Duration::from_secs(m * 60));
+    let limit = [
+        lent.and_then(|g| g["max_minutes"].as_u64()),
+        iso.enforced.limits.max_minutes.map(|m| m as u64),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .map(|m| Duration::from_secs(m * 60));
     let Some(out) = watch(c, r, child, limit)? else {
         // Stopped (or handed on) while it ran: say nothing more.
         react(c, r, "👀", false);
@@ -355,7 +403,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     }
     if out.timed_out {
         text = format!(
-            "{text}\n\n(Stopped after {} minutes, the limit for this borrowed run.)",
+            "{text}\n\n(Stopped after {} minutes, the limit for this run.)",
             limit.map_or(0, |l| l.as_secs() / 60)
         );
     }

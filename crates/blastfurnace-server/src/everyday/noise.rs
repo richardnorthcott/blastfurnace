@@ -396,7 +396,7 @@ fn event_signal(s: &Store, c: &Ctx, op: &Op) -> Result<(Signal, Option<String>)>
             };
             (sig, Some(post.clone()))
         }
-        Op::RunCheck { run, .. } | Op::RunArtifacts { run, .. } => {
+        Op::RunCheck { run, .. } | Op::RunArtifacts { run, .. } | Op::RunSandbox { run, .. } => {
             let post = s
                 .conn()
                 .query_row("SELECT post FROM runs WHERE id = ?1", [run], |r| r.get(0))

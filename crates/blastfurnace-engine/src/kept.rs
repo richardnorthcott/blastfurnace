@@ -127,6 +127,7 @@ const REPLAY: &str = "replay:";
 
 /// Tables that hold what a space's events made, by their `space` column.
 const OF_A_SPACE: &[&str] = &[
+    "agent_policies",
     "commission_runs",
     "commissions",
     "emoji",
@@ -147,6 +148,7 @@ const OF_A_SPACE: &[&str] = &[
     "roles",
     "run_check_files",
     "run_checks",
+    "run_sandboxes",
     "runs",
     "sprints",
     "status_defs",

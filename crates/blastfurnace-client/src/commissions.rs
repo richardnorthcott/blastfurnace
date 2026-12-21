@@ -96,15 +96,20 @@ impl Client {
 pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
     let me = c.require_session()?.account;
     match action {
-        "commissions" => c.with_store(|st| {
-            Ok(serde_json::to_value(st.commissions(
-                &me,
-                r["space"].as_str(),
-                r["commission"].as_str(),
-                r["archived"].as_bool().unwrap_or(false),
-                r["status"].as_str().filter(|x| !x.is_empty()),
-            )?)?)
-        }),
+        "commissions" => {
+            let mut rows = c.with_store(|st| {
+                Ok(serde_json::to_value(st.commissions(
+                    &me,
+                    r["space"].as_str(),
+                    r["commission"].as_str(),
+                    r["archived"].as_bool().unwrap_or(false),
+                    r["status"].as_str().filter(|x| !x.is_empty()),
+                )?)?)
+            })?;
+            // What their cloud sandboxes cost (feature `sandboxes`).
+            let _ = crate::sandbox::actions::add_estimates(c, &mut rows);
+            Ok(rows)
+        }
         "commission" => {
             c.needs_commissions()?;
             let plan = c.with_store(|st| st.plan_commission(&me, r))?;

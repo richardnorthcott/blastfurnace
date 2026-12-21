@@ -126,6 +126,8 @@ pub fn migrate(s: &Store) -> Result<()> {
     crate::files::migrate(s)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
     s.conn().execute_batch(crate::skills::SCHEMA)?;
+    s.conn().execute_batch(crate::sandboxes::SCHEMA)?;
+    s.conn().execute_batch(crate::isolation::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
@@ -177,6 +179,13 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_hooks", "last_delivery_at", "INTEGER"),
         ("srv_hooks", "api_token", "TEXT"),
         ("srv_hooks", "repo_id", "TEXT"),
+        ("srv_spend", "run", "TEXT"),
+        ("srv_spend", "estimated", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "srv_sandbox_providers",
+            "ai_key",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
         // Session kinds and fresh sign-in (`sessions`).
         ("srv_tokens", "kind", "TEXT"),
         ("srv_tokens", "reauth_at", "INTEGER"),

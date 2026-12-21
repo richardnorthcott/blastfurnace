@@ -27,6 +27,7 @@ pub mod discover;
 mod e2ee;
 mod everyday;
 pub mod git_server;
+pub mod isolation;
 pub mod jj;
 pub mod locks;
 pub mod logs;
@@ -37,6 +38,7 @@ mod newer;
 mod onboarding;
 mod projects;
 mod readsync;
+pub mod sandbox;
 pub mod search;
 pub mod skills;
 mod timework;
@@ -143,6 +145,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("hub", 2),
     ("integrations", 1),
     ("invites", 2),
+    ("isolation", 1),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),
@@ -169,6 +172,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("roles", 1),
     ("run.checks", 1),
     ("runs", 1),
+    ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
@@ -689,6 +693,8 @@ mod tests_prheat;
 mod tests_projects;
 #[cfg(test)]
 mod tests_roles;
+#[cfg(test)]
+mod tests_sandboxes;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

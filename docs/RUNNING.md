@@ -217,7 +217,12 @@ hour each), so an app without an AI of its own, such as the App Store
 Smithy, can use the plan or key you set. It goes on Spend and in the
 encrypted log, and passes the secret firewall both ways.
 
-Workers run agents on people's own machines with their own subscriptions:
+Workers run agents on people's own machines with their own subscriptions.
+**On Linux, install bubblewrap first** (`sudo apt install bubblewrap`, or
+`sudo dnf install bubblewrap`). Without it a Linux worker refuses every run
+and says so, unless a server admin allows a weaker level
+([Isolation for agent runs](#isolation-for-agent-runs)). macOS needs
+nothing more.
 
 ```bash
 blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
@@ -1183,6 +1188,118 @@ no buttons; they gain them as the next sync updates them. The `--repo`
 option the server passes is taken from radicle-cli's source and hasn't
 been tried against every release; if your `rad` refuses it, the error
 shows on the action.
+
+### Isolation for agent runs
+
+Every run on a node is kept apart from the rest of the machine (feature
+`isolation`). A new server uses the strongest level each node can enforce
+and refuses runs on a node that can't do better than none. Look and change
+it as a server admin, in the app or the CLI:
+
+```bash
+blastfurnace isolation_settings
+blastfurnace isolation_set minimum=process        # or account, container, vm, cloud
+blastfurnace isolation_set allow_none=true minimum=none   # not recommended: a warning on every run
+blastfurnace agent_policy_set agent='*' network=ai_only max_minutes=120   # the floor for every agent
+blastfurnace agent_policy_set agent=@builder space=s_… credentials='["GITHUB_TOKEN"]' files='{"write":["src","tests"]}'
+```
+
+`nodes` shows what each node offers (`isolation: [{level, backend, ready,
+reason?, gaps: [{text, reason?}]}]`); `sandbox_check` shows what a start would get before
+anything starts. Per platform:
+
+- **macOS: `process` works out of the box** (`/usr/bin/sandbox-exec`).
+  The agent reads its own program if it's installed under your home
+  folder (a gap on the run says which folder); a runtime it needs there
+  too (Node under `~/.nvm`, say) goes in `BLASTFURNACE_ISOLATION_READ`
+  (folders separated by `:`), readable, never writable. Give it its AI key through
+  the policy's `credentials` or the ACP agent's `env`. For `ai_only` the
+  worker runs a host filter on 127.0.0.1; set `BLASTFURNACE_AI_HOSTS` to
+  change the hosts (default: the Anthropic, OpenAI, Google and Mistral
+  APIs).
+- **macOS, a dedicated account (`account`), once, by an admin.** Not yet
+  tried on a real machine. Blastfurnace finds it but never makes it:
+
+  ```bash
+  sudo sysadminctl -addUser blastfurnace-agent -fullName "Blastfurnace agent" -password -   # asks; no login use
+  sudo dseditgroup -o create blastfurnace
+  sudo dseditgroup -o edit -a blastfurnace-agent -t user blastfurnace
+  sudo dseditgroup -o edit -a "$USER" -t user blastfurnace
+  echo "$USER ALL=(blastfurnace-agent) NOPASSWD:SETENV: ALL" | sudo tee /etc/sudoers.d/blastfurnace-agent
+  sudo chmod 0440 /etc/sudoers.d/blastfurnace-agent
+  ```
+
+  Log out and in (for the group), then restart the worker. Other names:
+  `BLASTFURNACE_AGENT_ACCOUNT`, `BLASTFURNACE_AGENT_GROUP`.
+- **Linux: `container` with bubblewrap, which you install first**
+  (`apt install bubblewrap` or `dnf install bubblewrap`, then restart the
+  worker). Without it the node refuses every run, unless a server admin
+  allows a weaker level (`isolation_set allow_none=true minimum=none`).
+  `prlimit` (util-linux) caps processes and memory. Not yet tried on
+  a real machine: check a run's `enforced` before relying on it. Needs
+  unprivileged user namespaces (on by default on most distributions; on
+  Ubuntu 24.04 and later, AppArmor may need a profile allowing `bwrap`).
+- **Windows: not yet.** Windows Sandbox's configuration is made and
+  checked, but runs aren't handed to it, so a Windows node refuses isolated
+  runs (or runs them with none, if an admin allowed it). For now, use a
+  node on macOS or Linux, or a sandbox (Docker, Boat).
+- **Sandboxes** (below) are `container`, `vm` or `cloud` by themselves.
+
+### Sandboxes for agent runs
+
+Agent runs can each work in a machine of their own (feature `sandboxes`).
+
+**On a node, in a container (free).** Start the worker with Docker (or
+Apple's `container` tool) and an image that has `sh`, `git`, `tar`,
+`base64` and your agent:
+
+```bash
+blastfurnace worker name=Sandboxes sandbox=docker sandbox_image=ghcr.io/you/agent:latest \
+  sandbox_command='claude -p --dangerously-skip-permissions' sandbox_env=ANTHROPIC_API_KEY
+```
+
+`sandbox_env` names the variables of the worker's environment the agent
+gets (only those); add `sandbox_offline=true` when the agent works with
+no network (then `network: "none"` can be asked for). The worker deletes
+containers it left behind when it starts. A container with a network can
+also reach the node's local network; blocking that takes firewall rules set
+as root (see [SECURITY.md](SECURITY.md#agent-sandboxes)).
+
+**On Boat (paid).** As a server admin, in the app or the CLI:
+
+```bash
+blastfurnace sandbox_connect provider=boat api_key=… 'limits={"usd_month":50,"minutes_per_run":120,"running":3}' \
+  allow_ai_key=true
+```
+
+`allow_ai_key=true` lets these sandboxes hold the server's AI key, which
+they need to work; without it such runs are refused. The agent can read
+the key and has an open network, so give the server a separate key with a
+spending limit first (`set_server_ai`). `sandbox_update id=…
+allow_ai_key=false` takes it back.
+
+`usd_month` is required (`null` for no limit). Give the key the
+`network.write` scope on a plan with network controls so the server can
+close sandboxes to the internet. The server's AI must be an Anthropic or
+OpenAI key (`set_server_ai`), and @furnace a member of each space that
+uses Boat. A run's code comes from the space's connected repository
+(`repo`), fetched with the connection's token; the server pushes the
+work back to a new branch with the same token.
+
+**What leaves the server for Boat:** the thread and team memory, the
+approved skills granted to the agent, the repository at one commit, and
+the AI key (if allowed). Never the forge token, and nothing from encrypted spaces.
+
+**Trying it without Boat** (debug builds only; the stand-in isolates
+nothing: its commands run as you):
+
+```bash
+cargo run -p blastfurnace-server --example boat_standin -- 9200
+```
+
+It prints the `sandbox_connect` line to use, and plays a Gitea repository
+too. `scripts/fake-container.sh` plays `docker` for a worker
+(`sandbox_bin=scripts/fake-container.sh`, debug builds only).
 
 ## CLI
 

@@ -1805,6 +1805,7 @@ fn apply(
             name,
             runners,
             accepting,
+            isolation,
         } => {
             need(member, "you're not a member of this space")?;
             let dev = ev.device.as_str();
@@ -1817,11 +1818,13 @@ fn apply(
                 "bad runners"
             );
             c.execute(
-                "INSERT INTO nodes(space, device, account, name, runners, accepting, updated_at, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO nodes(space, device, account, name, runners, accepting, updated_at, seq, isolation)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT(space, device) DO UPDATE SET name = excluded.name, runners = excluded.runners,
-                   accepting = excluded.accepting, updated_at = excluded.updated_at, seq = excluded.seq",
-                params![space, dev, me, name.trim(), serde_json::to_string(runners)?, accepting, ts, seq],
+                   accepting = excluded.accepting, updated_at = excluded.updated_at, seq = excluded.seq,
+                   isolation = excluded.isolation",
+                params![space, dev, me, name.trim(), serde_json::to_string(runners)?, accepting, ts, seq,
+                        serde_json::to_string(isolation)?],
             )?;
         }
         Op::RunSet {
@@ -2101,6 +2104,74 @@ fn apply(
             )?;
             out.post = Some(r.post.clone());
             out.reply_to = (r.requested_by != me).then_some(r.requested_by);
+        }
+        Op::RunSandbox {
+            run,
+            sandbox,
+            name,
+            local,
+            state,
+            ends_at,
+            skills,
+            left,
+            enforced,
+        } => {
+            need(member, "you're not a member of this space")?;
+            let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
+            ensure!(r.space == space, "no such run");
+            // Only the machine that holds the run knows where it works and
+            // what it left: not who asked, a reviewer, nor another agent.
+            need(
+                r.node.as_deref() == Some(ev.device.as_str()),
+                "only the node a run is placed on can say which sandbox it's in",
+            )?;
+            // What was left stays until the run works in another sandbox.
+            c.execute(
+                "INSERT INTO run_sandboxes(run, space, sandbox, name, local, state, ends_at, skills, work_left,
+                                           updated_at, seq, enforced)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(run) DO UPDATE SET
+                   work_left = CASE WHEN excluded.sandbox = run_sandboxes.sandbox
+                               THEN coalesce(excluded.work_left, run_sandboxes.work_left) ELSE excluded.work_left END,
+                   enforced = CASE WHEN excluded.sandbox = run_sandboxes.sandbox
+                               THEN coalesce(excluded.enforced, run_sandboxes.enforced) ELSE excluded.enforced END,
+                   sandbox = excluded.sandbox, name = excluded.name, local = excluded.local, state = excluded.state,
+                   ends_at = excluded.ends_at, skills = excluded.skills, updated_at = excluded.updated_at,
+                   seq = excluded.seq
+                 WHERE excluded.seq > run_sandboxes.seq",
+                params![
+                    run, space, sandbox, name.trim(), local, state, ends_at, serde_json::to_string(skills)?,
+                    left.as_ref().map(serde_json::to_string).transpose()?, ts, seq,
+                    enforced.as_ref().map(serde_json::to_string).transpose()?
+                ],
+            )?;
+            c.execute(
+                "UPDATE runs SET updated_at = max(updated_at, ?2), seq = max(seq, ?3) WHERE id = ?1",
+                params![run, ts, seq],
+            )?;
+            out.post = Some(r.post);
+        }
+        Op::AgentPolicySet { agent, policy } => {
+            // Checked on every copy: an agent never sets a policy, its own
+            // least of all.
+            all(
+                !commissions::is_agent(c, space, me)?,
+                "an agent can't set an agent's policy",
+            )?;
+            all(me != agent, "no one sets their own policy")?;
+            need(can_manage, "space admins set agents' policies")?;
+            need(
+                commissions::is_agent(c, space, agent)?,
+                "that isn't an agent in this space",
+            )?;
+            c.execute(
+                "INSERT INTO agent_policies(space, agent, policy, set_by, updated_at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(space, agent) DO UPDATE SET policy = excluded.policy, set_by = excluded.set_by,
+                   updated_at = excluded.updated_at, seq = excluded.seq
+                 WHERE excluded.seq > agent_policies.seq",
+                params![space, agent, serde_json::to_string(policy)?, me, ts, seq],
+            )?;
         }
         Op::RunArtifacts { run, artifacts } => {
             need(member, "you're not a member of this space")?;

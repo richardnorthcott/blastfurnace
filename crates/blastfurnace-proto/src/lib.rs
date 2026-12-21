@@ -34,6 +34,7 @@ pub mod newer;
 pub mod noise;
 pub mod pairing;
 pub mod perms;
+pub mod policy;
 pub mod projects;
 pub mod seclog;
 pub mod skill;
@@ -354,6 +355,33 @@ pub const ARTIFACT_KINDS: &[&str] = &[
     "file",
 ];
 
+/// How a run's sandbox stands (`paused` is reserved). `failed` may still
+/// be there: it's `gone` once its provider confirmed that it was deleted.
+pub const SANDBOX_STATES: &[&str] = &[
+    "starting",
+    "preparing",
+    "running",
+    "stopping",
+    "paused",
+    "gone",
+    "failed",
+];
+
+/// The work a run left when its sandbox ended (feature `sandboxes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RunLeft {
+    /// The branch the work was pushed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// All of the work is on `branch`.
+    pub pushed: bool,
+    /// There is work that isn't on a branch.
+    pub uncommitted: bool,
+    /// A file (`f_…`) with the work as a patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+}
+
 impl RunArtifact {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -668,6 +696,9 @@ pub enum Op {
         #[serde(default)]
         runners: Vec<String>,
         accepting: bool,
+        /// How it can keep runs apart (feature `isolation`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        isolation: Vec<policy::Offer>,
     },
     /// Who asked for a finished run accepts its result, or sends it back
     /// with a new request comment, which queues it again (feature `floor`).
@@ -713,6 +744,39 @@ pub enum Op {
     RunArtifacts {
         run: String,
         artifacts: Vec<RunArtifact>,
+    },
+    /// Where a run's work happens: the sandbox it was given, how that
+    /// stands, and what work was left when it ended (feature `sandboxes`).
+    /// Signed by the node the run is placed on.
+    RunSandbox {
+        run: String,
+        /// `sb_…`; another one replaces it (a run tried again).
+        sandbox: String,
+        /// Who provides it: a provider's name, or the node's.
+        name: String,
+        /// On a machine of the team's, not a cloud provider's.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local: bool,
+        /// One of [`SANDBOX_STATES`].
+        state: String,
+        /// When its time is up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ends_at: Option<i64>,
+        /// The team's skills put in it, by name.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<RunLeft>,
+        /// What the node actually enforced (feature `isolation`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enforced: Option<policy::Enforced>,
+    },
+    /// An agent's policy in this space: what its runs may use (feature
+    /// `isolation`). Space admins set it; never the agent itself. Not
+    /// sealed: the host enforces it.
+    AgentPolicySet {
+        agent: String,
+        policy: policy::Policy,
     },
     /// Create or change a commission: agent runs in one space working
     /// toward one outcome (feature `commissions`).
@@ -1143,6 +1207,12 @@ impl Op {
             Op::RunArtifacts { artifacts, .. } => {
                 artifacts.iter_mut().map(|a| &mut a.title).collect()
             }
+            Op::RunSandbox {
+                name, skills, left, ..
+            } => std::iter::once(name)
+                .chain(skills.iter_mut())
+                .chain(left.iter_mut().flat_map(|l| l.branch.iter_mut()))
+                .collect(),
             Op::ListSet { name, columns, .. } => std::iter::once(name)
                 .chain(columns.iter_mut().map(|c| &mut c.name))
                 .collect(),
@@ -1206,6 +1276,8 @@ impl Op {
             Op::RunReview { .. } => "run_review",
             Op::RunArtifacts { .. } => "run_artifacts",
             Op::RunCheck { .. } => "run_check",
+            Op::RunSandbox { .. } => "run_sandbox",
+            Op::AgentPolicySet { .. } => "agent_policy_set",
             Op::CommissionSet { .. } => "commission_set",
             Op::CommissionRun { .. } => "commission_run",
             Op::CommissionReview { .. } => "commission_review",
@@ -1240,6 +1312,7 @@ impl Op {
                 | Op::RunReview { .. }
                 | Op::RunArtifacts { .. }
                 | Op::RunCheck { .. }
+                | Op::RunSandbox { .. }
                 | Op::CommissionSet { .. }
                 | Op::CommissionReview { .. }
                 | Op::ListSet { .. }
@@ -1326,11 +1399,23 @@ impl Op {
                 body(topic.as_deref().unwrap_or(""))
             }
             Op::MemberSet { account, .. } | Op::MemberRemove { account } => check_id(account),
-            Op::NodeSet { name, runners, .. } => {
+            Op::NodeSet {
+                name,
+                runners,
+                isolation,
+                ..
+            } => {
                 ensure!(
                     !name.trim().is_empty() && name.len() <= 100,
                     "a node needs a short name"
                 );
+                ensure!(
+                    isolation.len() <= 16,
+                    "invalid: at most 16 isolation levels"
+                );
+                for o in isolation {
+                    o.validate()?;
+                }
                 ensure!(
                     runners.len() <= 32 && runners.iter().all(|r| !r.is_empty() && r.len() <= 64),
                     "bad runners"
@@ -1513,6 +1598,52 @@ impl Op {
                 }
                 ensure!(progress.unwrap_or(0) <= 100, "progress is 0 to 100");
                 body(description)
+            }
+            Op::RunSandbox {
+                run,
+                sandbox,
+                name,
+                state,
+                ends_at,
+                skills,
+                left,
+                enforced,
+                ..
+            } => {
+                check_id(run)?;
+                check_id(sandbox)?;
+                title(name)?;
+                ensure!(
+                    SANDBOX_STATES.contains(&state.as_str()),
+                    "a sandbox is one of: {}",
+                    SANDBOX_STATES.join(", ")
+                );
+                ensure!(ends_at.unwrap_or(0) >= 0, "bad end time");
+                ensure!(
+                    skills.len() <= 200 && skills.iter().all(|s| !s.is_empty() && s.len() <= 200),
+                    "bad skills"
+                );
+                if let Some(l) = left {
+                    ensure!(
+                        l.branch
+                            .as_ref()
+                            .is_none_or(|b| !b.is_empty() && b.len() <= 255),
+                        "bad branch"
+                    );
+                    ensure!(
+                        !l.pushed || l.branch.is_some(),
+                        "pushed work is on a branch"
+                    );
+                    l.patch.as_deref().map(check_id).transpose()?;
+                }
+                if let Some(e) = enforced {
+                    e.validate()?;
+                }
+                Ok(())
+            }
+            Op::AgentPolicySet { agent, policy } => {
+                check_id(agent)?;
+                policy.validate()
             }
             Op::CommissionSet {
                 commission,

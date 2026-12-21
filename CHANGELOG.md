@@ -39,6 +39,30 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **Sandboxes for agent runs** (`sandboxes`): `agent_start` with `sandbox`
+  runs each agent in a machine of its own, a container on a node or a
+  cloud machine on Boat, deleted at the end; limits are checked before
+  anything starts, each cloud sandbox is a spend line, and the work comes
+  back as a branch the server pushes, or a patch. New op `run_sandbox`
+  (engine migration 19); actions `sandbox_providers`, `sandbox_connect`,
+  `sandbox_update`, `sandbox_disconnect`, `sandbox_check`, `sandboxes`,
+  `sandbox_stop`, `sandbox_extend`; spend kind `sandbox`; worker options
+  `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`. A
+  cloud sandbox gets the server's AI key only if an admin sets the
+  provider's `allow_ai_key` (default false).
+- **Agent isolation** (`isolation`): every run on a node is kept apart by
+  the operating system at a level (`none`, `account`, `process`,
+  `container`, `vm`, `cloud`); new servers use the strongest a node can
+  enforce and never none unless an admin allows it, and a node that can't
+  meet the minimum refuses the run. New op `agent_policy_set` (a space's
+  policy for an agent: files, network, credentials, time and resources;
+  never set by an agent), `node_set` gains `isolation` (what a node can
+  enforce), `run_sandbox` gains `enforced` (what it did, with gaps; runs
+  show it); both in engine migration 19. Actions `isolation_settings`,
+  `isolation_set`, `agent_policy`, `agent_policy_set`; `sandbox_check`
+  answers for any start. macOS `sandbox-exec` with a host filter for
+  `ai_only`; a dedicated macOS account, Linux bubblewrap with seccomp and
+  Windows Sandbox are built but not yet tried on a real machine.
 - **GitCafe** (`forge.gitcafe`): repositories on git.cafe as a forge, for
   `connect_forge`, `add_forge`, `forge_action`, the merge queue, stacks,
   releases and Git sign-up. GitCafe makes the webhook secret, so the new

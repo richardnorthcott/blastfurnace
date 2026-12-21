@@ -106,7 +106,14 @@ don't edit by hand.
 | `run` | `{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}` | node is a device id or "here"; artifacts [{kind: plan\|screenshot\|walkthrough\|diff\|change_post\|file, title, url\|post\|comment}] adds what the run made |  | yes | yes |
 | `runs` | `{space?, state?: active\|queued\|running\|paused\|waiting\|done\|failed\|cancelled\|review, agent?, mine?, node?, commission?, limit?, before?}` | Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page |  | yes | yes |
 | `run_control` | `{run, do: pause\|resume\|stop\|retry, node?}` | control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or "here"), or on "any" node taking work |  | yes | yes |
-| `agent_start` | `{space, ask, agents: [id or @handle], node?: device id\|"here"\|"any", title?, post?, commission?, on?: @lender, repo?, branch?}` | ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with commission, the runs start in that commission (a stopped one is resumed first, if you may); with on, one agent on that teammate's lent AI (as ai_borrow_request) |  | yes | yes |
+| `agent_start` | `{space, ask, agents: [id or @handle], node?: device id\|"here"\|"any", sandbox?: {provider: row id from sandbox_providers, size?, minutes?, skills?: [names], network?: "none"}, title?, post?, commission?, on?: @lender, repo?, branch?}` | ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with commission, the runs start in that commission (a stopped one is resumed first, if you may); with on, one agent on that teammate's lent AI (as ai_borrow_request); with sandbox (in place of node), each run works in a machine of its own that is deleted at the end: refused before anything starts past the provider's limits, when a named skill isn't approved and granted to the agent, or for a cloud provider in an encrypted space (see sandbox_check) |  | yes | yes |
+| `sandbox_providers` | `{space?}` | the ways to get a sandbox for agent runs (feature sandboxes): containers on nodes, and cloud providers a server admin connected: [{id, provider: local\|boat, name, paid, local, status: ready\|sign_in\|limit_reached\|error, error?, can_start, reason?, limit?: {kind: usd_month\|running, resets_at?}, sends: [{kind: code\|thread\|ai_key\|skills, name?}], sizes: [{id, label, cpus, memory_gb, usd_per_hour?}], limits, used: {usd_month, usd_running, running, estimated, month_start}, warnings?, allow_ai_key? (cloud rows)}]; usd_per_hour absent means unknown, 0 free | read-only | yes | yes |
+| `sandbox_check` | `{space, agents, sandbox?: {provider, size?, minutes?, skills?, network?}, node?, ask?, repo?, branch?, commission?}` | what agent_start would do, without starting anything: what a sandbox would send out and cost, and for every start the isolation runs would get (feature isolation) -> {sends: [{kind, name?}], usd_estimate?, isolation: level\|null, enforced_preview: {isolation: {level, backend}, network, files, limits, credentials}\|null, gaps: [{text, reason?}], can_start, reason?} | read-only | yes | yes |
+| `sandboxes` | `{space?, run?}` | sandboxes of agent runs in your spaces, newest first: [{id, provider, provider_name, local, run, post, space, agent, started_by, asked_by?, state: starting\|preparing\|running\|stopping\|paused\|gone\|failed, started_at, ends_at, ending_soon, usd_estimate?, usd_at_end?, usd?, estimated, still_running, error?, skills, left?}] | read-only | yes | yes |
+| `sandbox_stop` | `{id}` | who asked for the run, or an admin: save the run's work (a branch, else a patch) and delete its sandbox |  | no | yes |
+| `sandbox_extend` | `{id, minutes}` | who asked for the run, or an admin: give a sandbox more time, within the provider's limits |  | no | yes |
+| `isolation_settings` | `{}` | the server's isolation setting (feature isolation): which level runs get when several are possible (null: the strongest a node can enforce), the minimum, and whether none is allowed at all -> {default, minimum, allow_none, can_change, warning?}; levels, weakest first: none, account, process, container, vm, cloud | read-only | no | yes |
+| `agent_policy` | `{agent: id or @handle (or * for every agent, server-wide), space?}` | an agent's policy (feature isolation): the one set in the space (or server-wide, without space), the floor's level, credentials it may be given, and the policy its runs get with the server's floor -> {agent, space, policy, floor: level, floor_policy, credentials_available: [names], effective, set_by?, updated_at?} | read-only | yes | yes |
 | `commissions` | `{space?, commission?, archived?, status?: stopped\|waiting\|running\|paused\|queued\|review\|failed\|done\|empty}` | commissions in your spaces, latest activity first: [{id, space, space_name, title, brief, owner, post, status, counts, runs, stopped?, review?, checks_summary?, can_manage, can_review, created_at, updated_at, archived}] | read-only | yes | yes |
 | `run_review` | `{run, verdict: accept\|send_back, note?, at?}` | accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link |  | yes | yes |
 | `review_inbox` |  | Finished runs you asked for that wait for your review |  | no | yes |
@@ -587,9 +594,9 @@ person's own folders, or read their private coding-agent conversations.
 A `tools/call` for one answers "no tool called …".
 
 <!-- generated:mcp-person-only begin -->
-`account_emails`, `agent_transcript_read`, `agent_transcripts`,
-`ai_borrow_answer`, `ai_offer_set`, `app_create`, `app_rotate`,
-`change_password`, `code_workspace_read`, `commission`,
+`account_emails`, `agent_policy_set`, `agent_transcript_read`,
+`agent_transcripts`, `ai_borrow_answer`, `ai_offer_set`, `app_create`,
+`app_rotate`, `change_password`, `code_workspace_read`, `commission`,
 `commission_control`, `commission_review`, `commission_run`,
 `community_join`, `create_admin_key`, `dashboard_link`, `devices`,
 `discard`, `email_start`, `email_verify`, `files_browse`,
@@ -597,10 +604,11 @@ A `tools/call` for one answers "no tool called …".
 `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_rotate`, `invite`,
 `invite_accept`, `invite_link`, `invite_revoke`, `invites`,
-`invites_send`, `memory_folder`, `noise_apply`, `noise_undo`,
-`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
+`invites_send`, `isolation_set`, `memory_folder`, `noise_apply`,
+`noise_undo`, `pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
 `pair_status`, `reauthenticate`, `register`, `revoke_device`,
-`rotate_admin_key`, `run_permission`, `set_firewall`, `set_maester`,
+`rotate_admin_key`, `run_permission`, `sandbox_connect`,
+`sandbox_disconnect`, `sandbox_update`, `set_firewall`, `set_maester`,
 `sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
 `space_hook_create`, `teams_confirm`, `teams_connect` and
 `teams_link_me`.

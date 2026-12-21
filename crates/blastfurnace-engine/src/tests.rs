@@ -666,6 +666,7 @@ fn nodes_take_and_hand_off_runs() {
                 name: "Mac".into(),
                 runners: vec!["claude-code".into()],
                 accepting,
+                isolation: vec![],
             },
         )
     };
@@ -1505,6 +1506,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE spaces DROP COLUMN slow_mode;
              DROP TABLE mls_roster;
              ALTER TABLE spaces DROP COLUMN e2ee;
@@ -1556,6 +1558,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
              DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
@@ -1570,8 +1573,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     crate::schema::migrate(&host.conn).unwrap();
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
-    // 18 kept entries).
-    assert_eq!(latest, "18");
+    // 18 kept entries, 19 sandboxes and policies).
+    assert_eq!(latest, "19");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
@@ -1586,7 +1589,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
-             DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;",
+             DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
@@ -1762,6 +1766,7 @@ fn floor_pause_is_kept_and_reviews_requeue() {
             name: "Mac".into(),
             runners: vec!["codex".into()],
             accepting: true,
+            isolation: vec![],
         },
     ))
     .unwrap();
@@ -1869,6 +1874,8 @@ fn floor_pause_is_kept_and_reviews_requeue() {
 
 #[path = "commissions_tests.rs"]
 mod commissions_tests;
+#[path = "isolation_tests.rs"]
+mod isolation_tests;
 #[path = "roles_tests.rs"]
 mod roles_tests;
 

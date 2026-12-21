@@ -165,10 +165,12 @@ They are: making or rotating admin keys; changing admins (`/v1/admin/maesters`)
 and server settings, sign-up, directory, firewall, anchor, AI, mail and
 channel settings; federation (settings, accepting requests, links, blocks,
 key rotation); hub settings and publishing; Weld requests and gateway;
-downloading log segments; exporting a whole space or community
+connecting, changing or disconnecting a sandbox provider, the isolation setting and the
+server's floor for agents' policies; downloading log segments; exporting a whole space or community
 (`scope` other than `mine`). Admin keys are exempt (a supervisor has no
-password; a key can't make keys or change how long sessions, keys and
-tokens last, and it expires); the server's own
+password; a key can't make keys, change how long sessions, keys and
+tokens last, or touch isolation, agents' policies or sandbox providers at
+all, and it expires); the server's own
 sessions (connectors, integrations) are never fresh, so an AI connector
 can't do any of these.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes;
@@ -868,9 +870,11 @@ the node keeps it to the run:
   needs the person's confirmation in apps, and no answer within ten
   minutes is a no. Anyone could post a lookalike card; `run_permission`
   only answers the newest card from the run's own node.
-- The agent can still do anything its operating-system user can within
-  what it's allowed: use a checkout and an account you're happy for it to
-  use, and prefer the private folder for runs that don't need one.
+- Without isolation, the agent can do anything its operating-system
+  account can. That is no longer the default: every run is kept apart at
+  the strongest level its node can enforce, at least the server's minimum,
+  or refused (see Agent isolation below). Only an admin's explicit
+  `allow_none` lets a run go without, and such runs show a warning.
 
 ## Lent AI
 
@@ -934,6 +938,131 @@ A member can lend the AI on one of their nodes to teammates (feature
   the lender stops their run.
 - **Audit.** Offers set, paused and withdrawn, requests, approvals,
   declines, each start and each finish are in the server's audit log.
+
+## Agent isolation
+
+Runs on nodes are kept apart from the rest of the node by the operating
+system (feature `isolation`, [agents.md](protocol/agents.md#isolation-isolation)).
+The server's setting says the minimum level and which to prefer; each
+agent has a policy (files, network, credentials, time, CPUs, memory,
+disk, processes) that space admins set as a signed event and server admins
+floor server-wide. The stricter of the floor and the space's policy wins,
+limit by limit, so a space can tighten the floor but never loosen it. No
+agent can set a policy, its own least of all: every replica refuses it, not
+only the host (OWASP's excessive agency and privilege escalation).
+
+A node enforces it, since it runs the agent, and signs what it actually
+enforced on the run (`enforced`), gaps included, so a reviewer sees it.
+Anything a level doesn't hold is in the gaps every time, asked for or not,
+in the same words `sandbox_check` gives before the start. A
+node that can't meet a run's minimum refuses the run with the reason; it
+never runs it with less. A node that can't read the policy from a server
+that has the feature refuses the run too.
+
+Sandboxes hold to the same policies. A start (and an extension) is refused
+on the server when the sandbox gives a weaker level, more minutes, CPUs or
+memory than the policy allows, or a network where the policy says none; a
+cloud sandbox also when the policy names credentials and the AI's key
+isn't among them. Hosts, `ai_only` and narrower `files` aren't held inside
+a sandbox; the run's gaps say so.
+
+| Level | How | Keeps out | Still possible |
+| --- | --- | --- | --- |
+| `none` | The node's own account | Nothing | Everything the account can do. Only with `allow_none`; a warning on every run |
+| `account` | A dedicated macOS account through `sudo`, the run's folders shared with one group | Other accounts' private files, the keychain and home of the node's account | World-readable files; any network; no caps on memory, CPUs or processes. Not yet tried on a real machine |
+| `process` | macOS `sandbox-exec`, a profile per run | Reading home folders, other users, volumes, per-user temporary folders and keychains; writing anywhere but the checkout's allowed folders and the run's home; the keychain service, the pasteboard, signals to other processes; the network (none, or only the host filter) | Whether a file exists, its size and dates; memory, CPUs and processes aren't capped; a flaw in the macOS sandbox or kernel |
+| `container` | Linux bubblewrap with a seccomp filter; Docker for sandboxes | The host's files but a read-only system and the checkout; other processes; mounting, debugging, kernel keys and modules, namespaces, BPF; the network with `none` | CPUs (needs cgroups); memory is per process; a kernel flaw. Bubblewrap is not yet tried on a real machine |
+| `vm` | Apple's `container` for sandboxes; Windows Sandbox (configuration only, not used for runs yet) | The node's kernel too | What the machine's network reaches |
+| `cloud` | A disposable cloud machine (Boat) | The node entirely | The code and the ask go to the provider; outbound network is open |
+
+`network: "ai_only"` (the default) and named hosts are enforced on macOS
+with a host filter: a CONNECT proxy on 127.0.0.1 that tunnels only to the
+allowed names, and the sandbox lets the agent connect to that port and
+nothing else, so a program that ignores the proxy reaches nothing. On
+bubblewrap, `ai_only` can't be held (a new network namespace can't reach
+the host's filter) and the run says so in its gaps; `none` is enforced.
+
+Credentials: the agent gets the few variables every run needs, its own
+home and temporary folder (removed after the run), and the variables its
+policy names, from the node's environment. Nothing else of the node's
+environment, not `SSH_AUTH_SOCK`, not the node's Blastfurnace folder or
+key (so an isolated agent can't call `blastfurnace` itself). When the
+policy names none, an ACP agent gets the variables its `acp.json` entry
+names (its AI key), and a shell worker none.
+
+What remains: ACP file requests are answered by the worker itself, held in
+code to the run's folder and to the folders the backend enforces; the
+account level and the Linux and Windows backends are built and checked by
+unit tests only; Windows nodes refuse isolated runs until runs can be
+handed to Windows Sandbox; no backend here caps CPUs.
+
+## Agent sandboxes
+
+Agent runs can work in a sandbox (feature `sandboxes`,
+[protocol/agents.md](protocol/agents.md#sandboxes-sandboxes)): a container
+on a node, or a cloud machine on Boat.
+
+- **Money is checked before anything starts.** The cost to the end of a
+  sandbox's time is reserved against the provider's monthly limit inside
+  one database transaction, so two starts at once can't both slip under
+  it; a size with no known price can't start under a limit. The sandbox
+  is recorded, and the machine labelled with its id, before the provider
+  is asked; the server resumes after a restart, never repeats a create
+  that timed out without looking for it first, deletes machines of its
+  own it doesn't know, and keeps retrying a deletion that fails (shown as
+  `failed, still_running`). Boat's own auto-stop is set as a backstop.
+- **Who.** Server admins connect providers, in person (not agents,
+  connectors or admin keys). The key is kept in the encrypted database,
+  never answered or logged, and forgotten after a disconnected provider's
+  last sandbox is deleted and paid for. Agents (also over MCP on a
+  person's account) can't start a paid sandbox unless the admin allowed
+  it, and then within the same limits, on behalf of the person whose run
+  they work on. Signed `run_sandbox` events come only from the device of
+  the node the run is placed on (checked in the engine).
+- **What leaves.** To a cloud provider: the thread, the team memory,
+  approved skills granted to the agent, the code of one repository at
+  one commit, and, only if an admin allowed it, the server's AI key (in
+  each command's environment, never a command line; Boat keeps neither
+  command environments nor stdin in its history). No forge credential, and no Boat account
+  secret (`noEnv`), goes onto the machine; snapshots and monitoring are
+  off. Encrypted spaces and spaces whose AI label is not `allowed` don't
+  use cloud sandboxes.
+- **The agent can read the AI key.** The agent's AI runs inside the cloud
+  sandbox, so the key is there, and with outbound open a misled agent could
+  send it anywhere; cutting it from the output doesn't prevent that. So a
+  provider's sandboxes don't get it until a server admin sets
+  `allow_ai_key`, and runs that need it are refused with the reason. Before
+  allowing it, make a separate key with a spending limit at the AI provider
+  and give the server that one (`set_server_ai`); replace it if a run looks
+  wrong. Turning it off refuses new runs and those not yet at work; it
+  doesn't take the key back from a sandbox already working.
+- **The network.** Nothing listens for us: no ports or public addresses
+  are opened. On Boat, inbound is limited to Boat itself when the plan
+  and key allow (`sandbox_providers` warns when not); outbound stays open
+  because the agent needs its AI. `network: "none"` is refused unless it
+  is enforced (Docker's `--network none`, on a node whose agent works
+  offline). A container with a network can reach the internet, the node
+  and the node's local network (routers, printers, other machines).
+  Blastfurnace can't block private addresses there without root on the
+  node: it takes firewall rules (Docker's `DOCKER-USER` chain on Linux),
+  and an `--internal` network would cut off the agent's AI too. Set such
+  rules yourself, or run the worker on a machine in a network of its own.
+  Every such run, and `sandbox_check` before it, says so in its gaps.
+- **Containers on nodes** run as a non-root user with every capability
+  dropped, `no-new-privileges`, CPU, memory and process limits, no
+  mounts (the code is copied in), no Docker socket and no published
+  ports; they are named for the node, and a worker deletes its own
+  leftovers when it starts. Apple's `container` tool gets the limits it
+  supports (its machines are separate virtual machines).
+- **What comes back is untrusted.** Changed files come back as data:
+  unsafe paths, links, submodules and git's own files are refused,
+  sizes are capped, and CI files are never pushed. The server pushes to
+  a new branch with the forge API; nothing from the sandbox runs on the
+  server or node. Results wait for review as other runs do. Output passes
+  the secret firewall and the AI key is cut from it.
+- **Not covered.** What the agent's AI costs inside a sandbox isn't
+  metered; Boat's extra start fees aren't in the estimate; Boat's real
+  answers were not tried (only its documentation and the stand-in).
 
 ## The prompt firewall
 

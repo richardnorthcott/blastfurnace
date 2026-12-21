@@ -685,3 +685,97 @@ fn an_encrypted_space_keeps_its_words() {
     sync(&t.aiko);
     assert!(tree(&t.aiko).contains("still dance"));
 }
+
+/// An app from before sandboxes and isolation: it knows neither op, and a
+/// node's offer has members it doesn't.
+fn no_isolation(op: &Value) -> Option<bool> {
+    match op["kind"].as_str() {
+        Some("run_sandbox" | "agent_policy_set") => Some(false),
+        Some("node_set") => op.get("isolation").map(|_| true),
+        _ => None,
+    }
+}
+
+/// Agents' policies, nodes' isolation and what a run's node enforced, all
+/// unread, are there after the update as on a fresh device; and leaving the
+/// space takes them away.
+#[test]
+fn isolation_unread_is_there_after_the_update() {
+    use blastfurnace_proto::policy::{Enforced, Level};
+    let t = two(false);
+    let builder = client(&t.dir, "builder");
+    ok(
+        &builder,
+        json!({"action": "register", "server": t.real, "handle": "builder", "name": "Builder",
+               "password": PASSWORD, "agent": true}),
+    );
+    sync(&t.aiko);
+    ok(
+        &t.aiko,
+        json!({"action": "add_member", "space": t.space, "handle": "builder", "role": "agent"}),
+    );
+    sync(&t.ken);
+    version(&t.ken, Some(no_isolation));
+    ok(
+        &t.aiko,
+        json!({"action": "agent_policy_set", "agent": "@builder", "space": t.space,
+               "network": "none", "max_minutes": 30}),
+    );
+    ok(
+        &t.aiko,
+        json!({"action": "offer_node", "name": "Mac", "runners": ["claude-code"], "space": t.space,
+               "isolation": [{"level": "process", "backend": "sandbox-exec", "ready": true,
+                              "gaps": [{"text": "disk: not capped", "reason": "it can't"}]}]}),
+    );
+    let started = ok(
+        &t.aiko,
+        json!({"action": "agent_start", "space": t.space, "ask": "x", "agents": ["builder"], "node": "here"}),
+    );
+    let run = started["runs"][0].as_str().unwrap().to_string();
+    for state in ["running", "gone"] {
+        t.aiko
+            .submit_now(
+                &t.space,
+                blastfurnace_proto::Op::RunSandbox {
+                    run: run.clone(),
+                    sandbox: "iso_x".into(),
+                    name: "This node".into(),
+                    local: true,
+                    state: state.into(),
+                    ends_at: None,
+                    skills: vec![],
+                    left: None,
+                    enforced: Some(Enforced::new(Level::Process, "sandbox-exec", "none")),
+                },
+            )
+            .unwrap();
+    }
+    let r = sync(&t.ken);
+    assert!(r["needs_newer"].as_i64().unwrap() >= 4, "{r}");
+    assert_eq!(warnings(&t.ken), 0);
+
+    version(&t.ken, None);
+    sync(&t.ken);
+    let h = held(&t.ken);
+    for table in ["agent_policies", "run_sandboxes"] {
+        assert!(!h[table].is_empty(), "{table}");
+    }
+    assert!(
+        h["nodes"].iter().any(|n| n.contains("disk: not capped")),
+        "{:?}",
+        h["nodes"]
+    );
+    same_as_fresh(&t.ken, &t.real, &t.dir, "ken");
+
+    ok(
+        &t.aiko,
+        json!({"action": "remove_member", "space": t.space, "handle": "ken"}),
+    );
+    sync(&t.ken);
+    for (table, rows) in held(&t.ken) {
+        assert!(
+            rows.iter().all(|r| !r.contains(&t.space)),
+            "{table}: {rows:?}"
+        );
+    }
+}

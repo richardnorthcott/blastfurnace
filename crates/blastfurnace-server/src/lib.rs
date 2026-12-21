@@ -53,6 +53,7 @@ pub mod forms;
 pub mod guard;
 pub mod hub;
 pub mod integrations;
+pub mod isolation;
 pub mod library;
 pub mod logs;
 pub mod mail;
@@ -65,6 +66,7 @@ pub mod portfolios;
 pub mod radicle;
 pub mod readstate;
 pub mod roles;
+pub mod sandboxes;
 pub mod scheduled;
 pub mod search;
 pub mod sessions;
@@ -419,6 +421,8 @@ pub fn router(srv: Shared) -> Router {
         .merge(calendar::community_routes())
         .merge(tools::routes())
         .merge(skills::routes())
+        .merge(sandboxes::routes())
+        .merge(isolation::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(forge_gitcafe::routes())
@@ -555,6 +559,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("hub", 2),
     ("integrations", 1),
     ("invites", 2),
+    ("isolation", 1),
     ("keywords", 1),
     ("library", 1),
     ("lists", 1),
@@ -581,6 +586,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("roles", 1),
     ("run.checks", 1),
     ("runs", 1),
+    ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
@@ -2040,6 +2046,7 @@ pub async fn serve_staged(
     signpost::spawn(srv.clone());
     bellows::spawn(srv.clone());
     ai::spawn(srv.clone());
+    sandboxes::manager::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
     federation::spawn(srv.clone());
     hub::spawn(srv.clone());

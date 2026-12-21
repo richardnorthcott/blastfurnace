@@ -583,7 +583,7 @@ async fn complete(
 
 impl crate::Server {
     /// Apply an event signed by the server's own agent account.
-    fn apply_as_bot(&self, space: &str, op: Op) -> Result<()> {
+    pub(crate) fn apply_as_bot(&self, space: &str, op: Op) -> Result<()> {
         let ev = Event::new(space, &self.bot.account, &self.bot.key.public().id(), op)
             .sign(&self.bot.key);
         self.with_store(|s| s.host_apply(&ev).map(|_| ()))?;
@@ -592,27 +592,40 @@ impl crate::Server {
     }
 
     /// Offer (or withdraw) the server as a node in the spaces @furnace is in.
-    fn offer(&self, cfg: &AiConfig, name: &str) -> Result<()> {
+    pub(crate) fn offer(&self, cfg: &AiConfig, name: &str) -> Result<()> {
         let device = self.bot.key.public().id();
-        let spaces: Vec<(String, Option<bool>)> = self.with_store(|s| {
+        // Sandbox runs too, while a cloud provider is connected (`sandboxes`).
+        let sandbox = self.with_store(|s| Ok(crate::sandboxes::manager::cloud_ready(s)))?;
+        let mut runners =
+            crate::sandboxes::manager::runners(cfg.enabled().then(|| cfg.runner()), sandbox);
+        let want = !runners.is_empty();
+        if runners.is_empty() {
+            runners.push(cfg.runner().into());
+        }
+        let listed = serde_json::to_string(&runners)?;
+        let spaces: Vec<(String, Option<bool>, Option<String>)> = self.with_store(|s| {
             let mut q = s.conn().prepare(
-                "SELECT m.space, n.accepting FROM members m
+                "SELECT m.space, n.accepting, n.runners FROM members m
                  LEFT JOIN nodes n ON n.space = m.space AND n.device = ?2 WHERE m.account = ?1",
             )?;
             let rows = q
                 .query_map(rusqlite::params![self.bot.account, device], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })?
                 .collect::<Result<_, _>>()?;
             Ok(rows)
         })?;
-        for (space, accepting) in spaces {
-            let want = cfg.enabled();
-            if accepting != Some(want) && (want || accepting.is_some()) {
+        for (space, accepting, had) in spaces {
+            let changed =
+                want && accepting == Some(true) && had.as_deref() != Some(listed.as_str());
+            if changed || accepting != Some(want) && (want || accepting.is_some()) {
                 let op = Op::NodeSet {
                     name: name.to_string(),
-                    runners: vec![cfg.runner().into()],
+                    runners: runners.clone(),
                     accepting: want,
+                    // Sandbox runs say what they enforce on the run; the
+                    // server's own AI runs execute nothing here.
+                    isolation: vec![],
                 };
                 if let Err(e) = self.apply_as_bot(&space, op) {
                     crate::report!("ai: couldn't offer the server in {space}: {e:#}");
@@ -629,6 +642,10 @@ impl crate::Server {
         let device = self.bot.key.public().id();
         let runs = self.with_store(|s| s.runs_on_node(&device))?;
         for run in runs.into_iter().filter(|r| r.state == "queued") {
+            // A sandbox run works only in its sandbox (`sandboxes::manager`).
+            if self.with_store(|s| crate::sandboxes::has_sandbox(s, &run.id))? {
+                continue;
+            }
             let space = self.with_store(|s| {
                 s.conn()
                     .query_row("SELECT space FROM posts WHERE id = ?1", [&run.post], |r| {

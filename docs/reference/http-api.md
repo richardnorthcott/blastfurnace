@@ -34,6 +34,18 @@ doc comment, if it has one.
 | `/.well-known/oauth-authorization-server` | GET: `auth_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/.well-known/oauth-protected-resource` | GET: `resource_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/.well-known/oauth-protected-resource/mcp` | GET: `resource_meta` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
+| `/api/v1/deletion-operations/{op}` | GET: `deletion` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/limits` | GET: `limits` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/repos/team/app` | GET: `repo` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/repos/team/app/archive/{file}` | GET: `archive` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/repos/team/app/branches/{b}` | GET: `branch` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/repos/team/app/contents` | POST: `contents` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes` | GET: `list`<br>POST: `create` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes/{id}` | GET: `one`<br>PATCH: `patch`<br>DELETE: `delete` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes/{id}/commands` | POST: `command` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes/{id}/commands/{pid}` | GET: `command_status`<br>DELETE: `command_kill` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes/{id}/files` | GET: `get_file`<br>PUT: `put_file` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
+| `/api/v1/sandboxes/{id}/usage` | GET: `usage` |  | [sandboxes/standin.rs](../../crates/blastfurnace-server/src/sandboxes/standin.rs) |
 | `/dashboard` | GET: `dashboard` | [The page, and showing it in an app](../protocol/admin.md#the-page-and-showing-it-in-an-app) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/dashboard/` | GET: `dashboard` | [The page, and showing it in an app](../protocol/admin.md#the-page-and-showing-it-in-an-app) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/desk/{slug}` | GET: `page` | [HTTP API](../protocol/basics.md#http-api)<br>[The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)](../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget) | [desk.rs](../../crates/blastfurnace-server/src/desk.rs) |
@@ -291,6 +303,8 @@ doc comment, if it has one.
 | `/v1/invites/link` | POST: `r_link` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/invites/stop/{token}` | GET: `r_stop_page`<br>POST: `r_stop` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/invites/{id}` | DELETE: `r_revoke` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
+| `/v1/isolation` | GET: `get_settings`<br>POST: `post_settings` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
+| `/v1/isolation/policy` | GET: `get_policy`<br>POST: `post_policy` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
 | `/v1/keywords` | GET: `keywords_get`<br>PUT: `keywords_put` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/library` | GET: `library_list` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/library/doc` | GET: `library_read`<br>PUT: `library_write`<br>DELETE: `library_delete` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -375,6 +389,18 @@ doc comment, if it has one.
 | `/v1/runs/{id}/checks` | GET: `checks`<br>POST: `record_check` | [Run checks (run.checks)](../protocol/agents.md#run-checks-runchecks) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
 | `/v1/runs/{id}/control` | POST: `control` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
 | `/v1/runs/{id}/review` | POST: `review` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/sandboxes` | GET: `get_list` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/check` | POST: `post_check` | `sandbox_check`: for any agent start. | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/claim` | POST: `post_claim` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/node` | POST: `post_node` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/providers` | GET: `get_providers`<br>POST: `post_connect` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/providers/{id}` | POST: `post_update`<br>DELETE: `delete_provider` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/reserve` | POST: `post_reserve` | [Sandboxes (sandboxes)](../protocol/agents.md#sandboxes-sandboxes) | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/{id}/alive` | POST: `post_alive` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/{id}/code` | GET: `get_code` | `GET /v1/sandboxes/{id}/code`: the run's code, for the node it's on. | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/{id}/extend` | POST: `post_extend` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/{id}/push` | POST: `post_push` | `POST /v1/sandboxes/{id}/push`: a node's work, to a new branch. | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
+| `/v1/sandboxes/{id}/stop` | POST: `post_stop` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
 | `/v1/saved` | GET: `saved_route`<br>POST: `save_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/scheduled` | GET: `list_route`<br>POST: `post_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [scheduled.rs](../../crates/blastfurnace-server/src/scheduled.rs) |
 | `/v1/scheduled/{id}` | DELETE: `cancel_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [scheduled.rs](../../crates/blastfurnace-server/src/scheduled.rs) |

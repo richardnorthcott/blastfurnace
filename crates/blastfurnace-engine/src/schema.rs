@@ -640,6 +640,35 @@ CREATE TABLE kept_words(
     PRIMARY KEY(tbl, id, col)
 );
 "#,
+    // 19: the sandbox a run works in, what it left and what was enforced
+    // (`sandboxes`, `isolation`); agents' policies per space (`isolation`).
+    // The latest event stands, by sequence number.
+    r#"
+CREATE TABLE run_sandboxes(
+    run TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    sandbox TEXT NOT NULL,
+    name TEXT NOT NULL,
+    local INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL,
+    ends_at INTEGER,
+    skills TEXT NOT NULL DEFAULT '[]',
+    work_left TEXT,
+    enforced TEXT,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE TABLE agent_policies(
+    space TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    policy TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, agent)
+);
+ALTER TABLE nodes ADD COLUMN isolation TEXT NOT NULL DEFAULT '[]';
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

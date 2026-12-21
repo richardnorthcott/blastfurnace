@@ -1,0 +1,248 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Agents' policies and nodes' isolation (feature `isolation`): who may set
+//! a policy, that an agent never can (on every replica), and that every
+//! replica shows the same.
+
+use super::*;
+use blastfurnace_proto::policy::{Gap, Level, Network, NetworkKind, Offer, Policy};
+
+const S: &str = "s_iso";
+
+fn agent(s: &Store, u: &User) {
+    s.upsert_account(&AccountInfo {
+        id: u.id.clone(),
+        handle: u.id[2..].into(),
+        name: u.id.clone(),
+        agent: true,
+        avatar: None,
+    })
+    .unwrap();
+}
+
+fn join(s: &mut Store, by: &User, who: &User, role: Role) {
+    s.host_apply(&by.ev(
+        S,
+        Op::MemberSet {
+            account: who.id.clone(),
+            role,
+        },
+    ))
+    .unwrap();
+}
+
+fn tight() -> Policy {
+    Policy {
+        isolation_min: Some(Level::Process),
+        network: Some(Network::Named(NetworkKind::None)),
+        max_minutes: Some(30),
+        ..Default::default()
+    }
+}
+
+fn set(agent: &User, p: Policy) -> Op {
+    Op::AgentPolicySet {
+        agent: agent.id.clone(),
+        policy: p,
+    }
+}
+
+#[test]
+fn space_admins_set_policies_agents_never() {
+    let mut s = Store::memory().unwrap();
+    let (aiko, ken, bot, bot2) = (
+        User::new(&s, "aiko"),
+        User::new(&s, "ken"),
+        User::new(&s, "bot"),
+        User::new(&s, "bot2"),
+    );
+    agent(&s, &bot);
+    agent(&s, &bot2);
+    space(&mut s, &aiko, S);
+    join(&mut s, &aiko, &ken, Role::Member);
+    join(&mut s, &aiko, &bot, Role::Agent);
+    join(&mut s, &aiko, &bot2, Role::Agent);
+    // A member isn't an admin.
+    let e = s
+        .host_apply(&ken.ev(S, set(&bot, tight())))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("space admins"), "{e}");
+    // An agent can't set its own, nor another agent's.
+    let e = s
+        .host_apply(&bot.ev(S, set(&bot, Policy::default())))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("an agent can't"), "{e}");
+    let e = s
+        .host_apply(&bot.ev(S, set(&bot2, Policy::default())))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("an agent can't"), "{e}");
+    // A person isn't given a policy.
+    let e = s
+        .host_apply(&aiko.ev(S, set(&ken, tight())))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("isn't an agent"), "{e}");
+    // The owner sets one; a bad path is refused before it's applied.
+    s.host_apply(&aiko.ev(S, set(&bot, tight()))).unwrap();
+    let bad = Policy {
+        files: Some(blastfurnace_proto::policy::Files {
+            read: Some(vec!["../other-repo".into()]),
+            write: None,
+        }),
+        ..Default::default()
+    };
+    assert!(set(&bot, bad).validate().is_err());
+    let rows = s.agent_policies(S, Some(&bot.id)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].policy, tight());
+    assert_eq!(rows[0].set_by, aiko.id);
+
+    // Every replica shows the same policy.
+    let mut replica = replica_of(&s);
+    let log = s.events_for(&aiko.id, 0, 1000).unwrap();
+    for e in &log {
+        replica.replica_apply(e).unwrap();
+    }
+    assert_eq!(
+        replica.agent_policies(S, None).unwrap(),
+        s.agent_policies(S, None).unwrap()
+    );
+
+    // An agent's policy event is refused by a replica even if a host
+    // passed it on.
+    let mut entry = log.last().unwrap().clone();
+    entry.seq += 1;
+    entry.event = bot.ev(S, set(&bot, Policy::default()));
+    let e = replica.replica_apply(&entry).unwrap_err().to_string();
+    assert!(e.contains("an agent can't"), "{e}");
+    assert_eq!(
+        replica.agent_policies(S, Some(&bot.id)).unwrap()[0].policy,
+        tight()
+    );
+}
+
+#[test]
+fn nodes_show_their_isolation() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    space(&mut s, &aiko, S);
+    let offers = vec![
+        Offer {
+            level: Level::Process,
+            backend: "sandbox-exec".into(),
+            ready: true,
+            reason: None,
+            gaps: vec![Gap::because("memory: not capped", "it can't")],
+        },
+        Offer {
+            level: Level::Account,
+            backend: "account".into(),
+            ready: false,
+            reason: Some("no account".into()),
+            gaps: vec![],
+        },
+    ];
+    s.host_apply(&aiko.ev(
+        S,
+        Op::NodeSet {
+            name: "Mac".into(),
+            runners: vec!["shell".into()],
+            accepting: true,
+            isolation: offers.clone(),
+        },
+    ))
+    .unwrap();
+    let n = s.nodes(&aiko.id, Some(S)).unwrap();
+    assert_eq!(n[0].isolation, offers);
+    let v = serde_json::to_value(&n[0]).unwrap();
+    assert_eq!(v["isolation"][0]["level"], "process");
+    assert_eq!(v["isolation"][0]["gaps"][0]["reason"], "it can't");
+    assert_eq!(v["isolation"][1]["reason"], "no account");
+}
+
+#[test]
+fn only_the_node_says_what_it_enforced_and_it_stays() {
+    use blastfurnace_proto::policy::{Enforced, Gap};
+    let mut s = Store::memory().unwrap();
+    let (aiko, ken, bot) = (
+        User::new(&s, "aiko"),
+        User::new(&s, "ken"),
+        User::new(&s, "bot"),
+    );
+    agent(&s, &bot);
+    space(&mut s, &aiko, S);
+    join(&mut s, &aiko, &ken, Role::Member);
+    join(&mut s, &aiko, &bot, Role::Agent);
+    s.host_apply(&ken.ev(S, post("p_i", "Fix it"))).unwrap();
+    s.host_apply(&ken.ev(
+        S,
+        Op::NodeSet {
+            name: "Mac".into(),
+            runners: vec!["shell".into()],
+            accepting: true,
+            isolation: vec![],
+        },
+    ))
+    .unwrap();
+    let node = ken.key.public().id();
+    s.host_apply(&aiko.ev(
+        S,
+        Op::RunSet {
+            run: "r_i".into(),
+            post: "p_i".into(),
+            request_comment: None,
+            agent: bot.id.clone(),
+            state: RunState::Queued,
+            steps: vec![],
+            summary: None,
+            result_comment: None,
+            node: Some(node),
+        },
+    ))
+    .unwrap();
+    let mut e = Enforced::new(Level::Process, "sandbox-exec", "none");
+    e.gaps.push(Gap::because(
+        "memory_gb isn't enforced",
+        "sandbox-exec can't enforce it",
+    ));
+    let say = |state: &str, enforced: Option<Enforced>| Op::RunSandbox {
+        run: "r_i".into(),
+        sandbox: "iso_i".into(),
+        name: "This node (sandbox-exec)".into(),
+        local: true,
+        state: state.into(),
+        ends_at: None,
+        skills: vec![],
+        left: None,
+        enforced,
+    };
+    // Not who asked, nor the agent: only the node.
+    let err = s
+        .host_apply(&aiko.ev(S, say("running", Some(e.clone()))))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("only the node"), "{err}");
+    assert!(s
+        .host_apply(&bot.ev(S, say("running", Some(e.clone()))))
+        .is_err());
+    s.host_apply(&ken.ev(S, say("running", Some(e.clone()))))
+        .unwrap();
+    // "gone" without it keeps what was enforced.
+    s.host_apply(&ken.ev(S, say("gone", None))).unwrap();
+    let w = s.run_work("r_i").unwrap();
+    assert!(
+        w.sandbox.is_none(),
+        "no sandbox of its own: only `enforced`"
+    );
+    let v = w.enforced.unwrap();
+    assert_eq!(v["isolation"]["level"], "process");
+    assert_eq!(v["gaps"][0]["reason"], "sandbox-exec can't enforce it");
+    // A bad level is refused before it's applied.
+    let mut bad = e;
+    bad.isolation.level = "magic".into();
+    assert!(say("running", Some(bad)).validate().is_err());
+}

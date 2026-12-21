@@ -307,6 +307,7 @@ fn a_stop_holds_every_queued_run() {
             name: "Mac".into(),
             runners: vec![],
             accepting: true,
+            isolation: vec![],
         },
     );
     t.go(ev);
