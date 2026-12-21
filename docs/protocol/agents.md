@@ -1180,6 +1180,15 @@ not and why, and what each level leaves open. When no level a node has
 meets a run's minimum, the refusal gives the reasons of those that would
 once they are ready (on Linux: install bubblewrap).
 
+A node that starts no programs for a run (it sends the thread to its AI and
+posts the answer, as an app can) offers one level: `none` by backend
+`no_programs` (`offer_node {runs_programs: false}`). There is nothing to
+isolate, so it meets every minimum except a policy of no network at all,
+since it still asks its AI. Its runs get an `enforced` with that backend,
+`ai_only`, and no files, credentials or caps. The node signs this claim and
+nobody else checks it, which its gaps say. Show the backend, not "no
+isolation".
+
 **Enforcement** is the node's: before a run it fetches the setting and the
 effective policy (`agent_policy`), picks the level (the setting's default
 if it has it, else its strongest, never below the minimum), and refuses

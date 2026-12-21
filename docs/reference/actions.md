@@ -171,7 +171,7 @@ don't edit it by hand.
 | `memory_context` |  | Your and the team's memory index, for an agent's prompt |  |
 | `nodes` | `{space?}` | machines offering to run agents |  |
 | `share` | `{file \| text+name, start?, end?, post? \| space?, title?, note?}` | send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to | LOCAL_ONLY with `file` |
-| `offer_node` | `{name, runners?, accepting?, space?}` | this device runs agents (in one space, or all of yours) |  |
+| `offer_node` | `{name, runners?, accepting?, runs_programs?, space?}` | this device runs agents (in one space, or all of yours); runs_programs false: it only asks its AI and posts the answer, so there is no program to isolate |  |
 | `hand_off` | `{run, node}` | move a run to another node (a device id, or "here") |  |
 | `node_runs` |  | Runs placed on this device that are waiting, under way, paused or waiting for approval |  |
 | `acp_agents` | `{space?, node?, local?}` | ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: "acp:&lt;name>", node, node_name, space, account, accepting, active_runs}]; node is a device id or "here"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos} | LOCAL_ONLY with `local` |

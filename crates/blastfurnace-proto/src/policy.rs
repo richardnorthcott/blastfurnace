@@ -374,6 +374,11 @@ pub fn minimum(settings: &Settings, policy: &Policy) -> Level {
     }
 }
 
+/// The backend of a node that starts no programs for a run: it sends the
+/// thread to an AI and posts the answer, so there is nothing to keep apart.
+/// Its level is `none`, and it meets every minimum.
+pub const NO_PROGRAMS: &str = "no_programs";
+
 /// Which of a node's offers a run would get, or why it can't run there.
 pub fn choose_offer(
     offers: &[Offer],
@@ -383,9 +388,9 @@ pub fn choose_offer(
     let min = minimum(settings, policy);
     let offline = policy.network_or_default().is_none();
     let fits = |o: &&Offer| {
-        o.level >= min
-            && (o.level != Level::None || settings.allow_none)
-            && (!offline || can_be_offline(&o.backend))
+        let apart = o.backend == NO_PROGRAMS
+            || o.level >= min && (o.level != Level::None || settings.allow_none);
+        apart && (!offline || can_be_offline(&o.backend))
     };
     let ok: Vec<&Offer> = offers.iter().filter(|o| o.ready).filter(fits).collect();
     if let Some(o) = settings
@@ -416,7 +421,10 @@ pub fn choose_offer(
 
 /// Whether a backend really keeps a run off the network.
 pub fn can_be_offline(backend: &str) -> bool {
-    !matches!(backend, "none" | "account" | "container" | "boat")
+    !matches!(
+        backend,
+        "none" | "account" | "container" | "boat" | NO_PROGRAMS
+    )
 }
 
 /// Whether a backend holds a run to the network the policy asks for.
@@ -457,6 +465,10 @@ pub struct SandboxFacts {
 pub fn standing_gaps(backend: &str, f: &SandboxFacts) -> Vec<Gap> {
     let mut v = vec![];
     match backend {
+        NO_PROGRAMS => v.push(Gap::because(
+            "this node says it runs no programs; it signs that, and nobody else checks it",
+            "the thread goes to its AI and the answer is posted",
+        )),
         "none" => v.push(Gap::new(
             "no isolation: the agent can do anything this node's account can (an admin allowed none)",
         )),
@@ -558,6 +570,17 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// What a node that starts no programs for a run offers.
+    pub fn no_programs() -> Self {
+        Offer {
+            level: Level::None,
+            backend: NO_PROGRAMS.into(),
+            ready: true,
+            reason: None,
+            gaps: standing_gaps(NO_PROGRAMS, &SandboxFacts::default()),
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.backend.len() <= 64
@@ -676,6 +699,16 @@ impl Enforced {
     /// standing gaps: what a node starts from, and what `sandbox_check`
     /// expects of it. [`Enforced::note_unenforced`] says the rest.
     pub fn expected(level: Level, backend: &str, p: &Policy) -> Self {
+        if backend == NO_PROGRAMS {
+            // No files, no credentials, no limits to hold a program to.
+            let mut e = Self::new(level, backend, "ai_only");
+            e.files = Files {
+                read: Some(vec![]),
+                write: Some(vec![]),
+            };
+            e.gaps = standing_gaps(backend, &SandboxFacts::default());
+            return e;
+        }
         let n = p.network_or_default();
         let network = if holds_network(backend, &n) {
             clip(n.describe())
@@ -725,6 +758,12 @@ impl Enforced {
     /// about yet, asked for or not, so nothing goes unsaid.
     pub fn note_unenforced(&mut self, asked: &Policy) {
         let b = self.isolation.backend.clone();
+        if b == NO_PROGRAMS {
+            if asked.max_minutes.is_some() {
+                self.gaps.push(Gap::new("max_minutes: not enforced"));
+            }
+            return;
+        }
         let l = self.limits.clone();
         let open: Vec<&str> = [
             ("cpus", l.cpus),
@@ -974,6 +1013,25 @@ mod tests {
                 assert_eq!(has(&e, "example.org isn't enforced"), !offline, "{b}");
             }
         }
+    }
+
+    #[test]
+    fn a_node_that_runs_no_programs_meets_every_level_but_not_no_network() {
+        let o = [Offer::no_programs()];
+        let s = Settings {
+            minimum: Level::Vm,
+            ..Default::default()
+        };
+        let ask = p(serde_json::json!({"cpus": 1, "files": {"read": ["src"]}, "max_minutes": 5}));
+        assert_eq!(choose_offer(&o, &s, &ask).unwrap().backend, NO_PROGRAMS);
+        let off = p(serde_json::json!({"network": "none"}));
+        assert!(choose_offer(&o, &s, &off).is_err(), "it still asks its AI");
+        // Nothing to cap, so no gap says a cap is missing; the time is one.
+        let mut e = Enforced::expected(Level::None, NO_PROGRAMS, &ask);
+        e.note_unenforced(&ask);
+        assert_eq!(e.gaps.len(), 2, "{e:?}");
+        assert!(e.gaps[1].about("max_minutes"));
+        assert_eq!(e.files.read, Some(vec![]));
     }
 
     #[test]
