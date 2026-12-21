@@ -205,7 +205,7 @@ impl Hook {
     fn deliver(&self, event: &str, body: &Value) {
         let raw = body.to_string();
         let sig = sign(&self.secret, &raw);
-        let mut req = reqwest::blocking::Client::new()
+        let mut req = crate::tests::http()
             .post(format!("{}{}", self.base, self.path))
             .header("content-type", "application/json")
             .body(raw);
@@ -527,7 +527,7 @@ fn stacks_show_in_one_post_and_merge_bottom_up() {
         "kkkkllllmmmmnnnnooooppppqqqqrrrr",
         "sssstttuuuuvvvvwwwwxxxxyyyyzzzzk",
     );
-    let r: Value = reqwest::blocking::Client::new()
+    let r: Value = crate::tests::http()
         .put(format!("{url}/v1/changes"))
         .bearer_auth(&sess.token)
         .json(&json!({"repo": "enfour/butter", "changes": [

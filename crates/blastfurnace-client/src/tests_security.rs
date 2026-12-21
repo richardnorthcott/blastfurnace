@@ -26,7 +26,7 @@ fn admin_keys_stay_fenced_whatever_the_spacing() {
         json!({"action": "create_admin_key", "name": "probe"}),
     );
     let key = k["key"].as_str().unwrap().to_string();
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let get = |path: &str, header: String| {
         http.get(format!("{url}{path}"))
             .header("authorization", header)
@@ -80,7 +80,7 @@ fn space_hook_replays_are_caught_in_any_spelling() {
     let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     m.update(format!("{ts}.{raw}").as_bytes());
     let sig = hex::encode(m.finalize().into_bytes());
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let deliver = |s: &str| {
         http.post(format!("{url}{path}"))
             .header("x-blastfurnace-timestamp", ts.to_string())

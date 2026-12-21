@@ -25,7 +25,7 @@ fn host_with(url: &str) -> (String, Swaps) {
     let swaps: Swaps = Default::default();
     let (url, s) = (url.to_string(), swaps.clone());
     let h: Arc<Handler> = Arc::new(move |method, path, headers, body| {
-        let mut r = reqwest::blocking::Client::new()
+        let mut r = crate::tests::http()
             .request(method.parse().unwrap(), format!("{url}{path}"))
             .body(body.to_vec());
         for (k, v) in headers {

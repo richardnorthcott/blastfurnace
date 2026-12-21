@@ -159,7 +159,7 @@ fn project_mail_end_to_end() {
     let relay = tiny_server(handler);
 
     // Nothing comes in before mail is set up.
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let r = http
         .post(format!("{url}/v1/mail/inbound"))
         .body("From: a@example.net\r\n\r\nhi")
@@ -969,7 +969,7 @@ fn project_mail_v2_end_to_end() {
     );
     let addr = sm["address"].as_str().unwrap().to_string();
     assert_eq!(sm["digest_default"], true);
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let mail = Mail {
         url: url.clone(),
         secret: secret.clone(),

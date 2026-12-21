@@ -78,7 +78,7 @@ fn sees(c: &Client, space: &str, title: &str) -> bool {
 
 /// The host's log entry for a post's creation, as a replica would get it.
 fn entry_of(url: &str, token: &str, space: &str, post: &str) -> LogEntry {
-    let v: serde_json::Value = reqwest::blocking::Client::new()
+    let v: serde_json::Value = crate::tests::http()
         .get(format!("{url}/v1/spaces/{space}/events?since=0&limit=5000"))
         .bearer_auth(token)
         .send()
