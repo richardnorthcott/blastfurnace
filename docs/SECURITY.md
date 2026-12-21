@@ -1017,6 +1017,15 @@ branch (feature `worktrees`,
   conversion, submodules and `core.worktree` do nothing. A clone with
   alternates, links or special files among its refs or objects isn't read
   at all, and counts as having work to lose.
+- **What a run can write in a `.git`.** An isolated run: only its own
+  clone's, and there not `hooks`, `config`, `config.worktree` or
+  `commondir`, nor may it move `.git` away. macOS's sandbox refuses all of
+  these; bubblewrap `hooks` and `config` (the others don't exist yet, so
+  can't be held); a dedicated account none. On every backend the node puts
+  them back as it made them when the agent has ended, so that you can use
+  Git in the copy. ACP file writes to any `.git` are refused. Nothing of
+  the checkout's own `.git` is writable to it. A run at level `none` can
+  write all of it, as it can everything of its account.
 - **Git on the owner's checkout** runs with no hooks, no filters, no file
   monitor, no credential helper, no user or system settings, and only
   local transport while a copy is made, looked at or removed.
@@ -1039,7 +1048,11 @@ branch (feature `worktrees`,
   only in the node's own library: in no event, on no server, and taken out
   of what agents are told.
 
-What remains: a run at level `none` can do whatever its account can,
+What remains: a repository the agent made *inside* its copy (or a
+submodule it filled in) has settings of the agent's; don't run Git in one,
+and use `git status --ignore-submodules=all` in a copy. If the node or its
+worker is stopped hard, the settings aren't put back until the run is
+tried again and ends. A run at level `none` can do whatever its account can,
 these copies included, and can change the checkout's hooks through its
 worktree. The agent's commits are the agent's: merging the branch, or
 checking it out and building it, runs its code as you, so review it first.

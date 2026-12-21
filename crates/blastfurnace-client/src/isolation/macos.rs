@@ -121,6 +121,19 @@ pub fn profile(plan: &Plan, proxy: Option<u16>) -> Result<String> {
     s.push_str(
         "\n  (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\")\n  (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))\n",
     );
+    if let Some(dot) = super::git_dir(&checkout) {
+        // Not the folder itself either: it could be moved away and another
+        // put in its place.
+        write!(
+            s,
+            "; Nor what Git runs commands from.\n(deny file-write*\n  (literal {})",
+            q(&dot)
+        )?;
+        for p in super::GIT_KEPT {
+            write!(s, "\n  (subpath {})", q(&dot.join(p)))?;
+        }
+        s.push_str(")\n");
+    }
     s.push_str(
         "; No keychain, no pasteboard, no signals outside.\n(deny mach-lookup\n  (global-name \"com.apple.SecurityServer\")\n  (global-name \"com.apple.securityd.xpc\")\n  (global-name \"com.apple.security.agent\")\n  (global-name \"com.apple.pasteboard.1\"))\n(deny signal (target others))\n",
     );

@@ -428,6 +428,18 @@ fn nothing_a_hostile_clone_holds_runs_when_its_work_comes_back() {
         "Honest work"
     );
     let dir = t.dir.clone();
+    // Its settings and hooks are as we made them, so the owner may use Git
+    // there; and with new ones, removing still runs nothing.
+    g(&dir, &["log", "-1"]);
+    g(&dir, &["status", "--ignore-submodules=all"]);
+    g(&dir, &["checkout", "-q", "-b", "mine"]);
+    assert!(!n.marker().exists(), "something of the agent's ran");
+    sh(
+        &dir,
+        &format!(
+            "git config core.fsmonitor '{trap}'; cp '{trap}' .git/hooks/reference-transaction"
+        ),
+    );
     drop(t);
     let no = n.rm("r_1", false);
     assert_eq!(no["ok"], false);
@@ -1178,7 +1190,16 @@ fn an_isolated_run_commits_in_its_clone_and_cant_reach_the_checkout() {
     let script = format!(
         "echo 1 > one && git add one && git commit -qm Isolated && echo committed; \
          (echo x > '{r}/.git/hooks/post-checkout') 2>/dev/null || echo no-hook; \
-         (cat '{r}/a.txt') 2>/dev/null || echo no-read",
+         (cat '{r}/a.txt') 2>/dev/null || echo no-read; \
+         (echo x > .git/hooks/post-checkout) 2>/dev/null || echo own-hook-refused; \
+         (rm -rf .git/hooks || mv .git/hooks h) 2>/dev/null || echo own-hooks-stay; \
+         (echo x >> .git/config) 2>/dev/null || echo own-config-refused; \
+         git config core.fsmonitor /bin/x 2>/dev/null || echo git-config-refused; \
+         (ln .git/config linked && echo '#x' >> linked) 2>/dev/null || echo no-hard-link; rm -f linked; \
+         (echo ../x > .git/commondir) 2>/dev/null || echo no-commondir; \
+         (echo x > .git/config.worktree) 2>/dev/null || echo no-worktree-config; \
+         mv .git moved 2>/dev/null || echo git-stays; \
+         git checkout -q -b other && git tag t && git checkout -q - && git stash list && git gc -q && echo git-works",
         r = n.repo.display()
     );
     let out = place
@@ -1188,7 +1209,20 @@ fn an_isolated_run_commits_in_its_clone_and_cant_reach_the_checkout() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    for want in ["committed", "no-hook", "no-read"] {
+    for want in [
+        "committed",
+        "no-hook",
+        "no-read",
+        "own-hook-refused",
+        "own-hooks-stay",
+        "own-config-refused",
+        "git-config-refused",
+        "no-hard-link",
+        "no-commondir",
+        "no-worktree-config",
+        "git-stays",
+        "git-works",
+    ] {
         assert!(
             text.contains(want),
             "{want}: {text} {}",

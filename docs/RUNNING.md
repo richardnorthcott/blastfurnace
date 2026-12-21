@@ -312,6 +312,9 @@ git merge blastfurnace/fix-the-login-test-5f0c1a2b
   `node_modules`).
 - Changes the agent didn't commit stay in the copy: `runs` shows on the
   node where it is (`worktree.path`) and what's in it (`dirty`, `ahead`).
+- The agent can't change the copy's Git settings or hooks (`git config`
+  fails there). Don't run Git in a repository it made inside the copy: that
+  one's settings are the agent's.
 - Submodules are empty and Git LFS files are pointers in a copy.
 - With isolation (the default) a copy is a full clone, so a large
   repository takes time and disk for each run.

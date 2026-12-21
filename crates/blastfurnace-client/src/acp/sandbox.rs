@@ -66,6 +66,17 @@ impl Sandbox {
     /// `real` is in a folder the agent's policy lets it read or write:
     /// this process does the file work, outside the run's isolation.
     fn allowed(&self, real: &Path, write: bool) -> Result<()> {
+        // Git's own files are for Git to write: some name commands it runs,
+        // also for the node's owner.
+        ensure!(
+            !write
+                || !real
+                    .strip_prefix(&self.root)
+                    .unwrap_or(real)
+                    .components()
+                    .any(|c| c.as_os_str().eq_ignore_ascii_case(".git")),
+            "outside: Git's own files aren't written this way"
+        );
         let Some(iso) = &self.iso else { return Ok(()) };
         let f = &iso.enforced.files;
         let Some(list) = (if write { &f.write } else { &f.read }) else {
@@ -459,6 +470,16 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&out).unwrap(), "no");
             assert!(!dir.path().join("new.txt").exists());
         }
+        // Git's own files, there or not.
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/config"), "").unwrap();
+        for p in [".git/config", ".git/hooks/pre-push", "new/.GIT/config"] {
+            let e = sb
+                .write_text_file(&json!({"path": root.join(p), "content": "x"}))
+                .unwrap_err();
+            assert!(e.to_string().contains("Git's own"), "{p}: {e}");
+        }
+        assert!(!root.join("new").exists());
         // Writing makes folders inside; too big is refused.
         sb.write_text_file(&json!({"path": root.join("b/c/d.txt"), "content": "hi"}))
             .unwrap();

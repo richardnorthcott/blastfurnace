@@ -110,6 +110,9 @@ struct Record {
     ahead: u32,
     #[serde(default)]
     include: Option<Included>,
+    /// A clone's settings as they were made.
+    #[serde(default)]
+    config: Option<String>,
     /// Why the work couldn't be looked at or brought back.
     #[serde(default)]
     note: Option<String>,
@@ -475,6 +478,7 @@ fn fresh(run: &str, space: &str, title: &str, account: &str, kind: Kind, src: &S
         dirty: 0,
         ahead: 0,
         include: None,
+        config: None,
         note: None,
     }
 }
@@ -636,6 +640,9 @@ fn make(
             for (k, v) in [("user.name", who), ("user.email", mail.as_str())] {
                 run(git(&["config", k, v]), None, QUICK)?.good()?;
             }
+            // There, so that a run's isolation can keep it as it is.
+            std::fs::create_dir_all(path.join(".git").join("hooks"))?;
+            r.config = Some(std::fs::read_to_string(path.join(".git").join("config"))?);
         }
     }
     private(&path);
@@ -930,6 +937,9 @@ impl Copy {
     pub fn finish(&self, c: &Client) -> RunWorktree {
         let mut r = self.record();
         let brought = r.brought.clone();
+        let armed = ours(&self.home, &r)
+            .and_then(|p| p.map_or(Ok(()), |p| disarm(&p, &r)))
+            .err();
         let got = seen(&self.home, &r, |src, eye, lost| {
             let mut note = None;
             let mut now = brought.clone();
@@ -949,6 +959,11 @@ impl Copy {
                 r.note = note;
             }
             Err(e) => r.note = Some(format!("the copy couldn't be looked at: {e:#}")),
+        }
+        if let Some(e) = armed {
+            r.note = Some(format!(
+                "Git's settings in the copy couldn't be put back: {e:#}"
+            ));
         }
         if let Some(n) = r.note.take() {
             let n = git::clip(&n, 500);
@@ -998,6 +1013,28 @@ fn bring_back(src: &Source, eye: &Eye, r: &Record, lost: &Lost) -> Result<Option
     c.arg(eye.path()).arg(format!("+refs/heads/run:{full}"));
     run(c, None, LONG)?.good()?;
     Ok(Some(tip.clone()))
+}
+
+/// Puts back what Git would run commands from in a clone, whatever the
+/// agent made of it: the node's owner may go and use Git there. The
+/// isolation refuses most of this already; not every backend can refuse all.
+fn disarm(path: &Path, r: &Record) -> Result<()> {
+    let Some(config) = r.config.as_ref().filter(|_| r.kind == Kind::Clone) else {
+        return Ok(());
+    };
+    let dot = crate::isolation::git_dir(path)
+        .context("its .git isn't a folder any more; don't use Git in it")?;
+    for p in crate::isolation::GIT_KEPT {
+        let p = dot.join(p);
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => delete(&p)?,
+            Ok(_) => std::fs::remove_file(&p)?,
+            Err(_) => {}
+        }
+    }
+    std::fs::write(dot.join("config"), config)?;
+    std::fs::create_dir(dot.join("hooks"))?;
+    Ok(())
 }
 
 /// Whether the run is still at work (or about to be).

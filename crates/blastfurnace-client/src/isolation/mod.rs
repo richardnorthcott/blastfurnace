@@ -400,6 +400,19 @@ pub(crate) fn under(checkout: &Path, rel: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What a run may not write in its checkout's `.git`: Git runs commands
+/// that these name, and the node's owner may use Git there, outside the
+/// run's isolation. Committing needs none of them.
+pub(crate) const GIT_KEPT: &[&str] = &["hooks", "config", "config.worktree", "commondir"];
+
+/// The checkout's own repository, when it is there as a folder.
+pub(crate) fn git_dir(checkout: &Path) -> Option<PathBuf> {
+    let dot = checkout.join(".git");
+    std::fs::symlink_metadata(&dot)
+        .is_ok_and(|m| m.is_dir())
+        .then_some(dot)
+}
+
 /// What a run gets on this node: the policy, and the backend chosen for it.
 /// Nothing is set up yet.
 pub struct Ready {

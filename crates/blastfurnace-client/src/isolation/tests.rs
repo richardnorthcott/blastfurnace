@@ -238,6 +238,25 @@ fn bubblewrap_arguments() {
     assert_eq!(lim, "prlimit --nproc=64 --as=2147483648 --");
 }
 
+#[test]
+fn bubblewrap_keeps_what_git_runs_commands_from_read_only() {
+    let root = tempfile::tempdir().unwrap();
+    let hooks = root.path().join(".git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let pl = plan(
+        root.path(),
+        Path::new("/srv/home"),
+        policy(serde_json::json!({})),
+    );
+    let a = linux::args(&pl, true);
+    let co = root.path().display().to_string();
+    let at = |flag: &str, p: &str| a.windows(2).position(|w| w[0] == flag && w[1] == p);
+    let rw = at("--bind-try", &co).unwrap();
+    for p in [hooks, root.path().join(".git/config")] {
+        assert!(at("--ro-bind-try", p.to_str().unwrap()).unwrap() > rw);
+    }
+}
+
 /// The real backends, not only the shared list: what each one's `prepare`
 /// reports, for a policy asking for everything and for one asking nothing.
 #[test]

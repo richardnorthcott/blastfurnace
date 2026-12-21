@@ -202,6 +202,14 @@ pub fn args(plan: &Plan, offline: bool) -> Vec<String> {
         let w = w.display().to_string();
         a.extend(["--bind-try".into(), w.clone(), w]);
     }
+    // Not what Git runs commands from. Only what is there can be bound:
+    // for the rest see `worktree::Copy::finish`.
+    if let Some(dot) = super::git_dir(&plan.checkout) {
+        for p in super::GIT_KEPT {
+            let p = dot.join(p).display().to_string();
+            a.extend(["--ro-bind-try".into(), p.clone(), p]);
+        }
+    }
     for d in &plan.extra_read {
         let d = d.display().to_string();
         a.extend(["--ro-bind-try".into(), d.clone(), d]);
