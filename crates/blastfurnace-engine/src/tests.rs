@@ -1506,7 +1506,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
-             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
+             DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE spaces DROP COLUMN slow_mode;
              DROP TABLE mls_roster;
              ALTER TABLE spaces DROP COLUMN e2ee;
@@ -1558,7 +1558,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
-             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
+             DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
              DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
@@ -1590,7 +1590,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
-             DROP TABLE run_sandboxes; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;",
+             DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
@@ -2029,4 +2029,64 @@ fn time_entries_follow_the_rules_on_every_replica() {
     ))
     .unwrap();
     assert!(s.time_entry_owner(&ken.id, "te_1").unwrap().is_none());
+}
+
+/// Every post and comment writes to the search index; doing so must not
+/// read all of it (it did, so each write took longer than the last).
+#[test]
+fn writing_words_doesnt_read_the_whole_search_index() {
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    space(&mut s, &aiko, "s_1");
+    s.host_apply(&aiko.ev("s_1", post("p_1", "anvil one")))
+        .unwrap();
+    s.host_apply(&aiko.ev("s_1", comment("c_1", "p_1", None, "bellows two")))
+        .unwrap();
+    let plan: Vec<String> = s
+        .conn()
+        .prepare(
+            "EXPLAIN QUERY PLAN DELETE FROM fts
+             WHERE rowid = (SELECT row FROM fts_rows WHERE target = 'p_1')",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    // fts5 names the constraint it was given: `=` is one row, none is all.
+    assert!(
+        plan.iter().any(|l| l.contains("VIRTUAL TABLE INDEX 0:=")),
+        "{plan:?}"
+    );
+    let hits = |s: &Store, w: &str| -> i64 {
+        s.conn()
+            .query_row("SELECT count(*) FROM fts WHERE fts MATCH ?1", [w], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!((hits(&s, "anvil"), hits(&s, "bellows")), (1, 1));
+    // Changed words replace the old ones, and deleted ones are gone.
+    s.host_apply(&aiko.ev(
+        "s_1",
+        Op::CommentEdit {
+            comment: "c_1".into(),
+            body: "hammer three".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!((hits(&s, "bellows"), hits(&s, "hammer")), (0, 1));
+    s.host_apply(&aiko.ev(
+        "s_1",
+        Op::Delete {
+            target: "c_1".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(hits(&s, "hammer"), 0);
+    let left: i64 = s
+        .conn()
+        .query_row("SELECT count(*) FROM fts_rows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 1);
 }

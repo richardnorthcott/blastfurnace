@@ -134,6 +134,7 @@ const OF_A_SPACE: &[&str] = &[
     "events",
     "field_defs",
     "fts",
+    "fts_rows",
     "goals",
     "lists",
     "members",
