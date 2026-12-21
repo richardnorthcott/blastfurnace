@@ -4,7 +4,8 @@ Keeps an agent's run apart from the rest of its node (feature
 `isolation`). Start in `mod.rs`: `offers` (what this node can enforce, for
 `offer_node`), `choose` (the backend for a run, or why it's refused),
 `Wrapper` (one run set up: wraps every command, cleans up after) and
-`for_run` (all of it for the worker, and the signed `enforced` report).
+`ready` then `Ready::start` (all of it for the worker, and the signed
+`enforced` report; the run's working copy is made in between, `../worktree/`).
 
 | File | What |
 | --- | --- |

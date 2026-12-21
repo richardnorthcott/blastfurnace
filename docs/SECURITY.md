@@ -996,6 +996,58 @@ account level and the Linux and Windows backends are built and checked by
 unit tests only; Windows nodes refuse isolated runs until runs can be
 handed to Windows Sandbox; no backend here caps CPUs.
 
+## Runs' working copies
+
+Each run on a node works in its own copy of the checkout, on its own
+branch (feature `worktrees`,
+[agents.md](protocol/agents.md#working-copies-worktrees)).
+
+- **An isolated run never gets a worktree.** A `git worktree` shares the
+  checkout's `.git`: its settings, hooks and objects. An agent that can
+  write there runs commands as the node's owner the next time they use
+  Git. An isolated run gets a clone with its own `.git`, every object
+  copied (no hard links, no alternates) and no remote. Only a run at level
+  `none`, which can write to the checkout anyway, gets a worktree.
+- **What comes back is data.** Everything in the clone may be the agent's.
+  The node never runs Git inside it. It reads the clone's refs as plain
+  files, looks at the objects from an empty repository of its own with
+  its own settings, and fetches the branch from there, checking every
+  object. So the clone's hooks, filters, `core.fsmonitor`,
+  `core.sshCommand`, `ext::` transports, promisor remotes, text
+  conversion, submodules and `core.worktree` do nothing. A clone with
+  alternates, links or special files among its refs or objects isn't read
+  at all, and counts as having work to lose.
+- **Git on the owner's checkout** runs with no hooks, no filters, no file
+  monitor, no credential helper, no user or system settings, and only
+  local transport while a copy is made, looked at or removed.
+- **Removing** takes only a folder this node made: named in its encrypted
+  library, directly in its own folder, not a link, and the same folder (by
+  device and inode) as was made. Links inside are removed as links. Only
+  the node's owner can ask, on the node, signed in as a person; it isn't
+  offered to agents or over MCP. Without `discard`, nothing is removed
+  that has files not committed or commits nothing else has, and what
+  can't be looked at counts as work. Automatic tidying is off unless the
+  node's own settings set a time, and never discards.
+- **`.worktreeinclude` is off** until the node's owner turns it on, as
+  anyone who can commit could list `.env`. Turned on, the agent can read
+  whatever it lists: it's for files you'd give the agent. It's read from
+  the base commit, and never for sandboxes.
+- **The setup command** comes only from the node's settings. It runs code
+  from the repository (`npm ci` runs its scripts), so it runs inside the
+  run's isolation, with its variables and a time limit.
+- **Where a copy is** (`path`) can hold the owner's folder names. It's
+  only in the node's own library: in no event, on no server, and taken out
+  of what agents are told.
+
+What remains: a run at level `none` can do whatever its account can,
+these copies included, and can change the checkout's hooks through its
+worktree. The agent's commits are the agent's: merging the branch, or
+checking it out and building it, runs its code as you, so review it first.
+A process an agent detached can still write to its copy after the counts
+were taken; a removal looks again just before, but not at the same
+instant. A clone holds the whole history of its base, which the agent can
+read and which takes the disk and time of a full clone.
+
 ## Agent sandboxes
 
 Agent runs can work in a sandbox (feature `sandboxes`,

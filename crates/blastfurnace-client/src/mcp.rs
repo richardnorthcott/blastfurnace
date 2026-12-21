@@ -111,6 +111,8 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // sets a policy, its own least of all (the engine refuses it too).
     "isolation_set",
     "agent_policy_set",
+    // It deletes files, and work with them, on the person's own machine.
+    "worktree_remove",
 ];
 
 /// Parameters only a person gives, on actions agents may call.
@@ -438,6 +440,8 @@ pub fn handle_in(c: &Client, msg: &Value, scope: Option<&str>) -> Option<Value> 
                 serde_json::from_str(&c.call_json(&req.to_string())).unwrap_or(Value::Null);
             if out["ok"] == true {
                 let mut v = out["result"].clone();
+                // Where runs' copies are on this machine is its owner's.
+                crate::worktree::hide_paths(&mut v);
                 if let (Some(sp), "spaces") = (scope, name) {
                     if let Some(a) = v.as_array_mut() {
                         a.retain(|x| x["id"] == sp || x["space"] == sp);

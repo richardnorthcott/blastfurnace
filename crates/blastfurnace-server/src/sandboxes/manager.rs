@@ -447,6 +447,7 @@ fn say(srv: &Shared, x: &Sb, state: &str) {
         skills: x.skills.clone(),
         left: x.left.clone(),
         enforced: Some(enforced),
+        worktree: None,
     };
     if let Err(e) = srv.apply_as_bot(&x.space, op) {
         crate::report!("sandboxes: {}: couldn't say it's {state}: {e:#}", x.id);

@@ -281,8 +281,9 @@ Notes:
 - Only the variables named in `env` (and `vars`, set to fixed values)
   reach the agent, besides `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
   `TMPDIR`, `TERM`, `LANG` and `LC_ALL`.
-- `repos` maps a space (id or name) to the checkout its runs work in; an
-  agent's own `cwd` wins. Without one, each run gets a private folder
+- `repos` maps a space (id or name) to the checkout its runs work from; an
+  agent's own `cwd` wins. In a Git repository each run gets
+  [a copy of its own](#a-working-copy-for-each-run). Without one, each run gets a private folder
   that is sealed into the encrypted log and shredded afterwards.
 - A run goes to the agent whose `handles` include its Apprentice (or that
   is named like it); with `command` as well, the others run that command.
@@ -293,6 +294,72 @@ Notes:
   ahead; the rest ask on the run's post and are denied after
   `permission_timeout_secs` (600) with no answer.
 - `acp_agents local=true` shows what the worker would offer.
+
+#### A working copy for each run
+
+When the checkout is a Git repository, each run works in its own copy, on
+its own branch (`blastfurnace/fix-the-login-test-5f0c1a2b`), and your
+checkout stays as it is (feature `worktrees`). Nothing to set up. After
+the run, the branch is in your repository:
+
+```bash
+git log main..blastfurnace/fix-the-login-test-5f0c1a2b
+git merge blastfurnace/fix-the-login-test-5f0c1a2b
+```
+
+- A copy starts from the commit your checkout is at. **Changes you haven't
+  committed aren't in it**, nor are files Git ignores (`.env`,
+  `node_modules`).
+- Changes the agent didn't commit stay in the copy: `runs` shows on the
+  node where it is (`worktree.path`) and what's in it (`dirty`, `ahead`).
+- Submodules are empty and Git LFS files are pointers in a copy.
+- With isolation (the default) a copy is a full clone, so a large
+  repository takes time and disk for each run.
+- Remove a copy on the node. It's refused, saying what would be lost,
+  while there's work in it that is nowhere else:
+
+  ```bash
+  blastfurnace worktree_remove run=r_…
+  blastfurnace worktree_remove run=r_… discard=true   # loses that work
+  ```
+
+  Only a person can: on a worker signed in as an agent account this is
+  refused, so sign the worker in as yourself, or let it tidy up.
+
+`worktrees.json`, beside `acp.json`, changes how copies are made. All of it
+is optional:
+
+```json
+{
+  "repos": {"Osaka app": "/Users/aiko/src/osaka"},
+  "tidy_after_days": 14,
+  "by_repo": {
+    "/Users/aiko/src/osaka": {
+      "base": "main",
+      "include": true,
+      "setup": {"command": "npm ci", "timeout_secs": 600}
+    }
+  }
+}
+```
+
+- `repos` gives a worker with `command=` checkouts too (an ACP agent's
+  are in `acp.json`).
+- `base` is `HEAD` (where your checkout is, the default), `default` (the
+  repository's default branch) or a branch or tag.
+- `tidy_after_days` lets the worker remove old copies with nothing to
+  lose. Without it, copies stay until you remove them.
+- `include` copies the ignored files that the repository's
+  `.worktreeinclude` lists (one path a line). It's off because **anyone
+  who can commit there can list `.env`, and the agent can read what's
+  copied**. Turn it on for repositories whose authors you trust.
+- `setup` runs in each new copy before the agent, inside the run's
+  isolation: with `network: "ai_only"`, `npm ci` can't reach its registry
+  unless the agent's policy names the host. If it fails, so does the run,
+  and its output is in the node's log.
+- With isolation, an agent whose policy narrows `files.write`, or whose
+  `cwd` is a folder inside the repository, can't write to the copy's
+  `.git`, so it can't commit; its changes stay in the copy.
 
 ### File stores
 

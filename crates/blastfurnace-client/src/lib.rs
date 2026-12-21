@@ -46,6 +46,7 @@ pub mod tools;
 pub mod transcripts;
 pub mod uimap;
 mod voice;
+pub mod worktree;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
@@ -207,6 +208,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("workflows.forms", 1),
     ("workflows.simulate", 1),
     ("workload", 1),
+    ("worktrees", 1),
 ];
 
 /// This client core's capabilities.
@@ -600,7 +602,12 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     } else {
         ("invalid", msg.clone())
     };
-    json!({ "ok": false, "error": text, "code": code })
+    let mut out = json!({ "ok": false, "error": text, "code": code });
+    // Exactly what `worktree_remove` would lose.
+    if let Some(w) = e.downcast_ref::<worktree::WouldLose>() {
+        out["lost"] = w.lost.clone();
+    }
+    out
 }
 
 /// Accept `https://` anywhere and `http://` only for this machine, so a

@@ -807,6 +807,7 @@ what it left. Described in
 | `skills` | array | omit when empty | at most 200 skill names, each 1 to 200 bytes |
 | `left` | object | omit when absent | `{branch?, pushed, uncommitted, patch?}`: `branch` 1 to 255 bytes, present when `pushed`; `pushed` and `uncommitted` booleans; `patch` a file id |
 | `enforced` | object | omit when absent | *feature `isolation`*: what the node enforced, `{isolation: {level, backend}, network, files: {read?, write?}, limits: {max_minutes?, cpus?, memory_gb?, disk_gb?, processes?}, credentials?, gaps?: [{text, reason?}]}`: `level` as in `node_set`; `backend` at most 64 bytes; `network` at most 2000 bytes; `credentials` at most 50 names; `gaps` at most 30, each `text` and `reason` at most 500 bytes |
+| `worktree` | object | omit when absent | *feature `worktrees`*: the run's working copy, `{kind, branch, base, dirty, ahead, removed?}`: `kind` `worktree` or `clone`; `branch` and `base` 1 to 255 bytes; `dirty` and `ahead` integers from 0; `removed` a boolean, omit when false |
 
 **`agent_policy_set`** (*feature `isolation`*): an agent's policy in the
 space, what its runs may use. Described in
@@ -1284,7 +1285,8 @@ each op says.
   keeps the event's id with the check, so readers can verify it again.
 - `run_sandbox`: the latest by `seq` stands for the run. `left` and
   `enforced` are kept while later events name the same `sandbox` without
-  them, and cleared by one that names another.
+  them, and cleared by one that names another. `worktree` is kept the same
+  way, but an event with state `running` and no `worktree` clears it.
 - `agent_policy_set`: the latest by `seq` stands for the agent in the
   space.
 - `commission_set`: replaces `title`, `brief`, `owner`, `post` and
@@ -1631,6 +1633,7 @@ the core ops whether or not it does.
 | `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `isolation` | `agent_policy_set`; `isolation` on `node_set`, `enforced` on `run_sandbox`: runs kept apart by the operating system, to each agent's policy ([protocol/agents.md](../protocol/agents.md#isolation-isolation)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `sandboxes` | `run_sandbox`: runs in machines of their own, deleted at the end ([protocol/agents.md](../protocol/agents.md#sandboxes-sandboxes)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `worktrees` | `worktree` on `run_sandbox`: each run's own copy of the code, on its own branch ([protocol/agents.md](../protocol/agents.md#working-copies-worktrees)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |

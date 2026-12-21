@@ -14,7 +14,7 @@ use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
     new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunLeft,
-    RunState, RunStep,
+    RunState, RunStep, RunWorktree,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,10 @@ pub struct RunWork {
     /// What its node enforced (feature `isolation`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enforced: Option<serde_json::Value>,
+    /// Its own working copy on its node (feature `worktrees`). `path` is
+    /// only ever added by the node's own client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<RunWorktree>,
 }
 
 /// An agent's policy in a space (feature `isolation`), as every replica
@@ -497,11 +501,12 @@ impl Store {
             String,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
         let row: Option<R> = self
             .conn
             .query_row(
-                "SELECT sandbox, name, local, state, ends_at, skills, work_left, enforced FROM run_sandboxes WHERE run = ?1",
+                "SELECT sandbox, name, local, state, ends_at, skills, work_left, enforced, worktree FROM run_sandboxes WHERE run = ?1",
                 [run],
                 |r| {
                     Ok((
@@ -513,26 +518,30 @@ impl Store {
                         r.get(5)?,
                         r.get(6)?,
                         r.get(7)?,
+                        r.get(8)?,
                     ))
                 },
             )
             .optional()?;
         Ok(match row {
             None => RunWork::default(),
-            Some((id, provider_name, local, state, ends_at, skills, left, enforced)) => RunWork {
-                // `iso_…` is a run kept apart on its node: no sandbox of its
-                // own to show, only what was enforced.
-                sandbox: (!(local && id.starts_with("iso_"))).then(|| RunSandboxRef {
-                    id,
-                    provider_name,
-                    local,
-                    state,
-                    ends_at,
-                    skills: serde_json::from_str(&skills).unwrap_or_default(),
-                }),
-                left: left.and_then(|l| serde_json::from_str(&l).ok()),
-                enforced: enforced.and_then(|l| serde_json::from_str(&l).ok()),
-            },
+            Some((id, provider_name, local, state, ends_at, skills, left, enforced, worktree)) => {
+                RunWork {
+                    // `iso_…` is a run kept apart on its node: no sandbox of its
+                    // own to show, only what was enforced.
+                    sandbox: (!(local && id.starts_with("iso_"))).then(|| RunSandboxRef {
+                        id,
+                        provider_name,
+                        local,
+                        state,
+                        ends_at,
+                        skills: serde_json::from_str(&skills).unwrap_or_default(),
+                    }),
+                    left: left.and_then(|l| serde_json::from_str(&l).ok()),
+                    enforced: enforced.and_then(|l| serde_json::from_str(&l).ok()),
+                    worktree: worktree.and_then(|l| serde_json::from_str(&l).ok()),
+                }
+            }
         })
     }
 

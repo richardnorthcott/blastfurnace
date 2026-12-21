@@ -1016,6 +1016,7 @@ fn a_nodes_own_isolation_is_no_sandbox() {
                 skills: vec![],
                 left: None,
                 enforced: Some(Enforced::new(Level::Process, "sandbox-exec", "none")),
+                worktree: None,
             },
         )
         .unwrap();

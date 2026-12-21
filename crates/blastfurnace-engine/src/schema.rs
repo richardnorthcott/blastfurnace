@@ -669,6 +669,11 @@ CREATE TABLE agent_policies(
 );
 ALTER TABLE nodes ADD COLUMN isolation TEXT NOT NULL DEFAULT '[]';
 "#,
+    // 20: a run's own working copy on its node (`worktrees`), but for where
+    // it is: the node's client adds that for its owner.
+    r#"
+ALTER TABLE run_sandboxes ADD COLUMN worktree TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

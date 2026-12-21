@@ -111,14 +111,26 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
         None => None,
     };
+    // A mistake in worktrees.json shows now, not at the first run.
+    blastfurnace_client::worktree::Config::load(c)?;
     let mut last_wipe = 0i64;
     // Borrowed runs waiting to start (feature ai.lend): when to ask again.
     let mut waiting: std::collections::HashMap<String, i64> = Default::default();
     loop {
-        // Shred logs past their retention, at most hourly.
+        // Shred logs past their retention, and tidy up, at most hourly.
         if blastfurnace_proto::now_ms() - last_wipe > 3_600_000 {
             last_wipe = blastfurnace_proto::now_ms();
             let _ = c.log_wipe(c.retention_days());
+            // Runs' copies with nothing to lose, past the time the node's
+            // owner set (feature `worktrees`).
+            match blastfurnace_client::worktree::tidy(c) {
+                Ok(gone) if !gone.is_empty() => eprintln!(
+                    "blastfurnace worker: removed {} run(s)' working copies with nothing to lose",
+                    gone.len()
+                ),
+                Ok(_) => {}
+                Err(e) => eprintln!("blastfurnace worker: couldn't tidy working copies: {e:#}"),
+            }
         }
         let _ = call(
             c,
@@ -252,6 +264,54 @@ pub fn react(c: &Client, r: &Value, emoji: &str, on: bool) {
     );
 }
 
+/// A reason, as a run's summary carries it.
+fn short(t: &str) -> String {
+    blastfurnace_proto::firewall::redact(t)
+        .0
+        .chars()
+        .take(500)
+        .collect()
+}
+
+/// Where run `r` works: its folder, its copy of a checkout if it has one,
+/// and whether the folder is a private one to seal and shred afterwards.
+fn folder(
+    c: &Client,
+    r: &Value,
+    space: &str,
+    title: &str,
+    level: blastfurnace_client::isolation::Level,
+) -> Result<(
+    std::path::PathBuf,
+    Option<blastfurnace_client::worktree::Copy>,
+    bool,
+)> {
+    use blastfurnace_client::worktree::{prepare, Config};
+    let cfg = Config::load(c)?;
+    let names = call(c, json!({"action": "spaces"}))?;
+    let name = names
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s["id"] == space)
+        .and_then(|s| s["name"].as_str())
+        .unwrap_or("");
+    if let Some(repo) = cfg.repo_for(space, name) {
+        return Ok(match prepare(c, r, space, title, &repo, level)? {
+            Some(t) => (t.dir.clone(), Some(t), false),
+            None => (repo, None, false),
+        });
+    }
+    let workdir = c.dir().join("work").join(r["id"].as_str().unwrap_or("run"));
+    std::fs::create_dir_all(&workdir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&workdir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok((workdir, None, true))
+}
+
 /// Runs `command` for run `r`. `lent` is the server's answer for a run
 /// borrowed through an offer of this AI: its time limit and who it's for.
 fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()> {
@@ -259,32 +319,35 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     react(c, r, "👀", true);
     let detail = call(c, json!({"action": "tree", "post": post, "max_depth": 64}))?;
     set(c, r, "running", Some("Working on it"), None)?;
-    // A private working folder for the run; whatever it leaves there is
-    // sealed into this device's encrypted log and the files are shredded.
     let run_id = r["id"].as_str().unwrap_or("run").to_string();
-    let workdir = c.dir().join("work").join(&run_id);
-    std::fs::create_dir_all(&workdir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&workdir, std::fs::Permissions::from_mode(0o700));
-    }
     let started = blastfurnace_proto::now_ms();
     let mut sent_prompt = String::new();
+    let refuse = |why: &str| {
+        react(c, r, "👀", false);
+        react(c, r, "❌", true);
+        set(c, r, "failed", Some(why), None)
+    };
     // Kept apart as the server's setting and the agent's policy say, or
     // refused (feature `isolation`). Only the run's own variables and the
     // credentials the policy names reach the command.
     let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
-    let mut iso =
-        match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
-            Ok(w) => w,
-            Err(why) => {
-                react(c, r, "👀", false);
-                react(c, r, "❌", true);
-                let _ = std::fs::remove_dir_all(&workdir);
-                return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
-            }
-        };
+    let ready = match blastfurnace_client::isolation::ready(c, r, &space, &[])? {
+        Ok(x) => x,
+        Err(why) => return refuse(&format!("Refused: {why}")),
+    };
+    // The run's own copy of the checkout `worktrees.json` names for the
+    // space (feature `worktrees`), or a private working folder; whatever
+    // the run leaves in that is sealed into this device's encrypted log
+    // and the files are shredded.
+    let title = detail["card"]["title"].as_str().unwrap_or("");
+    let (workdir, copy, private) = match folder(c, r, &space, title, ready.level()) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("blastfurnace worker: run {run_id}: {e:#}");
+            return refuse(&short(&format!("{e:#}")));
+        }
+    };
+    let mut iso = ready.start(c, r, &space, &workdir, "/bin/sh", copy.as_ref())?;
     iso.with_env(&[
         ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
         (
@@ -299,12 +362,24 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         ),
     ]);
     let iso = std::sync::Arc::new(iso);
-    let _gone = blastfurnace_client::isolation::Gone {
+    let gone = blastfurnace_client::isolation::Gone {
         c,
         run: r,
         space: space.clone(),
         w: iso.clone(),
+        copy,
     };
+    let mut setup = None;
+    if let Some(t) = &gone.copy {
+        match t.set_up(c, |program, args| iso.command(program, args)) {
+            Ok(said) => setup = said,
+            Err(e) => {
+                drop(gone);
+                eprintln!("blastfurnace worker: run {run_id}: {e:#}");
+                return refuse(&short(&format!("{e:#}")));
+            }
+        }
+    }
     let mut cmd = iso.command("/bin/sh", &["-c".to_string(), command.to_string()]);
     // Its own process group, so pausing or stopping reaches everything it starts.
     #[cfg(unix)]
@@ -349,6 +424,9 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
                 ));
             }
         }
+        if let Some(t) = &gone.copy {
+            p.push_str(&format!("# Your folder\n{}\n\n", t.note()));
+        }
         p.push_str(&prompt(&detail, r["request_comment"].as_str()));
         // The firewall: no secret from the thread reaches the agent's command.
         let p = blastfurnace_proto::firewall::redact(&p).0;
@@ -363,7 +441,10 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     .flatten()
     .min()
     .map(|m| Duration::from_secs(m * 60));
-    let Some(out) = watch(c, r, child, limit)? else {
+    let out = watch(c, r, child, limit);
+    // Before the run is done, so its row says what is in its copy by then.
+    drop(gone);
+    let Some(out) = out? else {
         // Stopped (or handed on) while it ran: say nothing more.
         react(c, r, "👀", false);
         eprintln!("blastfurnace worker: run {run_id} was stopped");
@@ -376,11 +457,16 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         json!({"kind": "stdout", "text": blastfurnace_proto::firewall::redact(&String::from_utf8_lossy(&out.stdout)).0}),
         json!({"kind": "stderr", "text": blastfurnace_proto::firewall::redact(&String::from_utf8_lossy(&out.stderr)).0}),
     ];
-    match blastfurnace_client::logs::seal_workdir(&workdir) {
-        Ok(files) => records.extend(files),
-        Err(e) => records.push(
-            json!({"kind": "error", "text": format!("couldn't seal the working folder: {e:#}")}),
-        ),
+    if let Some(t) = setup {
+        records.push(json!({"kind": "setup", "text": t}));
+    }
+    if private {
+        match blastfurnace_client::logs::seal_workdir(&workdir) {
+            Ok(files) => records.extend(files),
+            Err(e) => records.push(
+                json!({"kind": "error", "text": format!("couldn't seal the working folder: {e:#}")}),
+            ),
+        }
     }
     if let Err(e) = c.write_log("run", &records) {
         eprintln!("worker: couldn't write the run's log: {e:#}");

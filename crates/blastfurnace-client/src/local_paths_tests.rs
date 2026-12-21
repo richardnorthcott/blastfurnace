@@ -194,6 +194,8 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
             json!({"path": p(&disk.join("t.jsonl"))}),
         ),
         ("agent_transcripts", json!({})),
+        // Deletes a run's working copy on this machine.
+        ("worktree_remove", json!({"run": "r_x", "discard": true})),
         ("agent_transcripts", json!({"roots": [p(&disk)]})),
         (
             "code_workspace_read",

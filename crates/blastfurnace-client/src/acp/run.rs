@@ -243,9 +243,10 @@ pub fn work_lent(
                 .and_then(|s| s["name"].as_str().map(str::to_string))
         })
         .unwrap_or_default();
-    // The checkout this agent works in, or a private folder for the run
-    // that is sealed into the encrypted log and shredded afterwards.
-    let (root, private) = match cfg.repo_for(agent, &space, &space_name) {
+    // The checkout this agent works from (the run gets its own copy of it,
+    // feature `worktrees`), or a private folder for the run that is sealed
+    // into the encrypted log and shredded afterwards.
+    let (checkout, private) = match cfg.repo_for(agent, &space, &space_name) {
         Some(p) => (p, false),
         None => {
             let w = c.dir().join("work").join(&run_id);
@@ -266,24 +267,47 @@ pub fn work_lent(
     };
     set("running", &format!("Working on it ({})", agent.runner()))?;
     let started = blastfurnace_proto::now_ms();
-    let prompt = super::prompt(c, &detail, run, &root, agent);
-    // Says the run's isolation is gone when this ends, however it ends.
+    let mut prompt = String::new();
+    // Says the run's isolation is gone, and what it left in its copy, when
+    // this ends, however it ends.
     let gone: std::cell::RefCell<Option<crate::isolation::Gone<'_>>> = Default::default();
+    let mut setup: Option<String> = None;
     let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
-        let mut sb = Sandbox::new(&root, cfg.max_file_bytes, cfg.max_output_bytes as usize)?;
         // Kept apart as the server's setting and the agent's policy say,
         // or refused (feature `isolation`).
-        let mut iso = match crate::isolation::for_run(
+        let ready = match crate::isolation::ready(c, run, &space, &agent.env)? {
+            Ok(w) => w,
+            Err(why) => anyhow::bail!("refused: {why}"),
+        };
+        let copy = match private {
+            true => None,
+            false => crate::worktree::prepare(
+                c,
+                run,
+                &space,
+                detail["card"]["title"].as_str().unwrap_or(""),
+                &checkout,
+                ready.level(),
+            )?,
+        };
+        let root = copy.as_ref().map_or(&checkout, |t| &t.dir);
+        prompt = super::prompt(
+            c,
+            &detail,
+            run,
+            root,
+            agent,
+            copy.as_ref().map(|t| t.note()).as_deref(),
+        );
+        let mut sb = Sandbox::new(root, cfg.max_file_bytes, cfg.max_output_bytes as usize)?;
+        let mut iso = ready.start(
             c,
             run,
             &space,
             &sb.root,
             agent.command.as_deref().unwrap_or(""),
-            &agent.env,
-        )? {
-            Ok(w) => w,
-            Err(why) => anyhow::bail!("refused: {why}"),
-        };
+            copy.as_ref(),
+        )?;
         let isolated = iso.enforced.isolation.level != "none";
         let mut env: Vec<(String, String)> = BASE_ENV
             .iter()
@@ -337,16 +361,23 @@ pub fn work_lent(
             run,
             space: space.clone(),
             w: iso.clone(),
+            copy,
         });
-        let mut cmd = if isolated {
-            iso.command(agent.command.as_deref().unwrap_or(""), &agent.args)
-        } else {
-            let mut cmd = Command::new(agent.command.as_deref().unwrap_or(""));
-            cmd.args(&agent.args)
-                .env_clear()
-                .envs(env.iter().map(|(k, v)| (k, v)));
-            cmd
+        let wrapped = |program: &str, args: &[String]| {
+            if isolated {
+                iso.command(program, args)
+            } else {
+                let mut cmd = Command::new(program);
+                cmd.args(args)
+                    .env_clear()
+                    .envs(env.iter().map(|(k, v)| (k, v)));
+                cmd
+            }
         };
+        if let Some(t) = gone.borrow().as_ref().and_then(|g| g.copy.as_ref()) {
+            setup = t.set_up(c, wrapped)?;
+        }
+        let mut cmd = wrapped(agent.command.as_deref().unwrap_or(""), &agent.args);
         cmd.current_dir(&sb.root);
         if isolated {
             sb.iso = Some(iso.clone());
@@ -403,6 +434,7 @@ pub fn work_lent(
         Ok(x) => x,
         Err(e) => {
             // Couldn't start, or the agent broke the protocol or quit.
+            drop(gone.take());
             let mut text = format!("{} couldn't finish: {}", agent.display(), e.root_cause());
             let ctx = e.to_string();
             if !ctx.trim().is_empty() && ctx != e.root_cause().to_string() {
@@ -435,6 +467,7 @@ pub fn work_lent(
     };
     let Some(answer) = answer else {
         d.end();
+        drop(gone.take());
         react(c, run, "👀", false);
         if d.timed_out {
             // A borrowed run past its time limit: say so, and fail it.
@@ -461,6 +494,8 @@ pub fn work_lent(
         return Ok(Outcome::Stopped);
     };
     d.end();
+    // Before the run is done, so its row says what is in its copy by then.
+    drop(gone.take());
     let stop = answer["stopReason"]
         .as_str()
         .unwrap_or("end_turn")
@@ -503,6 +538,9 @@ pub fn work_lent(
         json!({"kind": "answer", "text": text}),
         json!({"kind": "stderr", "text": blastfurnace_proto::firewall::redact(&d.conn.stderr_text()).0}),
     ];
+    if let Some(t) = setup {
+        records.push(json!({"kind": "setup", "text": t}));
+    }
     records.append(&mut d.log);
     if private {
         match crate::logs::seal_workdir(&d.sb.root) {

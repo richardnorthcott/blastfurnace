@@ -382,6 +382,44 @@ pub struct RunLeft {
     pub patch: Option<String>,
 }
 
+/// A run's own working copy on its node (feature `worktrees`), as everyone
+/// in the space sees it. Where it is on the node's disk isn't in here: the
+/// node keeps that to itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RunWorktree {
+    /// `worktree` (shares the node's repository) or `clone` (a repository
+    /// of its own, for isolated runs).
+    pub kind: String,
+    /// The run's own branch.
+    pub branch: String,
+    /// The branch it was made from, or a commit when that was none.
+    pub base: String,
+    /// Files changed or added and not committed, when the node last looked.
+    pub dirty: u32,
+    /// Commits the base doesn't have.
+    pub ahead: u32,
+    /// The copy was removed from the node.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// What a [`RunWorktree`] is.
+pub const WORKTREE_KINDS: &[&str] = &["worktree", "clone"];
+
+impl RunWorktree {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            WORKTREE_KINDS.contains(&self.kind.as_str()),
+            "a working copy is one of: {}",
+            WORKTREE_KINDS.join(", ")
+        );
+        for t in [&self.branch, &self.base] {
+            ensure!(!t.is_empty() && t.len() <= 255, "bad branch");
+        }
+        Ok(())
+    }
+}
+
 impl RunArtifact {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -770,6 +808,9 @@ pub enum Op {
         /// What the node actually enforced (feature `isolation`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enforced: Option<policy::Enforced>,
+        /// The run's own working copy on the node (feature `worktrees`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worktree: Option<RunWorktree>,
     },
     /// An agent's policy in this space: what its runs may use (feature
     /// `isolation`). Space admins set it; never the agent itself. Not
@@ -1208,10 +1249,19 @@ impl Op {
                 artifacts.iter_mut().map(|a| &mut a.title).collect()
             }
             Op::RunSandbox {
-                name, skills, left, ..
+                name,
+                skills,
+                left,
+                worktree,
+                ..
             } => std::iter::once(name)
                 .chain(skills.iter_mut())
                 .chain(left.iter_mut().flat_map(|l| l.branch.iter_mut()))
+                .chain(
+                    worktree
+                        .iter_mut()
+                        .flat_map(|w| [&mut w.branch, &mut w.base]),
+                )
                 .collect(),
             Op::ListSet { name, columns, .. } => std::iter::once(name)
                 .chain(columns.iter_mut().map(|c| &mut c.name))
@@ -1608,6 +1658,7 @@ impl Op {
                 skills,
                 left,
                 enforced,
+                worktree,
                 ..
             } => {
                 check_id(run)?;
@@ -1638,6 +1689,9 @@ impl Op {
                 }
                 if let Some(e) = enforced {
                     e.validate()?;
+                }
+                if let Some(w) = worktree {
+                    w.validate()?;
                 }
                 Ok(())
             }

@@ -746,6 +746,14 @@ fn isolation_unread_is_there_after_the_update() {
                     skills: vec![],
                     left: None,
                     enforced: Some(Enforced::new(Level::Process, "sandbox-exec", "none")),
+                    worktree: Some(blastfurnace_proto::RunWorktree {
+                        kind: "clone".into(),
+                        branch: "blastfurnace/x-1".into(),
+                        base: "main".into(),
+                        dirty: 0,
+                        ahead: 1,
+                        removed: false,
+                    }),
                 },
             )
             .unwrap();
@@ -760,6 +768,13 @@ fn isolation_unread_is_there_after_the_update() {
     for table in ["agent_policies", "run_sandboxes"] {
         assert!(!h[table].is_empty(), "{table}");
     }
+    assert!(
+        h["run_sandboxes"]
+            .iter()
+            .any(|n| n.contains("blastfurnace/x-1")),
+        "{:?}",
+        h["run_sandboxes"]
+    );
     assert!(
         h["nodes"].iter().any(|n| n.contains("disk: not capped")),
         "{:?}",

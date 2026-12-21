@@ -39,6 +39,18 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **A working copy for each run** (`worktrees`): a run on a node whose
+  checkout is a Git repository works in its own copy on its own branch
+  `blastfurnace/…`, no longer in the checkout itself, and so without the
+  checkout's uncommitted changes. An isolated run gets a separate clone,
+  and its branch is fetched back into the checkout's repository as data; a
+  run with no isolation gets a `git worktree`. `run_sandbox` gains
+  `worktree: {kind, branch, base, dirty, ahead, removed?}` (engine
+  migration 20), shown on runs; the node's owner also sees `path`. New
+  action `worktree_remove {run, discard?}`, on the node only, refuses to
+  lose work. `worktrees.json` on the node sets checkouts for `command=`
+  workers, the base, a setup command, tidying, and whether
+  `.worktreeinclude` is followed (off by default).
 - **Sandboxes for agent runs** (`sandboxes`): `agent_start` with `sandbox`
   runs each agent in a machine of its own, a container on a node or a
   cloud machine on Boat, deleted at the end; limits are checked before

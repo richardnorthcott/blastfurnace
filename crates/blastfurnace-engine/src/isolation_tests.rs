@@ -164,9 +164,9 @@ fn nodes_show_their_isolation() {
     assert_eq!(v["isolation"][1]["reason"], "no account");
 }
 
-#[test]
-fn only_the_node_says_what_it_enforced_and_it_stays() {
-    use blastfurnace_proto::policy::{Enforced, Gap};
+/// Run `r_i` of the agent `bot`, asked for by `aiko` and placed on `ken`'s
+/// node: (store, aiko, ken, bot).
+fn placed() -> (Store, User, User, User) {
     let mut s = Store::memory().unwrap();
     let (aiko, ken, bot) = (
         User::new(&s, "aiko"),
@@ -204,6 +204,13 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
         },
     ))
     .unwrap();
+    (s, aiko, ken, bot)
+}
+
+#[test]
+fn only_the_node_says_what_it_enforced_and_it_stays() {
+    use blastfurnace_proto::policy::{Enforced, Gap};
+    let (mut s, aiko, ken, bot) = placed();
     let mut e = Enforced::new(Level::Process, "sandbox-exec", "none");
     e.gaps.push(Gap::because(
         "memory_gb isn't enforced",
@@ -219,6 +226,7 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
         skills: vec![],
         left: None,
         enforced,
+        worktree: None,
     };
     // Not who asked, nor the agent: only the node.
     let err = s
@@ -245,4 +253,64 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
     let mut bad = e;
     bad.isolation.level = "magic".into();
     assert!(say("running", Some(bad)).validate().is_err());
+}
+
+#[test]
+fn a_runs_working_copy_is_said_by_its_node_and_kept_until_it_starts_again() {
+    use blastfurnace_proto::RunWorktree;
+    let (mut s, aiko, ken, _) = placed();
+    let copy = RunWorktree {
+        kind: "clone".into(),
+        branch: "blastfurnace/fix-1".into(),
+        base: "main".into(),
+        dirty: 0,
+        ahead: 0,
+        removed: false,
+    };
+    let say = |state: &str, worktree: Option<RunWorktree>| Op::RunSandbox {
+        run: "r_i".into(),
+        sandbox: "iso_i".into(),
+        name: "This node".into(),
+        local: true,
+        state: state.into(),
+        ends_at: None,
+        skills: vec![],
+        left: None,
+        enforced: None,
+        worktree,
+    };
+    assert!(s
+        .host_apply(&aiko.ev(S, say("running", Some(copy.clone()))))
+        .is_err());
+    s.host_apply(&ken.ev(S, say("running", Some(copy.clone()))))
+        .unwrap();
+    let done = RunWorktree {
+        dirty: 2,
+        ahead: 1,
+        ..copy.clone()
+    };
+    s.host_apply(&ken.ev(S, say("gone", Some(done.clone()))))
+        .unwrap();
+    assert_eq!(s.run_work("r_i").unwrap().worktree, Some(done.clone()));
+    s.host_apply(&ken.ev(S, say("gone", None))).unwrap();
+    assert_eq!(s.run_work("r_i").unwrap().worktree, Some(done));
+    // An older worker, or a folder with no repository.
+    s.host_apply(&ken.ev(S, say("running", None))).unwrap();
+    assert_eq!(s.run_work("r_i").unwrap().worktree, None);
+    for bad in [
+        RunWorktree {
+            kind: "folder".into(),
+            ..copy.clone()
+        },
+        RunWorktree {
+            branch: String::new(),
+            ..copy.clone()
+        },
+        RunWorktree {
+            base: "x".repeat(256),
+            ..copy
+        },
+    ] {
+        assert!(say("running", Some(bad)).validate().is_err());
+    }
 }

@@ -95,6 +95,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, commission?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
     ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", sandbox?: {provider: row id from sandbox_providers, size?, minutes?, skills?: [names], network?: \"none\"}, title?, post?, commission?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with commission, the runs start in that commission (a stopped one is resumed first, if you may); with on, one agent on that teammate's lent AI (as ai_borrow_request); with sandbox (in place of node), each run works in a machine of its own that is deleted at the end: refused before anything starts past the provider's limits, when a named skill isn't approved and granted to the agent, or for a cloud provider in an encrypted space (see sandbox_check)"),
+    ("worktree_remove", "{run, discard?}: the node's owner, in person, on the node itself: remove the working copy a run was given (feature worktrees; runs show it as worktree: {kind: worktree|clone, branch, base, dirty, ahead, path? (only on the node)}). Refused while the run is at work, and when files aren't committed or commits are on no other branch or remote; the answer then has lost: {uncommitted: {count, files}, untracked: {count, files}, unpushed: {count, branch, commits: [{id, title}]}, unknown?}. discard: true removes it all the same, with the run's branch -> {run, removed, branch, branch_deleted, discarded?}"),
     ("sandbox_providers", "{space?}: the ways to get a sandbox for agent runs (feature sandboxes): containers on nodes, and cloud providers a server admin connected: [{id, provider: local|boat, name, paid, local, status: ready|sign_in|limit_reached|error, error?, can_start, reason?, limit?: {kind: usd_month|running, resets_at?}, sends: [{kind: code|thread|ai_key|skills, name?}], sizes: [{id, label, cpus, memory_gb, usd_per_hour?}], limits, used: {usd_month, usd_running, running, estimated, month_start}, warnings?, allow_ai_key? (cloud rows)}]; usd_per_hour absent means unknown, 0 free"),
     ("sandbox_connect", "{provider: \"boat\", name?, api_key, spaces?: [space ids] (none: every space), limits: {usd_month: number|null, minutes_per_run?, running?, agents_may_start?}, allow_ai_key?: bool}: server admins, in person: connect a cloud provider for agent sandboxes; allow_ai_key (default false) lets its sandboxes hold the server's AI key, which the agent can read, and runs that need it are refused without it; the key is checked, stored encrypted and never shown again -> the provider's row"),
     ("sandbox_update", "{id, name?, api_key?, spaces?, limits?, allow_ai_key?}: server admins, in person: change a sandbox provider's key, spaces or limits, or whether its sandboxes may hold the server's AI key"),
@@ -1109,6 +1110,7 @@ pub const LOCAL_ONLY: &[(&str, Option<&str>)] = &[
     ("ui_go", None),
     ("ui_map", None),
     ("ui_state", None),
+    ("worktree_remove", None),
 ];
 
 /// Parameters that name a local file in any action (present or future),
@@ -1922,11 +1924,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             if q.node.as_deref() == Some("here") {
                 q.node = Some(sess.device.clone());
             }
-            c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))
+            let mut rows = c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))?;
+            crate::worktree::add_paths(c, &mut rows)?;
+            Ok(rows)
         }
         "review_inbox" => {
             let sess = c.require_session()?;
-            c.with_store(|st| Ok(serde_json::to_value(st.review_inbox(&sess.account)?)?))
+            let mut rows = c.with_store(|st| Ok(serde_json::to_value(st.review_inbox(&sess.account)?)?))?;
+            crate::worktree::add_paths(c, &mut rows)?;
+            Ok(rows)
         }
         "run_control" => {
             let sess = c.require_session()?;
@@ -2909,9 +2915,12 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "acp_agents" => crate::acp::agents_action(c, r),
         "run_permission" => crate::acp::permission_action(c, r),
+        "worktree_remove" => crate::worktree::remove_action(c, r),
         "node_runs" => {
             let sess = c.require_session()?;
-            c.with_store(|st| Ok(serde_json::to_value(st.runs_on_node(&sess.device)?)?))
+            let mut rows = c.with_store(|st| Ok(serde_json::to_value(st.runs_on_node(&sess.device)?)?))?;
+            crate::worktree::add_paths(c, &mut rows)?;
+            Ok(rows)
         }
         "search" => {
             // Posts, comments, tasks and runs only, as a list (older callers).

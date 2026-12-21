@@ -400,21 +400,24 @@ pub(crate) fn under(checkout: &Path, rel: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A run's isolation on this node, set up and announced: the server's
-/// setting and the agent's policy are fetched, a backend is chosen, and
-/// what it enforces is signed on the run. `Ok(Err(why))` when this node
-/// can't meet the run's minimum: the run is refused, never run with less.
-/// `program` is the agent's command; `own_env` names the node's
-/// configuration gives this agent, given when the policy names no
-/// credentials of its own.
-pub fn for_run(
+/// What a run gets on this node: the policy, and the backend chosen for it.
+/// Nothing is set up yet.
+pub struct Ready {
+    backend: Box<dyn Backend>,
+    policy: Policy,
+}
+
+/// Picks a run's isolation on this node: the server's setting and the
+/// agent's policy are fetched and a backend is chosen. `Ok(Err(why))` when
+/// this node can't meet the run's minimum: the run is refused, never run
+/// with less. `own_env` names the node's configuration gives this agent,
+/// given when the policy names no credentials of its own.
+pub fn ready(
     c: &crate::Client,
     run: &serde_json::Value,
     space: &str,
-    checkout: &Path,
-    program: &str,
     own_env: &[String],
-) -> Result<std::result::Result<Wrapper, String>> {
+) -> Result<std::result::Result<Ready, String>> {
     // A server without the feature has no limits to give: the strict
     // default. One that has it must answer, or the run is refused: a limit
     // that couldn't be read is never taken for no limit.
@@ -444,73 +447,142 @@ pub fn for_run(
     if policy.credentials.is_none() {
         policy.credentials = Some(own_env.to_vec());
     }
-    let all = backends();
-    let b = match choose(&all, &settings, &policy) {
-        Ok(b) => b,
+    let mut all = backends();
+    let name = match choose(&all, &settings, &policy) {
+        Ok(b) => b.name(),
         Err(why) => return Ok(Err(why)),
     };
-    let run_id = run["id"].as_str().context("run without id")?;
-    let home = c.dir().join("work").join(format!(".{run_id}.home"));
-    let ai_hosts = std::env::var("BLASTFURNACE_AI_HOSTS")
-        .ok()
-        .map(|h| {
-            h.split([',', ' '])
-                .filter(|x| !x.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_else(|| AI_HOSTS.iter().map(|h| h.to_string()).collect());
-    let plan = Plan {
-        checkout: checkout.to_path_buf(),
-        home,
-        // The agent's own program, and folders the node's owner names
-        // (`BLASTFURNACE_ISOLATION_READ`, separated by `:`), say for a
-        // runtime under the home folder.
-        extra_read: program_dir(program, std::env::var("PATH").ok().as_deref())
-            .into_iter()
-            .chain(
-                std::env::var("BLASTFURNACE_ISOLATION_READ")
-                    .unwrap_or_default()
-                    .split(':')
-                    .filter(|p| p.starts_with('/'))
-                    .map(PathBuf::from),
-            )
-            .collect(),
+    let i = all.iter().position(|b| b.name() == name);
+    Ok(Ok(Ready {
+        backend: all.swap_remove(i.context("no backend")?),
         policy,
-        ai_hosts,
-    };
-    let mut w = Wrapper::new(b, &plan, &|k| std::env::var(k).ok())?;
-    if b.level() > Level::None {
-        w.enforced.gaps.push(Gap::because(
-            "the agent can't call blastfurnace itself",
-            "the node's own folder and key stay outside the sandbox",
-        ));
-    }
-    w.announce(c, run, space, "running");
-    Ok(Ok(w))
+    }))
 }
 
-/// Says a run's isolation is gone when dropped.
+impl Ready {
+    pub fn level(&self) -> Level {
+        self.backend.level()
+    }
+
+    /// Sets it up around `checkout`, the run's folder, for `program` (the
+    /// agent's command). `name` names its home folder, deleted after.
+    pub fn wrap(
+        self,
+        c: &crate::Client,
+        name: &str,
+        checkout: &Path,
+        program: &str,
+    ) -> Result<Wrapper> {
+        let home = c.dir().join("work").join(format!(".{name}.home"));
+        let ai_hosts = std::env::var("BLASTFURNACE_AI_HOSTS")
+            .ok()
+            .map(|h| {
+                h.split([',', ' '])
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_else(|| AI_HOSTS.iter().map(|h| h.to_string()).collect());
+        let plan = Plan {
+            checkout: checkout.to_path_buf(),
+            home,
+            // The agent's own program, and folders the node's owner names
+            // (`BLASTFURNACE_ISOLATION_READ`, separated by `:`), say for a
+            // runtime under the home folder.
+            extra_read: program_dir(program, std::env::var("PATH").ok().as_deref())
+                .into_iter()
+                .chain(
+                    std::env::var("BLASTFURNACE_ISOLATION_READ")
+                        .unwrap_or_default()
+                        .split(':')
+                        .filter(|p| p.starts_with('/'))
+                        .map(PathBuf::from),
+                )
+                .collect(),
+            policy: self.policy,
+            ai_hosts,
+        };
+        let mut w = Wrapper::new(self.backend.as_ref(), &plan, &|k| std::env::var(k).ok())?;
+        if self.backend.level() > Level::None {
+            w.enforced.gaps.push(Gap::because(
+                "the agent can't call blastfurnace itself",
+                "the node's own folder and key stay outside the sandbox",
+            ));
+        }
+        Ok(w)
+    }
+
+    /// [`Ready::wrap`] for the run's agent, announced on the run with its
+    /// working `copy`, when it has one.
+    pub fn start(
+        self,
+        c: &crate::Client,
+        run: &serde_json::Value,
+        space: &str,
+        checkout: &Path,
+        program: &str,
+        copy: Option<&crate::worktree::Copy>,
+    ) -> Result<Wrapper> {
+        let run_id = run["id"].as_str().context("run without id")?;
+        let w = self.wrap(c, run_id, checkout, program)?;
+        w.announce(c, run, space, "running", copy.map(|t| t.row()));
+        Ok(w)
+    }
+}
+
+/// [`ready`] and [`Ready::start`] together, for a run that works in
+/// `checkout` itself.
+pub fn for_run(
+    c: &crate::Client,
+    run: &serde_json::Value,
+    space: &str,
+    checkout: &Path,
+    program: &str,
+    own_env: &[String],
+) -> Result<std::result::Result<Wrapper, String>> {
+    match ready(c, run, space, own_env)? {
+        Ok(r) => r.start(c, run, space, checkout, program, None).map(Ok),
+        Err(why) => Ok(Err(why)),
+    }
+}
+
+/// What a node calls the isolation of a run it keeps apart itself.
+pub(crate) fn sandbox_id(run: &str) -> String {
+    format!("iso_{}", run.trim_start_matches("r_"))
+}
+
+/// When dropped (the agent has ended), looks at what the run left in its
+/// working copy and says that its isolation is gone.
 pub struct Gone<'a> {
     pub c: &'a crate::Client,
     pub run: &'a serde_json::Value,
     pub space: String,
     pub w: std::sync::Arc<Wrapper>,
+    pub copy: Option<crate::worktree::Copy>,
 }
 
 impl Drop for Gone<'_> {
     fn drop(&mut self) {
-        self.w.announce(self.c, self.run, &self.space, "gone");
+        let left = self.copy.as_ref().map(|t| t.finish(self.c));
+        self.w.announce(self.c, self.run, &self.space, "gone", left);
     }
 }
 
 impl Wrapper {
-    /// Signs on the run what this node enforces, and how it stands.
-    pub fn announce(&self, c: &crate::Client, run: &serde_json::Value, space: &str, state: &str) {
+    /// Signs on the run what this node enforces, how it stands, and its
+    /// working copy (but not where that is).
+    pub fn announce(
+        &self,
+        c: &crate::Client,
+        run: &serde_json::Value,
+        space: &str,
+        state: &str,
+        worktree: Option<blastfurnace_proto::RunWorktree>,
+    ) {
         let run_id = run["id"].as_str().unwrap_or("");
         let op = blastfurnace_proto::Op::RunSandbox {
             run: run_id.into(),
-            sandbox: format!("iso_{}", run_id.trim_start_matches("r_")),
+            sandbox: sandbox_id(run_id),
             name: format!("This node ({})", self.enforced.isolation.backend),
             local: true,
             state: state.into(),
@@ -518,6 +590,7 @@ impl Wrapper {
             skills: vec![],
             left: None,
             enforced: Some(self.enforced.clone()),
+            worktree: worktree.filter(|_| crate::worktree::told(c)),
         };
         if let Err(e) = c.submit_now(space, op) {
             eprintln!("blastfurnace worker: couldn't say how run {run_id} is isolated: {e:#}");

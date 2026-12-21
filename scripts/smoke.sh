@@ -5,10 +5,11 @@
 # Builds the real programs and tries them together: starts a fresh server,
 # checks it waits for setup (registration refused, setup token in a 0600
 # file), sets it up with the token through the command line client, makes
-# a space and a post, reads the post back after restarting the server, and
-# runs the conformance suite against a second fresh server set up by the
-# suite itself. Everything stays on this machine (127.0.0.1) and in a
-# temporary folder that is deleted at the end.
+# a space and a post, reads the post back after restarting the server, has
+# a worker do a run in a working copy, and runs the conformance suite
+# against a second fresh server set up by the suite itself. Everything stays
+# on this machine (127.0.0.1) and in a temporary folder that is deleted at
+# the end.
 #
 #   scripts/smoke.sh              debug build
 #   scripts/smoke.sh --release    release build, as people install it
@@ -108,6 +109,37 @@ grep -q "Smoke test" "$DIR/found.json" || {
     exit 1
 }
 echo "A post written before a restart is there after it."
+
+# A worker's command works in a copy of its own (feature worktrees), and
+# its commit comes back as a branch.
+REPO="$DIR/repo"
+gitr() { git -C "$REPO" -c user.name=Smoke -c user.email=smoke@example.invalid "$@"; }
+git init -q "$REPO"
+gitr commit -q --allow-empty -m First
+BLASTFURNACE_PASSWORD="smoke test only $$" BLASTFURNACE_HOME="$DIR/agent" "$BIN/blastfurnace" \
+    register server="$URL" handle=smith name=Smith agent=true >/dev/null
+bf add_member space="$SPACE" handle=smith role=agent >/dev/null
+# Where nothing better is installed (Linux without bubblewrap), none will do.
+bf isolation_set allow_none=true minimum=none >/dev/null
+printf '{"repos": {"%s": "%s"}}' "$SPACE" "$REPO" >"$DIR/client/worktrees.json"
+bf offer_node name=Smoke runners='["shell"]' >/dev/null
+bf agent_start space="$SPACE" ask="Fix it" agents='["smith"]' node=here >"$DIR/run.json"
+bf worker name=Smoke once=true command='cat >/dev/null; echo fixed > fix.txt; git add fix.txt; git -c user.name=S -c user.email=s@example.invalid commit -qm Fixed; echo Done' 2>"$DIR/worker.log"
+BRANCH="$(gitr for-each-ref --format='%(refname:short)' refs/heads/blastfurnace/)"
+[ "$(gitr show "$BRANCH:fix.txt")" = fixed ] && [ ! -e "$REPO/fix.txt" ] || {
+    echo "the worker's commit isn't on a branch of its own" >&2
+    cat "$DIR/worker.log" "$DIR/run.json" >&2
+    exit 1
+}
+RUN="$(grep -o 'r_[A-Za-z0-9_-]*' "$DIR/run.json" | head -n 1)"
+if bf worktree_remove run="$RUN" >"$DIR/remove.json" 2>&1; then
+    echo "a copy with work in it was removed" >&2
+    exit 1
+fi
+grep -q '"unpushed"' "$DIR/remove.json" || { echo "the refusal didn't say what would be lost" >&2; cat "$DIR/remove.json" >&2; exit 1; }
+gitr merge -q "$BRANCH"
+bf worktree_remove run="$RUN" >/dev/null
+echo "A worker's run worked in a copy of its own, and its work came back."
 
 "$BIN/blastfurnace-conformance" --server "$URL"
 

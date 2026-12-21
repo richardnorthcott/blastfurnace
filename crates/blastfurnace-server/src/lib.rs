@@ -621,6 +621,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("workflows.forms", 1),
     ("workflows.simulate", 1),
     ("workload", 1),
+    ("worktrees", 1),
 ];
 
 /// This server's capabilities: the fixed features, plus those its host

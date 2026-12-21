@@ -101,6 +101,8 @@ fn stand_in() {
                     plan_scenario(&mut a, &cwd, &text)
                 } else if text.contains("SCENARIO:permission") {
                     permission_scenario(&mut a, &cwd)
+                } else if text.contains("SCENARIO:commit") {
+                    commit_scenario(&mut a, &cwd, &text)
                 } else if text.contains("SCENARIO:wait") {
                     wait_scenario(&mut a, &cwd)
                 } else {
@@ -229,6 +231,25 @@ fn permission_scenario(a: &mut Agent, cwd: &str) -> &'static str {
         );
         a.say(&format!("Edit denied ({chosen})."));
     }
+    "end_turn"
+}
+
+/// Commits a file in its folder and leaves another uncommitted.
+fn commit_scenario(a: &mut Agent, cwd: &str, prompt: &str) -> &'static str {
+    let done = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "echo work > work.txt && git add work.txt && git commit -qm 'Agent work' && echo x > loose.txt",
+        ])
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    a.say(&format!(
+        "Committed: {}. Told of the branch: {}. Setup ran: {}.",
+        done.status.success(),
+        prompt.contains("on the branch blastfurnace/"),
+        std::path::Path::new(cwd).join("setup.local").exists()
+    ));
     "end_turn"
 }
 
@@ -801,4 +822,225 @@ fn acp_borrowed_run_permissions_go_to_the_lender() {
     assert_eq!(run["state"], "failed", "{run}");
     assert_eq!(run["summary"], "Ran past its time limit");
     assert!(result_body(&mai, &run).contains("the limit for this borrowed run"));
+}
+
+// ---- Working copies (feature `worktrees`) ----
+
+fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Ken",
+            "-c",
+            "user.email=ken@example.invalid",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// Ken's Mac takes runs of the builder Apprentice for Aiko, in a checkout
+/// of Ken's; `e2ee` makes the space an encrypted one.
+fn a_run_in_a_copy(e2ee: bool) {
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let node = client(&dir, "ken");
+    let bot = client(&dir, "builder");
+    register(&aiko, &url, "aiko", false);
+    register(&node, &url, "ken", false);
+    register(&bot, &url, "builder", true);
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed", "e2ee": e2ee}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (h, role) in [("ken", "member"), ("builder", "agent")] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h, "role": role}),
+        );
+    }
+    let repo = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("kens-secret-folder");
+    std::fs::create_dir_all(&repo).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "trunk-of-osaka"]);
+    std::fs::write(repo.join(".gitignore"), "*.local\n").unwrap();
+    git_in(&repo, &["add", "."]);
+    git_in(&repo, &["commit", "-qm", "First"]);
+    let mut cfg = AcpConfig {
+        agents: vec![AgentConfig {
+            name: "stand-in".into(),
+            command: Some(std::env::current_exe().unwrap().display().to_string()),
+            args: [
+                "--exact",
+                "tests_acp::acp_stand_in_agent",
+                "--nocapture",
+                "--test-threads=1",
+                "-q",
+            ]
+            .map(String::from)
+            .to_vec(),
+            vars: [("ACP_STAND_IN".to_string(), "1".to_string())].into(),
+            handles: vec!["builder".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    cfg.repos.insert(space.clone(), repo.clone());
+    cfg.resolve().unwrap();
+    std::fs::write(
+        crate::worktree::Config::path(&node),
+        json!({"setup": {"command": "echo ready > setup.local"}}).to_string(),
+    )
+    .unwrap();
+    ok(&node, json!({"action": "sync"}));
+    ok(
+        &node,
+        json!({"action": "offer_node", "name": "Ken's Mac", "runners": cfg.runners()}),
+    );
+    if e2ee {
+        // Everyone has the key before the run is asked for.
+        until("the node to have the key", || {
+            for c in [&aiko, &node, &bot] {
+                let _ = c.sync(0);
+            }
+            ok(&node, json!({"action": "e2ee_status", "space": space}))["joined"] == true
+        });
+    }
+    ok(&aiko, json!({"action": "sync"}));
+    let id = start(&aiko, &space, "SCENARIO:commit Zanzibar plans");
+    let row = node_run(&node, &id);
+    assert!(row.get("worktree").is_none_or(Value::is_null));
+    assert_eq!(
+        work(&node, &row, &cfg.agents[0].clone(), &cfg).unwrap(),
+        Outcome::Done
+    );
+
+    // Whoever may see the run sees its copy, but not where it is.
+    let seen = floor_run(&aiko, &id);
+    let body = result_body(&aiko, &seen);
+    assert_eq!(
+        body.trim(),
+        "Committed: true. Told of the branch: true. Setup ran: true.",
+        "{seen}"
+    );
+    let w = &seen["worktree"];
+    assert_eq!(w["kind"], "clone", "{seen}");
+    assert_eq!(seen["enforced"]["isolation"]["level"], "process", "{seen}");
+    assert_eq!(w["base"], "trunk-of-osaka");
+    assert_eq!((&w["ahead"], &w["dirty"]), (&json!(1), &json!(1)), "{w}");
+    let branch = w["branch"].as_str().unwrap().to_string();
+    assert!(branch.starts_with("blastfurnace/"), "{branch}");
+    assert_eq!(!branch.contains("zanzibar"), e2ee, "{branch}");
+    assert!(w.get("path").is_none() && w.get("include").is_none());
+    assert!(
+        !serde_json::to_string(&seen)
+            .unwrap()
+            .contains("kens-secret"),
+        "{seen}"
+    );
+    // The branch is in Ken's repository, and his checkout as it was.
+    assert_eq!(
+        git_in(&repo, &["log", "-1", "--format=%an %s", &branch]),
+        "builder Agent work"
+    );
+    assert_eq!(git_in(&repo, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git_in(&repo, &["branch", "--show-current"]),
+        "trunk-of-osaka"
+    );
+
+    // Ken's node knows the folder; an agent there isn't told.
+    let mine = floor_run(&node, &id);
+    let path = std::path::PathBuf::from(mine["worktree"]["path"].as_str().expect("a path"));
+    assert!(path.join("loose.txt").exists());
+    assert_eq!(
+        node_run_or_none(&node, &id)["worktree"]["path"],
+        mine["worktree"]["path"]
+    );
+    let via_mcp = crate::mcp::handle(
+        &node,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "runs", "arguments": {"space": space}}}),
+    )
+    .unwrap()
+    .to_string();
+    assert!(via_mcp.contains("trunk-of-osaka"), "{via_mcp}");
+    assert!(
+        !via_mcp.contains(path.file_name().unwrap().to_str().unwrap()),
+        "{via_mcp}"
+    );
+    // The server never had the path; nor, in an encrypted space, names.
+    for e in std::fs::read_dir(sd.path()).unwrap().flatten() {
+        if let Ok(b) = std::fs::read(e.path()) {
+            let has = |t: &str| b.windows(t.len()).any(|x| x == t.as_bytes());
+            assert!(!has("kens-secret"), "{:?}", e.path());
+        }
+    }
+    let raw = crate::tests::http()
+        .get(format!("{url}/v1/spaces/{space}/events?since=0&limit=5000"))
+        .bearer_auth(aiko.require_session().unwrap().token)
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(raw.contains("run_sandbox") && !raw.contains("kens-secret"));
+    assert!(!raw.contains(path.parent().unwrap().to_str().unwrap()));
+    assert_eq!(!raw.contains("trunk-of-osaka"), e2ee);
+    assert_eq!(!raw.contains(&branch), e2ee);
+
+    // Only Ken, on that node, removes it; and not while there's work in it.
+    let e = err(
+        &aiko,
+        json!({"action": "worktree_remove", "run": id, "discard": true}),
+    );
+    assert!(e["error"].as_str().unwrap().contains("not found"), "{e}");
+    let e = err(&node, json!({"action": "worktree_remove", "run": id}));
+    assert_eq!(e["lost"]["untracked"]["files"], json!(["loose.txt"]), "{e}");
+    assert_eq!(e["lost"]["unpushed"]["count"], 1, "{e}");
+    ok(
+        &node,
+        json!({"action": "worktree_remove", "run": id, "discard": true}),
+    );
+    assert!(!path.exists());
+    let after = floor_run(&aiko, &id);
+    assert_eq!(after["worktree"]["removed"], true, "{after}");
+    assert_eq!(after["worktree"]["branch"], branch.as_str());
+    assert!(floor_run(&node, &id)["worktree"].get("path").is_none());
+}
+
+fn node_run_or_none(node: &Client, run: &str) -> Value {
+    ok(node, json!({"action": "runs", "node": "here"}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == run)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[test]
+fn a_run_works_in_a_copy_that_only_the_nodes_owner_can_find_and_remove() {
+    a_run_in_a_copy(false);
+}
+
+#[test]
+fn an_encrypted_spaces_copy_keeps_its_branch_and_base_from_the_server() {
+    a_run_in_a_copy(true);
 }

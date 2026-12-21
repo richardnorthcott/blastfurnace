@@ -269,6 +269,7 @@ impl At<'_> {
             skills: self.skills.clone(),
             left,
             enforced: Some(self.enforced.clone()),
+            worktree: None,
         };
         if let Err(e) = self.c.submit_now(&self.space, op) {
             eprintln!("blastfurnace worker: couldn't say how the sandbox stands: {e:#}");

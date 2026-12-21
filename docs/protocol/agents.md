@@ -660,11 +660,11 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `command`, `args` | What to start (PATH or a path) |
 | `env` | Names of the node's variables passed on (API keys); nothing else of its environment reaches the agent but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL`, `BLASTFURNACE_HOME` and `BLASTFURNACE_KEY` |
 | `vars` | Variables set to fixed values |
-| `cwd` | The checkout this agent always works in |
+| `cwd` | The checkout this agent always works from; in a Git repository each run gets [a copy of its own](#working-copies-worktrees) |
 | `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
 | `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
 | `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
-| `repos` | The checkout for runs in a space, by space id or name; else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `repos` | The checkout runs in a space work from, by space id or name (each run gets a copy of its own, like `cwd`); else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
 | `permission_timeout_secs` | How long a question waits before it's denied (600) |
 
@@ -1220,6 +1220,119 @@ Windows Sandbox (their configuration is checked by unit tests). macOS
 `sandbox-exec` is tested for real: a write outside the checkout fails, a
 neighbouring file can't be read, and with `network: "none"` nothing
 connects.
+
+## Working copies (`worktrees`)
+
+When a node's checkout (`cwd` or `repos` in `acp.json`, or `repos` in
+`worktrees.json` for a worker with `command=`) is in a Git repository, each
+run works in a **copy** of its own on a **branch** of its own, never in the
+checkout. Two runs share no file and no branch. A folder that isn't in a
+repository, or a folder of one that its base commit doesn't have, is used
+itself, as before; a repository with no commits fails the run.
+
+- **What it starts from.** The commit the checkout is at (`HEAD`), without
+  changes that aren't committed; or, when the node's owner says so, the
+  repository's default branch, or a branch or tag. Whoever asks for a run
+  can't choose: it would let them read the owner's other branches.
+- **The branch** is `blastfurnace/<words of the post's title>-<8 hex
+  digits>`; in an encrypted space the words are the agent's handle, since
+  a branch may be pushed.
+- **`kind`.** A run at isolation level `none` gets `worktree` (`git
+  worktree`). Any other gets `clone`: a repository of its own with its own
+  copy of the objects and no remote, because a worktree shares the
+  checkout's settings and hooks, which later run as the node's owner. When
+  the agent has ended, the node fetches the run's branch into the
+  checkout's repository, as data: nothing in the clone's settings, hooks,
+  attributes or submodules is used, and unsound objects are refused. If
+  that branch was moved there meanwhile it's left alone.
+- No hook runs while a copy is made, and no filter, so Git LFS files stay
+  pointers. Submodules are left empty.
+- A run tried again goes on in its copy. Copies stay until they're removed.
+
+The run's `run_sandbox` event says it (`running` when it starts, `gone`
+when the agent has ended, before the run is done), and rows (`runs`,
+`node_runs`, `review_inbox`) have it:
+
+```json
+"worktree": {"kind": "clone", "branch": "blastfurnace/fix-the-login-test-5f0c1a2b", "base": "main",
+             "dirty": 2, "ahead": 1,
+             "path": "/Users/aiko/…/work/trees/osaka-5f0c1a2b3c"}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `kind` | `worktree` or `clone` |
+| `branch`, `base` | The run's branch, and what it was made from (a branch or tag's name, or the start of a commit id) |
+| `dirty` | Files changed or new and not committed (ignored files aren't counted), when the run last ended |
+| `ahead` | Commits the base doesn't have, when the run last ended |
+| `removed` | `true` once the copy was removed |
+| `path` | Where it is. Only on the node itself, for its owner: it's in no event, the server never has it, and it's left out of what agents are told over MCP |
+| `include` | On the node only: `{copied: [path], skipped: [{path, reason}]}`, what `.worktreeinclude` did |
+| `note` | On the node only: why the work couldn't be looked at or brought back |
+
+`branch` and `base` are sealed in encrypted spaces with the rest of the
+event. A node sends `worktree` only to a server with the feature.
+
+**Removing one** (`worktree_remove {run, discard?}`): the node's owner, in
+person, on the node itself; not an agent account, and never offered over
+MCP. Refused while the run is queued, running, paused or waiting, while
+something works in the copy, and when its folder isn't the one the node
+made. It's also refused when work would be lost: files not committed, or
+commits on no other branch, tag or remote of the checkout's repository
+(the run's own branch doesn't count). The answer then says what:
+
+```json
+{"ok": false, "code": "invalid",
+ "error": "conflict: removing this copy would lose 1 file changed and not committed (a.txt); …",
+ "lost": {"uncommitted": {"count": 1, "files": ["a.txt"]},
+          "untracked": {"count": 0, "files": []},
+          "unpushed": {"count": 1, "branch": "blastfurnace/…", "commits": [{"id": "…", "title": "Add one"}]}}}
+```
+
+At most 50 files and commits are named; `count` has them all. `unknown`
+is there, with the reason, when the copy couldn't be looked at. `discard:
+true` removes it all the same. It answers `{run, removed: true, branch,
+branch_deleted, discarded?}`: the run's branch goes too when its commits
+are elsewhere or `discard` is given, unless someone went on with it.
+
+**`worktrees.json`**, in the worker's own folder (beside `acp.json`), is
+the only place for the choices below; nothing in a repository, a space or
+on the server can make them:
+
+```json
+{
+  "repos": {"Osaka app": "/Users/aiko/src/osaka"},
+  "base": "HEAD",
+  "tidy_after_days": 14,
+  "by_repo": {
+    "/Users/aiko/src/osaka": {"base": "main", "include": true,
+                              "setup": {"command": "npm ci", "timeout_secs": 600}}
+  }
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `repos` | Checkouts for a worker with `command=`, by space id or name; without one, such runs get a private folder as before |
+| `base` | `HEAD` (default), `default` (the repository's default branch), or a branch or tag |
+| `include` | `true` turns `.worktreeinclude` on (default off) |
+| `setup` | A command for `/bin/sh -c`, run once in a new copy before the agent, inside the run's isolation and with its variables only; past `timeout_secs` (600) or with an exit code other than 0 the run fails. Its output goes into the node's encrypted log |
+| `tidy_after_days` | The worker removes copies this long after their run ended, only those with nothing to lose (default never) |
+| `by_repo` | `base`, `include` and `setup` for one checkout, by its path |
+
+**`.worktreeinclude`**, at the top of the repository, lists files Git
+ignores that a copy should have too: one literal path a line, relative to
+the top; blank lines and lines starting with `#` are skipped. It does
+nothing until the node's owner turns it on, since anyone who can commit
+could list `.env`. It's read from the base commit, never from the
+checkout's files. Skipped, and reported in `include`: absolute paths,
+`..`, `.git`, anything through a symbolic link, folders and special files,
+files Git doesn't ignore, files over 1 MB, more than 10 MB in all, and
+anything after the first 100. The agent can read what's copied.
+
+Sandboxes (below) have copies of their own and don't use any of this:
+`.worktreeinclude` isn't supported there, and nothing it lists is ever
+sent to one, on a node or in the cloud.
 
 ## Sandboxes (`sandboxes`)
 

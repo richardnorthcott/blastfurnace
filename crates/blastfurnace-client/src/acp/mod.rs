@@ -69,8 +69,9 @@ pub struct AgentConfig {
     /// Variables set to fixed values.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
-    /// The checkout it works in, whatever the space (else `repos`, else a
-    /// private folder for each run).
+    /// The checkout it works from, whatever the space (else `repos`, else a
+    /// private folder for each run). In a Git repository each run gets a
+    /// copy of its own (feature `worktrees`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
     /// Apprentices (agent handles) whose runs it takes; an agent also takes
@@ -125,7 +126,7 @@ pub struct AcpConfig {
     /// cdn.agentclientprotocol.com); never fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<PathBuf>,
-    /// The checkout to work in for runs in a space, by space id or name.
+    /// The checkout runs in a space work from, by space id or name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, PathBuf>,
     /// By ACP tool kind (`read`, `edit`, `delete`, `move`, `search`,
@@ -678,6 +679,7 @@ pub(crate) fn prompt(
     run: &Value,
     root: &Path,
     agent: &AgentConfig,
+    copy: Option<&str>,
 ) -> String {
     let mut p = String::new();
     if let Ok(m) = c.call(&json!({"action": "memory_context"})) {
@@ -709,10 +711,11 @@ pub(crate) fn prompt(
     let handle = run["agent"]["handle"].as_str().unwrap_or("apprentice");
     p.push_str(&format!(
         "# Your run\nYou are @{handle}, an Apprentice in Blastfurnace, working as {} on run {} in {}. \
-         Work only in that folder. Your last message is posted as your answer.\n\n{}\n\n",
+         Work only in that folder.{} Your last message is posted as your answer.\n\n{}\n\n",
         agent.display(),
         run["id"].as_str().unwrap_or(""),
         root.display(),
+        copy.map(|t| format!(" {t}")).unwrap_or_default(),
         blastfurnace_proto::untrusted::NOTE
     ));
     let card = |v: &Value| blastfurnace_proto::untrusted::card_source(v.get("card"));
