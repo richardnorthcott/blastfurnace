@@ -638,6 +638,7 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
             match t.grant_type.as_str() {
                 "authorization_code" => {
                     let code = t.code.clone().unwrap_or_default();
+                    #[allow(clippy::type_complexity)]
                     let row: Option<(String, String, String, String, Option<String>, i64, String)> = s
                         .conn()
                         .query_row(

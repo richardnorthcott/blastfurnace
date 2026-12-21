@@ -135,12 +135,15 @@ pub struct Config {
     pub dht_peers: Vec<String>,
 }
 
+/// Requests counted by what they are and where from: since when, how many.
+type Buckets = HashMap<(&'static str, IpAddr), (Instant, u32)>;
+
 pub struct Server {
     store: Mutex<Store>,
     pub(crate) bot: db::Bot,
     seq: watch::Sender<i64>,
     pub config: Config,
-    limiter: Mutex<HashMap<(&'static str, IpAddr), (Instant, u32)>>,
+    limiter: Mutex<Buckets>,
     pub(crate) dht: Mutex<Option<dht::State>>,
     /// What this server speaks, sent at `/.well-known/blastfurnace`.
     pub capabilities: Capabilities,
