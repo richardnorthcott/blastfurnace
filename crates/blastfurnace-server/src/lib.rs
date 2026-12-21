@@ -2065,12 +2065,13 @@ pub async fn serve_staged(
     }
     let app = router(srv.clone());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<()>>();
-    let run = |app: &Router, (l, tls): Listener, tx: &tokio::sync::mpsc::UnboundedSender<Result<()>>| {
-        let (app, tx) = (app.clone(), tx.clone());
-        tokio::spawn(async move {
-            let _ = tx.send(serve_one(app, l, tls, on_ctrl_c()).await);
-        });
-    };
+    let run =
+        |app: &Router, (l, tls): Listener, tx: &tokio::sync::mpsc::UnboundedSender<Result<()>>| {
+            let (app, tx) = (app.clone(), tx.clone());
+            tokio::spawn(async move {
+                let _ = tx.send(serve_one(app, l, tls, on_ctrl_c()).await);
+            });
+        };
     for l in now {
         run(&app, l, &tx);
     }

@@ -104,9 +104,14 @@ impl Kind {
         if agent {
             return Kind::Agent;
         }
-        let browser = ["origin", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-dest"]
-            .iter()
-            .any(|k| h.contains_key(*k));
+        let browser = [
+            "origin",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "sec-fetch-dest",
+        ]
+        .iter()
+        .any(|k| h.contains_key(*k));
         if browser {
             Kind::Web
         } else {
@@ -147,16 +152,76 @@ pub struct Setting {
 
 /// The settings (`/v1/admin/settings`, group "Sessions") and their bounds.
 pub const SETTINGS: &[Setting] = &[
-    Setting { key: "session_web_idle_hours", unit: HOUR, min: 1, max: 72, default: 12 },
-    Setting { key: "session_web_days", unit: DAY, min: 1, max: 30, default: 7 },
-    Setting { key: "session_app_idle_days", unit: DAY, min: 1, max: 90, default: 30 },
-    Setting { key: "session_app_days", unit: DAY, min: 1, max: 365, default: 90 },
-    Setting { key: "session_dashboard_idle_minutes", unit: MINUTE, min: 5, max: 120, default: 15 },
-    Setting { key: "session_dashboard_hours", unit: HOUR, min: 1, max: 24, default: 8 },
-    Setting { key: "reauth_minutes", unit: MINUTE, min: 1, max: 60, default: 10 },
-    Setting { key: "automation_days", unit: DAY, min: 1, max: 365, default: 90 },
-    Setting { key: "automation_max_days", unit: DAY, min: 1, max: 365, default: 180 },
-    Setting { key: "automation_overlap_minutes", unit: MINUTE, min: 1, max: 1440, default: 60 },
+    Setting {
+        key: "session_web_idle_hours",
+        unit: HOUR,
+        min: 1,
+        max: 72,
+        default: 12,
+    },
+    Setting {
+        key: "session_web_days",
+        unit: DAY,
+        min: 1,
+        max: 30,
+        default: 7,
+    },
+    Setting {
+        key: "session_app_idle_days",
+        unit: DAY,
+        min: 1,
+        max: 90,
+        default: 30,
+    },
+    Setting {
+        key: "session_app_days",
+        unit: DAY,
+        min: 1,
+        max: 365,
+        default: 90,
+    },
+    Setting {
+        key: "session_dashboard_idle_minutes",
+        unit: MINUTE,
+        min: 5,
+        max: 120,
+        default: 15,
+    },
+    Setting {
+        key: "session_dashboard_hours",
+        unit: HOUR,
+        min: 1,
+        max: 24,
+        default: 8,
+    },
+    Setting {
+        key: "reauth_minutes",
+        unit: MINUTE,
+        min: 1,
+        max: 60,
+        default: 10,
+    },
+    Setting {
+        key: "automation_days",
+        unit: DAY,
+        min: 1,
+        max: 365,
+        default: 90,
+    },
+    Setting {
+        key: "automation_max_days",
+        unit: DAY,
+        min: 1,
+        max: 365,
+        default: 180,
+    },
+    Setting {
+        key: "automation_overlap_minutes",
+        unit: MINUTE,
+        min: 1,
+        max: 1440,
+        default: 60,
+    },
 ];
 
 pub fn setting(key: &str) -> Option<&'static Setting> {
@@ -224,11 +289,7 @@ pub fn load(s: &Store) {
 
 /// The limits in force.
 pub fn policy() -> Policy {
-    POLICY
-        .read()
-        .ok()
-        .and_then(|g| *g)
-        .unwrap_or_default()
+    POLICY.read().ok().and_then(|g| *g).unwrap_or_default()
 }
 
 /// A setting's value as the settings list shows it (in its own unit).
@@ -421,8 +482,8 @@ pub fn mark_fresh_at(s: &Store, token: &str, now: i64) -> Result<()> {
 /// A new token for an agent's session; the old one keeps working for
 /// [`SESSION_OVERLAP_MS`] and can't be rotated again.
 pub fn rotate_at(s: &Store, token: &str, now: i64) -> Result<Value> {
-    let r = live_at(s, token, now)?
-        .context("unauthorized: your session has ended; sign in again")?;
+    let r =
+        live_at(s, token, now)?.context("unauthorized: your session has ended; sign in again")?;
     ensure!(
         r.kind == Kind::Agent,
         "invalid: only an agent's session rotates; a person's ends and they sign in again"
@@ -438,7 +499,12 @@ pub fn rotate_at(s: &Store, token: &str, now: i64) -> Result<Value> {
         "UPDATE srv_tokens SET ends_at = ?2, expires_at = MIN(expires_at, ?2) WHERE hash = ?1",
         params![r.hash, until],
     )?;
-    db::audit(s, &r.account, "session_rotated", &format!("device {}", r.device))?;
+    db::audit(
+        s,
+        &r.account,
+        "session_rotated",
+        &format!("device {}", r.device),
+    )?;
     let new = row(s, &sha(&t))?.context("lost the new session")?;
     Ok(json!({"token": t, "session": info(&p, &new, now), "old_ends_at": until}))
 }
@@ -623,7 +689,8 @@ pub async fn fresh_for_sensitive(State(srv): State<Shared>, req: Request, next: 
     let Some(token) = crate::bearer(req.headers()) else {
         return next.run(req).await;
     };
-    let r = blocking(move || srv.with_store(|s| needs_reauth(s, &token, admin_only, now_ms()))).await;
+    let r =
+        blocking(move || srv.with_store(|s| needs_reauth(s, &token, admin_only, now_ms()))).await;
     match r {
         Ok(false) => next.run(req).await,
         Ok(true) => reauth_response(),
@@ -716,12 +783,24 @@ async fn reauth(
                     "forbidden: this session can't confirm a password"
                 );
                 let handle = s.account(&r.account)?.context("no such account")?.handle;
-                if db::check_password(s, &handle, &b.password)?.as_deref() != Some(r.account.as_str()) {
-                    db::audit(s, &r.account, "reauth_failed", &format!("from {}", addr.ip()))?;
+                if db::check_password(s, &handle, &b.password)?.as_deref()
+                    != Some(r.account.as_str())
+                {
+                    db::audit(
+                        s,
+                        &r.account,
+                        "reauth_failed",
+                        &format!("from {}", addr.ip()),
+                    )?;
                     anyhow::bail!("invalid: the password is wrong");
                 }
                 mark_fresh_at(s, &token, now)?;
-                db::audit(s, &r.account, "reauth", &format!("device {} from {}", r.device, addr.ip()))?;
+                db::audit(
+                    s,
+                    &r.account,
+                    "reauth",
+                    &format!("device {} from {}", r.device, addr.ip()),
+                )?;
                 let r = live_at(s, &token, now)?.ok_or_else(ended)?;
                 Ok(json!({"ok": true, "session": info(&policy(), &r, now)}))
             })
@@ -757,7 +836,8 @@ mod tests {
     }
 
     fn person(s: &Store, handle: &str, agent: bool) -> (String, String) {
-        let a = db::create_account(s, handle, "", Some("a long test password"), false, agent).unwrap();
+        let a =
+            db::create_account(s, handle, "", Some("a long test password"), false, agent).unwrap();
         let k = blastfurnace_proto::DeviceKey::generate();
         let d = db::register_device(s, &a.id, &k.public().to_b64(), "test").unwrap();
         (a.id, d)
@@ -796,10 +876,18 @@ mod tests {
             (Kind::Internal, 30 * DAY, None),
         ] {
             assert_eq!(p.limits(kind), (idle, abs), "{kind:?}");
-            let (acct, dev) = if kind == Kind::Agent { (&g, &gd) } else { (&a, &d) };
+            let (acct, dev) = if kind == Kind::Agent {
+                (&g, &gd)
+            } else {
+                (&a, &d)
+            };
             // Idle: used once, then not until just after the idle limit.
             let t = issue_at(&s, acct, dev, kind, false, t0).unwrap();
-            assert_eq!(alive(&s, &t, &[t0 + idle - MINUTE, t0 + idle - MINUTE + idle + 1]), [true, false], "{kind:?} idle");
+            assert_eq!(
+                alive(&s, &t, &[t0 + idle - MINUTE, t0 + idle - MINUTE + idle + 1]),
+                [true, false],
+                "{kind:?} idle"
+            );
             // Absolute: used often, still ends at its limit.
             let t = issue_at(&s, acct, dev, kind, false, t0).unwrap();
             let step = idle / 2;
@@ -807,9 +895,17 @@ mod tests {
             let end = t0 + abs.unwrap_or(400 * DAY);
             while n + step < end {
                 n += step;
-                assert!(live_at(&s, &t, n).unwrap().is_some(), "{kind:?} alive at {}", n - t0);
+                assert!(
+                    live_at(&s, &t, n).unwrap().is_some(),
+                    "{kind:?} alive at {}",
+                    n - t0
+                );
             }
-            assert_eq!(live_at(&s, &t, end).unwrap().is_some(), abs.is_none(), "{kind:?} absolute");
+            assert_eq!(
+                live_at(&s, &t, end).unwrap().is_some(),
+                abs.is_none(),
+                "{kind:?} absolute"
+            );
         }
     }
 
@@ -828,7 +924,11 @@ mod tests {
         assert_eq!(p.automation_max, 365 * DAY, "at most a year");
         assert_eq!(p.automation, 300 * DAY);
         m.insert("automation_max_days".into(), json!(30));
-        assert_eq!(Policy::from_saved(&m).automation, 30 * DAY, "default never past max");
+        assert_eq!(
+            Policy::from_saved(&m).automation,
+            30 * DAY,
+            "default never past max"
+        );
     }
 
     #[test]
@@ -838,7 +938,11 @@ mod tests {
         let (g, gd) = person(&s, "old-bot", true);
         let now = now_ms();
         // As the server before kinds wrote them: 90 days from last use.
-        for (h, acct, dev, made) in [("h1", &a, &d, now - 30 * DAY), ("h2", &a, &d, now - DAY), ("h3", &g, &gd, now - 100 * DAY)] {
+        for (h, acct, dev, made) in [
+            ("h1", &a, &d, now - 30 * DAY),
+            ("h2", &a, &d, now - DAY),
+            ("h3", &g, &gd, now - 100 * DAY),
+        ] {
             s.conn()
                 .execute(
                     "INSERT INTO srv_tokens(hash, account, device, created_at, last_used, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -846,10 +950,18 @@ mod tests {
                 )
                 .unwrap();
         }
-        s.conn().execute("UPDATE srv_tokens SET kind = NULL", []).unwrap();
+        s.conn()
+            .execute("UPDATE srv_tokens SET kind = NULL", [])
+            .unwrap();
         migrate(&s).unwrap();
         let kind = |h: &str| -> String {
-            s.conn().query_row("SELECT kind FROM srv_tokens WHERE hash = ?1", [sha(h)], |r| r.get(0)).unwrap()
+            s.conn()
+                .query_row(
+                    "SELECT kind FROM srv_tokens WHERE hash = ?1",
+                    [sha(h)],
+                    |r| r.get(0),
+                )
+                .unwrap()
         };
         assert_eq!(kind("h1"), "web");
         assert_eq!(kind("h3"), "agent");
@@ -891,9 +1003,15 @@ mod tests {
         let v = rotate_at(&s, &old, t0 + DAY).unwrap();
         let new = v["token"].as_str().unwrap().to_string();
         assert_eq!(v["session"]["kind"], "agent");
-        assert!(live_at(&s, &old, t0 + DAY + 4 * MINUTE).unwrap().is_some(), "overlap");
+        assert!(
+            live_at(&s, &old, t0 + DAY + 4 * MINUTE).unwrap().is_some(),
+            "overlap"
+        );
         assert!(rotate_at(&s, &old, t0 + DAY + MINUTE).is_err(), "only once");
-        assert!(live_at(&s, &old, t0 + DAY + 6 * MINUTE).unwrap().is_none(), "then ends");
+        assert!(
+            live_at(&s, &old, t0 + DAY + 6 * MINUTE).unwrap().is_none(),
+            "then ends"
+        );
         // The new one lasts its own lifetime from the rotation.
         assert!(live_at(&s, &new, t0 + 60 * DAY).unwrap().is_some());
         assert!(live_at(&s, &new, t0 + 90 * DAY).unwrap().is_some());
@@ -918,9 +1036,18 @@ mod tests {
     fn sensitive_paths_match_by_segment() {
         assert_eq!(sensitive(&Method::PUT, "/v1/admin/settings"), Some(true));
         assert_eq!(sensitive(&Method::GET, "/v1/admin/settings"), None);
-        assert_eq!(sensitive(&Method::PUT, "/v1/admin/channels/telegram"), Some(true));
-        assert_eq!(sensitive(&Method::POST, "/v1/admin/keys/ak_1/rotate"), Some(true));
-        assert_eq!(sensitive(&Method::POST, "/v1/community/s_1/export"), Some(false));
+        assert_eq!(
+            sensitive(&Method::PUT, "/v1/admin/channels/telegram"),
+            Some(true)
+        );
+        assert_eq!(
+            sensitive(&Method::POST, "/v1/admin/keys/ak_1/rotate"),
+            Some(true)
+        );
+        assert_eq!(
+            sensitive(&Method::POST, "/v1/community/s_1/export"),
+            Some(false)
+        );
         assert_eq!(sensitive(&Method::POST, "/v1/admin/keys/x/y/rotate"), None);
     }
 }

@@ -66,7 +66,11 @@ pub(crate) fn note_setup(srv: &blastfurnace_server::Shared, url: &str) {
 /// ignores it once it has an admin).
 pub(crate) fn with_setup(mut req: serde_json::Value) -> serde_json::Value {
     if req["action"] == "register" && req.get("setup_token").is_none() {
-        let url = req["server"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+        let url = req["server"]
+            .as_str()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .to_string();
         if let Some(t) = setup_tokens().lock().unwrap().get(&url) {
             req["setup_token"] = json!(t);
         }

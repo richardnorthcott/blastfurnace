@@ -583,7 +583,9 @@ pub fn rotate(s: &Store, actor: &str, id: &str) -> Result<Value> {
         params![a.id, sha(&token), secret, now, now + p.overlap, until],
     )?;
     db::audit(s, actor, "app_keys_rotated", &a.id)?;
-    Ok(json!({"app": a.id, "token": token, "secret": secret, "token_expires_at": until, "old_ends_at": now + p.overlap}))
+    Ok(
+        json!({"app": a.id, "token": token, "secret": secret, "token_expires_at": until, "old_ends_at": now + p.overlap}),
+    )
 }
 
 pub fn approve(s: &Store, actor: &str, id: &str) -> Result<Value> {

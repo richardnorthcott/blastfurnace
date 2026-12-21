@@ -588,7 +588,10 @@ pub fn rotate_token_at(
                 .any(|sp| is_space_admin(s, sp, actor).unwrap_or(false));
         ensure!(allowed, "not found: no such integration token");
     }
-    ensure!(usable(s, &r)?, "invalid: that token was revoked or has ended; make a new one");
+    ensure!(
+        usable(s, &r)?,
+        "invalid: that token was revoked or has ended; make a new one"
+    );
     let p = crate::sessions::policy();
     let token = format!("{TOKEN_PREFIX}{}", db::random_token());
     let until = crate::sessions::automation_expiry(&p, now, None)?;
@@ -1552,7 +1555,12 @@ async fn rotate_route(
 async fn self_rotate_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let tok = crate::bearer(&h)
         .filter(|t| t.starts_with(TOKEN_PREFIX))
-        .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unauthorized: give an integration token".into()))?;
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized: give an integration token".into(),
+            )
+        })?;
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || {

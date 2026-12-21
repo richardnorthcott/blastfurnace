@@ -22,7 +22,7 @@
 //! link (`POST /v1/admin/dashboard/link`) as the signed-in admin. Its code
 //! works once, for a minute, and travels in the URL's fragment, which
 //! browsers don't send. The page exchanges it for a read-only session that
-//! reads this document and nothing else, for at most an hour, and ends
+//! reads this document and nothing else, for at most 8 hours, and ends
 //! with the admin's own session or role. Codes and sessions are kept in
 //! memory, hashed: a restart ends them.
 

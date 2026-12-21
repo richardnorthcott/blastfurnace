@@ -680,7 +680,10 @@ pub(crate) fn health(srv: &crate::Server, s: &Store, sizes: Sizes) -> Result<Val
             .iter()
             .take(5)
             .map(|(what, id, name, exp)| {
-                format!("{what} {name} ({id}) ends in {} days", (exp - now).div_euclid(86_400_000))
+                format!(
+                    "{what} {name} ({id}) ends in {} days",
+                    (exp - now).div_euclid(86_400_000)
+                )
             })
             .collect();
         c = with_detail(c, list.join("; "));
@@ -1150,7 +1153,9 @@ pub fn rotate_key_at(s: &Store, actor: &str, id: &str, now: i64) -> Result<Value
         params![id, sha(&key), hash, now + p.overlap, until, now],
     )?;
     db::audit(s, actor, "admin_key_rotated", &format!("{id} {name}"))?;
-    Ok(json!({"id": id, "name": name, "key": key, "expires_at": until, "old_ends_at": now + p.overlap}))
+    Ok(
+        json!({"id": id, "name": name, "key": key, "expires_at": until, "old_ends_at": now + p.overlap}),
+    )
 }
 
 pub fn list_keys(s: &Store) -> Result<Value> {

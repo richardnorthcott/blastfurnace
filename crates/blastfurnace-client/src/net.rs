@@ -50,7 +50,9 @@ impl Client {
         // Refusals with a code the app acts on keep it at the front.
         for code in ["reauth_required", "setup_required"] {
             if body["code"] == code {
-                let rest = msg.trim_start_matches("forbidden: ").trim_start_matches(code);
+                let rest = msg
+                    .trim_start_matches("forbidden: ")
+                    .trim_start_matches(code);
                 bail!("{code}: {}", rest.trim_start_matches(':').trim());
             }
         }

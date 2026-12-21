@@ -348,7 +348,11 @@ fn new_view(s: &Store, r: &Row, kind: crate::sessions::Kind) -> Result<Value> {
         )?;
         ensure!(n == 1, "invalid: that pairing is finished");
         let agent = s.account(&r.account)?.is_some_and(|a| a.agent);
-        let kind = if agent { crate::sessions::Kind::Agent } else { kind };
+        let kind = if agent {
+            crate::sessions::Kind::Agent
+        } else {
+            kind
+        };
         // No password was typed: not fresh for sensitive admin requests.
         let token = crate::sessions::issue(s, &r.account, &new.id(), kind, false)?;
         let account = s.account(&r.account)?.context("account vanished")?;

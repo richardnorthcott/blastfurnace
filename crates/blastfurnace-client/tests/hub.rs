@@ -95,7 +95,11 @@ fn note_setup(srv: &blastfurnace_server::Shared, url: &str) {
 
 fn call(c: &Client, mut req: Value) -> Value {
     if req["action"] == "register" && req.get("setup_token").is_none() {
-        let url = req["server"].as_str().unwrap_or("").trim_end_matches('/').to_string();
+        let url = req["server"]
+            .as_str()
+            .unwrap_or("")
+            .trim_end_matches('/')
+            .to_string();
         if let Some(t) = setup_tokens().lock().unwrap().get(&url) {
             req["setup_token"] = Value::from(t.as_str());
         }

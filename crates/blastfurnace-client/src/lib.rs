@@ -630,6 +630,8 @@ mod apps_tests;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(test)]
+mod auth_tests;
+#[cfg(test)]
 mod forge_flow_tests;
 #[cfg(test)]
 mod generated_docs;
@@ -655,8 +657,6 @@ mod tests_checks;
 mod tests_commissions;
 #[cfg(test)]
 mod tests_counter;
-#[cfg(test)]
-mod auth_tests;
 #[cfg(test)]
 mod tests_dashboard;
 #[cfg(test)]

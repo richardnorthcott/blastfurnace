@@ -94,7 +94,12 @@ fn a_fresh_server_registers_only_its_setup_token_and_only_once() {
     let early = client(&dir, "early");
     let out = register(&early, &url, "early", json!({}));
     assert_eq!(out["code"], "setup_required", "{out}");
-    let wrong = register(&early, &url, "early", json!({"setup_token": "bfsetup_not-the-token"}));
+    let wrong = register(
+        &early,
+        &url,
+        "early",
+        json!({"setup_token": "bfsetup_not-the-token"}),
+    );
     assert_eq!(wrong["code"], "setup_required", "{wrong}");
 
     // The token makes the admin; it works once.
@@ -162,7 +167,11 @@ fn a_browser_sign_in_is_a_web_session_whatever_it_claims() {
     assert_eq!(r["session"]["kind"], "web", "{r}");
     let week = 7 * 24 * 3_600_000i64;
     let made = r["session"]["created_at"].as_i64().unwrap();
-    assert_eq!(r["session"]["absolute_expires_at"].as_i64().unwrap(), made + week, "{r}");
+    assert_eq!(
+        r["session"]["absolute_expires_at"].as_i64().unwrap(),
+        made + week,
+        "{r}"
+    );
 }
 
 /// Makes Aiko's session stale for sensitive work, as if her password was
@@ -186,22 +195,34 @@ fn sensitive_admin_changes_need_a_fresh_password() {
     let aiko = client(&dir, "aiko");
     register(&aiko, &url, "aiko", json!({"setup_token": token_of(&srv)}));
     // Just signed up: fresh.
-    let k = ok(&aiko, json!({"action": "create_admin_key", "name": "supervisor"}));
+    let k = ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
     assert!(k["key"].as_str().unwrap().starts_with("bfadm_"), "{k}");
 
     stale(&srv, &aiko);
     let info = ok(&aiko, json!({"action": "session_info"}));
     assert_eq!(info["fresh"], false, "{info}");
-    let out = call(&aiko, json!({"action": "create_admin_key", "name": "another"}));
+    let out = call(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "another"}),
+    );
     assert_eq!(out["code"], "reauth_required", "{out}");
     // Not sensitive: still fine.
     ok(&aiko, json!({"action": "admin_keys"}));
 
-    let out = call(&aiko, json!({"action": "reauthenticate", "password": "not the password"}));
+    let out = call(
+        &aiko,
+        json!({"action": "reauthenticate", "password": "not the password"}),
+    );
     assert_eq!(out["ok"], false, "{out}");
     let r = ok(&aiko, json!({"action": "reauthenticate", "password": PW}));
     assert_eq!(r["session"]["fresh"], true, "{r}");
-    ok(&aiko, json!({"action": "create_admin_key", "name": "another"}));
+    ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "another"}),
+    );
 
     // An admin key needs no password (it has none), and can't make keys.
     let key = k["key"].as_str().unwrap();
@@ -226,7 +247,10 @@ fn admin_keys_rotate_with_an_overlap_and_stop_at_the_maximum() {
         json!({"action": "create_admin_key", "name": "too long", "expires": now + 400 * day}),
     );
     assert_eq!(out["code"], "invalid", "{out}");
-    let k = ok(&aiko, json!({"action": "create_admin_key", "name": "supervisor"}));
+    let k = ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
     let ends = k["expires_at"].as_i64().unwrap();
     assert!((ends - (now + 90 * day)).abs() < 60_000, "{k}");
 
@@ -283,7 +307,7 @@ fn integration_tokens_rotate_and_warn_before_they_end() {
     let list = ok(&aiko, json!({"action": "integration_tokens"}));
     let row = list
         .as_array()
-        .or(list["tokens"].as_array())
+        .or(list["integrations"].as_array())
         .unwrap()
         .iter()
         .find(|r| r["id"] == id)
@@ -292,7 +316,10 @@ fn integration_tokens_rotate_and_warn_before_they_end() {
     assert_eq!(row["expires_soon"], false, "{row}");
     assert!(row["rotate_by"].as_i64().unwrap() < row["expires_at"].as_i64().unwrap());
 
-    let r = ok(&aiko, json!({"action": "integration_token_rotate", "id": id}));
+    let r = ok(
+        &aiko,
+        json!({"action": "integration_token_rotate", "id": id}),
+    );
     let new = r["token"].as_str().unwrap();
     assert!(new.starts_with("bfit_"), "{r}");
     assert_ne!(new, t["token"].as_str().unwrap());
@@ -307,7 +334,10 @@ fn an_agent_session_rotates_itself_once_with_an_overlap() {
     let bot = client(&dir, "bot");
     let r = register(&bot, &url, "bot", json!({"agent": true}));
     assert_eq!(r["result"]["session"]["kind"], "agent", "{r}");
-    assert!(r["result"]["session"]["rotate_after"].as_i64().is_some(), "{r}");
+    assert!(
+        r["result"]["session"]["rotate_after"].as_i64().is_some(),
+        "{r}"
+    );
     let old = token(&bot);
     let r: Value = Http::new()
         .post(format!("{url}/v1/session/rotate"))

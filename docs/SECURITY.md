@@ -253,7 +253,7 @@ there: `PUT /v1/admin/anchor` keeps the existing command.
   memory, used once within a minute, and in the URL's fragment, so it isn't
   in access logs or a `Referer`; the page removes it from the address. It
   gives a read-only session: a `bfdash_` token reads the dashboard document
-  and every other route refuses it. It lasts an hour at most and ends with
+  and every other route refuses it. It lasts 8 hours at most, 15 minutes idle, and ends with
   the admin's role, with the session it was made from, or with the page
   being turned off. Making and opening a link are in the audit log. Whoever
   gets an unused link within its minute sees the dashboard, so apps open it

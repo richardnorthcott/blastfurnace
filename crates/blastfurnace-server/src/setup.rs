@@ -108,7 +108,9 @@ pub fn write_file(dir: &Path, token: &str) -> Result<PathBuf> {
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600);
         }
-        let mut f = o.open(&tmp).with_context(|| format!("writing {}", tmp.display()))?;
+        let mut f = o
+            .open(&tmp)
+            .with_context(|| format!("writing {}", tmp.display()))?;
         f.write_all(format!("{token}\n").as_bytes())?;
         f.sync_all()?;
     }
@@ -138,10 +140,9 @@ pub fn take_at(s: &Store, token: &str, now: i64) -> Result<()> {
     if expires <= now {
         bail!("forbidden: setup_required: that setup token has expired; restart the server or run `blastfurnace-server setup-token` for a new one");
     }
-    let n = s.conn().execute(
-        "DELETE FROM srv_setup WHERE id = 1 AND hash = ?1",
-        [&hash],
-    )?;
+    let n = s
+        .conn()
+        .execute("DELETE FROM srv_setup WHERE id = 1 AND hash = ?1", [&hash])?;
     if n != 1 {
         bail!("forbidden: setup_required: that setup token was just used");
     }
@@ -263,10 +264,16 @@ mod tests {
         let p = write_file(d.path(), "bfsetup_example").unwrap();
         let mode = std::fs::metadata(&p).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        assert_eq!(std::fs::read_to_string(&p).unwrap().trim(), "bfsetup_example");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap().trim(),
+            "bfsetup_example"
+        );
         // Written again (a restart): still 0600, new content.
         write_file(d.path(), "bfsetup_again").unwrap();
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(std::fs::read_to_string(&p).unwrap().trim(), "bfsetup_again");
     }
 
@@ -322,7 +329,9 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let stand_in = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let stand_in = rt
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
         let stand_in_port = stand_in.local_addr().unwrap().port();
         let (tx, rx) = std::sync::mpsc::channel::<u16>();
         let later: crate::Later = Box::pin(async move {
@@ -345,7 +354,8 @@ mod tests {
         let hello = get(stand_in_port).expect("the stand-in answers");
         assert_eq!(hello["setup"]["needed"], true, "{hello}");
         assert!(
-            rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(),
+            rx.recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
             "nothing else listens before setup"
         );
 
@@ -375,8 +385,19 @@ mod tests {
     #[test]
     fn an_admin_ends_setup() {
         let (_d, s) = store();
-        db::create_account(&s, "someone", "", Some("a long test password"), false, false).unwrap();
-        assert!(needed(&s).unwrap(), "an account that isn't an admin doesn't");
+        db::create_account(
+            &s,
+            "someone",
+            "",
+            Some("a long test password"),
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(
+            needed(&s).unwrap(),
+            "an account that isn't an admin doesn't"
+        );
         db::create_account(&s, "boss", "", Some("a long test password"), true, false).unwrap();
         assert!(!needed(&s).unwrap());
     }
