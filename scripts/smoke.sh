@@ -6,7 +6,7 @@
 # checks it waits for setup (registration refused, setup token in a 0600
 # file), sets it up with the token through the command line client, makes
 # a space and a post, reads the post back after restarting the server, has
-# a worker do a run in a working copy, and runs the conformance suite
+# a worker do a run in a working copy, makes and restores a backup, and runs the conformance suite
 # against a second fresh server set up by the suite itself. Everything stays
 # on this machine (127.0.0.1) and in a temporary folder that is deleted at
 # the end.
@@ -125,7 +125,7 @@ bf isolation_set allow_none=true minimum=none >/dev/null
 printf '{"repos": {"%s": "%s"}}' "$SPACE" "$REPO" >"$DIR/client/worktrees.json"
 bf offer_node name=Smoke runners='["shell"]' >/dev/null
 bf agent_start space="$SPACE" ask="Fix it" agents='["smith"]' node=here >"$DIR/run.json"
-bf worker name=Smoke once=true command='cat >/dev/null; echo fixed > fix.txt; git add fix.txt; git -c user.name=S -c user.email=s@example.invalid commit -qm Fixed; echo Done' 2>"$DIR/worker.log"
+bf worker name=Smoke once=true min_isolation=none command='cat >/dev/null; echo fixed > fix.txt; git add fix.txt; git -c user.name=S -c user.email=s@example.invalid commit -qm Fixed; echo Done' 2>"$DIR/worker.log"
 BRANCH="$(gitr for-each-ref --format='%(refname:short)' refs/heads/blastfurnace/)"
 [ "$(gitr show "$BRANCH:fix.txt")" = fixed ] && [ ! -e "$REPO/fix.txt" ] || {
     echo "the worker's commit isn't on a branch of its own" >&2
@@ -145,8 +145,20 @@ echo "A worker's run worked in a copy of its own, and its work came back."
 
 "$BIN/blastfurnace-conformance" --server "$URL"
 
-# The suite on a fresh server, set up with its token as an operator would.
+# A backup of the running server, under a key of its own, that can be
+# restored; and the server's own key moved out of its folder.
+"$BIN/blastfurnace-server" backup new-key --key "file:$DIR/keys/backup" >/dev/null
+BACKUP="$("$BIN/blastfurnace-server" --data "$DATA" backup make --to "$DIR/backups" --key "file:$DIR/keys/backup" --same-disk)"
+"$BIN/blastfurnace-server" --data "$DATA" backup verify "$BACKUP" --key "file:$DIR/keys/backup" >/dev/null
 stop
+"$BIN/blastfurnace-server" --data "$DATA" key move --to "file:$DIR/keys/server" --new-key >/dev/null
+[ ! -e "$DATA/db.key" ]
+"$BIN/blastfurnace-server" --data "$DATA" audit-verify >/dev/null
+"$BIN/blastfurnace-server" --data "$DIR/restored" --db-key "file:$DIR/keys/restored" backup restore "$BACKUP" --key "file:$DIR/keys/backup" >/dev/null
+"$BIN/blastfurnace-server" --data "$DIR/restored" user list | grep -q smith
+echo "A backup made while the server ran was checked and restored, and the key moved."
+
+# The suite on a fresh server, set up with its token as an operator would.
 DATA="$DIR/fresh"
 start
 "$BIN/blastfurnace-conformance" --server "$URL" --setup-token "$DATA/setup-token"
