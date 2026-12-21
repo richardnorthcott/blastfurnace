@@ -596,10 +596,8 @@ impl crate::Server {
         let device = self.bot.key.public().id();
         // Sandbox runs too, while a cloud provider is connected (`sandboxes`).
         let sandbox = self.with_store(|s| Ok(crate::sandboxes::manager::cloud_ready(s)))?;
-        let mut runners = crate::sandboxes::manager::runners(
-            cfg.enabled().then(|| cfg.runner()),
-            sandbox,
-        );
+        let mut runners =
+            crate::sandboxes::manager::runners(cfg.enabled().then(|| cfg.runner()), sandbox);
         let want = !runners.is_empty();
         if runners.is_empty() {
             runners.push(cfg.runner().into());
@@ -618,7 +616,8 @@ impl crate::Server {
             Ok(rows)
         })?;
         for (space, accepting, had) in spaces {
-            let changed = want && accepting == Some(true) && had.as_deref() != Some(listed.as_str());
+            let changed =
+                want && accepting == Some(true) && had.as_deref() != Some(listed.as_str());
             if changed || accepting != Some(want) && (want || accepting.is_some()) {
                 let op = Op::NodeSet {
                     name: name.to_string(),
@@ -952,4 +951,3 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
     let text = srv.with_store(|s| Ok(crate::guard::outbound(s, &text)))?;
     Ok(json!({"text": text, "provider": cfg.provider, "vendor": u.vendor, "model": u.model}))
 }
-

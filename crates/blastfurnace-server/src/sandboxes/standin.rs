@@ -143,16 +143,19 @@ impl Fake {
         let id = self.make_id();
         let dir = self.root.join(&id);
         let _ = std::fs::create_dir_all(&dir);
-        self.machines.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            id.clone(),
-            Machine {
-                dir,
-                labels,
-                created: blastfurnace_proto::now_ms(),
-                rate: 0.036,
-                ..Default::default()
-            },
-        );
+        self.machines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                id.clone(),
+                Machine {
+                    dir,
+                    labels,
+                    created: blastfurnace_proto::now_ms(),
+                    rate: 0.036,
+                    ..Default::default()
+                },
+            );
         id
     }
 
@@ -172,7 +175,12 @@ impl Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        for m in self.machines.get_mut().unwrap_or_else(|e| e.into_inner()).values_mut() {
+        for m in self
+            .machines
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .values_mut()
+        {
             for c in m.procs.values_mut() {
                 let _ = c.kill();
                 let _ = c.wait();
@@ -224,17 +232,33 @@ async fn limits(State(f): S, h: HeaderMap) -> Response {
 
 async fn create(State(f): S, h: HeaderMap, Json(b): Json<Value>) -> Response {
     auth!(h);
-    f.creates.lock().unwrap_or_else(|e| e.into_inner()).push(b.clone());
+    f.creates
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(b.clone());
     if b["network"]["inbound"].is_string() && !f.knobs().inbound {
-        return err(StatusCode::FORBIDDEN, "plan_required", "network controls need a larger plan");
+        return err(
+            StatusCode::FORBIDDEN,
+            "plan_required",
+            "network controls need a larger plan",
+        );
     }
     let key = h
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     if let Some(k) = &key {
-        if let Some(id) = f.idem.lock().unwrap_or_else(|e| e.into_inner()).get(k).cloned() {
-            return (StatusCode::ACCEPTED, Json(json!({"ok": true, "sandbox": {"id": id, "state": "provisioning"}})))
+        if let Some(id) = f
+            .idem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(k)
+            .cloned()
+        {
+            return (
+                StatusCode::ACCEPTED,
+                Json(json!({"ok": true, "sandbox": {"id": id, "state": "provisioning"}})),
+            )
                 .into_response();
         }
     }
@@ -266,7 +290,10 @@ async fn create(State(f): S, h: HeaderMap, Json(b): Json<Value>) -> Response {
         },
     );
     if let Some(k) = key {
-        f.idem.lock().unwrap_or_else(|e| e.into_inner()).insert(k, id.clone());
+        f.idem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(k, id.clone());
     }
     {
         let mut k = f.knobs();
@@ -287,7 +314,10 @@ async fn list(State(f): S, h: HeaderMap, Query(q): Query<Vec<(String, String)>>)
     let want: Vec<(String, String)> = q
         .iter()
         .filter(|(k, _)| k == "label")
-        .filter_map(|(_, v)| v.split_once('=').map(|(a, b)| (a.to_string(), b.to_string())))
+        .filter_map(|(_, v)| {
+            v.split_once('=')
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+        })
         .collect();
     let out: Vec<Value> = f
         .machines
@@ -304,16 +334,33 @@ async fn list(State(f): S, h: HeaderMap, Query(q): Query<Vec<(String, String)>>)
 
 async fn one(State(f): S, h: HeaderMap, Path(id): Path<String>) -> Response {
     auth!(h);
-    match f.machines.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
-        Some(m) if !m.deleted => Json(json!({"ok": true, "sandbox": {"id": id, "state": "ready", "labels": m.labels}}))
-            .into_response(),
+    match f
+        .machines
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+    {
+        Some(m) if !m.deleted => {
+            Json(json!({"ok": true, "sandbox": {"id": id, "state": "ready", "labels": m.labels}}))
+                .into_response()
+        }
         _ => err(StatusCode::NOT_FOUND, "not_found", "no such sandbox"),
     }
 }
 
-async fn patch(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
+async fn patch(
+    State(f): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
     auth!(h);
-    match f.machines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
+    match f
+        .machines
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(&id)
+    {
         Some(m) if !m.deleted => {
             m.body["ttlSeconds"] = b["ttlSeconds"].clone();
             Json(json!({"ok": true})).into_response()
@@ -337,7 +384,10 @@ fn shell(dir: &PathBuf, b: &Value) -> Command {
         .env("HOME", dir)
         .env(
             "PATH",
-            format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", dir.join("bin").display()),
+            format!(
+                "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+                dir.join("bin").display()
+            ),
         );
     for (k, v) in b["env"].as_object().into_iter().flatten() {
         c.env(k, v.as_str().unwrap_or(""));
@@ -345,28 +395,43 @@ fn shell(dir: &PathBuf, b: &Value) -> Command {
     c
 }
 
-async fn command(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
+async fn command(
+    State(f): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
     auth!(h);
     let Some(d) = dir(&f, &id) else {
         return err(StatusCode::NOT_FOUND, "not_found", "no such sandbox");
     };
     let mut c = shell(&d, &b);
     if b["detached"] == true {
-        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         let child = match c.spawn() {
             Ok(x) => x,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "spawn", &e.to_string()),
         };
         let pid = child.id() as i64;
-        if let Some(m) = f.machines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
+        if let Some(m) = f
+            .machines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&id)
+        {
             m.procs.insert(pid, child);
         }
-        return Json(json!({"ok": true, "type": "command.started", "processId": pid, "pid": pid})).into_response();
+        return Json(json!({"ok": true, "type": "command.started", "processId": pid, "pid": pid}))
+            .into_response();
     }
     let stdin = b["stdin"].as_str().unwrap_or("").to_string();
     let out = tokio::task::spawn_blocking(move || {
         use std::io::Write;
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut ch = c.spawn()?;
         if let Some(mut i) = ch.stdin.take() {
             let _ = i.write_all(stdin.as_bytes());
@@ -375,15 +440,25 @@ async fn command(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Jso
     })
     .await;
     match out {
-        Ok(Ok(o)) => Json(json!({"ok": true, "type": "command.finished", "success": o.status.success(),
+        Ok(Ok(o)) => Json(
+            json!({"ok": true, "type": "command.finished", "success": o.status.success(),
             "exitCode": o.status.code(), "stdout": String::from_utf8_lossy(&o.stdout),
-            "stderr": String::from_utf8_lossy(&o.stderr), "timedOut": false}))
+            "stderr": String::from_utf8_lossy(&o.stderr), "timedOut": false}),
+        )
         .into_response(),
-        _ => err(StatusCode::INTERNAL_SERVER_ERROR, "spawn", "couldn't run it"),
+        _ => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "spawn",
+            "couldn't run it",
+        ),
     }
 }
 
-async fn command_status(State(f): S, h: HeaderMap, Path((id, pid)): Path<(String, i64)>) -> Response {
+async fn command_status(
+    State(f): S,
+    h: HeaderMap,
+    Path((id, pid)): Path<(String, i64)>,
+) -> Response {
     auth!(h);
     let mut ms = f.machines.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = ms.get_mut(&id).and_then(|m| m.procs.get_mut(&pid)) else {
@@ -420,13 +495,22 @@ fn local_path(d: &std::path::Path, path: &str) -> Option<PathBuf> {
     Some(d.join(rest))
 }
 
-async fn put_file(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
+async fn put_file(
+    State(f): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> Response {
     auth!(h);
     let Some(d) = dir(&f, &id) else {
         return err(StatusCode::NOT_FOUND, "not_found", "no such sandbox");
     };
     let Some(p) = local_path(&d, b["path"].as_str().unwrap_or("")) else {
-        return err(StatusCode::BAD_REQUEST, "invalid_path", "files go under /home/user");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "invalid_path",
+            "files go under /home/user",
+        );
     };
     let bytes = match b["encoding"].as_str() {
         Some("base64") => match B64.decode(b["content"].as_str().unwrap_or("")) {
@@ -436,7 +520,11 @@ async fn put_file(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Js
         _ => b["content"].as_str().unwrap_or("").as_bytes().to_vec(),
     };
     if bytes.len() > 5 * 1024 * 1024 {
-        return err(StatusCode::PAYLOAD_TOO_LARGE, "file_too_large", "5 MiB at most");
+        return err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "file_too_large",
+            "5 MiB at most",
+        );
     }
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -447,13 +535,22 @@ async fn put_file(State(f): S, h: HeaderMap, Path(id): Path<String>, Json(b): Js
     }
 }
 
-async fn get_file(State(f): S, h: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn get_file(
+    State(f): S,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     auth!(h);
     let Some(d) = dir(&f, &id) else {
         return err(StatusCode::NOT_FOUND, "not_found", "no such sandbox");
     };
     let Some(p) = local_path(&d, q.get("path").map(String::as_str).unwrap_or("")) else {
-        return err(StatusCode::BAD_REQUEST, "invalid_path", "files are under /home/user");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "invalid_path",
+            "files are under /home/user",
+        );
     };
     match std::fs::read(&p) {
         Ok(b) if b.len() > 5 * 1024 * 1024 => err(StatusCode::PAYLOAD_TOO_LARGE, "file_too_large", "5 MiB at most"),
@@ -465,8 +562,15 @@ async fn get_file(State(f): S, h: HeaderMap, Path(id): Path<String>, Query(q): Q
 
 async fn delete(State(f): S, h: HeaderMap, Path(id): Path<String>) -> Response {
     auth!(h);
-    if h.get("x-ascii-confirm-delete").and_then(|v| v.to_str().ok()) != Some(id.as_str()) {
-        return err(StatusCode::BAD_REQUEST, "confirmation_required", "say the id again");
+    if h.get("x-ascii-confirm-delete")
+        .and_then(|v| v.to_str().ok())
+        != Some(id.as_str())
+    {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "confirmation_required",
+            "say the id again",
+        );
     }
     {
         let mut k = f.knobs();
@@ -500,7 +604,12 @@ async fn deletion(State(_f): S, h: HeaderMap, Path(op): Path<String>) -> Respons
 async fn usage(State(f): S, h: HeaderMap, Path(id): Path<String>) -> Response {
     auth!(h);
     let dollars = f.knobs().dollars;
-    match f.machines.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
+    match f
+        .machines
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+    {
         Some(m) => {
             let end = m.ended.unwrap_or_else(blastfurnace_proto::now_ms);
             let secs = (end - m.created).max(0) / 1000;
@@ -559,10 +668,17 @@ async fn contents(State(f): S, h: HeaderMap, Json(b): Json<Value>) -> Response {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     if f.knobs().fail_push {
-        return (StatusCode::CONFLICT, Json(json!({"message": "the branch is protected"}))).into_response();
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"message": "the branch is protected"})),
+        )
+            .into_response();
     }
     let branch = b["new_branch"].as_str().unwrap_or("").to_string();
-    f.pushes.lock().unwrap_or_else(|e| e.into_inner()).push((branch, b));
+    f.pushes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((branch, b));
     (StatusCode::CREATED, Json(json!({"commit": {"sha": BASE}}))).into_response()
 }
 
@@ -570,7 +686,10 @@ pub fn app(f: Arc<Fake>) -> Router {
     Router::new()
         .route("/api/v1/limits", get(limits))
         .route("/api/v1/sandboxes", get(list).post(create))
-        .route("/api/v1/sandboxes/{id}", get(one).patch(patch).delete(delete))
+        .route(
+            "/api/v1/sandboxes/{id}",
+            get(one).patch(patch).delete(delete),
+        )
         .route("/api/v1/sandboxes/{id}/commands", post(command))
         .route(
             "/api/v1/sandboxes/{id}/commands/{pid}",

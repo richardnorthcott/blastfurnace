@@ -31,7 +31,6 @@ pub mod manager;
 #[cfg(debug_assertions)]
 pub mod standin;
 
-use blastfurnace_proto::policy::Level;
 use crate::{auth, blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::extract::{Path, Query, State};
@@ -42,6 +41,7 @@ use axum::{Json, Router};
 use blastfurnace_client::sandbox::container::local_sizes;
 use blastfurnace_client::sandbox::{Provider, Size};
 use blastfurnace_engine::Store;
+use blastfurnace_proto::policy::Level;
 use blastfurnace_proto::{new_id, now_ms};
 use code::Repo;
 use rusqlite::{params, OptionalExtension};
@@ -129,7 +129,8 @@ pub const RESERVE_MS: i64 = 120_000;
 /// `ending_soon`: in its last minutes.
 const SOON_MS: i64 = 5 * 60_000;
 /// Phases of a sandbox that still holds (or may hold) a machine.
-pub(crate) const LIVE: &str = "('reserved', 'creating', 'booting', 'working', 'collecting', 'deleting', 'claimed')";
+pub(crate) const LIVE: &str =
+    "('reserved', 'creating', 'booting', 'working', 'collecting', 'deleting', 'claimed')";
 
 // MARK: Rows
 
@@ -518,7 +519,13 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
     )?
     .iter()
     .filter(|x| mine.as_ref().is_none_or(|l| l.contains(&x.space)))
-    .map(|x| cost_of(x.rate.unwrap_or(0), x.started_at.unwrap_or(x.created_at), now))
+    .map(|x| {
+        cost_of(
+            x.rate.unwrap_or(0),
+            x.started_at.unwrap_or(x.created_at),
+            now,
+        )
+    })
     .sum();
     let limit = if p.usd_month.is_some_and(|l| all_used >= l) {
         Some(json!({"kind": "usd_month", "resets_at": me}))
@@ -532,11 +539,18 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
         (st, _) => st,
     };
     let mut reason = match status {
-        "sign_in" => Some("The provider's key no longer works; a server admin can give a new one".to_string()),
-        "error" => Some(p.error.clone().unwrap_or_else(|| "The provider can't be reached".into())),
-        "limit_reached" if limit.as_ref().is_some_and(|l| l["kind"] == "running") => {
-            Some(format!("{} sandboxes are running, the most there may be", p.running))
-        }
+        "sign_in" => Some(
+            "The provider's key no longer works; a server admin can give a new one".to_string(),
+        ),
+        "error" => Some(
+            p.error
+                .clone()
+                .unwrap_or_else(|| "The provider can't be reached".into()),
+        ),
+        "limit_reached" if limit.as_ref().is_some_and(|l| l["kind"] == "running") => Some(format!(
+            "{} sandboxes are running, the most there may be",
+            p.running
+        )),
         "limit_reached" => Some("This month's limit is used up".into()),
         _ => None,
     };
@@ -592,17 +606,23 @@ fn cloud_refusal(s: &Store, p: &Prov, space: &str, viewer: &str) -> Result<Optio
         return Ok(Some("This space is end-to-end encrypted: sending its code or words to a cloud provider would break that. Use a sandbox on a node of your own".into()));
     }
     if let Err(e) = crate::guard::ai_allowed(s, space, false) {
-        return Ok(Some(e.to_string().trim_start_matches("forbidden: ").to_string()));
+        return Ok(Some(
+            e.to_string().trim_start_matches("forbidden: ").to_string(),
+        ));
     }
     if !p.reaches(space) {
         return Ok(Some("This provider isn't open to this space".into()));
     }
     if is_agent(s, viewer)? && !p.agents {
-        return Ok(Some("Agents may not start sandboxes on this provider".into()));
+        return Ok(Some(
+            "Agents may not start sandboxes on this provider".into(),
+        ));
     }
     let bot = "a_furnace";
     if s.role(space, bot)?.is_none() {
-        return Ok(Some("Add @furnace to this space: the server runs cloud sandboxes as it".into()));
+        return Ok(Some(
+            "Add @furnace to this space: the server runs cloud sandboxes as it".into(),
+        ));
     }
     Ok(None)
 }
@@ -667,7 +687,11 @@ pub fn list_providers(s: &Store, viewer: &str, space: Option<&str>, now: i64) ->
                 ));
             }
         }
-        None => out.push(local_row("local".into(), "A node with containers".into(), None)),
+        None => out.push(local_row(
+            "local".into(),
+            "A node with containers".into(),
+            None,
+        )),
     }
     for p in provs(s, false)? {
         out.push(prov_json(s, &p, viewer, space, now)?);
@@ -778,10 +802,11 @@ fn probe(kind: &str, base: &str, key: &str) -> Result<Value, (String, String)> {
         "boat" => {
             let b = boat::Boat::new(base, key, "probe", false)
                 .map_err(|e| ("error".to_string(), e.to_string()))?;
-            b.check().map_err(|e| match e.downcast_ref::<boat::Refusal>() {
-                Some(r) if matches!(r.status, 401 | 403) => ("sign_in".into(), r.to_string()),
-                _ => ("error".into(), format!("{e:#}")),
-            })
+            b.check()
+                .map_err(|e| match e.downcast_ref::<boat::Refusal>() {
+                    Some(r) if matches!(r.status, 401 | 403) => ("sign_in".into(), r.to_string()),
+                    _ => ("error".into(), format!("{e:#}")),
+                })
         }
         k => Err(("error".into(), format!("no provider called {k}"))),
     }
@@ -867,16 +892,28 @@ pub fn update(srv: &Shared, who: &str, device: &str, b: ConnectB) -> Result<Valu
         let c = s.conn();
         if let Some(n) = b.name.as_deref().map(str::trim) {
             ensure!(!n.is_empty() && n.len() <= 80, "invalid: a short name");
-            c.execute("UPDATE srv_sandbox_providers SET name = ?2 WHERE id = ?1", params![id, n])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET name = ?2 WHERE id = ?1",
+                params![id, n],
+            )?;
         }
         if let Some(k) = &b.api_key {
-            c.execute("UPDATE srv_sandbox_providers SET key = ?2 WHERE id = ?1", params![id, k])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET key = ?2 WHERE id = ?1",
+                params![id, k],
+            )?;
         }
         if let Some(cp) = caps {
-            c.execute("UPDATE srv_sandbox_providers SET caps = ?2 WHERE id = ?1", params![id, cp.to_string()])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET caps = ?2 WHERE id = ?1",
+                params![id, cp.to_string()],
+            )?;
         }
         if let Some((st, e)) = status {
-            c.execute("UPDATE srv_sandbox_providers SET status = ?2, error = ?3 WHERE id = ?1", params![id, st, e])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET status = ?2, error = ?3 WHERE id = ?1",
+                params![id, st, e],
+            )?;
         }
         if let Some(sp) = &b.spaces {
             c.execute(
@@ -891,15 +928,36 @@ pub fn update(srv: &Shared, who: &str, device: &str, b: ConnectB) -> Result<Valu
             )?;
         }
         if let Some(m) = l.minutes_per_run {
-            c.execute("UPDATE srv_sandbox_providers SET minutes = ?2 WHERE id = ?1", params![id, m])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET minutes = ?2 WHERE id = ?1",
+                params![id, m],
+            )?;
         }
         if let Some(r) = l.running {
-            c.execute("UPDATE srv_sandbox_providers SET running = ?2 WHERE id = ?1", params![id, r])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET running = ?2 WHERE id = ?1",
+                params![id, r],
+            )?;
         }
         if let Some(a) = l.agents_may_start {
-            c.execute("UPDATE srv_sandbox_providers SET agents = ?2 WHERE id = ?1", params![id, a])?;
+            c.execute(
+                "UPDATE srv_sandbox_providers SET agents = ?2 WHERE id = ?1",
+                params![id, a],
+            )?;
         }
-        db::audit(s, who, "sandbox_update", &format!("{id}{}", if b.api_key.is_some() { " (new key)" } else { "" }))?;
+        db::audit(
+            s,
+            who,
+            "sandbox_update",
+            &format!(
+                "{id}{}",
+                if b.api_key.is_some() {
+                    " (new key)"
+                } else {
+                    ""
+                }
+            ),
+        )?;
         Ok(())
     })?;
     srv.notify_pub();
@@ -1039,7 +1097,9 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
             )
             .optional()?;
         if who.is_none() {
-            reason = Some("An agent starts a sandbox only while it works on a run a person asked for".into());
+            reason = Some(
+                "An agent starts a sandbox only while it works on a run a person asked for".into(),
+            );
         }
         who
     } else {
@@ -1125,7 +1185,9 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
             sends.push(json!({"kind": "skills", "name": skills.join(", ")}));
         }
         if minutes > LOCAL_MINUTES {
-            reason.get_or_insert(format!("A run has at most {LOCAL_MINUTES} minutes on a node"));
+            reason.get_or_insert(format!(
+                "A run has at most {LOCAL_MINUTES} minutes on a node"
+            ));
             minutes = LOCAL_MINUTES;
         }
         let size = local_sizes()
@@ -1176,7 +1238,11 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
     .with_context(|| {
         format!(
             "invalid: size is one of {}",
-            sizes.iter().map(|z| z.id.as_str()).collect::<Vec<_>>().join(", ")
+            sizes
+                .iter()
+                .map(|z| z.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     })?;
     match harness(s) {
@@ -1201,14 +1267,23 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
     match p.status.as_str() {
         "ready" => {}
         "sign_in" => {
-            reason.get_or_insert("The provider's key no longer works; a server admin can give a new one".into());
+            reason.get_or_insert(
+                "The provider's key no longer works; a server admin can give a new one".into(),
+            );
         }
         _ => {
-            reason.get_or_insert(p.error.clone().unwrap_or_else(|| "The provider can't be reached".into()));
+            reason.get_or_insert(
+                p.error
+                    .clone()
+                    .unwrap_or_else(|| "The provider can't be reached".into()),
+            );
         }
     }
     if minutes > p.minutes {
-        reason.get_or_insert(format!("A run has at most {} minutes on this provider", p.minutes));
+        reason.get_or_insert(format!(
+            "A run has at most {} minutes on this provider",
+            p.minutes
+        ));
     }
     let n = agents.len().max(1) as i64;
     let estimate = size
@@ -1219,7 +1294,9 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
     if let Some(limit) = p.usd_month {
         match size.micros_per_hour {
             None => {
-                reason.get_or_insert("This size's price isn't known, and the provider has a monthly limit".into());
+                reason.get_or_insert(
+                    "This size's price isn't known, and the provider has a monthly limit".into(),
+                );
             }
             Some(rate) => {
                 let end = now + RESERVE_MS + minutes * 60_000;
@@ -1306,7 +1383,13 @@ pub(crate) fn reserve(
         s,
         viewer,
         "sandbox_reserve",
-        &format!("{} {} x{} {} min", l.provider, l.size.id, runs.len(), l.minutes),
+        &format!(
+            "{} {} x{} {} min",
+            l.provider,
+            l.size.id,
+            runs.len(),
+            l.minutes
+        ),
     )?;
     Ok((node, runs))
 }
@@ -1377,7 +1460,11 @@ pub(crate) fn renew(s: &Store, old: &Sb, now: i64) -> Result<Result<String, Stri
     if let Some(r) = l.reason {
         return Ok(Err(r));
     }
-    let node = if l.local { l.node.clone() } else { old.node.clone() };
+    let node = if l.local {
+        l.node.clone()
+    } else {
+        old.node.clone()
+    };
     let id = insert(s, &l, &old.agent, &old.run, &node, now)?;
     s.conn().execute(
         "UPDATE srv_sandboxes SET post = ?2, space = ?3 WHERE id = ?1",
@@ -1413,7 +1500,13 @@ fn sb_json(s: &Store, x: &Sb, now: i64) -> Value {
 }
 
 /// `sandboxes`.
-pub fn list(s: &Store, viewer: &str, space: Option<&str>, run: Option<&str>, now: i64) -> Result<Value> {
+pub fn list(
+    s: &Store,
+    viewer: &str,
+    space: Option<&str>,
+    run: Option<&str>,
+    now: i64,
+) -> Result<Value> {
     let admin = db::is_admin(s, viewer)?;
     let rows = sbs(
         s,
@@ -1468,7 +1561,11 @@ pub fn estimates(s: &Store, viewer: &str, commissions: &[String]) -> Result<Valu
 fn may_control(s: &Store, x: &Sb, who: &str) -> Result<bool> {
     let asked: Option<String> = s
         .conn()
-        .query_row("SELECT requested_by FROM runs WHERE id = ?1", [&x.run], |r| r.get(0))
+        .query_row(
+            "SELECT requested_by FROM runs WHERE id = ?1",
+            [&x.run],
+            |r| r.get(0),
+        )
         .optional()?;
     Ok(asked.as_deref() == Some(who)
         || x.started_by == who
@@ -1502,7 +1599,13 @@ pub fn stop(s: &Store, who: &str, id: &str) -> Result<Value> {
 }
 
 /// `sandbox_extend`: more time, within the provider's limits.
-pub(crate) fn extend(s: &Store, who: &str, id: &str, minutes: i64, now: i64) -> Result<(Value, Option<(Sb, Prov)>)> {
+pub(crate) fn extend(
+    s: &Store,
+    who: &str,
+    id: &str,
+    minutes: i64,
+    now: i64,
+) -> Result<(Value, Option<(Sb, Prov)>)> {
     let x = sb(s, id)?.context("not found: no such sandbox")?;
     ensure!(
         s.role(&x.space, who)?.is_some() || db::is_admin(s, who)?,
@@ -1519,7 +1622,10 @@ pub(crate) fn extend(s: &Store, who: &str, id: &str, minutes: i64, now: i64) -> 
     ensure!(
         x.ended_at.is_none()
             && x.stop.is_none()
-            && matches!(x.phase.as_str(), "reserved" | "creating" | "booting" | "working" | "claimed"),
+            && matches!(
+                x.phase.as_str(),
+                "reserved" | "creating" | "booting" | "working" | "claimed"
+            ),
         "invalid: the sandbox is ending"
     );
     let total = x.minutes + minutes;
@@ -1613,7 +1719,11 @@ pub fn claim(s: &Store, account: &str, device: &str, run: &str, now: i64) -> Res
     if !x.local || x.node != device {
         return refuse(&x, "this run's sandbox is somewhere else");
     }
-    let space = s.conn().query_row("SELECT space FROM runs WHERE id = ?1", [run], |q| q.get::<_, String>(0))?;
+    let space = s
+        .conn()
+        .query_row("SELECT space FROM runs WHERE id = ?1", [run], |q| {
+            q.get::<_, String>(0)
+        })?;
     let ends = now + x.minutes * 60_000;
     s.conn().execute(
         "UPDATE srv_sandboxes SET phase = 'claimed', state = 'starting', started_at = ?2, ends_at = ?3, seen_at = ?2,
@@ -1630,7 +1740,10 @@ pub fn claim(s: &Store, account: &str, device: &str, run: &str, now: i64) -> Res
 /// The node is still at it: answers its time and whether to stop.
 pub fn alive(s: &Store, device: &str, id: &str, now: i64) -> Result<Value> {
     let x = sb(s, id)?.context("not found: no such sandbox")?;
-    ensure!(x.local && x.node == device, "forbidden: not this node's sandbox");
+    ensure!(
+        x.local && x.node == device,
+        "forbidden: not this node's sandbox"
+    );
     s.conn().execute(
         "UPDATE srv_sandboxes SET seen_at = ?2 WHERE id = ?1",
         params![id, now],
@@ -1650,32 +1763,53 @@ fn node_sandbox(s: &Store, device: &str, id: &str) -> Result<Sb> {
 
 /// What this server pushes, and to which branch.
 pub(crate) fn branch_for(x: &Sb) -> String {
-    format!("blastfurnace/{}", x.id.trim_start_matches("sb_").to_ascii_lowercase())
+    format!(
+        "blastfurnace/{}",
+        x.id.trim_start_matches("sb_").to_ascii_lowercase()
+    )
 }
 
 pub(crate) fn commit_message(s: &Store, x: &Sb) -> String {
     let title: String = s
         .conn()
-        .query_row("SELECT title FROM posts WHERE id = ?1", [&x.post], |r| r.get(0))
+        .query_row("SELECT title FROM posts WHERE id = ?1", [&x.post], |r| {
+            r.get(0)
+        })
         .unwrap_or_default();
     let agent = s.person(&x.agent).map(|p| p.handle).unwrap_or_default();
     let title: String = title.chars().take(70).collect();
-    format!("{title}\n\nWork of @{agent} in a sandbox, for run {}.", x.run)
+    format!(
+        "{title}\n\nWork of @{agent} in a sandbox, for run {}.",
+        x.run
+    )
 }
 
 // MARK: Routes
 
-async fn get_providers(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<Value>) -> ApiResult {
+async fn get_providers(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<Value>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let space = q["space"].as_str().map(str::to_string);
     Ok(Json(
-        blocking(move || srv.with_store(|s| list_providers(s, &a.account, space.as_deref(), now_ms()))).await?,
+        blocking(move || {
+            srv.with_store(|s| list_providers(s, &a.account, space.as_deref(), now_ms()))
+        })
+        .await?,
     ))
 }
 
-async fn post_connect(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<ConnectB>) -> ApiResult {
+async fn post_connect(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<ConnectB>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    Ok(Json(blocking(move || connect(&srv, &a.account, &a.device, b)).await?))
+    Ok(Json(
+        blocking(move || connect(&srv, &a.account, &a.device, b)).await?,
+    ))
 }
 
 async fn post_update(
@@ -1686,12 +1820,20 @@ async fn post_update(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     b.id = Some(id);
-    Ok(Json(blocking(move || update(&srv, &a.account, &a.device, b)).await?))
+    Ok(Json(
+        blocking(move || update(&srv, &a.account, &a.device, b)).await?,
+    ))
 }
 
-async fn delete_provider(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {
+async fn delete_provider(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    Ok(Json(blocking(move || disconnect(&srv, &a.account, &a.device, &id)).await?))
+    Ok(Json(
+        blocking(move || disconnect(&srv, &a.account, &a.device, &id)).await?,
+    ))
 }
 
 /// `sandbox_check`: for any agent start. With `sandbox`, what the sandbox
@@ -1713,10 +1855,15 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
         .filter_map(|x| x.as_str().map(str::to_string))
         .collect();
     let mut out = if v.get("sandbox").is_some_and(|x| !x.is_null()) {
-        let b: StartIn = serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
+        let b: StartIn =
+            serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
         let mut o = check(s, viewer, &b)?;
         let l = look(s, viewer, &b, now_ms())?;
-        let level = if l.local { Level::Container } else { Level::Cloud };
+        let level = if l.local {
+            Level::Container
+        } else {
+            Level::Cloud
+        };
         o["isolation"] = json!(level);
         o["enforced_preview"] = json!({"isolation": {"level": level, "backend": l.kind}});
         o["gaps"] = json!(if l.local {
@@ -1728,7 +1875,9 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
             ]
         });
         for a in &agents {
-            let Ok(id) = crate::isolation::resolve(s, a) else { continue };
+            let Ok(id) = crate::isolation::resolve(s, a) else {
+                continue;
+            };
             let p = crate::isolation::effective(s, &id, Some(&space))?;
             let min = p.isolation_min.unwrap_or(Level::Account);
             if min > level && o["can_start"] == true {
@@ -1773,7 +1922,11 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
 
 /// `POST /v1/sandboxes/reserve`: the node to place the runs on and their
 /// ids, for a client that plans `agent_start` itself.
-async fn post_reserve(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartIn>) -> ApiResult {
+async fn post_reserve(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<StartIn>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
     blocking(move || manager::offer(&s2)).await?;
@@ -1806,9 +1959,18 @@ async fn get_list(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ
                 Some(c) => estimates(
                     s,
                     &a.account,
-                    &c.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>(),
+                    &c.split(',')
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>(),
                 ),
-                None => list(s, &a.account, q.space.as_deref(), q.run.as_deref(), now_ms()),
+                None => list(
+                    s,
+                    &a.account,
+                    q.space.as_deref(),
+                    q.run.as_deref(),
+                    now_ms(),
+                ),
             })
         })
         .await?,
@@ -1883,7 +2045,8 @@ async fn post_node(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<NodeB>
 async fn post_claim(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<RunB>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| claim(s, &a.account, &a.device, &b.run, now_ms()))).await?,
+        blocking(move || srv.with_store(|s| claim(s, &a.account, &a.device, &b.run, now_ms())))
+            .await?,
     ))
 }
 
@@ -1895,7 +2058,11 @@ async fn post_alive(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<Stri
 }
 
 /// `GET /v1/sandboxes/{id}/code`: the run's code, for the node it's on.
-async fn get_code(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Result<Response, ApiError> {
+async fn get_code(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
     let (x, t) = blocking(move || {
@@ -1919,7 +2086,12 @@ async fn get_code(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String
         })
     })
     .await?;
-    Ok((StatusCode::OK, [("content-type", "application/gzip")], bytes).into_response())
+    Ok((
+        StatusCode::OK,
+        [("content-type", "application/gzip")],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -1987,7 +2159,10 @@ async fn post_push(
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/v1/sandboxes/providers", get(get_providers).post(post_connect))
+        .route(
+            "/v1/sandboxes/providers",
+            get(get_providers).post(post_connect),
+        )
         .route(
             "/v1/sandboxes/providers/{id}",
             post(post_update).delete(delete_provider),

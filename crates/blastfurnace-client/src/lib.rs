@@ -27,6 +27,7 @@ pub mod discover;
 mod e2ee;
 mod everyday;
 pub mod git_server;
+pub mod isolation;
 pub mod jj;
 pub mod locks;
 pub mod logs;
@@ -36,9 +37,8 @@ mod net;
 mod onboarding;
 mod projects;
 mod readsync;
-pub mod search;
-pub mod isolation;
 pub mod sandbox;
+pub mod search;
 pub mod skills;
 mod timework;
 pub mod tools;
@@ -659,8 +659,6 @@ mod tests_checks;
 #[cfg(test)]
 mod tests_commissions;
 #[cfg(test)]
-mod tests_sandboxes;
-#[cfg(test)]
 mod tests_counter;
 #[cfg(test)]
 mod tests_dashboard;
@@ -690,6 +688,8 @@ mod tests_prheat;
 mod tests_projects;
 #[cfg(test)]
 mod tests_roles;
+#[cfg(test)]
+mod tests_sandboxes;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

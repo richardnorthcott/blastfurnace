@@ -407,14 +407,18 @@ impl Provider for Containers {
 
 /// What a node offers: free.
 pub fn local_sizes() -> Vec<Size> {
-    [("small", 1.0, 2.0), ("default", 2.0, 4.0), ("large", 4.0, 8.0)]
-        .into_iter()
-        .map(|(id, cpus, memory_gb)| Size {
-            id: id.into(),
-            label: format!("{cpus} CPU, {memory_gb} GB"),
-            cpus,
-            memory_gb,
-            micros_per_hour: Some(0),
-        })
-        .collect()
+    [
+        ("small", 1.0, 2.0),
+        ("default", 2.0, 4.0),
+        ("large", 4.0, 8.0),
+    ]
+    .into_iter()
+    .map(|(id, cpus, memory_gb)| Size {
+        id: id.into(),
+        label: format!("{cpus} CPU, {memory_gb} GB"),
+        cpus,
+        memory_gb,
+        micros_per_hour: Some(0),
+    })
+    .collect()
 }

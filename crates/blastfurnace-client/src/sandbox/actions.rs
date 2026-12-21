@@ -54,8 +54,15 @@ fn check_body(c: &Client, r: &Value) -> Result<Value> {
 
 fn agents(r: &Value) -> Vec<String> {
     match &r["agents"] {
-        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
-        Value::String(t) => t.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
+        Value::String(t) => t
+            .split([',', ' '])
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+            .collect(),
         _ => vec![],
     }
 }
@@ -76,15 +83,28 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let mut b = r.clone();
             b.as_object_mut().map(|o| o.remove("action"));
             // A key test takes a while.
-            c.post_long(&sess, "/v1/sandboxes/providers", &b, Duration::from_secs(60))
+            c.post_long(
+                &sess,
+                "/v1/sandboxes/providers",
+                &b,
+                Duration::from_secs(60),
+            )
         }
         "sandbox_update" => {
             let id = s(r, "id")?.to_string();
             let mut b = r.clone();
             b.as_object_mut().map(|o| o.remove("action"));
-            c.post_long(&sess, &format!("/v1/sandboxes/providers/{}", pct(&id)), &b, Duration::from_secs(60))
+            c.post_long(
+                &sess,
+                &format!("/v1/sandboxes/providers/{}", pct(&id)),
+                &b,
+                Duration::from_secs(60),
+            )
         }
-        "sandbox_disconnect" => c.delete(&sess, &format!("/v1/sandboxes/providers/{}", pct(s(r, "id")?))),
+        "sandbox_disconnect" => c.delete(
+            &sess,
+            &format!("/v1/sandboxes/providers/{}", pct(s(r, "id")?)),
+        ),
         "sandbox_check" => {
             ensure!(
                 r["sandbox"].is_null() || r["sandbox"].is_object(),
@@ -99,13 +119,28 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     q.push(format!("{k}={}", pct(v)));
                 }
             }
-            let q = if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) };
+            let q = if q.is_empty() {
+                String::new()
+            } else {
+                format!("?{}", q.join("&"))
+            };
             c.get(&sess, &format!("/v1/sandboxes{q}"), t)
         }
-        "sandbox_stop" => c.post(&sess, &format!("/v1/sandboxes/{}/stop", pct(s(r, "id")?)), &json!({})),
+        "sandbox_stop" => c.post(
+            &sess,
+            &format!("/v1/sandboxes/{}/stop", pct(s(r, "id")?)),
+            &json!({}),
+        ),
         "sandbox_extend" => {
-            let m = r["minutes"].as_i64().context("invalid: minutes is a number")?;
-            c.post_long(&sess, &format!("/v1/sandboxes/{}/extend", pct(s(r, "id")?)), &json!({"minutes": m}), Duration::from_secs(60))
+            let m = r["minutes"]
+                .as_i64()
+                .context("invalid: minutes is a number")?;
+            c.post_long(
+                &sess,
+                &format!("/v1/sandboxes/{}/extend", pct(s(r, "id")?)),
+                &json!({"minutes": m}),
+                Duration::from_secs(60),
+            )
         }
         other => bail!("unknown action {other}"),
     }
@@ -121,7 +156,9 @@ pub(crate) fn agent_start(c: &Client, r: &Value) -> Result<Value> {
         "invalid: give node or sandbox, not both: a sandbox picks its own machine"
     );
     ensure!(
-        r["sandbox"]["provider"].as_str().is_some_and(|p| !p.is_empty()),
+        r["sandbox"]["provider"]
+            .as_str()
+            .is_some_and(|p| !p.is_empty()),
         "invalid: sandbox is {{provider, size?, minutes?, skills?, network?}}"
     );
     let sess = c.require_session()?;
@@ -160,7 +197,11 @@ pub(crate) fn add_estimates(c: &Client, rows: &mut Value) -> Result<()> {
     let ids: Vec<String> = list
         .iter()
         .filter(|x| {
-            x["runs"].as_array().into_iter().flatten().any(|r| r["sandbox"].is_object() && r["sandbox"]["local"] != true)
+            x["runs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| r["sandbox"].is_object() && r["sandbox"]["local"] != true)
         })
         .filter_map(|x| x["id"].as_str().map(str::to_string))
         .collect();

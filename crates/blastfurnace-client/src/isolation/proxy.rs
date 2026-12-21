@@ -102,7 +102,9 @@ fn serve(mut c: TcpStream, hosts: &[String]) -> Result<()> {
     let up = match TcpStream::connect((host, port)) {
         Ok(u) => u,
         Err(_) => {
-            c.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            c.write_all(
+                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )?;
             return Ok(());
         }
     };

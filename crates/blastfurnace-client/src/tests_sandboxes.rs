@@ -88,7 +88,11 @@ fn world(usd_month: Value) -> World {
     register(&ken, &url, "ken", false);
     register(&builder, &url, "builder", true);
     let space = text(&ok(&aiko, json!({"action": "create_space", "name": "Team"}))["space"]);
-    for (h, role) in [("ken", "member"), ("builder", "agent"), ("furnace", "agent")] {
+    for (h, role) in [
+        ("ken", "member"),
+        ("builder", "agent"),
+        ("furnace", "agent"),
+    ] {
         ok(
             &aiko,
             json!({"action": "add_member", "space": space, "handle": h, "role": role}),
@@ -236,7 +240,10 @@ fn a_cloud_sandbox_works_pushes_is_deleted_and_paid_for() {
     w.fake.knobs().agent = format!(
         "cat > /dev/null\nprintf 'hello\\n' > NOTES.md\necho \"Done. key=$ANTHROPIC_API_KEY\"\n"
     );
-    let rows = ok(&w.aiko, json!({"action": "sandbox_providers", "space": w.space}));
+    let rows = ok(
+        &w.aiko,
+        json!({"action": "sandbox_providers", "space": w.space}),
+    );
     let boat = rows
         .as_array()
         .unwrap()
@@ -246,9 +253,20 @@ fn a_cloud_sandbox_works_pushes_is_deleted_and_paid_for() {
         .clone();
     assert_eq!(boat["can_start"], true, "{boat}");
     assert_eq!(boat["status"], "ready");
-    assert!(boat.to_string().find(standin::KEY).is_none(), "the key is never answered");
-    let kinds: Vec<String> = boat["sends"].as_array().unwrap().iter().map(|s| text(&s["kind"])).collect();
-    assert!(kinds.contains(&"code".into()) && kinds.contains(&"ai_key".into()), "{boat}");
+    assert!(
+        boat.to_string().find(standin::KEY).is_none(),
+        "the key is never answered"
+    );
+    let kinds: Vec<String> = boat["sends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| text(&s["kind"]))
+        .collect();
+    assert!(
+        kinds.contains(&"code".into()) && kinds.contains(&"ai_key".into()),
+        "{boat}"
+    );
     let check = ok(
         &w.aiko,
         json!({"action": "sandbox_check", "space": w.space, "agents": ["@builder"], "sandbox": {"provider": w.provider, "minutes": 60}}),
@@ -265,7 +283,10 @@ fn a_cloud_sandbox_works_pushes_is_deleted_and_paid_for() {
     assert_eq!(made["snapshots"], false);
     assert_eq!(made["network"]["inbound"], "boat-only");
     assert!(made["ttlSeconds"].as_u64().unwrap() > 3600);
-    assert!(made["labels"]["blastfurnace.sandbox"].as_str().unwrap().starts_with("sb_"));
+    assert!(made["labels"]["blastfurnace.sandbox"]
+        .as_str()
+        .unwrap()
+        .starts_with("sb_"));
     // Deleted, not stopped.
     assert!(w.fake.live().is_empty());
     // Pushed by the server to a new branch; no forge token went in.
@@ -282,7 +303,13 @@ fn a_cloud_sandbox_works_pushes_is_deleted_and_paid_for() {
     // The thread got the answer, without the key.
     ok(&w.aiko, json!({"action": "sync"}));
     let all = ok(&w.aiko, json!({"action": "runs", "space": w.space}));
-    let r = all.as_array().unwrap().iter().find(|x| x["id"] == run).unwrap().clone();
+    let r = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == run)
+        .unwrap()
+        .clone();
     assert_eq!(r["sandbox"]["state"], "gone", "{r}");
     assert_eq!(r["left"]["pushed"], true, "{r}");
     let tree = ok(&w.aiko, json!({"action": "tree", "post": r["post"]}));
@@ -314,11 +341,20 @@ fn limits_hold_under_concurrent_starts_and_roll_over_with_the_month() {
     // and nothing past the limit starts afterwards either.
     let e = w.start(&w.aiko, json!({"minutes": 60})).unwrap_err();
     assert!(e.to_string().contains("limit"), "{e}");
-    let rows = ok(&w.aiko, json!({"action": "sandbox_providers", "space": w.space}));
-    let p = rows.as_array().unwrap().iter().find(|r| r["id"] == w.provider).unwrap().clone();
+    let rows = ok(
+        &w.aiko,
+        json!({"action": "sandbox_providers", "space": w.space}),
+    );
+    let p = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == w.provider)
+        .unwrap()
+        .clone();
     // A short start still fits, so the provider can start; what's used or
     // reserved shows.
-    assert!(p["used"]["usd_month"].as_f64().unwrap() >= 0.036, "{p}");
+    assert_eq!(p["used"]["running"], 1, "{p}");
     // Last month's sandbox doesn't count this month.
     let month_ago = blastfurnace_proto::now_ms() - 40 * 86_400_000;
     w.srv
@@ -349,7 +385,10 @@ fn a_restart_an_unclear_create_and_failed_deletions_leave_nothing_behind() {
     manager::manual(&srv2);
     manager::reconcile(&srv2).unwrap();
     assert_eq!(w.fake.live().len(), 1, "reconcile keeps what is in use");
-    w.sql("UPDATE srv_sandboxes SET stop = 'Stopped for the test' WHERE run = ?1", &run);
+    w.sql(
+        "UPDATE srv_sandboxes SET stop = 'Stopped for the test' WHERE run = ?1",
+        &run,
+    );
     // Deletion fails twice: shown as failed and still running, then gone.
     let mut seen_failed = false;
     for _ in 0..100 {
@@ -368,7 +407,10 @@ fn a_restart_an_unclear_create_and_failed_deletions_leave_nothing_behind() {
     assert!(w.fake.live().is_empty());
     assert_eq!(w.fake.creates.lock().unwrap().len(), 1);
     // One made by a crash we never recorded: deleted.
-    let instance = w.srv.with_store(|s| blastfurnace_server::sandboxes::instance(s)).unwrap();
+    let instance = w
+        .srv
+        .with_store(|s| blastfurnace_server::sandboxes::instance(s))
+        .unwrap();
     let orphan = w.fake.plant(
         [
             ("blastfurnace.server".to_string(), instance),
@@ -389,17 +431,26 @@ fn the_time_limit_saves_the_work_with_or_without_a_push() {
         let run = run_of(&w.start(&w.aiko, json!({})).unwrap());
         w.drive(|w| w.phase(&run) == "working");
         // Its time is nearly up.
-        w.sql("UPDATE srv_sandboxes SET ends_at = strftime('%s','now') * 1000 + 30000 WHERE run = ?1", &run);
+        w.sql(
+            "UPDATE srv_sandboxes SET ends_at = strftime('%s','now') * 1000 + 30000 WHERE run = ?1",
+            &run,
+        );
         w.drive(|w| w.phase(&run) == "done");
         let row = w.row(&run);
         assert_eq!(w.run_state(&run), "failed");
         if fail_push {
             assert_eq!(row["left"]["pushed"], false, "{row}");
             assert_eq!(row["left"]["uncommitted"], true, "{row}");
-            assert!(row["left"]["patch"].as_str().unwrap().starts_with("f_"), "{row}");
+            assert!(
+                row["left"]["patch"].as_str().unwrap().starts_with("f_"),
+                "{row}"
+            );
         } else {
             assert_eq!(row["left"]["pushed"], true, "{row}");
-            assert!(row["left"]["branch"].as_str().unwrap().starts_with("blastfurnace/"));
+            assert!(row["left"]["branch"]
+                .as_str()
+                .unwrap()
+                .starts_with("blastfurnace/"));
         }
     }
     assert!(w.fake.live().is_empty());
@@ -436,7 +487,10 @@ fn starts_that_must_be_refused_are() {
     assert!(e.to_string().contains("forbidden"), "{e}");
     // An encrypted space doesn't send its code or words to a cloud.
     let sealed = text(
-        &ok(&w.aiko, json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}))["space"],
+        &ok(
+            &w.aiko,
+            json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+        )["space"],
     );
     ok(
         &w.aiko,
@@ -474,7 +528,10 @@ fn a_revoked_skill_or_a_stopped_commission_ends_the_sandbox() {
     let id: String = w
         .srv
         .with_store(|s| {
-            Ok(s.conn().query_row("SELECT id FROM srv_sandboxes WHERE run = ?1", [&run], |r| r.get(0))?)
+            Ok(s.conn()
+                .query_row("SELECT id FROM srv_sandboxes WHERE run = ?1", [&run], |r| {
+                    r.get(0)
+                })?)
         })
         .unwrap();
     w.srv
@@ -485,18 +542,31 @@ fn a_revoked_skill_or_a_stopped_commission_ends_the_sandbox() {
         .unwrap();
     w.drive(|w| w.phase(&run) == "done");
     assert_eq!(w.run_state(&run), "failed");
-    assert!(w.row(&run)["error"].as_str().unwrap_or("").contains("deploy"), "{}", w.row(&run));
+    assert!(
+        w.row(&run)["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("deploy"),
+        "{}",
+        w.row(&run)
+    );
     assert!(w.fake.live().is_empty());
 
     // Stopping a commission stops its sandboxes.
     let cm = text(
-        &ok(&w.aiko, json!({"action": "commission", "space": w.space, "title": "V2", "brief": "Ship"}))["commission"],
+        &ok(
+            &w.aiko,
+            json!({"action": "commission", "space": w.space, "title": "V2", "brief": "Ship"}),
+        )["commission"],
     );
     let req = json!({"action": "agent_start", "space": w.space, "ask": "Go", "agents": ["builder"],
                      "commission": cm, "sandbox": {"provider": w.provider}});
     let run = run_of(&ok(&w.aiko, req));
     w.drive(|w| w.phase(&run) == "working");
-    ok(&w.aiko, json!({"action": "commission_control", "commission": cm, "do": "stop"}));
+    ok(
+        &w.aiko,
+        json!({"action": "commission_control", "commission": cm, "do": "stop"}),
+    );
     w.drive(|w| w.phase(&run) == "done");
     assert_eq!(w.run_state(&run), "stopped");
     assert!(w.fake.live().is_empty());
@@ -515,12 +585,21 @@ fn isolation_floors_policies_and_refusals() {
     assert_eq!(st["minimum"], "account");
     assert_eq!(st["allow_none"], false);
     assert_eq!(st["can_change"], false);
-    assert_eq!(ok(&w.aiko, json!({"action": "isolation_settings"}))["can_change"], true);
+    assert_eq!(
+        ok(&w.aiko, json!({"action": "isolation_settings"}))["can_change"],
+        true
+    );
     let e = err(&w.ken, json!({"action": "isolation_set", "minimum": "vm"}));
     assert!(e.to_string().contains("forbidden"), "{e}");
-    let e = err(&w.aiko, json!({"action": "isolation_set", "minimum": "none"}));
+    let e = err(
+        &w.aiko,
+        json!({"action": "isolation_set", "minimum": "none"}),
+    );
     assert!(e.to_string().contains("allow_none"), "{e}");
-    let st = ok(&w.aiko, json!({"action": "isolation_set", "minimum": "process"}));
+    let st = ok(
+        &w.aiko,
+        json!({"action": "isolation_set", "minimum": "process"}),
+    );
     assert_eq!(st["minimum"], "process");
 
     // The server's floor for every agent, then a looser space policy.
@@ -535,12 +614,19 @@ fn isolation_floors_policies_and_refusals() {
                "max_minutes": 600, "credentials": ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"],
                "files": {"write": ["src"]}}),
     );
-    let p = ok(&w.ken, json!({"action": "agent_policy", "agent": "@builder", "space": w.space}));
+    let p = ok(
+        &w.ken,
+        json!({"action": "agent_policy", "agent": "@builder", "space": w.space}),
+    );
     assert_eq!(p["policy"]["network"], "open", "the space's own, as set");
     assert_eq!(p["effective"]["network"], "none", "the floor holds");
     assert_eq!(p["effective"]["max_minutes"], 30);
     assert_eq!(p["effective"]["credentials"], json!(["GITHUB_TOKEN"]));
-    assert_eq!(p["effective"]["files"]["write"], json!(["src"]), "the space tightened it");
+    assert_eq!(
+        p["effective"]["files"]["write"],
+        json!(["src"]),
+        "the space tightened it"
+    );
     assert_eq!(p["effective"]["isolation_min"], "process");
     assert_eq!(p["floor"], "process");
     assert_eq!(p["credentials_available"], json!(["GITHUB_TOKEN"]));
@@ -551,8 +637,14 @@ fn isolation_floors_policies_and_refusals() {
         &w.builder,
         json!({"action": "agent_policy_set", "agent": "@builder", "space": w.space, "network": "open"}),
     );
-    assert!(e.to_string().contains("own policy") || e.to_string().contains("agent"), "{e}");
-    let e = err(&w.builder, json!({"action": "agent_policy_set", "agent": "*", "network": "open"}));
+    assert!(
+        e.to_string().contains("own policy") || e.to_string().contains("agent"),
+        "{e}"
+    );
+    let e = err(
+        &w.builder,
+        json!({"action": "agent_policy_set", "agent": "*", "network": "open"}),
+    );
     assert!(e.to_string().contains("forbidden"), "{e}");
     let mcp = crate::mcp::handle(
         &w.aiko,
@@ -568,7 +660,10 @@ fn isolation_floors_policies_and_refusals() {
         json!({"action": "agent_policy_set", "agent": "@builder", "space": w.space, "network": "open"}),
     );
     assert!(e.to_string().contains("admins"), "{e}");
-    let p = ok(&w.aiko, json!({"action": "agent_policy", "agent": "@builder", "space": w.space}));
+    let p = ok(
+        &w.aiko,
+        json!({"action": "agent_policy", "agent": "@builder", "space": w.space}),
+    );
     assert_eq!(p["effective"]["network"], "none");
 
     // No node here can keep a run apart: the check says so before
@@ -587,13 +682,22 @@ fn isolation_floors_policies_and_refusals() {
                               "gaps": ["can't cap memory"]}]}),
     );
     let nodes = ok(&w.aiko, json!({"action": "nodes", "space": w.space}));
-    assert_eq!(nodes[0]["isolation"][0]["backend"], "sandbox-exec");
+    let mac = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "Mac")
+        .unwrap();
+    assert_eq!(mac["isolation"][0]["backend"], "sandbox-exec");
     let c = ok(
         &w.aiko,
         json!({"action": "sandbox_check", "space": w.space, "agents": ["@builder"], "ask": "x"}),
     );
     assert_eq!(c["can_start"], true, "{c}");
     assert_eq!(c["isolation"], "process");
-    assert_eq!(c["enforced_preview"]["isolation"]["backend"], "sandbox-exec");
+    assert_eq!(
+        c["enforced_preview"]["isolation"]["backend"],
+        "sandbox-exec"
+    );
     assert_eq!(c["gaps"][0]["text"], "can't cap memory");
 }

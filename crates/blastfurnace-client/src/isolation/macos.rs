@@ -63,7 +63,10 @@ impl Backend for SandboxExec {
         let network = plan.policy.network_or_default();
         let mut gaps: Vec<String> = SBX_GAPS.iter().map(|g| g.to_string()).collect();
         for d in &plan.extra_read {
-            gaps.push(format!("readable outside the checkout: {} (the agent's own program)", tilde(d)));
+            gaps.push(format!(
+                "readable outside the checkout: {} (the agent's own program)",
+                tilde(d)
+            ));
         }
         Ok(Prepared {
             prefix: vec![SANDBOX_EXEC.into(), "-f".into(), file.display().to_string()],
@@ -167,7 +170,11 @@ impl Account {
     /// The account named by `BLASTFURNACE_AGENT_ACCOUNT`, or
     /// `blastfurnace-agent`.
     pub fn from_env() -> Self {
-        let ok = |n: &String| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+        let ok = |n: &String| {
+            !n.is_empty()
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        };
         Self {
             name: std::env::var("BLASTFURNACE_AGENT_ACCOUNT")
                 .ok()
@@ -185,7 +192,11 @@ impl Account {
         Command::new("/usr/bin/id")
             .arg("-Gn")
             .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().any(|g| g == self.group))
+            .is_ok_and(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .any(|g| g == self.group)
+            })
     }
 
     fn exists(&self) -> bool {
@@ -299,8 +310,17 @@ impl Backend for Account {
 /// Gives `dir` and what's in it to `group`, readable and writable by it
 /// and no one else but the owner.
 fn share_with_group(dir: &Path, group: &str) -> Result<()> {
-    let ok = Command::new("/usr/bin/chgrp").arg("-R").arg(group).arg(dir).status()?.success()
-        && Command::new("/bin/chmod").args(["-R", "g+rwX,o-rwx"]).arg(dir).status()?.success();
+    let ok = Command::new("/usr/bin/chgrp")
+        .arg("-R")
+        .arg(group)
+        .arg(dir)
+        .status()?
+        .success()
+        && Command::new("/bin/chmod")
+            .args(["-R", "g+rwX,o-rwx"])
+            .arg(dir)
+            .status()?
+            .success();
     anyhow::ensure!(ok, "couldn't share the run's folder with the group {group}");
     Ok(())
 }

@@ -64,15 +64,27 @@ fn space_admins_set_policies_agents_never() {
     join(&mut s, &aiko, &bot, Role::Agent);
     join(&mut s, &aiko, &bot2, Role::Agent);
     // A member isn't an admin.
-    let e = s.host_apply(&ken.ev(S, set(&bot, tight()))).unwrap_err().to_string();
+    let e = s
+        .host_apply(&ken.ev(S, set(&bot, tight())))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("space admins"), "{e}");
     // An agent can't set its own, nor another agent's.
-    let e = s.host_apply(&bot.ev(S, set(&bot, Policy::default()))).unwrap_err().to_string();
+    let e = s
+        .host_apply(&bot.ev(S, set(&bot, Policy::default())))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("an agent can't"), "{e}");
-    let e = s.host_apply(&bot.ev(S, set(&bot2, Policy::default()))).unwrap_err().to_string();
+    let e = s
+        .host_apply(&bot.ev(S, set(&bot2, Policy::default())))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("an agent can't"), "{e}");
     // A person isn't given a policy.
-    let e = s.host_apply(&aiko.ev(S, set(&ken, tight()))).unwrap_err().to_string();
+    let e = s
+        .host_apply(&aiko.ev(S, set(&ken, tight())))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("isn't an agent"), "{e}");
     // The owner sets one; a bad path is refused before it's applied.
     s.host_apply(&aiko.ev(S, set(&bot, tight()))).unwrap();
@@ -95,7 +107,10 @@ fn space_admins_set_policies_agents_never() {
     for e in &log {
         replica.replica_apply(e).unwrap();
     }
-    assert_eq!(replica.agent_policies(S, None).unwrap(), s.agent_policies(S, None).unwrap());
+    assert_eq!(
+        replica.agent_policies(S, None).unwrap(),
+        s.agent_policies(S, None).unwrap()
+    );
 
     // An agent's policy event is refused by a replica even if a host
     // passed it on.
@@ -104,7 +119,10 @@ fn space_admins_set_policies_agents_never() {
     entry.event = bot.ev(S, set(&bot, Policy::default()));
     let e = replica.replica_apply(&entry).unwrap_err().to_string();
     assert!(e.contains("an agent can't"), "{e}");
-    assert_eq!(replica.agent_policies(S, Some(&bot.id)).unwrap()[0].policy, tight());
+    assert_eq!(
+        replica.agent_policies(S, Some(&bot.id)).unwrap()[0].policy,
+        tight()
+    );
 }
 
 #[test]
@@ -149,7 +167,11 @@ fn nodes_show_their_isolation() {
 fn only_the_node_says_what_it_enforced_and_it_stays() {
     use blastfurnace_proto::policy::{Enforced, Gap};
     let mut s = Store::memory().unwrap();
-    let (aiko, ken, bot) = (User::new(&s, "aiko"), User::new(&s, "ken"), User::new(&s, "bot"));
+    let (aiko, ken, bot) = (
+        User::new(&s, "aiko"),
+        User::new(&s, "ken"),
+        User::new(&s, "bot"),
+    );
     agent(&s, &bot);
     space(&mut s, &aiko, S);
     join(&mut s, &aiko, &ken, Role::Member);
@@ -182,7 +204,10 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
     ))
     .unwrap();
     let mut e = Enforced::new(Level::Process, "sandbox-exec", "none");
-    e.gaps.push(Gap::because("memory_gb isn't enforced", "sandbox-exec can't enforce it"));
+    e.gaps.push(Gap::because(
+        "memory_gb isn't enforced",
+        "sandbox-exec can't enforce it",
+    ));
     let say = |state: &str, enforced: Option<Enforced>| Op::RunSandbox {
         run: "r_i".into(),
         sandbox: "iso_i".into(),
@@ -195,10 +220,16 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
         enforced,
     };
     // Not who asked, nor the agent: only the node.
-    let err = s.host_apply(&aiko.ev(S, say("running", Some(e.clone())))).unwrap_err().to_string();
+    let err = s
+        .host_apply(&aiko.ev(S, say("running", Some(e.clone()))))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("only the node"), "{err}");
-    assert!(s.host_apply(&bot.ev(S, say("running", Some(e.clone())))).is_err());
-    s.host_apply(&ken.ev(S, say("running", Some(e.clone())))).unwrap();
+    assert!(s
+        .host_apply(&bot.ev(S, say("running", Some(e.clone()))))
+        .is_err());
+    s.host_apply(&ken.ev(S, say("running", Some(e.clone()))))
+        .unwrap();
     // "gone" without it keeps what was enforced.
     s.host_apply(&ken.ev(S, say("gone", None))).unwrap();
     let w = s.run_work("r_i").unwrap();

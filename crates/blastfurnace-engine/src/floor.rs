@@ -13,8 +13,8 @@
 use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunLeft, RunState,
-    RunStep,
+    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunLeft,
+    RunState, RunStep,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};

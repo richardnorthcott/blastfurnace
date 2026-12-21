@@ -47,25 +47,50 @@ fn a_node_that_cant_meet_the_minimum_refuses() {
     ];
     let s = Settings::default();
     // The strongest ready one by default.
-    assert_eq!(choose(&all, &s, &Policy::default()).unwrap().level(), Level::Process);
+    assert_eq!(
+        choose(&all, &s, &Policy::default()).unwrap().level(),
+        Level::Process
+    );
     // A minimum above what's ready: refused, saying why.
     let p = policy(serde_json::json!({"isolation_min": "vm"}));
     let e = choose(&all, &s, &p).err().unwrap();
-    assert!(e.contains("level vm or stronger") && e.contains("not here"), "{e}");
+    assert!(
+        e.contains("level vm or stronger") && e.contains("not here"),
+        "{e}"
+    );
     // The server's minimum counts the same.
-    let s2 = Settings { minimum: Level::Container, ..Default::default() };
+    let s2 = Settings {
+        minimum: Level::Container,
+        ..Default::default()
+    };
     assert!(choose(&all, &s2, &Policy::default()).is_err());
     // None only when an admin allowed it, and then only if asked for.
     let only_none: Vec<Box<dyn Backend>> = vec![Box::new(Fake(Level::None, true, false))];
     assert!(choose(&only_none, &s, &Policy::default()).is_err());
-    let allow = Settings { minimum: Level::None, allow_none: true, default: None };
-    assert_eq!(choose(&only_none, &allow, &Policy::default()).unwrap().level(), Level::None);
+    let allow = Settings {
+        minimum: Level::None,
+        allow_none: true,
+        default: None,
+    };
+    assert_eq!(
+        choose(&only_none, &allow, &Policy::default())
+            .unwrap()
+            .level(),
+        Level::None
+    );
     // network none needs a backend that really cuts it.
     let off = policy(serde_json::json!({"network": "none"}));
     assert!(choose(&only_none, &allow, &off).is_err());
     // A default the node has is used.
-    let d = Settings { default: Some(Level::None), minimum: Level::None, allow_none: true };
-    assert_eq!(choose(&all, &d, &Policy::default()).unwrap().level(), Level::None);
+    let d = Settings {
+        default: Some(Level::None),
+        minimum: Level::None,
+        allow_none: true,
+    };
+    assert_eq!(
+        choose(&all, &d, &Policy::default()).unwrap().level(),
+        Level::None
+    );
 }
 
 #[test]
@@ -85,12 +110,17 @@ fn credentials_only_those_named() {
     let names: Vec<&str> = e.iter().map(|(k, _)| k.as_str()).collect();
     assert!(!names.contains(&"GITHUB_TOKEN") && !names.contains(&"AWS_SECRET_ACCESS_KEY"));
     assert!(!names.contains(&"SSH_AUTH_SOCK") && given.is_empty());
-    assert!(e.contains(&("HOME".into(), "/tmp/run-home".into())), "its own home, not the node's");
+    assert!(
+        e.contains(&("HOME".into(), "/tmp/run-home".into())),
+        "its own home, not the node's"
+    );
     let p = policy(serde_json::json!({"credentials": ["GITHUB_TOKEN", "NOT_SET"]}));
     let (e, given) = run_env(&p, home, &lookup);
     assert_eq!(given, vec!["GITHUB_TOKEN".to_string()]);
     assert!(e.iter().any(|(k, _)| k == "GITHUB_TOKEN"));
-    assert!(!e.iter().any(|(k, _)| k == "AWS_SECRET_ACCESS_KEY" || k == "NOT_SET"));
+    assert!(!e
+        .iter()
+        .any(|(k, _)| k == "AWS_SECRET_ACCESS_KEY" || k == "NOT_SET"));
     // A credential can't overwrite HOME.
     let p = policy(serde_json::json!({"credentials": ["HOME"]}));
     let (e, _) = run_env(&p, home, &lookup);
@@ -99,7 +129,11 @@ fn credentials_only_those_named() {
 
 #[test]
 fn proxy_allows_only_named_hosts() {
-    let hosts = vec!["api.anthropic.com".to_string(), "*.example.org".into(), "localhost:8080".into()];
+    let hosts = vec![
+        "api.anthropic.com".to_string(),
+        "*.example.org".into(),
+        "localhost:8080".into(),
+    ];
     assert!(proxy::allowed(&hosts, "api.anthropic.com", 443));
     assert!(proxy::allowed(&hosts, "API.Anthropic.com.", 443));
     assert!(!proxy::allowed(&hosts, "api.anthropic.com", 80));
@@ -120,7 +154,10 @@ fn proxy_allows_only_named_hosts() {
     write!(c, "CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
     let mut got = String::new();
     c.read_to_string(&mut got).unwrap();
-    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("hello"), "{got}");
+    assert!(
+        got.starts_with("HTTP/1.1 200") && got.ends_with("hello"),
+        "{got}"
+    );
     let mut c = std::net::TcpStream::connect(("127.0.0.1", px.port())).unwrap();
     write!(c, "CONNECT 127.0.0.1:1 HTTP/1.1\r\n\r\n").unwrap();
     let mut got = String::new();
@@ -152,7 +189,11 @@ fn seccomp_filter_refuses_what_it_lists() {
         assert_eq!(run(&prog, 0x4000_0003, 101), RET_KILL);
     }
     let x = for_arch(AUDIT_ARCH_X86_64).unwrap();
-    assert_eq!(run(&x, AUDIT_ARCH_X86_64, 0x4000_0000), RET_EPERM, "x32 calls refused");
+    assert_eq!(
+        run(&x, AUDIT_ARCH_X86_64, 0x4000_0000),
+        RET_EPERM,
+        "x32 calls refused"
+    );
     assert!(for_arch(0x1234).is_none());
 }
 
@@ -171,7 +212,9 @@ fn bubblewrap_arguments() {
     let pl = plan(
         Path::new("/srv/work/run1"),
         Path::new("/srv/work/run1-home"),
-        policy(serde_json::json!({"files": {"read": ["."], "write": ["src"]}, "processes": 64, "memory_gb": 2})),
+        policy(
+            serde_json::json!({"files": {"read": ["."], "write": ["src"]}, "processes": 64, "memory_gb": 2}),
+        ),
     );
     let a = linux::args(&pl, true);
     let s = a.join(" ");
@@ -181,7 +224,11 @@ fn bubblewrap_arguments() {
     assert!(s.contains("--bind /srv/work/run1-home /srv/work/run1-home"));
     assert!(s.contains("--seccomp 3") && s.ends_with("--"));
     assert!(!s.contains("/home") && !s.contains("/root") && !s.contains("--bind / "));
-    assert!(s.contains("--cap-drop ALL") && s.contains("--die-with-parent") && s.contains("--unshare-pid"));
+    assert!(
+        s.contains("--cap-drop ALL")
+            && s.contains("--die-with-parent")
+            && s.contains("--unshare-pid")
+    );
     // The ro bind of the checkout comes before the writable one, so it wins.
     let ro = a.iter().position(|x| x == "/srv/work/run1").unwrap();
     let rw = a.iter().position(|x| x == "/srv/work/run1/src").unwrap();
@@ -193,7 +240,8 @@ fn bubblewrap_arguments() {
 
 #[test]
 fn windows_sandbox_configuration() {
-    let p = policy(serde_json::json!({"network": "none", "memory_gb": 8, "files": {"write": ["."]}}));
+    let p =
+        policy(serde_json::json!({"network": "none", "memory_gb": 8, "files": {"write": ["."]}}));
     let w = windows::wsb(Path::new(r"C:\work\run & <1>"), &p, "agent.exe --ask \"x\"");
     assert!(w.contains("<Networking>Disable</Networking>"));
     assert!(w.contains("<MemoryInMB>8192</MemoryInMB>"));
@@ -201,8 +249,14 @@ fn windows_sandbox_configuration() {
     assert!(w.contains("<ReadOnly>false</ReadOnly>"));
     assert!(w.contains("<Command>agent.exe --ask &quot;x&quot;</Command>"));
     assert!(w.contains("<ClipboardRedirection>Disable</ClipboardRedirection>"));
-    let ro = windows::wsb(Path::new("C:\\w"), &policy(serde_json::json!({"files": {"write": ["src"]}})), "a");
-    assert!(ro.contains("<ReadOnly>true</ReadOnly>") && ro.contains("<Networking>Enable</Networking>"));
+    let ro = windows::wsb(
+        Path::new("C:\\w"),
+        &policy(serde_json::json!({"files": {"write": ["src"]}})),
+        "a",
+    );
+    assert!(
+        ro.contains("<ReadOnly>true</ReadOnly>") && ro.contains("<Networking>Enable</Networking>")
+    );
     let o = windows::WindowsSandbox.offer();
     assert!(!o.ready && o.gaps.iter().any(|g| g.contains("not yet tried")));
 }
@@ -215,10 +269,17 @@ fn sandbox_exec_profile_text() {
         policy(serde_json::json!({"network": "ai_only"})),
     );
     let p = macos::profile(&pl, Some(4242)).unwrap();
-    assert!(p.contains("(subpath \"/nonexistent/co\\\"x\")"), "quotes escaped: {p}");
+    assert!(
+        p.contains("(subpath \"/nonexistent/co\\\"x\")"),
+        "quotes escaped: {p}"
+    );
     assert!(p.contains("(remote tcp \"localhost:4242\")"));
     assert!(p.contains("(deny file-write*)") && p.contains("com.apple.SecurityServer"));
-    let off = plan(Path::new("/a"), Path::new("/b"), policy(serde_json::json!({"network": "none"})));
+    let off = plan(
+        Path::new("/a"),
+        Path::new("/b"),
+        policy(serde_json::json!({"network": "none"})),
+    );
     let p = macos::profile(&off, None).unwrap();
     assert!(p.contains("(deny network*)") && !p.contains("remote tcp"));
 }
@@ -271,7 +332,10 @@ fn sandbox_exec_really_blocks() {
     assert!(text.contains("blocked-read"), "{text}");
     assert!(text.contains("blocked-net"), "{text}");
     assert!(!outside.join("escape.txt").exists());
-    assert_eq!(std::fs::read_to_string(co.join("inside.txt")).unwrap(), "in\n");
+    assert_eq!(
+        std::fs::read_to_string(co.join("inside.txt")).unwrap(),
+        "in\n"
+    );
     assert_eq!(w.enforced.network, "none");
     // Without the sandbox the same connection works: the test is real.
     let plain = Command::new("/usr/bin/nc")
@@ -280,19 +344,35 @@ fn sandbox_exec_really_blocks() {
         .unwrap();
     assert!(plain.success());
     drop(w);
-    assert!(!root_path.join("home").exists(), "the run's home is removed after");
+    assert!(
+        !root_path.join("home").exists(),
+        "the run's home is removed after"
+    );
     // ai_only: the host filter is the only way out, and it refuses others.
     p.network = Some(Network::Named(NetworkKind::AiOnly));
     let pl = plan(&co, &root_path.join("home2"), p);
     let w = Wrapper::new(&macos::SandboxExec, &pl, &|k| std::env::var(k).ok()).unwrap();
-    let px = w.env.iter().find(|(k, _)| k == "HTTPS_PROXY").unwrap().1.clone();
+    let px = w
+        .env
+        .iter()
+        .find(|(k, _)| k == "HTTPS_PROXY")
+        .unwrap()
+        .1
+        .clone();
     let px_port = px.rsplit(':').next().unwrap().to_string();
     let script = format!(
         "(/usr/bin/nc -z -w 2 127.0.0.1 {port}) 2>/dev/null && echo direct || echo blocked-direct; \
          (/usr/bin/nc -z -w 2 127.0.0.1 {px_port}) 2>/dev/null && echo proxy-reachable"
     );
-    let out = w.command("/bin/sh", &["-c".into(), script]).current_dir(&co).output().unwrap();
+    let out = w
+        .command("/bin/sh", &["-c".into(), script])
+        .current_dir(&co)
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("blocked-direct") && text.contains("proxy-reachable"), "{text}");
+    assert!(
+        text.contains("blocked-direct") && text.contains("proxy-reachable"),
+        "{text}"
+    );
     assert_eq!(w.enforced.network, "ai_only");
 }

@@ -35,7 +35,8 @@ fn policy_of(r: &Value) -> Result<Policy> {
             m.insert(k.to_string(), v.clone());
         }
     }
-    let p: Policy = serde_json::from_value(Value::Object(m)).map_err(|e| anyhow!("invalid: {e}"))?;
+    let p: Policy =
+        serde_json::from_value(Value::Object(m)).map_err(|e| anyhow!("invalid: {e}"))?;
     p.validate()?;
     Ok(p)
 }
@@ -87,12 +88,25 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 // never for themselves).
                 Some(space) => {
                     ensure!(agent != "*", "invalid: name one agent for a space's policy");
-                    ensure!(agent != sess.account, "forbidden: no one sets their own policy");
-                    c.submit_now(space, Op::AgentPolicySet { agent: agent.clone(), policy })?;
+                    ensure!(
+                        agent != sess.account,
+                        "forbidden: no one sets their own policy"
+                    );
+                    c.submit_now(
+                        space,
+                        Op::AgentPolicySet {
+                            agent: agent.clone(),
+                            policy,
+                        },
+                    )?;
                     Ok(json!({"agent": agent, "space": space, "ok": true}))
                 }
                 // Server-wide: the floor, kept by the server.
-                None => c.post(&sess, "/v1/isolation/policy", &json!({"agent": agent, "policy": policy})),
+                None => c.post(
+                    &sess,
+                    "/v1/isolation/policy",
+                    &json!({"agent": agent, "policy": policy}),
+                ),
             }
         }
         _ => Err(anyhow!("unknown action {action}")),

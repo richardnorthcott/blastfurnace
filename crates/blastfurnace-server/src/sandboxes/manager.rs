@@ -20,8 +20,8 @@
 //! threads of their own, one per sandbox at a time.
 
 use super::{
-    branch_for, commit_message, cost_of, harness, of_run, prov, provs, renew, sb,
-    wanted_skills, Prov, Sb, LIVE, RESERVE_MS,
+    branch_for, commit_message, cost_of, harness, of_run, prov, provs, renew, sb, wanted_skills,
+    Prov, Sb, LIVE, RESERVE_MS,
 };
 use crate::Shared;
 use anyhow::{anyhow, bail, Context, Result};
@@ -235,7 +235,11 @@ pub fn tick(srv: &Shared, inline: bool) -> Result<()> {
             step(srv, &id)?;
             continue;
         }
-        if !BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone()) {
+        if !BUSY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone())
+        {
             continue;
         }
         let s2 = srv.clone();
@@ -394,7 +398,13 @@ fn set_phase(srv: &Shared, id: &str, phase: &str, state: Option<&str>) -> Result
 
 // MARK: Events
 
-fn run_set(srv: &Shared, x: &Sb, state: RunState, summary: &str, result: Option<String>) -> Result<()> {
+fn run_set(
+    srv: &Shared,
+    x: &Sb,
+    state: RunState,
+    summary: &str,
+    result: Option<String>,
+) -> Result<()> {
     let r = srv.with_store(|s| s.run(&x.run))?.context("no run")?;
     srv.apply_as_bot(
         &x.space,
@@ -413,7 +423,11 @@ fn run_set(srv: &Shared, x: &Sb, state: RunState, summary: &str, result: Option<
 }
 
 fn say(srv: &Shared, x: &Sb, state: &str) {
-    let x = srv.with_store(|s| sb(s, &x.id)).ok().flatten().unwrap_or_else(|| x.clone());
+    let x = srv
+        .with_store(|s| sb(s, &x.id))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| x.clone());
     let inbound_closed = srv
         .with_store(|s| super::prov(s, &x.provider))
         .ok()
@@ -519,7 +533,9 @@ fn release(srv: &Shared, x: &Sb, why: &str, fail_run: bool) -> Result<Next> {
 fn step_cloud(srv: &Shared, x: &Sb) -> Result<Next> {
     let now = now_ms();
     let device = srv.bot.key.public().id();
-    let p = srv.with_store(|s| prov(s, &x.provider))?.context("no provider")?;
+    let p = srv
+        .with_store(|s| prov(s, &x.provider))?
+        .context("no provider")?;
     match x.phase.as_str() {
         "reserved" => {
             let r = srv.with_store(|s| s.run(&x.run))?;
@@ -541,7 +557,9 @@ fn step_cloud(srv: &Shared, x: &Sb) -> Result<Next> {
             }
             let space: String = srv.with_store(|s| {
                 Ok(s.conn()
-                    .query_row("SELECT space FROM runs WHERE id = ?1", [&x.run], |q| q.get(0))?)
+                    .query_row("SELECT space FROM runs WHERE id = ?1", [&x.run], |q| {
+                        q.get(0)
+                    })?)
             })?;
             srv.with_store(|s| {
                 s.conn().execute(
@@ -641,7 +659,9 @@ fn step_cloud(srv: &Shared, x: &Sb) -> Result<Next> {
                 Status::Starting if now - x.started_at.unwrap_or(now) < BOOT_MS => {
                     return Ok(Next::At(now + 2_000))
                 }
-                Status::Starting => return fail_to_delete(srv, x, "The sandbox didn't start in time"),
+                Status::Starting => {
+                    return fail_to_delete(srv, x, "The sandbox didn't start in time")
+                }
                 Status::Stopped(st) => {
                     return fail_to_delete(srv, x, &format!("The sandbox stopped ({st})"))
                 }
@@ -674,7 +694,13 @@ fn step_cloud(srv: &Shared, x: &Sb) -> Result<Next> {
                 Ok(())
             })?;
             say(srv, x, "running");
-            let _ = run_set(srv, x, RunState::Running, "Working on it in a sandbox", None);
+            let _ = run_set(
+                srv,
+                x,
+                RunState::Running,
+                "Working on it in a sandbox",
+                None,
+            );
             Ok(Next::At(now + 3_000))
         }
         "working" => {
@@ -859,7 +885,9 @@ fn ending(srv: &Shared, x: &Sb, why: &str) -> Result<Next> {
 
 /// The prompt, skills, code and AI key that go in.
 fn build_job(srv: &Shared, x: &Sb) -> Result<Job> {
-    let (command, env, _) = srv.with_store(|s| Ok(harness(s))).and_then(|r| r.map_err(|e| anyhow!(e)))?;
+    let (command, env, _) = srv
+        .with_store(|s| Ok(harness(s)))
+        .and_then(|r| r.map_err(|e| anyhow!(e)))?;
     let (skills, prompt, target, repo) = srv.with_store(|s| {
         // Approved and granted now: checked again, signatures too.
         let company = crate::dht::company_id(s)?;
@@ -877,7 +905,9 @@ fn build_job(srv: &Shared, x: &Sb) -> Result<Job> {
         }
         for need in wanted_skills(s, x) {
             if !skills.iter().any(|(st, _)| st.name == need) {
-                bail!("forbidden: the skill {need} isn't approved and granted to this agent any more");
+                bail!(
+                    "forbidden: the skill {need} isn't approved and granted to this agent any more"
+                );
             }
         }
         let prompt = prompt_for(srv, s, x)?;
@@ -916,10 +946,11 @@ fn build_job(srv: &Shared, x: &Sb) -> Result<Job> {
 fn prompt_for(srv: &Shared, s: &Store, x: &Sb) -> Result<String> {
     let r = s.run(&x.run)?.context("no run")?;
     let detail = s.tree(&srv.bot.account, &x.post, None, Some(64))?;
-    let fence = |card: Option<&serde_json::Value>, text: &str| match crate::guard::untrusted_card(card) {
-        Some(src) => crate::guard::untrusted(&src, text),
-        None => text.to_string(),
-    };
+    let fence =
+        |card: Option<&serde_json::Value>, text: &str| match crate::guard::untrusted_card(card) {
+            Some(src) => crate::guard::untrusted(&src, text),
+            None => text.to_string(),
+        };
     let mut p = format!(
         "You are {}, an apprentice on a team using Blastfurnace, working in a sandbox made for this one job. \
          The code, if there is any, is in the folder you start in. Change what the thread asks for; what you change \
@@ -959,10 +990,17 @@ fn prompt_for(srv: &Shared, s: &Store, x: &Sb) -> Result<String> {
 fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
     let why = x.stop.clone().unwrap_or_default();
     let remote = x.remote.as_deref().context("no machine")?;
-    let key = srv.with_store(|s| s.meta_get("ai_key"))?.unwrap_or_default();
+    let key = srv
+        .with_store(|s| s.meta_get("ai_key"))?
+        .unwrap_or_default();
     let clean = |t: &str| -> String {
-        let t = if key.len() >= 8 { t.replace(&key, "[redacted]") } else { t.to_string() };
-        srv.with_store(|s| Ok(crate::guard::outbound(s, &t))).unwrap_or_default()
+        let t = if key.len() >= 8 {
+            t.replace(&key, "[redacted]")
+        } else {
+            t.to_string()
+        };
+        srv.with_store(|s| Ok(crate::guard::outbound(s, &t)))
+            .unwrap_or_default()
     };
     let mut left = RunLeft::default();
     let mut notes: Vec<String> = vec![];
@@ -971,7 +1009,10 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
         Ok(w) => Some(w),
         Err(e) => {
             left.uncommitted = true;
-            notes.push(format!("Its work couldn't be taken out of the sandbox: {}.", clean(&format!("{e:#}"))));
+            notes.push(format!(
+                "Its work couldn't be taken out of the sandbox: {}.",
+                clean(&format!("{e:#}"))
+            ));
             None
         }
     };
@@ -999,14 +1040,19 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
         }
     }
     if let Some(b) = &left.branch {
-        notes.push(format!("The work is on the branch `{b}`, waiting for review."));
+        notes.push(format!(
+            "The work is on the branch `{b}`, waiting for review."
+        ));
     }
     let exit: Option<i32> = why.strip_prefix("exit:").and_then(|c| c.parse().ok());
     let mut body = work.as_ref().map(|w| clean(&w.output)).unwrap_or_default();
     if exit.is_some_and(|c| c != 0) {
         if let Some(w) = &work {
             if !w.errors.trim().is_empty() {
-                body.push_str(&format!("\n\n```\n{}\n```", clean(&w.errors).replace("```", "'''")));
+                body.push_str(&format!(
+                    "\n\n```\n{}\n```",
+                    clean(&w.errors).replace("```", "'''")
+                ));
             }
         }
     }
@@ -1014,7 +1060,10 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
         "time" => Some("Its time in the sandbox was up.".to_string()),
         "paused" => Some("Paused: the sandbox was closed. Resuming starts a new one.".into()),
         "gone" => Some("Stopped.".into()),
-        w if w.starts_with("stop:") => Some(format!("{}.", w.trim_start_matches("stop:").trim_end_matches('.'))),
+        w if w.starts_with("stop:") => Some(format!(
+            "{}.",
+            w.trim_start_matches("stop:").trim_end_matches('.')
+        )),
         _ if exit.is_some_and(|c| c != 0) => Some("The agent ended with an error.".into()),
         _ => None,
     };
@@ -1025,7 +1074,11 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
         body.push_str(&format!("\n\n{}", notes.join(" ")));
     }
     let body = body.trim().to_string();
-    let body = if body.is_empty() { "(no output)".to_string() } else { body };
+    let body = if body.is_empty() {
+        "(no output)".to_string()
+    } else {
+        body
+    };
     let r = srv.with_store(|s| s.run(&x.run))?.context("no run")?;
     let comment = new_id("c");
     let said = srv
@@ -1044,7 +1097,14 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
         .is_ok();
     if let (Some(bytes), true) = (patch, said) {
         let kept = srv.with_store(|s| {
-            crate::attachments::keep_bytes(srv, s, &srv.bot.account, "work.patch", Some("text/plain"), &bytes)
+            crate::attachments::keep_bytes(
+                srv,
+                s,
+                &srv.bot.account,
+                "work.patch",
+                Some("text/plain"),
+                &bytes,
+            )
         });
         match kept {
             Ok(file) => {
@@ -1076,15 +1136,33 @@ fn collect(srv: &Shared, x: &Sb, prov: &dyn Provider) -> Result<()> {
             react(srv, x, "✅", true);
         }
         (_, Some(_)) => {
-            let _ = run_set(srv, x, RunState::Failed, "The agent ended with an error", result);
+            let _ = run_set(
+                srv,
+                x,
+                RunState::Failed,
+                "The agent ended with an error",
+                result,
+            );
             react(srv, x, "❌", true);
         }
         ("time", _) => {
-            let _ = run_set(srv, x, RunState::Failed, "Its time in the sandbox was up", result);
+            let _ = run_set(
+                srv,
+                x,
+                RunState::Failed,
+                "Its time in the sandbox was up",
+                result,
+            );
             react(srv, x, "❌", true);
         }
         (w, _) if w.starts_with("stop:") => {
-            let _ = run_set(srv, x, RunState::Stopped, w.trim_start_matches("stop:"), result);
+            let _ = run_set(
+                srv,
+                x,
+                RunState::Stopped,
+                w.trim_start_matches("stop:"),
+                result,
+            );
         }
         // Paused, or stopped by its owner: the run stays as they left it.
         _ => {}
@@ -1119,7 +1197,9 @@ fn step_local(srv: &Shared, x: &Sb) -> Result<Next> {
         "reserved" => {
             let r = srv.with_store(|s| s.run(&x.run))?;
             match r {
-                None if now > x.created_at + RESERVE_MS => release(srv, x, "Its run never arrived", false),
+                None if now > x.created_at + RESERVE_MS => {
+                    release(srv, x, "Its run never arrived", false)
+                }
                 None => Ok(Next::At(x.created_at + RESERVE_MS + 1)),
                 Some(r) if !matches!(r.state.as_str(), "queued" | "running") => {
                     release(srv, x, "Its run ended", false)
@@ -1192,4 +1272,3 @@ pub(crate) fn runners(ai: Option<&str>, sandbox: bool) -> Vec<String> {
     }
     v
 }
-

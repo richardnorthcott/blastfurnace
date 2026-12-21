@@ -1858,7 +1858,8 @@ struct CheckB {
 async fn post_check(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<CheckB>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| check(s, &a.account, &a.device, &b.run, b.sandbox))).await?,
+        blocking(move || srv.with_store(|s| check(s, &a.account, &a.device, &b.run, b.sandbox)))
+            .await?,
     ))
 }
 

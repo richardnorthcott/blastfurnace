@@ -43,9 +43,15 @@ impl Backend for Bubblewrap {
         let (ready, reason) = if !cfg!(target_os = "linux") {
             (false, Some(format!("{OTHER_OS}: bubblewrap is Linux's")))
         } else if seccomp::ARCH.is_none() {
-            (false, Some("no seccomp filter for this processor yet".into()))
+            (
+                false,
+                Some("no seccomp filter for this processor yet".into()),
+            )
         } else if !on_path(BWRAP) {
-            (false, Some("bwrap isn't installed (apt install bubblewrap)".into()))
+            (
+                false,
+                Some("bwrap isn't installed (apt install bubblewrap)".into()),
+            )
         } else {
             (true, None)
         };
@@ -67,7 +73,10 @@ impl Backend for Bubblewrap {
     }
     fn prepare(&self, plan: &Plan, scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
         let filter = scratch.join("seccomp.bpf");
-        std::fs::write(&filter, seccomp::program().context("no seccomp filter for this processor")?)?;
+        std::fs::write(
+            &filter,
+            seccomp::program().context("no seccomp filter for this processor")?,
+        )?;
         let offline = plan.policy.network_or_default().is_none();
         let mut prefix = vec![];
         let has_prlimit = on_path("prlimit");
@@ -78,7 +87,10 @@ impl Backend for Bubblewrap {
         prefix.extend([
             "/bin/sh".to_string(),
             "-c".into(),
-            format!("exec \"$0\" \"$@\" 3< {}", shell_quote(&filter.display().to_string())),
+            format!(
+                "exec \"$0\" \"$@\" 3< {}",
+                shell_quote(&filter.display().to_string())
+            ),
             BWRAP.into(),
         ]);
         prefix.extend(args(plan, offline));

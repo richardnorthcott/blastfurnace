@@ -43,9 +43,14 @@ pub const ALL: &str = "*";
 pub fn settings(s: &Store) -> Result<Settings> {
     let v: Option<String> = s
         .conn()
-        .query_row("SELECT v FROM srv_isolation WHERE k = 'settings'", [], |r| r.get(0))
+        .query_row(
+            "SELECT v FROM srv_isolation WHERE k = 'settings'",
+            [],
+            |r| r.get(0),
+        )
         .optional()?;
-    Ok(v.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default())
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
 }
 
 fn is_agent(s: &Store, account: &str) -> Result<bool> {
@@ -128,7 +133,11 @@ pub fn settings_json(s: &Store, st: &Settings, who: &str, device: &str) -> Resul
 fn server_policy(s: &Store, agent: &str) -> Result<Option<Policy>> {
     let v: Option<String> = s
         .conn()
-        .query_row("SELECT policy FROM srv_agent_policies WHERE agent = ?1", [agent], |r| r.get(0))
+        .query_row(
+            "SELECT policy FROM srv_agent_policies WHERE agent = ?1",
+            [agent],
+            |r| r.get(0),
+        )
         .optional()?;
     Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
 }
@@ -167,7 +176,9 @@ pub(crate) fn resolve(s: &Store, agent: &str) -> Result<String> {
         return Ok(agent.to_string());
     }
     let h = agent.strip_prefix('@').unwrap_or(agent);
-    Ok(s.account_by_handle(h)?.context("not found: no such agent")?.id)
+    Ok(s.account_by_handle(h)?
+        .context("not found: no such agent")?
+        .id)
 }
 
 /// `agent_policy`: the policy set at this level (the space's, or the
@@ -214,7 +225,13 @@ pub fn show(s: &Store, who: &str, agent: &str, space: Option<&str>) -> Result<Va
 
 /// `agent_policy_set` without a space: the server-wide floor, for one
 /// agent or all (`*`). A space's own is an event the client signs.
-pub fn set_server(s: &Store, who: &str, device: &str, agent: &str, policy: Policy) -> Result<Value> {
+pub fn set_server(
+    s: &Store,
+    who: &str,
+    device: &str,
+    agent: &str,
+    policy: Policy,
+) -> Result<Value> {
     admin_in_person(s, who, device, "sets server-wide agent policies")?;
     let agent = resolve(s, agent)?;
     ensure!(agent != who, "forbidden: no one sets their own policy");
@@ -240,7 +257,13 @@ pub fn set_server(s: &Store, who: &str, device: &str, agent: &str, policy: Polic
 /// What a run of `agent` in `space` would get on the space's nodes, for
 /// `sandbox_check`: `{isolation, enforced_preview, gaps, can_start,
 /// reason?}`.
-pub fn preview(s: &Store, viewer: &str, agent: &str, space: &str, node: Option<&str>) -> Result<Value> {
+pub fn preview(
+    s: &Store,
+    viewer: &str,
+    agent: &str,
+    space: &str,
+    node: Option<&str>,
+) -> Result<Value> {
     let st = settings(s)?;
     let p = effective(s, agent, Some(space))?;
     let nodes = s.nodes(viewer, Some(space))?;
@@ -253,7 +276,10 @@ pub fn preview(s: &Store, viewer: &str, agent: &str, space: &str, node: Option<&
             n.accepting
                 && node.is_none_or(|d| d == n.device)
                 && (n.runners.is_empty()
-                    || !n.runners.iter().all(|r| r.starts_with(blastfurnace_engine::SANDBOX_RUNNER)))
+                    || !n
+                        .runners
+                        .iter()
+                        .all(|r| r.starts_with(blastfurnace_engine::SANDBOX_RUNNER)))
         })
     {
         match choose_offer(&n.isolation, &st, &p) {
@@ -266,7 +292,11 @@ pub fn preview(s: &Store, viewer: &str, agent: &str, space: &str, node: Option<&
     Ok(match best {
         Some(o) => {
             let mut gaps: Vec<Value> = o.gaps.iter().map(|g| json!({"text": g})).collect();
-            if p.network_or_default() != blastfurnace_proto::policy::Network::Named(blastfurnace_proto::policy::NetworkKind::Open) {
+            if p.network_or_default()
+                != blastfurnace_proto::policy::Network::Named(
+                    blastfurnace_proto::policy::NetworkKind::Open,
+                )
+            {
                 gaps.push(json!({"text": "whether the network is held as asked depends on the node", "reason": "a node says what it enforced when the run starts"}));
             }
             json!({
@@ -302,7 +332,10 @@ pub fn preview(s: &Store, viewer: &str, agent: &str, space: &str, node: Option<&
 async fn get_settings(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| settings_json(s, &settings(s)?, &a.account, &a.device))).await?,
+        blocking(move || {
+            srv.with_store(|s| settings_json(s, &settings(s)?, &a.account, &a.device))
+        })
+        .await?,
     ))
 }
 
@@ -320,10 +353,15 @@ struct PolicyQ {
     space: Option<String>,
 }
 
-async fn get_policy(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<PolicyQ>) -> ApiResult {
+async fn get_policy(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<PolicyQ>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| show(s, &a.account, &q.agent, q.space.as_deref()))).await?,
+        blocking(move || srv.with_store(|s| show(s, &a.account, &q.agent, q.space.as_deref())))
+            .await?,
     ))
 }
 
@@ -336,7 +374,10 @@ struct PolicyB {
 async fn post_policy(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PolicyB>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| set_server(s, &a.account, &a.device, &b.agent, b.policy))).await?,
+        blocking(move || {
+            srv.with_store(|s| set_server(s, &a.account, &a.device, &b.agent, b.policy))
+        })
+        .await?,
     ))
 }
 

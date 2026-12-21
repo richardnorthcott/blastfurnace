@@ -196,10 +196,16 @@ fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
         );
     }
     if engine == Engine::Docker {
-        gaps.push("a container shares this node's kernel: a kernel flaw could reach the node".into());
+        gaps.push(
+            "a container shares this node's kernel: a kernel flaw could reach the node".into(),
+        );
     }
     let mut e = Enforced::new(
-        if engine == Engine::Apple { Level::Vm } else { Level::Container },
+        if engine == Engine::Apple {
+            Level::Vm
+        } else {
+            Level::Container
+        },
         engine.name(),
         if offline { "none" } else { "open" },
     );
@@ -217,9 +223,15 @@ fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
     e.credentials = cfg.env.clone();
     e.gaps = gaps.into_iter().map(Gap::new).collect();
     if engine == Engine::Apple {
-        e.gaps.push(Gap::because("processes aren't capped", "Apple's container tool has no process limit"));
+        e.gaps.push(Gap::because(
+            "processes aren't capped",
+            "Apple's container tool has no process limit",
+        ));
     }
-    e.gaps.push(Gap::because("disk isn't capped", "containers here have no disk quota"));
+    e.gaps.push(Gap::because(
+        "disk isn't capped",
+        "containers here have no disk quota",
+    ));
     e
 }
 
@@ -378,7 +390,10 @@ impl At<'_> {
             .to_string();
         let list = c.get(
             self.sess,
-            &format!("/v1/skills?served=true&run={}", crate::actions::pct_pub(&run)),
+            &format!(
+                "/v1/skills?served=true&run={}",
+                crate::actions::pct_pub(&run)
+            ),
             T,
         )?;
         let mut skills = vec![];
@@ -517,7 +532,10 @@ impl At<'_> {
                     .collect();
                 match c.post_long(
                     self.sess,
-                    &format!("/v1/sandboxes/{}/push", self.job["sandbox"].as_str().unwrap_or("")),
+                    &format!(
+                        "/v1/sandboxes/{}/push",
+                        self.job["sandbox"].as_str().unwrap_or("")
+                    ),
                     &json!({ "changes": files }),
                     Duration::from_secs(180),
                 ) {

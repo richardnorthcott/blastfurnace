@@ -165,13 +165,35 @@ async fn start(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<StartB>) -
                     };
                     // Checked first: a reservation is only made for a start
                     // that can happen.
-                    s.plan_agent_start(&a.account, &b.space, &b.ask, &b.agents, Some(&bot), b.title.as_deref(),
-                                       b.post.as_deref(), b.commission.as_deref())?;
-                    let (node, runs) = crate::sandboxes::reserve(s, &a.account, &want, &bot, blastfurnace_proto::now_ms())?;
-                    s.plan_agent_start(&a.account, &b.space, &b.ask, &b.agents, Some(&node), b.title.as_deref(),
-                                       b.post.as_deref(), b.commission.as_deref())?
-                        .with_runs(&runs)
-                        .map(signable)
+                    s.plan_agent_start(
+                        &a.account,
+                        &b.space,
+                        &b.ask,
+                        &b.agents,
+                        Some(&bot),
+                        b.title.as_deref(),
+                        b.post.as_deref(),
+                        b.commission.as_deref(),
+                    )?;
+                    let (node, runs) = crate::sandboxes::reserve(
+                        s,
+                        &a.account,
+                        &want,
+                        &bot,
+                        blastfurnace_proto::now_ms(),
+                    )?;
+                    s.plan_agent_start(
+                        &a.account,
+                        &b.space,
+                        &b.ask,
+                        &b.agents,
+                        Some(&node),
+                        b.title.as_deref(),
+                        b.post.as_deref(),
+                        b.commission.as_deref(),
+                    )?
+                    .with_runs(&runs)
+                    .map(signable)
                 })
             })
             .await?,

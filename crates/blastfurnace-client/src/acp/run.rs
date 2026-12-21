@@ -319,7 +319,8 @@ pub fn work_lent(
             // names: not the node's folder, key or home.
             let given: Vec<String> = iso.enforced.credentials.clone();
             env.retain(|(k, _)| {
-                k.starts_with("BLASTFURNACE_") && !matches!(k.as_str(), "BLASTFURNACE_HOME" | "BLASTFURNACE_KEY")
+                k.starts_with("BLASTFURNACE_")
+                    && !matches!(k.as_str(), "BLASTFURNACE_HOME" | "BLASTFURNACE_KEY")
                     || agent.vars.iter().any(|(v, _)| v == k)
                     || given.contains(k)
             });
@@ -341,7 +342,9 @@ pub fn work_lent(
             iso.command(agent.command.as_deref().unwrap_or(""), &agent.args)
         } else {
             let mut cmd = Command::new(agent.command.as_deref().unwrap_or(""));
-            cmd.args(&agent.args).env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+            cmd.args(&agent.args)
+                .env_clear()
+                .envs(env.iter().map(|(k, v)| (k, v)));
             cmd
         };
         cmd.current_dir(&sb.root);

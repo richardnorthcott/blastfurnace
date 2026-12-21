@@ -1408,7 +1408,10 @@ impl Op {
                     !name.trim().is_empty() && name.len() <= 100,
                     "a node needs a short name"
                 );
-                ensure!(isolation.len() <= 16, "invalid: at most 16 isolation levels");
+                ensure!(
+                    isolation.len() <= 16,
+                    "invalid: at most 16 isolation levels"
+                );
                 for o in isolation {
                     o.validate()?;
                 }

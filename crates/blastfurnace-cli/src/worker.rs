@@ -136,7 +136,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             }
             // Someone else's run on this node: only through an offer of
             // this AI that the server says has room (feature ai.lend).
-            let gate = match call(c, json!({"action": "ai_borrow_check", "run": id, "sandbox": sandbox.is_some()})) {
+            let gate = match call(
+                c,
+                json!({"action": "ai_borrow_check", "run": id, "sandbox": sandbox.is_some()}),
+            ) {
                 Ok(g) => g,
                 Err(e) => {
                     eprintln!("blastfurnace worker: run {id}: couldn't check it: {e:#}");
@@ -272,21 +275,28 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     // refused (feature `isolation`). Only the run's own variables and the
     // credentials the policy names reach the command.
     let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
-    let mut iso = match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
-        Ok(w) => w,
-        Err(why) => {
-            react(c, r, "👀", false);
-            react(c, r, "❌", true);
-            let _ = std::fs::remove_dir_all(&workdir);
-            return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
-        }
-    };
+    let mut iso =
+        match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
+            Ok(w) => w,
+            Err(why) => {
+                react(c, r, "👀", false);
+                react(c, r, "❌", true);
+                let _ = std::fs::remove_dir_all(&workdir);
+                return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
+            }
+        };
     iso.with_env(&[
         ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
-        ("BLASTFURNACE_RUN".into(), r["id"].as_str().unwrap_or("").into()),
+        (
+            "BLASTFURNACE_RUN".into(),
+            r["id"].as_str().unwrap_or("").into(),
+        ),
         ("BLASTFURNACE_POST".into(), post.into()),
         ("BLASTFURNACE_SPACE".into(), space.clone()),
-        ("BLASTFURNACE_AGENT".into(), r["agent"]["handle"].as_str().unwrap_or("").into()),
+        (
+            "BLASTFURNACE_AGENT".into(),
+            r["agent"]["handle"].as_str().unwrap_or("").into(),
+        ),
     ]);
     let iso = std::sync::Arc::new(iso);
     let _gone = blastfurnace_client::isolation::Gone {

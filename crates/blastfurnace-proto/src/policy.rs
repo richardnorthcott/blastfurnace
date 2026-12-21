@@ -61,7 +61,11 @@ impl Level {
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "invalid: isolation is one of {}",
-                    LEVELS.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+                    LEVELS
+                        .iter()
+                        .map(|l| l.name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )
             })
     }
@@ -206,7 +210,12 @@ impl Policy {
                 );
             }
             ensure!(
-                f.read.iter().chain(f.write.iter()).map(Vec::len).sum::<usize>() <= 100,
+                f.read
+                    .iter()
+                    .chain(f.write.iter())
+                    .map(Vec::len)
+                    .sum::<usize>()
+                    <= 100,
                 "invalid: at most 100 paths"
             );
         }
@@ -216,7 +225,8 @@ impl Policy {
                 ensure!(
                     !x.is_empty()
                         && x.len() <= 253
-                        && x.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:*".contains(&b)),
+                        && x.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._:*".contains(&b)),
                     "invalid: {x} isn't a host name"
                 );
             }
@@ -225,7 +235,9 @@ impl Policy {
             ensure!(c.len() <= 50, "invalid: at most 50 credentials");
             for n in c {
                 ensure!(
-                    !n.is_empty() && n.len() <= 100 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                    !n.is_empty()
+                        && n.len() <= 100
+                        && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
                     "invalid: credentials are variable names, like GITHUB_TOKEN"
                 );
             }
@@ -238,10 +250,7 @@ impl Policy {
             ("processes", self.processes, 1_000_000),
         ] {
             if let Some(v) = v {
-                ensure!(
-                    (1..=max).contains(&v),
-                    "invalid: {name} is 1 to {max}"
-                );
+                ensure!((1..=max).contains(&v), "invalid: {name} is 1 to {max}");
             }
         }
         Ok(())
@@ -339,8 +348,14 @@ impl Settings {
             "invalid: a minimum of none needs allow_none"
         );
         if let Some(d) = self.default {
-            ensure!(d >= self.minimum, "invalid: the default is below the minimum");
-            ensure!(d != Level::None || self.allow_none, "invalid: a default of none needs allow_none");
+            ensure!(
+                d >= self.minimum,
+                "invalid: the default is below the minimum"
+            );
+            ensure!(
+                d != Level::None || self.allow_none,
+                "invalid: a default of none needs allow_none"
+            );
         }
         Ok(())
     }
@@ -349,7 +364,9 @@ impl Settings {
 /// The level a run needs at least: the server's minimum or the policy's,
 /// whichever is stronger, and never none unless an admin allowed it.
 pub fn minimum(settings: &Settings, policy: &Policy) -> Level {
-    let min = settings.minimum.max(policy.isolation_min.unwrap_or(Level::None));
+    let min = settings
+        .minimum
+        .max(policy.isolation_min.unwrap_or(Level::None));
     if min == Level::None && !settings.allow_none {
         Level::Account
     } else {
@@ -358,7 +375,11 @@ pub fn minimum(settings: &Settings, policy: &Policy) -> Level {
 }
 
 /// Which of a node's offers a run would get, or why it can't run there.
-pub fn choose_offer(offers: &[Offer], settings: &Settings, policy: &Policy) -> std::result::Result<Offer, String> {
+pub fn choose_offer(
+    offers: &[Offer],
+    settings: &Settings,
+    policy: &Policy,
+) -> std::result::Result<Offer, String> {
     let min = minimum(settings, policy);
     let ok: Vec<&Offer> = offers
         .iter()
@@ -369,7 +390,12 @@ pub fn choose_offer(offers: &[Offer], settings: &Settings, policy: &Policy) -> s
         .and_then(|d| ok.iter().find(|o| o.level == d))
         .or_else(|| ok.iter().max_by_key(|o| o.level))
         .map(|o| (*o).clone())
-        .ok_or_else(|| format!("no node here can keep the run apart at level {} or stronger", min.name()))
+        .ok_or_else(|| {
+            format!(
+                "no node here can keep the run apart at level {} or stronger",
+                min.name()
+            )
+        })
 }
 
 /// One isolation level a node offers, as nodes show it.
@@ -503,10 +529,9 @@ impl Enforced {
         );
         ensure!(
             self.gaps.len() <= 30
-                && self
-                    .gaps
-                    .iter()
-                    .all(|g| g.text.len() <= 500 && g.reason.as_ref().is_none_or(|r| r.len() <= 500)),
+                && self.gaps.iter().all(
+                    |g| g.text.len() <= 500 && g.reason.as_ref().is_none_or(|r| r.len() <= 500)
+                ),
             "invalid: at most 30 gaps of 500 bytes"
         );
         ensure!(
@@ -527,19 +552,27 @@ mod tests {
 
     #[test]
     fn a_space_tightens_a_floor_but_never_loosens_it() {
-        let floor = p(serde_json::json!({"isolation_min": "process", "network": "ai_only",
-            "files": {"write": ["src"]}, "credentials": ["GITHUB_TOKEN"], "max_minutes": 60, "memory_gb": 8}));
-        let loose = p(serde_json::json!({"isolation_min": "none", "network": "open",
+        let floor = p(
+            serde_json::json!({"isolation_min": "process", "network": "ai_only",
+            "files": {"write": ["src"]}, "credentials": ["GITHUB_TOKEN"], "max_minutes": 60, "memory_gb": 8}),
+        );
+        let loose = p(
+            serde_json::json!({"isolation_min": "none", "network": "open",
             "files": {"write": [".", "src/app", "docs"]}, "credentials": ["GITHUB_TOKEN", "AWS_SECRET"],
-            "max_minutes": 600, "memory_gb": 64, "cpus": 2}));
+            "max_minutes": 600, "memory_gb": 64, "cpus": 2}),
+        );
         let e = Policy::stricter(&floor, &loose);
         assert_eq!(e.isolation_min, Some(Level::Process));
         assert_eq!(e.network, Some(Network::Named(NetworkKind::AiOnly)));
         assert_eq!(e.files.unwrap().write, Some(vec!["src/app".to_string()]));
         assert_eq!(e.credentials, Some(vec!["GITHUB_TOKEN".to_string()]));
-        assert_eq!((e.max_minutes, e.memory_gb, e.cpus), (Some(60), Some(8), Some(2)));
+        assert_eq!(
+            (e.max_minutes, e.memory_gb, e.cpus),
+            (Some(60), Some(8), Some(2))
+        );
         // Tighter is kept.
-        let tight = p(serde_json::json!({"isolation_min": "vm", "network": "none", "max_minutes": 5}));
+        let tight =
+            p(serde_json::json!({"isolation_min": "vm", "network": "none", "max_minutes": 5}));
         let e = Policy::stricter(&floor, &tight);
         assert_eq!(e.isolation_min, Some(Level::Vm));
         assert!(e.network.unwrap().is_none());
@@ -555,15 +588,31 @@ mod tests {
 
     #[test]
     fn paths_stay_inside_the_checkout() {
-        for bad in ["/etc", "~/.ssh", "../other", "a/../../b", "$HOME", "C:\\x", ""] {
+        for bad in [
+            "/etc",
+            "~/.ssh",
+            "../other",
+            "a/../../b",
+            "$HOME",
+            "C:\\x",
+            "",
+        ] {
             let x = p(serde_json::json!({"files": {"read": [bad]}}));
             assert!(x.validate().is_err(), "{bad}");
         }
-        assert!(p(serde_json::json!({"files": {"read": ["."], "write": ["src", "docs/api"]}}))
+        assert!(
+            p(serde_json::json!({"files": {"read": ["."], "write": ["src", "docs/api"]}}))
+                .validate()
+                .is_ok()
+        );
+        assert!(p(serde_json::json!({"credentials": ["A=B"]}))
             .validate()
-            .is_ok());
-        assert!(p(serde_json::json!({"credentials": ["A=B"]})).validate().is_err());
+            .is_err());
         assert!(p(serde_json::json!({"max_minutes": 0})).validate().is_err());
-        assert!(Level::None < Level::Account && Level::Process < Level::Container && Level::Vm < Level::Cloud);
+        assert!(
+            Level::None < Level::Account
+                && Level::Process < Level::Container
+                && Level::Vm < Level::Cloud
+        );
     }
 }

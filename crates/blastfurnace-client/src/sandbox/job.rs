@@ -413,12 +413,30 @@ mod tests {
 
     #[test]
     fn paths_stay_in_the_repository() {
-        for p in ["a.txt", "src/lib.rs", "日本語/メモ.md", ".gitignore", "a..b/c"] {
+        for p in [
+            "a.txt",
+            "src/lib.rs",
+            "日本語/メモ.md",
+            ".gitignore",
+            "a..b/c",
+        ] {
             assert!(safe_path(p), "{p}");
         }
         for p in [
-            "", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", ".git/hooks/pre-commit",
-            "a/.GIT/config", ".git./config", "git~1/config", "a\\b", "c:x", "a\nb", ".gitmodules",
+            "",
+            "/etc/passwd",
+            "../x",
+            "a/../../x",
+            "a//b",
+            "./a",
+            ".git/hooks/pre-commit",
+            "a/.GIT/config",
+            ".git./config",
+            "git~1/config",
+            "a\\b",
+            "c:x",
+            "a\nb",
+            ".gitmodules",
         ] {
             assert!(!safe_path(p), "{p}");
         }

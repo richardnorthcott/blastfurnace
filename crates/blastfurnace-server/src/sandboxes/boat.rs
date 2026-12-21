@@ -89,10 +89,12 @@ impl Boat {
     /// Sends a request. A refusal is a [`Refusal`]; anything else that goes
     /// wrong means we don't know whether Boat did it.
     fn send(&self, rb: RequestBuilder) -> Result<Value> {
-        let resp = rb
-            .bearer_auth(&self.key)
-            .send()
-            .map_err(|e| anyhow!("Boat didn't answer{}", if e.is_timeout() { " in time" } else { "" }))?;
+        let resp = rb.bearer_auth(&self.key).send().map_err(|e| {
+            anyhow!(
+                "Boat didn't answer{}",
+                if e.is_timeout() { " in time" } else { "" }
+            )
+        })?;
         let status = resp.status().as_u16();
         let v: Value = resp
             .json()
@@ -123,7 +125,11 @@ impl Boat {
     pub fn check(&self) -> Result<Value> {
         let v = self.send(self.http.get(self.at("/limits?include=features")))?;
         // `data` or the answer itself: both are in Boat's own examples.
-        let l = if v["limits"].is_object() { &v["limits"] } else { &v };
+        let l = if v["limits"].is_object() {
+            &v["limits"]
+        } else {
+            &v
+        };
         let has = |k: &str| {
             l["features"]
                 .as_array()
@@ -192,7 +198,10 @@ impl Provider for Boat {
         if self.inbound
             && r.as_ref().err().and_then(refusal).is_some_and(|x| {
                 x.status == 403
-                    && matches!(x.code.as_str(), "plan_required" | "api_key_action_forbidden")
+                    && matches!(
+                        x.code.as_str(),
+                        "plan_required" | "api_key_action_forbidden"
+                    )
             })
         {
             // The plan changed since we looked: nothing was made.
@@ -259,7 +268,11 @@ impl Provider for Boat {
             Err(e) if refusal(&e).is_some_and(|r| r.status == 404) => return Ok(Status::Missing),
             Err(e) => return Err(e),
         };
-        let x = if v["sandbox"].is_object() { &v["sandbox"] } else { &v };
+        let x = if v["sandbox"].is_object() {
+            &v["sandbox"]
+        } else {
+            &v
+        };
         Ok(match x["state"].as_str().unwrap_or("") {
             "ready" | "idle" | "running" => Status::Ready,
             "init" | "provisioning" | "provisioned" | "cloning" => Status::Starting,
@@ -270,11 +283,8 @@ impl Provider for Boat {
 
     fn run(&self, id: &str, cmd: &Cmd) -> Result<Output> {
         let t = cmd.timeout_s.clamp(1, 600);
-        let env: serde_json::Map<String, Value> = cmd
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            .collect();
+        let env: serde_json::Map<String, Value> =
+            cmd.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let v = self.send(
             self.http
                 .post(self.at(&format!("/sandboxes/{id}/commands")))
@@ -293,11 +303,8 @@ impl Provider for Boat {
     }
 
     fn start(&self, id: &str, cmd: &Cmd) -> Result<String> {
-        let env: serde_json::Map<String, Value> = cmd
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            .collect();
+        let env: serde_json::Map<String, Value> =
+            cmd.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let v = self.send(
             self.http
                 .post(self.at(&format!("/sandboxes/{id}/commands")))
@@ -378,7 +385,10 @@ impl Provider for Boat {
 
     fn delete(&self, id: &str, pending: Option<&str>) -> Result<Deleted> {
         if let Some(op) = pending {
-            let v = self.send(self.http.get(self.at(&format!("/deletion-operations/{op}"))))?;
+            let v = self.send(
+                self.http
+                    .get(self.at(&format!("/deletion-operations/{op}"))),
+            )?;
             return done(&v, op);
         }
         match self.send(

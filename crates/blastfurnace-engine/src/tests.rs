@@ -1867,10 +1867,10 @@ fn floor_pause_is_kept_and_reviews_requeue() {
 
 #[path = "commissions_tests.rs"]
 mod commissions_tests;
-#[path = "roles_tests.rs"]
-mod roles_tests;
 #[path = "isolation_tests.rs"]
 mod isolation_tests;
+#[path = "roles_tests.rs"]
+mod roles_tests;
 
 fn time_on(
     entry: &str,

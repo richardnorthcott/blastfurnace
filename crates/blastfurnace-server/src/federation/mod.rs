@@ -1265,12 +1265,10 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         Op::RunReview { run, .. }
         | Op::RunArtifacts { run, .. }
         | Op::RunSandbox { run, .. }
-        | Op::RunCheck { run, .. } => {
-            match s.run(run)? {
-                Some(r) => post_visible(s, &r.post, from, 0)?,
-                None => false,
-            }
-        }
+        | Op::RunCheck { run, .. } => match s.run(run)? {
+            Some(r) => post_visible(s, &r.post, from, 0)?,
+            None => false,
+        },
         // A run's comes before the run itself, and then says only an id.
         Op::CommissionRun { run, .. } => match s.run(run)? {
             Some(r) => post_visible(s, &r.post, from, 0)?,

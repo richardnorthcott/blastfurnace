@@ -1212,7 +1212,17 @@ impl Store {
              FROM nodes n JOIN members m ON m.space = n.space AND m.account = ?1
              WHERE (?2 IS NULL OR n.space = ?2) ORDER BY n.accepting DESC, n.updated_at DESC",
         )?;
-        type R = (String, String, String, String, String, bool, i64, i64, String);
+        type R = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            bool,
+            i64,
+            i64,
+            String,
+        );
         let rows: Vec<R> = st
             .query_map(rusqlite::params![viewer, space], |r| {
                 Ok((
@@ -1230,7 +1240,17 @@ impl Store {
             .collect::<Result<_, _>>()?;
         rows.into_iter()
             .map(
-                |(space, device, account, name, runners, accepting, updated_at, active_runs, isolation)| {
+                |(
+                    space,
+                    device,
+                    account,
+                    name,
+                    runners,
+                    accepting,
+                    updated_at,
+                    active_runs,
+                    isolation,
+                )| {
                     Ok(NodeRow {
                         space,
                         device,

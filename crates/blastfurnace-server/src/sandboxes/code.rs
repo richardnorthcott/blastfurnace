@@ -59,8 +59,9 @@ pub fn ok_branch(b: &str) -> bool {
         && !b.ends_with(['/', '.'])
         && !b.contains("..")
         && !b.contains("//")
-        && b.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'_' | b'.' | b'+' | b'#'))
+        && b.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'_' | b'.' | b'+' | b'#')
+        })
 }
 
 pub(crate) fn target(s: &Store, who: &str, r: &Repo) -> Result<Target> {
@@ -102,7 +103,10 @@ async fn tip(t: &Target, branch: Option<&str>) -> Result<(String, String)> {
             .context("the repository has no default branch")?
             .to_string(),
     };
-    ensure!(ok_branch(&branch), "invalid: {branch:?} isn't a branch name");
+    ensure!(
+        ok_branch(&branch),
+        "invalid: {branch:?} isn't a branch name"
+    );
     let url = match t.forge.as_str() {
         "gitlab" => format!("{r}/repository/branches/{}", enc(&branch)),
         _ => format!("{r}/branches/{}", enc(&branch)),
@@ -145,7 +149,11 @@ pub(crate) async fn fetch(t: &Target, r: &mut Repo) -> Result<Vec<u8>> {
         resp.status()
     );
     let mut out = Vec::new();
-    while let Some(b) = resp.chunk().await.map_err(|_| anyhow!("the code was cut off"))? {
+    while let Some(b) = resp
+        .chunk()
+        .await
+        .map_err(|_| anyhow!("the code was cut off"))?
+    {
         ensure!(
             out.len() + b.len() <= MAX_CODE,
             "invalid: the code is larger than {} MB packed",
@@ -304,7 +312,9 @@ mod tests {
         for b in ["main", "feature/x-1", "blastfurnace/abc", "v1.2"] {
             assert!(ok_branch(b), "{b}");
         }
-        for b in ["", "-x", "../x", "a..b", "a b", "a?b", "/a", "a/", "a//b", "x\ny"] {
+        for b in [
+            "", "-x", "../x", "a..b", "a b", "a?b", "/a", "a/", "a//b", "x\ny",
+        ] {
             assert!(!ok_branch(b), "{b}");
         }
     }

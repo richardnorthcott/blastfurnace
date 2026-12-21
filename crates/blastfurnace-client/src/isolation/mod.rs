@@ -116,7 +116,14 @@ impl Backend for NoIsolation {
     fn prepare(&self, _plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
         Ok(Prepared {
             prefix: vec![],
-            enforced: enforced(Level::None, "none", "open", Files::default(), Limits::default(), vec![NONE_GAP.into()]),
+            enforced: enforced(
+                Level::None,
+                "none",
+                "open",
+                Files::default(),
+                Limits::default(),
+                vec![NONE_GAP.into()],
+            ),
             files: vec![],
         })
     }
@@ -158,7 +165,12 @@ pub fn offers() -> Vec<Offer> {
     backends()
         .iter()
         .map(|b| b.offer())
-        .filter(|o| o.ready || o.reason.as_deref().is_some_and(|r| !r.starts_with(OTHER_OS)))
+        .filter(|o| {
+            o.ready
+                || o.reason
+                    .as_deref()
+                    .is_some_and(|r| !r.starts_with(OTHER_OS))
+        })
         .collect()
 }
 
@@ -193,13 +205,21 @@ pub fn choose<'a>(
         .filter(|o| o.level >= min && o.reason.as_deref().is_none_or(|r| !r.starts_with(OTHER_OS)))
         .map(|o| match o.reason {
             Some(r) => format!("{} ({}): {r}", o.backend, o.level.name()),
-            None => format!("{} ({}) can't keep it off the network", o.backend, o.level.name()),
+            None => format!(
+                "{} ({}) can't keep it off the network",
+                o.backend,
+                o.level.name()
+            ),
         })
         .collect();
     Err(format!(
         "this node can't keep the run apart at level {} or stronger{}{}",
         min.name(),
-        if network.is_none() { " with no network" } else { "" },
+        if network.is_none() {
+            " with no network"
+        } else {
+            ""
+        },
         if why.is_empty() {
             String::new()
         } else {
@@ -257,7 +277,11 @@ pub struct Wrapper {
 impl Wrapper {
     /// Sets up `plan` with the backend `choose` picked. `lookup` reads the
     /// node's environment for the policy's credentials.
-    pub fn new(b: &dyn Backend, plan: &Plan, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+    pub fn new(
+        b: &dyn Backend,
+        plan: &Plan,
+        lookup: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(plan.home.join("tmp")).context("couldn't make the run's home")?;
         #[cfg(unix)]
         {
@@ -283,7 +307,13 @@ impl Wrapper {
         let (mut env, given) = run_env(&plan.policy, &plan.home, lookup);
         if let Some(px) = &proxy {
             let url = format!("http://127.0.0.1:{}", px.port());
-            for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"] {
+            for k in [
+                "HTTPS_PROXY",
+                "https_proxy",
+                "HTTP_PROXY",
+                "http_proxy",
+                "ALL_PROXY",
+            ] {
                 env.push((k.into(), url.clone()));
             }
             env.push(("NO_PROXY".into(), String::new()));
@@ -364,7 +394,13 @@ pub fn program_dir(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
         let dir = real.parent()?.parent()?.to_path_buf();
         return (dir != home && dir.starts_with(&home)).then_some(dir);
     }
-    let hidden = ["/Users", "/home", "/Volumes", "/private/var/folders", "/var/folders"];
+    let hidden = [
+        "/Users",
+        "/home",
+        "/Volumes",
+        "/private/var/folders",
+        "/var/folders",
+    ];
     if hidden.iter().any(|h| real.starts_with(h)) {
         let dir = real.parent()?.to_path_buf();
         return (dir.components().count() > 3).then_some(dir);
@@ -435,7 +471,12 @@ pub fn for_run(
     let home = c.dir().join("work").join(format!(".{run_id}.home"));
     let ai_hosts = std::env::var("BLASTFURNACE_AI_HOSTS")
         .ok()
-        .map(|h| h.split([',', ' ']).filter(|x| !x.is_empty()).map(str::to_string).collect())
+        .map(|h| {
+            h.split([',', ' '])
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_else(|| AI_HOSTS.iter().map(|h| h.to_string()).collect());
     let plan = Plan {
         checkout: checkout.to_path_buf(),
