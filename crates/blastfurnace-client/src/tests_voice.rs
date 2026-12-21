@@ -188,7 +188,7 @@ fn voice_room_mesh_signalling_permissions_and_presence() {
         2
     );
     let token = aiko.session().unwrap().unwrap().token;
-    let view: Value = reqwest::blocking::Client::new()
+    let view: Value = crate::tests::http()
         .get(format!("{url}/v1/view/spaces"))
         .bearer_auth(&token)
         .send()
@@ -197,7 +197,7 @@ fn voice_room_mesh_signalling_permissions_and_presence() {
         .unwrap();
     assert_eq!(view["voice"][0]["room"], room);
     assert_eq!(view["voice"][0]["count"], 2);
-    let feed: Value = reqwest::blocking::Client::new()
+    let feed: Value = crate::tests::http()
         .get(format!("{url}/v1/view/feed?space={space}"))
         .bearer_auth(&token)
         .send()
@@ -503,7 +503,7 @@ fn stage_speakers_audience_sfu_tokens_turn_and_recordings() {
             URL_SAFE_NO_PAD.encode(m.finalize().into_bytes())
         )
     };
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let forged = sign(json!({"iss": api_key, "sha256": sum}), "not-the-secret");
     let r = http
         .post(format!("{url}/v1/voice/sfu/webhook"))

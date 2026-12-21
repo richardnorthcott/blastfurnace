@@ -1154,6 +1154,71 @@
         },
         "type": "object"
       },
+      "commissions.ControlB": {
+        "properties": {
+          "do": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "do"
+        ],
+        "type": "object"
+      },
+      "commissions.ListQ": {
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "commission": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "commissions.ReviewB": {
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "commissions.RunsB": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "runs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "type": "object"
+      },
       "community.CodeReq": {
         "properties": {
           "code": {
@@ -1957,6 +2022,10 @@
             "type": "array"
           },
           "ask": {
+            "type": "string"
+          },
+          "commission": {
+            "description": "The commission the runs join (feature `commissions`).",
             "type": "string"
           },
           "node": {
@@ -4760,7 +4829,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 590 operations on 472 paths. Of 274 request bodies, 166 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 117 query extractors, 107 are typed. Answers are built with `json!`, so 364 of 543 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 595 operations on 476 paths. Of 278 request bodies, 169 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 118 query extractors, 108 are typed. Answers are built with `json!`, so 365 of 548 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -12871,6 +12940,294 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "chat::mine_route"
+      }
+    },
+    "/v1/commissions": {
+      "get": {
+        "externalDocs": {
+          "description": "Commissions (commissions)",
+          "url": "../protocol/agents.md#commissions-commissions"
+        },
+        "operationId": "get_v1_commissions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commission",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "commissions": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "commissions"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "commissions::list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Commissions (commissions)",
+          "url": "../protocol/agents.md#commissions-commissions"
+        },
+        "operationId": "post_v1_commissions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The `commission_set` to sign, to make a commission or change one.",
+        "tags": [
+          "commissions"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "commissions::set"
+      }
+    },
+    "/v1/commissions/{id}/control": {
+      "post": {
+        "operationId": "post_v1_commissions_id_control",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/commissions.ControlB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "commissions"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "commissions::control"
+      }
+    },
+    "/v1/commissions/{id}/review": {
+      "post": {
+        "operationId": "post_v1_commissions_id_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/commissions.ReviewB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "commissions"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "commissions::review"
+      }
+    },
+    "/v1/commissions/{id}/runs": {
+      "post": {
+        "externalDocs": {
+          "description": "Commissions (commissions)",
+          "url": "../protocol/agents.md#commissions-commissions"
+        },
+        "operationId": "post_v1_commissions_id_runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/commissions.RunsB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "commissions"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "commissions::runs"
       }
     },
     "/v1/community/forks/{link}": {
@@ -35333,6 +35690,9 @@
     },
     {
       "name": "chat"
+    },
+    {
+      "name": "commissions"
     },
     {
       "name": "community"

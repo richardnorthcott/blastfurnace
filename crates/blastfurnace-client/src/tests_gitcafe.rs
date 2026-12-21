@@ -68,7 +68,7 @@ fn send(
     body: &Value,
 ) -> (u16, Value) {
     let body = body.to_string();
-    let r = reqwest::blocking::Client::new()
+    let r = crate::tests::http()
         .post(url)
         .header("x-gitcafe-event", event)
         .header("x-gitcafe-delivery", "d1")
@@ -667,7 +667,7 @@ fn gitcafe_takes_nothing_before_its_secret() {
     }
     // Another forge's header doesn't get round it.
     let body = ev.to_string();
-    let r = reqwest::blocking::Client::new()
+    let r = crate::tests::http()
         .post(&w.hook_url)
         .header("x-gitea-event", "ping")
         .header(
@@ -688,7 +688,7 @@ fn gitcafe_takes_nothing_before_its_secret() {
     assert!(said(&set(&ken, SECRET)).contains("space admins"));
     assert!(said(&set(&bot, SECRET)).contains("only a person"));
     assert!(crate::mcp::PERSON_ONLY.contains(&"forge_hook_secret"));
-    let st = reqwest::blocking::Client::new()
+    let st = crate::tests::http()
         .put(format!("{}/v1/hooks/{}/secret", w.url, w.hook))
         .bearer_auth(connector_token(&w.url, "aiko", PW))
         .json(&json!({"secret": SECRET}))

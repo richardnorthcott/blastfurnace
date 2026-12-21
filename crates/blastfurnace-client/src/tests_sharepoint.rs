@@ -436,7 +436,7 @@ fn fill(ms: &Shared) {
 }
 
 fn get(url: &str) -> String {
-    reqwest::blocking::get(url).unwrap().text().unwrap()
+    crate::tests::http_get(url).unwrap().text().unwrap()
 }
 
 /// Signs in as the browser would: Microsoft sends it back with a code.

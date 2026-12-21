@@ -86,7 +86,7 @@ impl Desk {
     fn new(url: &str, slug: &str) -> Desk {
         Desk {
             api: format!("{url}/v1/public/desk/{slug}"),
-            http: reqwest::blocking::Client::new(),
+            http: crate::tests::http(),
         }
     }
 
@@ -289,7 +289,7 @@ fn counter_widget_and_sdk() {
     );
 
     // The widget script: served for the desk, with the right headers.
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let r = http
         .get(format!("{url}/desk/help/widget.js"))
         .send()
@@ -598,7 +598,7 @@ fn counter_mail_end_to_end() {
         json!({"action": "counter_setup", "space": space, "slug": "help", "name": "Help", "pow_bits": 8}),
     );
     assert_eq!(set["mail_address"], "help+desk@mail.example.com");
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let inbound = |raw: &str| -> Value {
         let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
         m.update(raw.as_bytes());
@@ -1096,7 +1096,7 @@ fn counter_sla_and_reports() {
     assert!(r["totals"]["sla_met_percent"].is_null());
 
     // The CSV: space admins only.
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let csv = |c: &Client| {
         let sess = c.require_session().unwrap();
         http.get(format!(

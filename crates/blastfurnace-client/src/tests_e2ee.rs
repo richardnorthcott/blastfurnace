@@ -14,7 +14,7 @@ const SECRET: &str = "launch codes tango-foxtrot";
 
 /// Every text value in every table of a server's database, decrypted with
 /// its key: what the server could read.
-fn server_text(dir: &std::path::Path) -> String {
+pub(crate) fn server_text(dir: &std::path::Path) -> String {
     let s = blastfurnace_engine::Store::open(&dir.join("server.db"), &[9u8; 32]).unwrap();
     let tables: Vec<String> = s
         .conn()
@@ -78,7 +78,7 @@ fn sees(c: &Client, space: &str, title: &str) -> bool {
 
 /// The host's log entry for a post's creation, as a replica would get it.
 fn entry_of(url: &str, token: &str, space: &str, post: &str) -> LogEntry {
-    let v: serde_json::Value = reqwest::blocking::Client::new()
+    let v: serde_json::Value = crate::tests::http()
         .get(format!("{url}/v1/spaces/{space}/events?since=0&limit=5000"))
         .bearer_auth(token)
         .send()
@@ -260,7 +260,9 @@ fn encrypted_space_end_to_end() {
         })
         .unwrap();
     let e = entry_of(&url, &sess.token, &space, &after);
-    let opened = stolen.e2ee_open(&e).unwrap().unwrap();
+    let crate::e2ee::Opened::Unreadable(opened) = stolen.e2ee_open(&e).unwrap() else {
+        panic!("a removed device opened it");
+    };
     match opened {
         Op::PostCreate { title, body, .. } => {
             assert_eq!(title, blastfurnace_proto::e2ee::UNREADABLE);

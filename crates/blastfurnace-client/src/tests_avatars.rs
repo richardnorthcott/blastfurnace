@@ -48,7 +48,7 @@ fn hash_of(v: &Value) -> String {
 fn people_and_agents_set_their_pictures() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let aiko = client(&dir, "aiko");
     let ken = client(&dir, "ken");
     let scout = client(&dir, "scout");
@@ -385,7 +385,7 @@ fn partners_fetch_pictures_from_the_home_server() {
     let f = ok(&ken, json!({"action": "avatar_fetch", "account": aiko_id}));
     assert_eq!(f["hash"], first);
     assert_eq!(f["verified"], true);
-    let r = reqwest::blocking::get(format!("{ub}/v1/avatars/{first}")).unwrap();
+    let r = crate::tests::http_get(format!("{ub}/v1/avatars/{first}")).unwrap();
     assert_eq!(r.status(), 200);
     // A change travels with Aiko's next event in the space.
     let second = hash_of(&ok(
@@ -471,7 +471,7 @@ fn gravatar(known: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
 fn counter_customers_upload_or_use_gravatar() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let (gbase, asked) = gravatar(&["ada@example.com", "carol@example.com"]);
     blastfurnace_server::avatars::set_gravatar_base(Some(&gbase));
 

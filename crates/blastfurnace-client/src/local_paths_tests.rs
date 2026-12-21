@@ -60,6 +60,7 @@ pub(crate) fn connector_token(url: &str, handle: &str, password: &str) -> String
     use sha2::Digest;
     let http = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(300))
         .build()
         .unwrap();
     let redirect = "https://claude.ai/api/mcp/auth_callback";
@@ -147,7 +148,7 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
     let p = |x: &std::path::Path| x.display().to_string();
 
     let access = connector_token(&url, "aiko", pw);
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let rpc = |body: Value| -> Value {
         http.post(format!("{url}/mcp"))
             .bearer_auth(&access)

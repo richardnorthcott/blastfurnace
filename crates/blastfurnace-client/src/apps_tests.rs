@@ -84,7 +84,7 @@ fn post(c: &Client, space: &str, title: &str) -> String {
 }
 
 fn http() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::new()
+    crate::tests::http()
 }
 
 fn send(url: &str, path: &str, token: &str, body: Value) -> (u16, Value) {

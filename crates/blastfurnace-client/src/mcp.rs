@@ -85,6 +85,12 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // Quieting sources wholesale is the person's call, not an agent's.
     "noise_apply",
     "noise_undo",
+    // What a commission is for, who stops it and whether it's accepted are
+    // a person's to say; agents read them.
+    "commission",
+    "commission_control",
+    "commission_review",
+    "commission_run",
     // They look through a person's Microsoft files and open them to a space.
     "files_browse",
     "files_choose",
@@ -97,6 +103,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "teams_link_me",
 ];
 
+/// Parameters only a person gives, on actions agents may call.
+const PERSON_ONLY_PARAMS: &[(&str, &str)] = &[("agent_start", "commission")];
+
 const READ_ONLY: &[&str] = &[
     "acp_agents",
     "ai_borrow_requests",
@@ -108,6 +117,7 @@ const READ_ONLY: &[&str] = &[
     "apps",
     "command_invocations",
     "commands",
+    "commissions",
     "communities",
     "community",
     "community_directory",
@@ -269,10 +279,16 @@ pub fn tools_for(scope: Option<&str>) -> Vec<Value> {
         .filter(|(a, _)| !PERSON_ONLY.contains(a))
         .filter(|(a, about)| scope.is_none() || in_scope(a, about))
         .map(|(a, about)| {
+            let mut input = schema(about);
+            for (_, p) in PERSON_ONLY_PARAMS.iter().filter(|(n, _)| n == a) {
+                if let Some(o) = input["properties"].as_object_mut() {
+                    o.remove(*p);
+                }
+            }
             json!({
                 "name": a,
                 "description": about,
-                "inputSchema": schema(about),
+                "inputSchema": input,
                 "annotations": {
                     "readOnlyHint": READ_ONLY.contains(a),
                     "destructiveHint": matches!(*a, "delete" | "library_delete" | "memory_delete" | "calendar_delete" | "calendar_disconnect" | "remove_member" | "leave" | "ban" | "kick"),
@@ -378,6 +394,14 @@ pub fn handle_in(c: &Client, msg: &Value, scope: Option<&str>) -> Option<Value> 
                 req = json!({});
             }
             req["action"] = json!(name);
+            for (_, p) in PERSON_ONLY_PARAMS.iter().filter(|(n, _)| *n == name) {
+                if req.get(*p).is_some_and(|v| !v.is_null()) {
+                    return Some(reply(
+                        id,
+                        json!({"content": [{"type": "text", "text": format!("forbidden: only a person, in the app, gives {name} a {p}")}], "isError": true}),
+                    ));
+                }
+            }
             // An agent never overrides the firewall's warning for itself.
             if let Some(o) = req.as_object_mut() {
                 o.remove("allow_secrets");

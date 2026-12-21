@@ -9,7 +9,7 @@ which enforces the rules and orders events) and in every client
 rules: who may do what; start here for any permission question),
 `query.rs` (feeds, lanes, comment trees, tasks), `schema.rs` (tables and
 `MIGRATIONS`), `roles.rs` (custom roles, moderation, emoji, polls),
-`plan.rs` (task plans, goals), `floor.rs` (Forge Floor), `activity.rs`
+`plan.rs` (task plans, goals), `floor.rs` (Forge Floor), `commissions.rs` (commissions), `activity.rs`
 (heat), `memory.rs`, `attach.rs`, `ical.rs`.
 
 **Read first:** `docs/ARCHITECTURE.md`, then spec §5 (operations) and §6

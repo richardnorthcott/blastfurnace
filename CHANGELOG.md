@@ -46,6 +46,24 @@ All notable changes are recorded here. The format follows
   `forge_action` takes `head` and `base`, the commits the person saw; a
   merge may answer `merging: true` until GitCafe has done it. Tried against
   a stand-in only.
+- **Apps keep working when the log holds something newer.** An event made
+  by a newer version (an op kind, or members, this app doesn't know) no
+  longer stops the sync: the app checks its id and signature from the
+  JSON as sent, keeps it unapplied, with its place in the log, goes on
+  with everything else, and says "N items need a newer version of
+  Blastfurnace" in `sync` and `status` (and the terminal app's status
+  line), naming the spaces. Later events about such an item wait with it
+  instead of raising a security warning. After an update the app makes
+  each space concerned again from the log, in the host's order (spaces
+  linked by a branch together, and ones it joined unknowingly fetched
+  from the host), so it ends up exactly as a device that was current all
+  along; read state and the words of encrypted spaces carry over, and an
+  interrupted rebuild picks up where it stopped. A delete takes the words
+  of kept items about what it deletes off the device at once. A partner
+  server in a federation stops at such an entry, says why in the link's
+  status, and goes on from it once updated. Spec §4.7. **Apps released
+  before this can't be fixed this way**: they stop syncing at an unknown
+  kind, and skip events of a known kind with new members as unverifiable.
 - **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
   client and tries them together, restart included, then runs the
   conformance suite against them; `scripts/check.sh` runs it and lists any
@@ -594,6 +612,15 @@ All notable changes are recorded here. The format follows
 
 #### Agents, AI and code
 
+- **Commissions** (feature `commissions`): group agent runs in one space
+  toward one outcome, with a brief, a home post and a person who reviews
+  it. New events `commission_set`, `commission_run` and
+  `commission_review`; actions `commission`, `commissions`,
+  `commission_run`, `commission_control` and `commission_review`;
+  `agent_start` and `runs` take `commission`, and runs show theirs. A
+  stopped commission holds its queued runs: the host refuses to let one
+  start, on any node. Agents can only look. T3 Code's thread groups become
+  commissions (`t3_connections` lists them). Engine migration 17.
 - **Run checks** (feature `run.checks`): agents record what they checked
   on a run (tests, builds, lints, UI walkthroughs) as signed `run_check`
   events with evidence: screen recordings, screenshots, logs and links,
@@ -1073,6 +1100,20 @@ All notable changes are recorded here. The format follows
   in docs/reference/http-api.md now links to a description.
 
 ### Security
+
+- **A host can't hide events by mangling them.** An entry that a replica
+  can't read is kept only when its author's signature holds over it as
+  sent; an altered entry of a known kind is refused as before, and one
+  renamed to an unknown kind is kept, counted, flagged as unchecked and
+  counted as a security warning, never dropped silently.
+- **Leaving a space forgets all of it.** Lists, goals, sprints, time
+  entries, nodes, field and status definitions, task dependencies, list
+  items and goal links of a space stayed on the device after leaving it,
+  and on signing out with erase; they go now.
+- **Coming back to a space.** Its history, fetched again on return,
+  holds the earlier removal of the person's own account, which made the
+  app forget the space again and refuse what followed; history no longer
+  removes anyone.
 
 - **Text in connected files stays in its space.** Server search treated the
   cards of OneDrive, SharePoint and other connected files as the whole

@@ -457,7 +457,7 @@ fn noise_applies_to_push_and_email() {
             .to_string();
     let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     m.update(link.as_bytes());
-    let r = reqwest::blocking::Client::new()
+    let r = crate::tests::http()
         .post(&hook)
         .header("content-type", "application/json")
         .header(

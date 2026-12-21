@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// Every action, for `help` and for tests that check the docs stay complete.
 pub const ACTIONS: &[(&str, &str)] = &[
-    ("status", "Who is signed in, sync state, device fingerprint"),
+    ("status", "Who is signed in, sync state, items that need a newer version, device fingerprint"),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features"),
     ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has"),
     ("sign_in", "{server, handle?, password, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account"),
@@ -92,9 +92,14 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("react", "{target, emoji, on?}"),
     ("card_action", "{target, id, confirmed?, ...input}: press button id of the card on post or comment target. Buttons may run only ai_borrow_answer, app_action, basecamp_action, forge_action, form_submissions, meeting_tasks, react, resolve, run_permission, skill_review, t3_action, tool_action or voice_join (the huddle the card is for), always on that post; one that changes an issue or to-do outside (anything but a comment), answers or denies an agent's request, allows an ACP agent's tool, approves a skill, or approves a run on your lent AI, needs confirmed: true, else the error starts \"confirm:\". Other members are input, such as body"),
     ("run", "{post, agent, state, run?, steps?, summary?, request_comment?, result_comment?, node?, artifacts?}: node is a device id or \"here\"; artifacts [{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url|post|comment}] adds what the run made"),
-    ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
+    ("runs", "{space?, state?: active|queued|running|paused|waiting|done|failed|cancelled|review, agent?, mine?, node?, commission?, limit?, before?}: Forge Floor: agent runs in every space you're in, newest activity first, with steps, node, runner, review and artifacts; before is the last run's seq, for the next page"),
     ("run_control", "{run, do: pause|resume|stop|retry, node?}: control a run (who asked, space admins, or the node's owner); retry queues it again on the same node, on node (a device id or \"here\"), or on \"any\" node taking work"),
-    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with on, one agent on that teammate's lent AI (as ai_borrow_request)"),
+    ("agent_start", "{space, ask, agents: [id or @handle], node?: device id|\"here\"|\"any\", title?, post?, commission?, on?: @lender, repo?, branch?}: ask several agents at once: a new Request post (unless post), one comment mentioning them all, one queued run each -> {post, comment, runs}; with commission, the runs start in that commission (a stopped one is resumed first, if you may); with on, one agent on that teammate's lent AI (as ai_borrow_request)"),
+    ("commission", "{space or commission, title?, brief?, owner?: @handle, post?, archived?}: make a commission, agent runs in one space working toward one outcome (space and title), or change one (commission; fields left out keep, null clears owner and post). owner is the person who reviews it, by default whoever made it; post is its home post -> {commission}"),
+    ("commissions", "{space?, commission?, archived?, status?: stopped|waiting|running|paused|queued|review|failed|done|empty}: commissions in your spaces, latest activity first: [{id, space, space_name, title, brief, owner, post, status, counts, runs, stopped?, review?, checks_summary?, can_manage, can_review, created_at, updated_at, archived}]"),
+    ("commission_run", "{commission, run or runs: [ids], on?}: put runs in a commission, or take them out with on false (runs you asked for, or any as a space admin); a run is in one commission at a time, the last it was put in"),
+    ("commission_control", "{commission, do: pause|resume|stop}: run_control on each of its runs you may control -> {commission, changed: [run], refused: [{run, reason}]}. stop also keeps its queued runs from starting, wherever they are placed, until it's resumed (who made it, its owner, a space admin; what a space admin stopped, only one resumes)"),
+    ("commission_review", "{commission, verdict: accept|send_back, note?, runs?: [ids]}: its owner or a space admin accepts the outcome and every result waiting for review (not while a run is unfinished), or sends back the runs named (else all waiting) with the note -> {commission, reviewed: [run], refused: [{run, reason}]}"),
     ("run_review", "{run, verdict: accept|send_back, note?, at?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link"),
     ("review_inbox", "Finished runs you asked for that wait for your review"),
     ("run_check", "{run, name, kind: test|build|lint|typecheck|ui|e2e|manual|ci|other, status: running|pass|fail|skipped|error, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}: record a check on a run you're the agent, node or asker of, as a signed event; the same id again changes it (running, then pass). counts is [passed, failed, skipped] as an object; evidence is a list of [kind?: video|screenshot|log|file|url|trace, title?, local_file or file (f_ id) or url, mime?, duration_ms?, poster?, markers?: list of t_ms, label, step?, status?: pass|fail; captured_at?, device?]; a local_file is uploaded first and its sha256 signed -> {run, check, status, events}"),
@@ -345,7 +350,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("tool_sync", "{connection}: read what changed in the tool now -> {events}"),
     ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay"),
     ("connect_t3", "{space, url, project?, name?, token?}: connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts"),
-    ("t3_connections", "{space?}: T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error}]"),
+    ("t3_connections", "{space?}: T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error, groups: [{id, name, commission, runs}]}]; groups are T3 Code thread groups, each a commission in the space"),
     ("t3_sign_in", "{t3}: a fresh T3 Code sign-in link (space admins)"),
     ("t3_sync", "{t3}: read what changed in T3 Code now"),
     ("disconnect_t3", "{t3}: stop following a T3 Code environment (space admins)"),
@@ -1210,7 +1215,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                     s.meta_get("last_security_warning")?,
                 ))
             })?;
-            Ok(json!({
+            let mut out = json!({
                 "signed_in": sess.is_some(),
                 "server": sess.as_ref().map(|s| s.server.clone()),
                 "account": sess.as_ref().map(|s| json!({"id": s.account, "handle": s.handle, "name": s.name, "admin": s.admin})),
@@ -1223,7 +1228,9 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 "security_warnings": warnings,
                 "last_security_warning": last_warning,
                 "library": c.dir().display().to_string(),
-            }))
+            });
+            c.tell_newer(&mut out)?;
+            Ok(out)
         }
         "server_info" => c.server_info(s(r, "server")?),
         "capabilities" => c.capabilities(),
@@ -1915,8 +1922,10 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let plan = c.with_store(|st| st.plan_run_control(&sess.account, s(r, "run")?, s(r, "do")?, node.as_deref()))?;
             c.submit_plan(plan)
         }
+        "commission" | "commissions" | "commission_run" | "commission_control" | "commission_review" => crate::commissions::action(c, action, r),
         "agent_start" if r.get("on").is_some_and(|v| !v.is_null()) => {
             // An agent on a teammate's lent AI (feature ai.lend).
+            ensure!(os(r, "commission").is_none(), "invalid: a run on lent AI can't start in a commission; put it in with commission_run once it's there");
             let agent = match &r["agents"] {
                 Value::Array(a) => a.first().and_then(|x| x.as_str()).map(str::to_string),
                 Value::String(t) => t.split([',', ' ']).find(|x| !x.is_empty()).map(str::to_string),
@@ -1938,8 +1947,12 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 _ => bail!("invalid: agents is a list of ids or @handles"),
             };
             let node = c.node_id(os(r, "node"))?;
+            let commission = os(r, "commission");
+            if commission.is_some() {
+                c.needs_commissions()?;
+            }
             let plan = c.with_store(|st| {
-                st.plan_agent_start(&sess.account, s(r, "space")?, s(r, "ask")?, &agents, node.as_deref(), r["title"].as_str(), r["post"].as_str())
+                st.plan_agent_start(&sess.account, s(r, "space")?, s(r, "ask")?, &agents, node.as_deref(), r["title"].as_str(), r["post"].as_str(), commission.as_deref())
             })?;
             c.submit_plan(plan)
         }

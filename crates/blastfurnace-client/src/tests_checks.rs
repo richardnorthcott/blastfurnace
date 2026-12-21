@@ -301,7 +301,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
 
     // Streaming for a player: ranges, If-Range, inline, safe headers.
     let token = ken.session().unwrap().unwrap().token;
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let get = |range: Option<&str>, if_range: Option<&str>| {
         let mut rb = http
             .get(format!("{url}/v1/files/{file}"))
@@ -572,7 +572,7 @@ fn uploads_stream_in_one_request_and_report_the_limit() {
     let aiko = client(&dir, "aiko");
     register(&aiko, &url, "aiko", false);
     let token = aiko.session().unwrap().unwrap().token;
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     // 2.5 MB in one request: more than one record, taken a record at a time.
     let video = tiny_video(2_500_000, 3);
     let first: Value = http
