@@ -1167,7 +1167,7 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
                 &[space],
             )? {
                 ensure!(
-                    post_visible(s, from_post, l.from_seq, 0)?,
+                    post_visible(s, from_post, l.backfill_from, 0)?,
                     "forbidden: that thread is from before the space was shared, so a partner doesn't have it"
                 );
             }
