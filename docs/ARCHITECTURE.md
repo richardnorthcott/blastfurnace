@@ -122,7 +122,7 @@ logs, the second lock, anchoring and discovery.
 
 ## What is not built yet
 
-- Reference apps (a basic web client is at `/web`)
+- Reference apps (a web client is at `/web`)
 - Federation beyond sharing spaces: handing a space's hosting to another company, DNSSEC (shared spaces between two companies' servers are built, and an optional hub adds a directory, a relay, invite links, a blocklist and abuse reports; see [protocol/federation.md](protocol/federation.md))
 - Push notifications (APNs, FCM, Web Push) from the server itself (an optional hub can send content-free wake-ups)
 - Hardware keys (FIDO2) for the second lock

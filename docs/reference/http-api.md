@@ -501,7 +501,10 @@ doc comment, if it has one.
 | `/v1/usergroups` | GET: `groups_get`<br>POST: `groups_post` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/usergroups/{handle}` | DELETE: `group_delete` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/view/feed` | GET: `feed` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views)<br>[Presence in views](../protocol/voice.md#presence-in-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/v1/view/lanes` | GET: `lanes` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/v1/view/post/{post}` | GET: `tree` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/v1/view/search` | GET: `search` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/v1/view/space/{space}/members` | GET: `members` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/v1/view/spaces` | GET: `spaces` | [8.7 Views](../spec/blastfurnace-protocol-1.0.md#87-views)<br>[HTTP API](../protocol/basics.md#http-api)<br>[Presence in views](../protocol/voice.md#presence-in-views) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/v1/voice/huddles` | POST: `huddle_route` | [HTTP API](../protocol/basics.md#http-api)<br>[Rooms and huddles](../protocol/voice.md#rooms-and-huddles) | [voice/mod.rs](../../crates/blastfurnace-server/src/voice/mod.rs) |
 | `/v1/voice/ice` | GET: `ice_route` | [8.8 Other feature APIs](../spec/blastfurnace-protocol-1.0.md#88-other-feature-apis)<br>[HTTP API](../protocol/basics.md#http-api)<br>[Joining and the signalling channel](../protocol/voice.md#joining-and-the-signalling-channel) | [voice/mod.rs](../../crates/blastfurnace-server/src/voice/mod.rs) |
@@ -534,10 +537,12 @@ doc comment, if it has one.
 | `/v1/workload/capacity` | GET: `get_list`<br>PUT: `put_one` | [Time tracking and workload (time, workload)](../protocol/basics.md#time-tracking-and-workload-time-workload) | [workload.rs](../../crates/blastfurnace-server/src/workload.rs) |
 | `/web` | GET: `index` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/` | GET: `index` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/agents.js` | GET: `agents_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/app.js` | GET: `app_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/bf.js` | GET: `bf_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/blastfurnace.wasm` | GET: `wasm` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/dashboard.css` | GET: `dashboard_css` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/dashboard.js` | GET: `dashboard_js` |  | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 | `/web/style.css` | GET: `style` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
+| `/web/text.js` | GET: `text_js` | [HTTP API](../protocol/basics.md#http-api) | [web.rs](../../crates/blastfurnace-server/src/web.rs) |
 <!-- generated:http-routes end -->

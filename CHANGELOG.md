@@ -81,6 +81,15 @@ All notable changes are recorded here. The format follows
   patch, named with its SHA-256 in a signed `diff` artifact. `run_diff`
   reads it file by file; `run_review` takes `notes`, remarks on lines, when
   sending a run back.
+- **The web client does everyday work** (`/web`, feature `view` 2): what
+  needs you, direct messages, making and joining spaces, members, threads
+  with replies, editing and deleting, Markdown, mentions as you type, files
+  and pictures, reactions, tasks, search, news as it happens, notifications
+  while it's open, and agents (start, watch, answer, pause, stop, accept,
+  send back). `GET /v1/view/lanes`, `GET /v1/view/search` and
+  `GET /v1/view/space/{space}/members` are new, and `GET /v1/view/spaces`
+  says where to wait for news from (`seq`) and who a direct message is with
+  (`people`).
 #### The protocol and the server
 
 - **A working copy for each run** (`worktrees`): a run on a node whose
@@ -1131,7 +1140,7 @@ All notable changes are recorded here. The format follows
 
 ### Changed
 
-- The version is now 0.9.0 (all crates).
+- The version is now 0.9.1 (all crates).
 - Dates and times are handled with `jiff` instead of `chrono`, through one
   module (`blastfurnace_proto::time`). Wire formats are unchanged: RFC 3339
   is read as strictly (and as leniently) as before, `YYYY-MM-DD` dates too,

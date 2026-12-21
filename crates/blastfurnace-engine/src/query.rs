@@ -1843,7 +1843,9 @@ impl Store {
             return Ok(Vec::new());
         }
         let limit = limit.clamp(1, 200);
-        let rows: Vec<(String, String, String)> = if q.chars().count() >= 3 {
+        // Trigrams need three characters: "ab cd" has no such word.
+        let long = q.split_whitespace().any(|t| t.chars().count() >= 3);
+        let rows: Vec<(String, String, String)> = if long {
             // Each whitespace-separated term must appear; quote terms so FTS
             // syntax in the query is just text.
             let fts_q = q

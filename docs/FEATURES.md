@@ -511,7 +511,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   you are in an organization, or may write to a repository, that the admin
   listed (`git_verify`); admins can list a repository's people to invite
   (`git_people`). Feature `signup.git`.
-- **Web client.** Read and post from a browser at `/web`, no app needed.
+- **Web client.** Everyday work from a browser at `/web`, no app needed, on
+  Windows, Linux, Android or a borrowed computer: what needs you, spaces
+  and direct messages, threads, search, files and pictures, reactions,
+  mentions, tasks, notifications while the page is open, and agents: start
+  one, watch its steps, answer what it asks, accept its work or send it
+  back. Not encrypted spaces, whose keys only the apps hold, and no calls.
   The browser is one more device: it makes its own key and signs what you
   post, so the server still can't post as you.
 - **Read state on every device.** What you've read, follow and snoozed is

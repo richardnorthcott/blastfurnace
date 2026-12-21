@@ -4925,8 +4925,30 @@
           },
           "space": {
             "type": "string"
+          },
+          "whole": {
+            "description": "Each post with all its words and files, as a chat shows them.",
+            "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "web.SearchQ": {
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "q": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
         "type": "object"
       },
       "weld.company.InviteReq": {
@@ -5193,7 +5215,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 638 operations on 510 paths. Of 295 request bodies, 181 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 123 query extractors, 110 are typed. Answers are built with `json!`, so 379 of 573 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 643 operations on 515 paths. Of 295 request bodies, 181 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 124 query extractors, 111 are typed. Answers are built with `json!`, so 381 of 576 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -35546,6 +35568,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Each post with all its words and files, as a chat shows them.",
+            "in": "query",
+            "name": "whole",
+            "required": false,
+            "schema": {
+              "description": "Each post with all its words and files, as a chat shows them.",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -35581,6 +35613,45 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "web::feed"
+      }
+    },
+    "/v1/view/lanes": {
+      "get": {
+        "externalDocs": {
+          "description": "8.7 Views",
+          "url": "../spec/blastfurnace-protocol-1.0.md#87-views"
+        },
+        "operationId": "get_v1_view_lanes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/view/lanes`: what needs you, agents' reports, what you follow and your tasks, as an app's home shows them.",
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "web::lanes"
       }
     },
     "/v1/view/post/{post}": {
@@ -35629,6 +35700,128 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "web::tree"
+      }
+    },
+    "/v1/view/search": {
+      "get": {
+        "description": "`GET /v1/view/search?q=&space=&limit=`: posts and comments in your spaces, best first, for a client with no index of its own. `from:handle` and `in:#name` narrow it. Nothing from an encrypted space: the host holds only sealed words.",
+        "externalDocs": {
+          "description": "8.7 Views",
+          "url": "../spec/blastfurnace-protocol-1.0.md#87-views"
+        },
+        "operationId": "get_v1_view_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "hits": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/view/search?q=&space=&limit=`: posts and comments in your spaces, best first, for a client with no index of its own.",
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "web::search"
+      }
+    },
+    "/v1/view/space/{space}/members": {
+      "get": {
+        "externalDocs": {
+          "description": "8.7 Views",
+          "url": "../spec/blastfurnace-protocol-1.0.md#87-views"
+        },
+        "operationId": "get_v1_view_space_space_members",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "members": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/view/space/{space}/members`: who is in a space, and their role.",
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "web::members"
       }
     },
     "/v1/view/spaces": {
@@ -37674,6 +37867,29 @@
         "x-blastfurnace-handler": "web::index"
       }
     },
+    "/web/agents.js": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_web_agents_js",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::agents_js"
+      }
+    },
     "/web/app.js": {
       "get": {
         "externalDocs": {
@@ -37802,6 +38018,29 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "web::style"
+      }
+    },
+    "/web/text.js": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_web_text_js",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "web"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "web::text_js"
       }
     }
   },

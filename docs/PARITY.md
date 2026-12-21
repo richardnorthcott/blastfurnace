@@ -83,6 +83,14 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Huddles, voice and video channels | in progress | Being built. Meeting notes from other tools come in today (`meetings`) |
 | Screen sharing | in progress | With voice |
 
+## Where it runs
+
+| Feature | Status | Blastfurnace |
+| --- | --- | --- |
+| Mac, iPhone and iPad | yes | Smithy, on the client core here |
+| Windows, Linux, Android, any browser | **new** | The web client at `/web`: spaces, direct messages, threads, search, files, mentions, notifications while it's open, and agents' runs. No encrypted spaces or calls there yet |
+| Terminal | yes | `blastfurnace` |
+
 ## Working together
 
 | Feature | Status | Blastfurnace |

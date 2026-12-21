@@ -1622,8 +1622,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
-`mail`, `saved`, `scheduled`, `search`, `smelter` and `voice` (version
-2).
+`mail`, `saved`, `scheduled`, `search`, `smelter`, `view` and `voice`
+(version 2).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1956,7 +1956,10 @@ and reaches only paths under `/v1/admin/` (see [protocol/admin.md](../protocol/a
 *Feature: `view`.* For clients that keep no replica, such as the web
 client: `GET /v1/view/spaces`, `GET /v1/view/feed?space=&before=&limit=`
 and `GET /v1/view/post/{post}` answer what an app would build from its
-replica. They MUST follow the same access rules as the log: a post in a
+replica. Version 2 adds `GET /v1/view/lanes` (what needs the account, under
+its own mutes, noise settings, keywords and user groups),
+`GET /v1/view/search?q=` (posts and comments in the account's spaces) and
+`GET /v1/view/space/{space}/members`. They MUST follow the same access rules as the log: a post in a
 space the account isn't in is 404.
 
 ### 8.8 Other feature APIs
