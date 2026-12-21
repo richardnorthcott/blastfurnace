@@ -13,7 +13,7 @@
 //! to press the control or show the screen.
 //!
 //! macOS only, and only on the person's own computer: these actions are in
-//! [`crate::actions::LOCAL_ONLY`], so a client inside a server refuses
+//! [`crate::capability`]'s `ControlApp`, so a client inside a server refuses
 //! them. Nothing runs through a shell: `mdfind`, `plutil` and `open` are
 //! started with their arguments, after the app id is checked.
 //!
@@ -104,7 +104,7 @@ pub fn run(action: &str, r: &Value, host: &dyn Host) -> Result<Value> {
             let act = &control["action"];
             if act["kind"] == "mcp" {
                 if let Some(name) = act["name"].as_str() {
-                    if crate::ACTIONS.iter().any(|(a, _)| *a == name) {
+                    if crate::ACTIONS.iter().any(|(a, _, _)| *a == name) {
                         out["action"] = json!(name);
                         let params = if act["params"].is_object() {
                             &act["params"]

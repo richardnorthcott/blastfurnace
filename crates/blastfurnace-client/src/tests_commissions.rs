@@ -269,6 +269,10 @@ fn commissions_end_to_end() {
         &ken,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_start",
             "arguments": {"space": space, "ask": "x", "agents": ["builder"], "commission": cm}}}),
+        &crate::mcp::Access {
+            grants: crate::capability::Grants::all(true),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(called["result"]["isError"], true, "{called}");

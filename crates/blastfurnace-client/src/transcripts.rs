@@ -12,8 +12,8 @@
 //! - `code_workspace_read` reads a VS Code / T3 Code `.code-workspace` file
 //!   (JSONC) or a T3 Code `t3.json`.
 //!
-//! All three read this machine's files, so they are in `LOCAL_ONLY` and
-//! `PERSON_ONLY`: never offered to agents over MCP, refused in a client
+//! All three read this machine's files, so they are `ReadLocalFiles` and
+//! `PersonsDecision`: never offered to agents over MCP, refused in a client
 //! that runs inside a server (connectors), and absent from the web client.
 //! Nothing here is uploaded; the app keeps what it indexes on the device.
 

@@ -23,7 +23,7 @@ title, and cuts the title at 300 characters and the body at 256 KiB
 ## Local tooling: a Mac app's UI map (`uimap/1`, a client convention)
 
 Not part of the server, and no feature flag: it works only in the CLI and
-the local `blastfurnace mcp` on the person's own Mac. A Mac app (Smithy,
+the local `blastfurnace mcp grant=control_app` on the person's own Mac. A Mac app (Smithy,
 `jp.co.enfour.smithy`, by default; Butter and others by bundle id) ships
 `Contents/Resources/UIMap.json` and, while it runs, writes `ui-state.json`,
 so an agent can act on the app by a control's id instead of walking the
@@ -92,8 +92,8 @@ they answer `invalid: … only on macOS`; inside a server (connectors,
 Client-core actions, local only: they read files on the person's own
 computer so an app (Smithy on the Mac) can index their own Claude Code
 and Codex conversations, search them, and link them to the code they work
-on. Nothing is sent to a server. They are in `LOCAL_ONLY` and
-`PERSON_ONLY`: a connector's client (inside a server) refuses them with
+on. Nothing is sent to a server. Their capabilities are
+`read_files` and `person`: a connector's client (inside a server) refuses them with
 `forbidden:`, MCP never offers them to agents (`no tool called …`, also
 over a local `blastfurnace mcp`), and the web client has no such request.
 No op or route; the features only tell apps the client core has them.

@@ -159,7 +159,7 @@ fn only_admins_and_admin_keys_read_the_dashboard() {
     let e = err(&bot, json!({"action": "dashboard_link"}));
     assert!(e["error"].as_str().unwrap().contains("not agents"), "{e}");
     // Over MCP, agents aren't offered links at all.
-    assert!(crate::mcp::PERSON_ONLY.contains(&"dashboard_link"));
+    assert!(crate::capability::never("dashboard_link"));
 
     // An admin key reads the document, and makes no links.
     let k = ok(

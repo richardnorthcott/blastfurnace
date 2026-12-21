@@ -9,6 +9,17 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **What an MCP connection may do is a permission.** Every client action
+  declares its capabilities; one that declares none doesn't compile. Over
+  MCP a connection may read and post in its spaces; changing tasks, reading
+  or changing code, starting agents, acting in other tools and managing a
+  space need a person's grant (boxes on the sign-in page,
+  `connector_grants`, or `blastfurnace mcp grant=…`); local files,
+  commands, credentials, administrators and accounts are never given to a
+  connector. **Connectors that exist now start with reading and posting
+  only**, and a local `blastfurnace mcp` needs `grant=` for the rest. New
+  actions `connector_permissions` and `connector_grants`; routes
+  `PUT /v1/connectors/{id}/grants` and `GET /v1/connectors/permissions`.
 - **No first-come admin.** The first account registered no longer becomes
   the server admin. A new server waits for setup: it listens on loopback
   only (Tailscale, `--https-listen`, Bonjour and a non-loopback `--listen`

@@ -624,12 +624,17 @@ fn main() {
                     "you're not in a space {sp}"
                 );
             }
-            blastfurnace_client::mcp::serve_in(
-                &client,
-                stdin.lock(),
-                std::io::stdout(),
-                scope.as_deref(),
-            )
+            // grant=tasks,read_code opens what an agent isn't given by
+            // default. Only what's typed here counts, never what it asks.
+            let named = cli.args[1..]
+                .iter()
+                .filter_map(|a| a.strip_prefix("grant="))
+                .flat_map(|g| g.split(','));
+            let access = blastfurnace_client::mcp::Access {
+                space: scope,
+                grants: blastfurnace_client::capability::Grants::parse(named, true)?,
+            };
+            blastfurnace_client::mcp::serve(&client, stdin.lock(), std::io::stdout(), &access)
         };
         if let Err(e) = run() {
             eprintln!("blastfurnace mcp: {e:#}");

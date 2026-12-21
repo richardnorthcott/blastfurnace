@@ -7,10 +7,11 @@
 //! or CLI on the person's own computer.
 
 use super::*;
-use crate::actions::LOCAL_ONLY;
+use crate::capability::{self, local_only};
+use crate::ACTIONS;
 use serde_json::{json, Value};
 
-fn start_server() -> (String, tempfile::TempDir) {
+pub(crate) fn start_server() -> (String, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
@@ -178,7 +179,12 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"feed") && names.contains(&"skill_propose"));
-    for (a, param) in LOCAL_ONLY {
+    let local: Vec<(&str, Option<&str>)> = ACTIONS
+        .iter()
+        .flat_map(|(a, _, _)| local_only(a).into_iter().map(|p| (*a, p)))
+        .collect();
+    assert!(local.len() > 25, "{local:?}");
+    for (a, param) in &local {
         if param.is_none() {
             assert!(!names.contains(a), "{a} is offered through /mcp");
         }
@@ -248,13 +254,26 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ("feed", json!({"download_to": p(&landing)})),
         ("feed", json!({"save_to": p(&landing)})),
         // The Mac app's UI map is the person's own screen.
+        ("avatar_fetch", json!({"save_to": p(&landing)})),
+        ("file_upload", json!({"local_file": p(&secret)})),
+        ("smelter_upload", json!({"local_file": p(&secret)})),
+        (
+            "space_export_download",
+            json!({"export": "x_1", "save_to": p(&landing)}),
+        ),
+        // A path where an id goes.
+        ("avatar_set", json!({"file": p(&secret)})),
+        (
+            "post",
+            json!({"space": studio, "title": "x", "files": [p(&secret)]}),
+        ),
         ("ui_map", json!({})),
         ("ui_state", json!({})),
         ("ui_do", json!({"id": "feed.new_post"})),
         ("ui_go", json!({"screen": "feed"})),
     ];
-    // Every parameter listed in LOCAL_ONLY is tried.
-    for (a, param) in LOCAL_ONLY {
+    // Everything that uses this machine is tried.
+    for (a, param) in &local {
         assert!(
             tries
                 .iter()
@@ -266,7 +285,7 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         let (is_err, text) = call(name, args.clone());
         assert!(is_err, "{name} {args} ran through /mcp: {text}");
         // Some were never offered to agents at all.
-        let person_only = crate::mcp::PERSON_ONLY.contains(name);
+        let person_only = capability::never(name);
         assert!(
             if person_only {
                 text.contains("no tool called")
