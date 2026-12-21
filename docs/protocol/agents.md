@@ -662,11 +662,26 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `vars` | Variables set to fixed values |
 | `cwd` | The checkout this agent always works in |
 | `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
+| `loopback` | `true` for an agent that talks to a helper of its own on localhost (OpenCode). See below |
+| `model` | The model to choose at the start of each session: a value or name from the agent's own `model` option. A run fails, saying what is offered, when the agent has no such model |
+| `options` | Other session options to set, by id or category: `{"effort": "high"}` |
+| `spend` | `true` adds the cost the agent reports (ACP `usage_update`) to Spend when a run ends. Off by default: on a flat plan that cost isn't what anyone pays. Never for a lent AI's run |
 | `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
 | `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
 | `repos` | The checkout for runs in a space, by space id (not its name, which anyone can give a space of theirs); else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
 | `permission_timeout_secs` | How long a question waits before it's denied (600) |
+
+`choices` in `acp_agents {local: true}` is what the agent offered the last
+time it ran on this device, empty until then.
+
+**An agent with a helper on localhost.** A run held to some hosts
+(`ai_only` or named hosts) can normally reach only the node's host filter.
+With `loopback: true`, on macOS, it may also listen and connect on
+localhost, except to every port something was already listening on when
+the run started. A service started on this Mac while the run goes on is
+reachable, and the run says so in `enforced.gaps`. With `network: "none"`
+localhost stays shut, so such an agent won't start.
 
 A run goes to the agent whose `handles` name its Apprentice (or that has
 its name), else to the worker's `command` if it has one, else to the
@@ -786,7 +801,7 @@ Client actions:
 | Action | Answer |
 | --- | --- |
 | `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
-| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry, loopback, model, options, spend, choices: [{id, name, category, current, values: [{value, name}]}]}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
 | `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
 
 ```json

@@ -204,6 +204,7 @@ fn plan(checkout: &Path, home: &Path, p: Policy) -> Plan {
         policy: p,
         ai_hosts: vec!["api.anthropic.com".into()],
         extra_read: vec![],
+        loopback: false,
     }
 }
 
@@ -310,7 +311,7 @@ fn sandbox_exec_profile_text() {
         Path::new("/nonexistent/home"),
         policy(serde_json::json!({"network": "ai_only"})),
     );
-    let p = macos::profile(&pl, Some(4242)).unwrap();
+    let p = macos::profile(&pl, Some(4242), &[]).unwrap();
     assert!(
         p.contains("(subpath \"/nonexistent/co\\\"x\")"),
         "quotes escaped: {p}"
@@ -322,13 +323,107 @@ fn sandbox_exec_profile_text() {
         Path::new("/b"),
         policy(serde_json::json!({"network": "none"})),
     );
-    let p = macos::profile(&off, None).unwrap();
+    let p = macos::profile(&off, None, &[]).unwrap();
     assert!(p.contains("(deny network*)") && !p.contains("remote tcp"));
 }
 
 /// The real thing, on this Mac: a write outside the checkout fails, a
 /// read of a file beside it fails, and with `network: "none"` nothing
 /// connects, not even to 127.0.0.1; with `ai_only`, only the host filter.
+#[test]
+fn a_helper_on_localhost_only_when_asked_and_never_what_listened_before() {
+    assert_eq!(
+        macos::listening_in(
+            "Active Internet connections (including servers)\n\
+             tcp4  0  0  127.0.0.1.8640   *.*              LISTEN\n\
+             tcp6  0  0  *.5000           *.*              LISTEN\n\
+             tcp6  0  0  ::1.8640         *.*              LISTEN\n\
+             tcp4  0  0  10.0.0.2.52011   1.2.3.4.443      ESTABLISHED\n"
+        ),
+        [5000, 8640]
+    );
+    let d = tempfile::tempdir().unwrap();
+    let mut pl = plan(d.path(), &d.path().join("home"), Policy::default());
+    pl.policy.network = Some(Network::Named(NetworkKind::AiOnly));
+    let shut = macos::profile(&pl, Some(4242), &[8640]).unwrap();
+    assert!(!shut.contains("localhost:*"), "{shut}");
+    pl.loopback = true;
+    let p = macos::profile(&pl, Some(4242), &[4242, 8640]).unwrap();
+    let at = |t: &str| p.find(t).unwrap_or_else(|| panic!("no {t} in {p}"));
+    // The last rule that matches counts.
+    assert!(
+        at("(allow network-outbound (remote tcp \"localhost:*\"))")
+            < at("(deny network-outbound (remote tcp \"localhost:8640\"))")
+    );
+    assert!(
+        at("(deny network-outbound (remote tcp \"localhost:4242\"))")
+            < at("(allow network-outbound (remote tcp \"localhost:4242\"))")
+    );
+    // No network is no network.
+    pl.policy.network = Some(Network::Named(NetworkKind::None));
+    assert!(!macos::profile(&pl, None, &[])
+        .unwrap()
+        .contains("localhost"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_helper_on_localhost_really_works() {
+    if !Path::new(macos::SANDBOX_EXEC).exists() {
+        eprintln!("no sandbox-exec here; skipped");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let co = root_path.join("checkout");
+    std::fs::create_dir_all(&co).unwrap();
+    let before = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = before.local_addr().unwrap().port();
+    std::thread::spawn(move || for _ in before.incoming() {});
+    // A port that's free now, for the helper.
+    let own = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let script = format!(
+        "/usr/bin/nc -l 127.0.0.1 {own} >/dev/null 2>&1 & h=$!; r=helper-blocked; \
+         for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/nc -z -w 2 127.0.0.1 {own} 2>/dev/null && r=helper-works && break; sleep 0.5; done; echo $r; \
+         kill $h 2>/dev/null; \
+         (/usr/bin/nc -z -w 2 127.0.0.1 {taken}) 2>/dev/null && echo reached-another || echo others-blocked"
+    );
+    for (loopback, helper) in [(true, "helper-works"), (false, "helper-blocked")] {
+        let mut pl = plan(
+            &co,
+            &root_path.join(format!("home{loopback}")),
+            Policy {
+                network: Some(Network::Named(NetworkKind::AiOnly)),
+                ..Default::default()
+            },
+        );
+        pl.loopback = loopback;
+        let w = Wrapper::new(&macos::SandboxExec, &pl, &|k| std::env::var(k).ok()).unwrap();
+        let out = w
+            .command("/bin/sh", &["-c".into(), script.clone()])
+            .current_dir(&co)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(
+            said.contains(helper) && said.contains("others-blocked"),
+            "loopback {loopback}: {said} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            w.enforced
+                .gaps
+                .iter()
+                .any(|g| g.reason.as_deref().is_some_and(|r| r.contains("localhost"))),
+            loopback
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn sandbox_exec_really_blocks() {

@@ -53,6 +53,10 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **OpenCode with isolation on**: `loopback` in `acp.json` lets an agent
+  reach a helper of its own on localhost (macOS). `model` and `options`
+  choose an ACP agent's session options, and `spend` records what it says
+  a run cost.
 - **Alerts from Dash0** (`space_hooks.dash0`): `space_hook_create` with
   `kind: dash0` makes a hook a Dash0 webhook sends to, with one post per
   issue that follows it until it ends.

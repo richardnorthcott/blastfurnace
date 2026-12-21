@@ -82,7 +82,6 @@ CREATE TABLE IF NOT EXISTS srv_t3(
 );
 "#;
 
-const AGENT: &str = "Blastfurnace (https://github.com/richardnorthcott/blastfurnace)";
 /// The MCP protocol revision we speak; T3 Code's server also takes newer ones.
 const MCP_VERSION: &str = "2025-06-18";
 const EVENTS_EXT: &str = "io.modelcontextprotocol/events";

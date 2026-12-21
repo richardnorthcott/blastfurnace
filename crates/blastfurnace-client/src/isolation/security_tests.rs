@@ -13,6 +13,7 @@ fn plan(checkout: &Path, home: &Path) -> Plan {
         extra_read: vec![],
         policy: Policy::default(),
         ai_hosts: vec![],
+        loopback: false,
     }
 }
 

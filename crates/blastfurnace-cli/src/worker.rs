@@ -338,16 +338,23 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     // refused (feature `isolation`). Only the run's own variables and the
     // credentials the policy names reach the command.
     let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
-    let mut iso =
-        match blastfurnace_client::isolation::for_run(c, r, &space, &workdir, "/bin/sh", &[])? {
-            Ok(w) => w,
-            Err(why) => {
-                react(c, r, "👀", false);
-                react(c, r, "❌", true);
-                let _ = std::fs::remove_dir_all(&workdir);
-                return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
-            }
-        };
+    let mut iso = match blastfurnace_client::isolation::for_run(
+        c,
+        r,
+        &space,
+        &workdir,
+        "/bin/sh",
+        &[],
+        false,
+    )? {
+        Ok(w) => w,
+        Err(why) => {
+            react(c, r, "👀", false);
+            react(c, r, "❌", true);
+            let _ = std::fs::remove_dir_all(&workdir);
+            return set(c, r, "failed", Some(&format!("Refused: {why}")), None);
+        }
+    };
     iso.with_env(&[
         ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
         (

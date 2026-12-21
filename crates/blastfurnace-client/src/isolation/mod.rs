@@ -63,6 +63,8 @@ pub struct Plan {
     pub ai_hosts: Vec<String>,
     /// Folders outside the checkout it may read: the agent's own program.
     pub extra_read: Vec<PathBuf>,
+    /// The agent talks to a helper of its own on localhost.
+    pub loopback: bool,
 }
 
 /// What a backend sets up for one run.
@@ -292,7 +294,14 @@ impl Wrapper {
             ] {
                 env.push((k.into(), url.clone()));
             }
-            env.push(("NO_PROXY".into(), String::new()));
+            // Its own helper isn't asked for through the filter.
+            let direct = match plan.loopback {
+                true => "localhost,127.0.0.1,::1",
+                false => "",
+            };
+            for k in ["NO_PROXY", "no_proxy"] {
+                env.push((k.into(), direct.into()));
+            }
         }
         let mut enforced = p.enforced;
         enforced.credentials = given;
@@ -489,7 +498,8 @@ pub(crate) fn under(checkout: &Path, rel: &[String]) -> Vec<PathBuf> {
 /// can't meet the run's minimum: the run is refused, never run with less.
 /// `program` is the agent's command; `own_env` names the node's
 /// configuration gives this agent, given when the policy names no
-/// credentials of its own.
+/// credentials of its own. `loopback`: the agent needs localhost for a
+/// helper of its own.
 pub fn for_run(
     c: &crate::Client,
     run: &serde_json::Value,
@@ -497,6 +507,7 @@ pub fn for_run(
     checkout: &Path,
     program: &str,
     own_env: &[String],
+    loopback: bool,
 ) -> Result<std::result::Result<Wrapper, String>> {
     // A server without the feature has no limits to give: the strict
     // default. One that has it must answer, or the run is refused: a limit
@@ -573,6 +584,7 @@ pub fn for_run(
             .collect(),
         policy,
         ai_hosts,
+        loopback,
     };
     let mut w = Wrapper::new(b, &plan, &|k| std::env::var(k).ok())?;
     if b.level() > Level::None {

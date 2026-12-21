@@ -265,7 +265,7 @@ or give `acp_config=path`:
     {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"]},
     {"name": "goose", "command": "goose", "args": ["acp"], "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"]},
     {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
-    {"name": "opencode", "command": "opencode", "args": ["acp"]}
+    {"name": "opencode", "command": "opencode", "args": ["acp"], "loopback": true}
   ],
   "repos": {"s_…": "/Users/aiko/src/osaka"}
 }
@@ -277,6 +277,13 @@ blastfurnace worker name="Build Mac" acp=all
 
 Notes:
 
+- OpenCode starts a server of its own on localhost, so it needs
+  `"loopback": true` to run with isolation on (macOS). Choose its model
+  with `"model"`. It doesn't see your own OpenCode sign-in or settings
+  inside a run: pass them by name in `env` (your provider's key, or
+  `OPENCODE_CONFIG_CONTENT`), and list your provider's host in
+  `BLASTFURNACE_AI_HOSTS` if a run is refused the network. OpenCode's own
+  permission settings are its own; Blastfurnace enforces the run's policy.
 - Claude Code and Codex don't speak ACP themselves; their adapters do.
   The ACP registry lists them as `claude-acp`
   (`@agentclientprotocol/claude-agent-acp`, which uses the Claude Agent

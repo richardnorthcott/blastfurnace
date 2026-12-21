@@ -136,6 +136,8 @@ struct Driver<'a> {
     queue: VecDeque<(Value, Value)>,
     waiters: Vec<(Value, Value)>,
     log: Vec<Value>,
+    /// What the agent says the session cost: amount and currency.
+    cost: Option<(f64, String)>,
 }
 
 /// Status reactions on the ask (or the post): 👀 picked up, then ✅ or ❌.
@@ -271,6 +273,7 @@ pub fn work_lent(
             &sb.root,
             agent.command.as_deref().unwrap_or(""),
             &agent.env,
+            agent.loopback,
         )? {
             Ok(w) => w,
             Err(why) => anyhow::bail!("refused: {why}"),
@@ -379,6 +382,7 @@ pub fn work_lent(
             queue: VecDeque::new(),
             waiters: vec![],
             log: vec![],
+            cost: None,
         };
         let r = d.converse(&prompt);
         match r {
@@ -515,6 +519,14 @@ pub fn work_lent(
             }
         }
     }
+    // A lent AI's cost is counted with its loan.
+    if let (true, None, Some((amount, currency))) = (agent.spend, &d.lent, &d.cost) {
+        let said = c.call(&json!({"action": "spend_add", "vendor": agent.display(), "item": agent.model.as_deref().unwrap_or("agent run"),
+            "kind": "ai", "amount": amount, "currency": currency, "space": space, "note": format!("Run {run_id}, as the agent reported it")}));
+        if let Err(e) = said {
+            eprintln!("acp: couldn't add the run's cost to Spend: {e:#}");
+        }
+    }
     let mut artifacts = vec![];
     if !d.plan.is_empty() {
         let body = format!(
@@ -549,6 +561,82 @@ pub fn work_lent(
     }
     c.call(&req)?;
     Ok(if ok { Outcome::Done } else { Outcome::Failed })
+}
+
+fn choices_key(agent: &str) -> String {
+    format!("acp_choices:{agent}")
+}
+
+/// What an agent offered to choose from when it last ran here:
+/// `[{id, name, category, current, values: [{value, name}]}]`.
+pub(crate) fn choices(c: &Client, agent: &str) -> Value {
+    let kept = c
+        .with_store(|s| s.meta_get(&choices_key(agent)))
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or_default();
+    kept.as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            json!({"id": o["id"], "name": o["name"], "category": o["category"], "current": o["currentValue"],
+                   "values": values(o).iter().map(|v| json!({"value": v["value"], "name": v["name"]})).collect::<Vec<_>>()})
+        })
+        .collect()
+}
+
+/// An option's values, which an agent may give in groups.
+fn values(option: &Value) -> Vec<&Value> {
+    option["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|v| match v["options"].as_array() {
+            Some(g) => g.iter().collect(),
+            None => vec![v],
+        })
+        .collect()
+}
+
+/// The option called `what` (its id, or its category), the value meant by
+/// `want` (a value, or its name), and whether it is that already.
+fn pick(offered: &Value, what: &str, want: &str) -> Result<(String, String, bool)> {
+    let all = || offered.as_array().into_iter().flatten();
+    let o = all()
+        .find(|o| o["id"] == what)
+        .or_else(|| all().find(|o| o["category"] == what))
+        .with_context(|| {
+            format!("this agent gives no choice of {what}; take it out of acp.json")
+        })?;
+    let list = values(o);
+    let v = list
+        .iter()
+        .find(|v| v["value"] == want)
+        .or_else(|| {
+            list.iter().find(|v| {
+                v["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(want))
+            })
+        })
+        .and_then(|v| v["value"].as_str())
+        .with_context(|| {
+            let some: Vec<&str> = list
+                .iter()
+                .filter_map(|v| v["value"].as_str())
+                .take(12)
+                .collect();
+            format!(
+                "this agent has no {what} {want:?}; it offers {}",
+                some.join(", ")
+            )
+        })?;
+    Ok((
+        o["id"].as_str().unwrap_or(what).to_string(),
+        v.to_string(),
+        o["currentValue"] == v,
+    ))
 }
 
 impl Driver<'_> {
@@ -587,6 +675,9 @@ impl Driver<'_> {
             .context("the agent's session/new answer has no sessionId")?
             .to_string();
         self.session = Some(sid.clone());
+        if !self.choose(&sid, new["configOptions"].clone())? {
+            return Ok(None);
+        }
         let id = self.conn.request(
             "session/prompt",
             json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]}),
@@ -595,6 +686,40 @@ impl Driver<'_> {
         let r = self.wait(id, None, "session/prompt")?;
         self.prompt_id = None;
         Ok(r)
+    }
+
+    /// Sets the model and options `acp.json` names, from what the agent
+    /// offers, and remembers the offer for `acp_agents {local: true}`.
+    /// `false`: stopped.
+    fn choose(&mut self, sid: &str, mut offered: Value) -> Result<bool> {
+        if offered.as_array().is_some_and(|o| !o.is_empty()) {
+            let _ = self
+                .c
+                .with_store(|s| s.meta_set(&choices_key(&self.agent.name), &offered.to_string()));
+        }
+        let wanted = self
+            .agent
+            .model
+            .iter()
+            .map(|m| ("model", m))
+            .chain(self.agent.options.iter().map(|(k, v)| (k.as_str(), v)));
+        for (what, value) in wanted {
+            let (id, value, now) = pick(&offered, what, value)?;
+            if now {
+                continue;
+            }
+            let id = self.conn.request(
+                "session/set_config_option",
+                json!({"sessionId": sid, "configId": id, "value": value}),
+            )?;
+            match self.wait(id, Some(SETUP), "session/set_config_option")? {
+                // One choice can change what the others offer.
+                Some(v) if v["configOptions"].is_array() => offered = v["configOptions"].clone(),
+                Some(_) => {}
+                None => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
     /// Handles everything until our request `id` is answered. `None`:
@@ -762,6 +887,16 @@ impl Driver<'_> {
                     t.status = x.to_string();
                 }
                 self.dirty = true;
+            }
+            // The session's cost so far, not this update's.
+            "usage_update" => {
+                if let (Some(a), Some(cur)) =
+                    (u["cost"]["amount"].as_f64(), u["cost"]["currency"].as_str())
+                {
+                    if a.is_finite() && a > 0.0 {
+                        self.cost = Some((a, cur.to_string()));
+                    }
+                }
             }
             "plan" => {
                 self.plan = u["entries"]
@@ -1234,4 +1369,34 @@ fn pick(options: &[Opt], kind: &str) -> Option<Opt> {
         .find(|o| o.kind == format!("{kind}_once"))
         .or_else(|| options.iter().find(|o| o.kind.starts_with(kind)))
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_chosen_from_what_the_agent_offers() {
+        let offered = json!([
+            {"id": "model", "category": "model", "type": "select", "currentValue": "a/one", "options": [
+                {"group": "a", "name": "A", "options": [{"value": "a/one", "name": "One"}, {"value": "a/two", "name": "Two"}]}]},
+            {"id": "thinking", "category": "thought_level", "type": "select", "currentValue": "low",
+             "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}]);
+        let s = |x: &str| x.to_string();
+        assert_eq!(
+            pick(&offered, "model", "a/one").unwrap(),
+            (s("model"), s("a/one"), true)
+        );
+        assert_eq!(
+            pick(&offered, "model", "two").unwrap(),
+            (s("model"), s("a/two"), false)
+        );
+        assert_eq!(
+            pick(&offered, "thought_level", "high").unwrap(),
+            (s("thinking"), s("high"), false)
+        );
+        let e = pick(&offered, "model", "b/three").unwrap_err().to_string();
+        assert!(e.contains("a/one, a/two"), "{e}");
+        assert!(pick(&Value::Null, "model", "x").is_err());
+    }
 }

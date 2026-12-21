@@ -81,6 +81,23 @@ pub struct AgentConfig {
     /// in command, args, vars and title from the registry file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// It talks to a helper of its own over this machine's loopback
+    /// (OpenCode does). Kept apart, a run that may use some hosts may then
+    /// also listen and connect on localhost, but not to ports something
+    /// was listening on before it started. Shown as a gap on the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loopback: bool,
+    /// The model to choose at the start of each session, by its value or
+    /// name in the agent's own list (ACP's `model` option).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Other session options to set, by id (`effort`, `mode`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
+    /// Add the cost the agent reports to the team's Spend. Off unless
+    /// asked for: on a flat plan that cost isn't what anyone pays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spend: bool,
 }
 
 impl AgentConfig {
@@ -372,7 +389,9 @@ pub(crate) fn agents_action(c: &Client, r: &Value) -> Result<Value> {
             .iter()
             .map(|a| {
                 json!({"name": a.name, "title": a.display(), "runner": a.runner(), "command": a.command,
-                       "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry})
+                       "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry,
+                       "loopback": a.loopback, "model": a.model, "options": a.options, "spend": a.spend,
+                       "choices": run::choices(c, &a.name)})
             })
             .collect();
         let kinds = [
