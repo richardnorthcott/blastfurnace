@@ -2016,7 +2016,7 @@ pub const DELEGATE_ROLE: Role = Role::Admin;
 mod discovery_tests {
     use super::*;
 
-    fn server(dir: &std::path::Path, name: &str) -> Shared {
+    pub(super) fn server(dir: &std::path::Path, name: &str) -> Shared {
         let store = Store::open(&dir.join(format!("{name}.db")), &[9u8; 32]).unwrap();
         crate::Server::new(
             store,
@@ -2147,7 +2147,12 @@ mod newer_tests {
     /// and goes on from there once updated (spec §4.7, §14.6).
     #[test]
     fn a_partner_stops_at_an_entry_it_cant_read() {
-        let mut s = Store::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let srv = discovery_tests::server(dir.path(), "beta");
+        srv.with_store(|s| check(s)).unwrap();
+    }
+
+    fn check(s: &mut Store) -> Result<()> {
         let key = DeviceKey::generate();
         let dev = key.public();
         let (aiko, space) = (new_id("a"), new_id("s"));
@@ -2168,7 +2173,7 @@ mod newer_tests {
                 params![space, serde_json::to_string(&Rules::default()).unwrap()],
             )
             .unwrap();
-        let l = link(&s, "l_1").unwrap().unwrap();
+        let l = link(s, "l_1").unwrap().unwrap();
         let ev = |op: Op| Event::new(&space, &aiko, &dev.id(), op).sign(&key);
         let entry = |seq: i64, e: Value| json!({"seq": seq, "event": e});
         let create = ev(Op::SpaceCreate {
@@ -2196,31 +2201,32 @@ mod newer_tests {
             entry(2, future),
             entry(3, json!(post)),
         ];
-        let e = apply_from_host(&mut s, &l, &entries, &accounts, &devices, 3)
+        let e = apply_from_host(s, &l, &entries, &accounts, &devices, 3)
             .unwrap_err()
             .to_string();
         assert!(
             e.starts_with("unsupported:") && e.contains("newer version"),
             "{e}"
         );
-        let now = link(&s, "l_1").unwrap().unwrap();
+        let now = link(s, "l_1").unwrap().unwrap();
         assert_eq!(now.cursor, 1);
         assert_eq!(now.error.as_deref(), Some(e.as_str()));
-        assert!(s.has_event(&create.id).unwrap());
-        assert!(!s.has_event(&post.id).unwrap());
+        assert!(s.has_event(&create.id)?);
+        assert!(!s.has_event(&post.id)?);
         // Pulled again, it stops at the same place.
-        let e = apply_from_host(&mut s, &now, &entries, &accounts, &devices, 3)
+        let e = apply_from_host(s, &now, &entries, &accounts, &devices, 3)
             .unwrap_err()
             .to_string();
         assert!(e.contains("host seq 2"), "{e}");
-        assert_eq!(link(&s, "l_1").unwrap().unwrap().cursor, 1);
+        assert_eq!(link(s, "l_1").unwrap().unwrap().cursor, 1);
         // An altered event of a known kind is refused as ever.
         let mut bad = json!(post);
         bad["event"]["op"]["title"] = json!("Altered");
-        let e = apply_from_host(&mut s, &now, &[entry(2, bad)], &accounts, &devices, 2)
+        let e = apply_from_host(s, &now, &[entry(2, bad)], &accounts, &devices, 2)
             .unwrap_err()
             .to_string();
         assert!(e.contains("doesn't apply"), "{e}");
         assert!(!e.contains("newer"), "{e}");
+        Ok(())
     }
 }
