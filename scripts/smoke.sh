@@ -145,6 +145,7 @@ echo "A worker's run worked in a copy of its own, and its work came back."
 
 "$BIN/blastfurnace-conformance" --server "$URL"
 
+DATA="$DIR/server"
 # A backup of the running server, under a key of its own, that can be
 # restored; and the server's own key moved out of its folder.
 "$BIN/blastfurnace-server" backup new-key --key "file:$DIR/keys/backup" >/dev/null
