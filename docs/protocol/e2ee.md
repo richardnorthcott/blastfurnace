@@ -27,7 +27,7 @@ read, agents that can read, and devices still waiting to be removed.
 -> {"space": "s_…", "e2ee": true, "protocol": "MLS 1.0 (RFC 9420)",
     "ciphersuite": "MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519",
     "ciphersuite_id": 77, "epoch": 3, "joined": true, "device_epoch": 3,
-    "devices": 3, "pending_removals": [], "agents_reading": [],
+    "devices": 3, "pending_removals": [], "held": [], "agents_reading": [],
     "waiting": [], "members": [{"account": "a_…", "handle": "ken",
     "can_read": true, "devices": [{"device": "d_…", "in_group": true}]}]}
 ```
@@ -43,6 +43,13 @@ bytes. Every device of every member (people and agents alike) is a leaf.
 A leaf's MLS credential is the device id and a hybrid device-key
 signature over the leaf's MLS signature key, so a leaf is tied to a
 device listed in the directory.
+
+**Before sealing** a client checks every leaf of the group as it is, not
+as the host lists it: a device in the directory, not signed out, a
+member's, whose key signed the leaf's credential. While one fails, sealed
+words wait in the outbox, `held` in `e2ee_status` says why, and the next
+`sync` removes the leaf. (A commit that brings such a leaf is still
+merged: refusing it would split the group.)
 
 **Sealed events.** An event that carries words keeps its outer form and
 signature, with the words taken out, and gains an `e2ee` field:

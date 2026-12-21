@@ -1499,6 +1499,12 @@ dependency links; reactions and their emoji; message sizes; and when
 devices joined or left. It doesn't see titles, bodies, comments, task or
 goal titles and labels, cards, list values or code anchors.
 
+**What a message is sealed to.** Before each sealed message a client checks
+every leaf in its own copy of the group: a known device, not signed out, a
+member's, whose own key signed the leaf. While one fails nothing is sealed,
+whatever the host says of the group. The host can still keep messages
+waiting this way, as it can by not passing them on.
+
 **Trusting the directory.** A device's MLS leaf is tied to its device
 key, and clients check that each added device belongs to a member and
 isn't revoked. But the directory of devices comes from the server: a

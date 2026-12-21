@@ -493,6 +493,43 @@ impl Client {
         Ok(dev)
     }
 
+    /// Why nothing may be sealed to this leaf of the group of `space`, if
+    /// anything: it must be a known device's own, not signed out, and a
+    /// member's. A commit or welcome is merged whatever it brings (refusing
+    /// would split the group), so this is what keeps words from a leaf that
+    /// doesn't check out. Asks nobody: the directory is as last fetched.
+    fn leaf_problem(&self, space: &str, cred: &Credential, mls_key: &[u8]) -> Option<String> {
+        let check = || -> Result<()> {
+            let id = identity(cred)?;
+            let d = pe::credential_device(&id)?;
+            let dev = self
+                .with_store(|s| s.device(&d))?
+                .with_context(|| format!("device {d} isn't in the directory"))?;
+            ensure!(!dev.revoked, "device {d} was signed out");
+            ensure!(
+                self.with_store(|s| s.role(space, &dev.account))?.is_some(),
+                "device {d} isn't a member's"
+            );
+            let seen = {
+                use sha2::Digest;
+                let mut h = sha2::Sha256::new();
+                for part in [&id[..], mls_key, dev.public.as_bytes()] {
+                    h.update((part.len() as u64).to_be_bytes());
+                    h.update(part);
+                }
+                <[u8; 32]>::from(h.finalize())
+            };
+            let lock = || self.good_leaves.lock().unwrap_or_else(|e| e.into_inner());
+            if !lock().contains(&seen) {
+                pe::verify_credential(&id, mls_key, &PublicDeviceKey::from_b64(&dev.public)?)
+                    .with_context(|| format!("device {d}'s credential doesn't check out"))?;
+                lock().insert(seen);
+            }
+            Ok(())
+        };
+        check().err().map(|e| e.to_string())
+    }
+
     fn warn(&self, what: String) {
         let _ = self.security_warning(&what);
     }
@@ -564,8 +601,16 @@ impl Client {
             Ok(rows)
         })?;
         let mut in_group: BTreeMap<String, LeafNodeIndex> = BTreeMap::new();
+        // Leaves with a known device's name that aren't that device's own.
+        let mut forged = vec![];
         for mb in group.members() {
             if let Ok(d) = identity(&mb.credential).and_then(|i| pe::credential_device(&i)) {
+                let own = self
+                    .leaf_device(sess, &mb.credential, &mb.signature_key)
+                    .is_ok();
+                if !own && d != sess.device {
+                    forged.push(d.clone());
+                }
                 in_group.insert(d, mb.index);
             }
         }
@@ -580,7 +625,7 @@ impl Client {
                 Ok(s.device(d)?
                     .is_some_and(|x| !x.revoked && members.contains(&x.account)))
             })?;
-            if !keep {
+            if !keep || forged.contains(d) {
                 remove.push(d.clone());
                 remove_idx.push(*idx);
             }
@@ -1106,6 +1151,13 @@ impl Client {
             let mut g = m
                 .group(space)?
                 .context("e2ee_wait: this device hasn't joined the space's encrypted group yet")?;
+            // The group as it is, not as the host says it is: the message
+            // is sealed to these very leaves.
+            for mb in g.members() {
+                if let Some(why) = self.leaf_problem(space, &mb.credential, &mb.signature_key) {
+                    bail!("e2ee_wait: held until it's out of the encrypted group: {why}");
+                }
+            }
             ensure!(
                 g.is_active(),
                 "e2ee: this device was removed from the encrypted group"
@@ -1216,6 +1268,12 @@ impl Client {
             }
             Ok(out)
         })?;
+        // Messages wait while the group has a leaf that doesn't check out.
+        let held: Vec<String> = group
+            .iter()
+            .flat_map(|g| g.members())
+            .filter_map(|mb| self.leaf_problem(space, &mb.credential, &mb.signature_key))
+            .collect();
         let agents: Vec<Value> = people
             .iter()
             .filter(|p| p["agent"].as_bool() == Some(true) && p["can_read"].as_bool() == Some(true))
@@ -1238,6 +1296,7 @@ impl Client {
             "device_epoch": group.as_ref().map(|g| g.epoch().as_u64()),
             "devices": roster.devices.len(),
             "pending_removals": roster.leftovers,
+            "held": held,
             "agents_reading": agents,
             "waiting": waiting,
             "members": people,

@@ -236,6 +236,9 @@ pub struct Client {
     pub(crate) unlocked_at: Mutex<Option<std::time::Instant>>,
     /// MLS state for end-to-end encrypted spaces, loaded on first use.
     pub(crate) mls: Mutex<Option<e2ee::Mls>>,
+    /// Leaves of encrypted groups whose credential was checked against the
+    /// key their device has in the directory, by a hash of all three.
+    pub(crate) good_leaves: Mutex<std::collections::HashSet<[u8; 32]>>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
     /// [`capability::local_only`]).
@@ -313,6 +316,7 @@ impl Client {
             allow_secrets: Mutex::new(false),
             unlocked_at: Mutex::new(None),
             mls: Mutex::new(None),
+            good_leaves: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             older: Mutex::new(None),

@@ -510,3 +510,96 @@ fn a_panic_inside_mls_is_an_error_not_a_poisoned_lock() {
     assert!(c.e2ee_with_mls_for_test(|| ()).is_ok());
     assert!(!c.mls.is_poisoned());
 }
+
+/// Whatever a commit or welcome brought into the group, nothing is sealed
+/// while a leaf in it isn't a member's own device, still signed in.
+#[test]
+fn nothing_is_sealed_to_a_leaf_that_doesnt_check_out() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
+        );
+    }
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let status = || ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(status()["devices"], 2);
+    assert_eq!(status()["held"], json!([]));
+
+    let me = aiko.session().unwrap().unwrap();
+    let plain = blastfurnace_proto::Event::new(
+        &space,
+        &me.account,
+        &me.device,
+        blastfurnace_proto::Op::PostCreate {
+            post: "p_sealed".into(),
+            title: "Plan".into(),
+            body: SECRET.into(),
+            post_type: Default::default(),
+            no_bump: false,
+            card: None,
+        },
+    )
+    .sign(&aiko.device_key().unwrap());
+    aiko.e2ee_seal(&plain).unwrap();
+
+    let kens = ken.session().unwrap().unwrap();
+    let sql = |q: &str, a: &[&str]| {
+        aiko.with_store(|s| Ok(s.conn().execute(q, rusqlite::params_from_iter(a))?))
+            .unwrap()
+    };
+    let key: String = aiko
+        .with_store(|s| Ok(s.device(&kens.device)?.unwrap().public))
+        .unwrap();
+    let another = aiko.device_key().unwrap().public().to_b64();
+    let held = |why: &str| {
+        let e = aiko.e2ee_seal(&plain).unwrap_err().to_string();
+        assert!(e.starts_with("e2ee_wait") && e.contains(why), "{e}");
+        assert!(status()["held"].to_string().contains(why));
+    };
+    // Signed out.
+    sql(
+        "UPDATE devices SET revoked = 1 WHERE id = ?1",
+        &[&kens.device],
+    );
+    held("was signed out");
+    sql(
+        "UPDATE devices SET revoked = 0 WHERE id = ?1",
+        &[&kens.device],
+    );
+    // The leaf isn't that device's own, though it was found good before.
+    sql(
+        "UPDATE devices SET public = ?2 WHERE id = ?1",
+        &[&kens.device, &another],
+    );
+    held("credential doesn't check out");
+    sql(
+        "UPDATE devices SET public = ?2 WHERE id = ?1",
+        &[&kens.device, &key],
+    );
+    aiko.e2ee_seal(&plain).unwrap();
+    // Not a member's any more.
+    sql(
+        "DELETE FROM members WHERE space = ?1 AND account = ?2",
+        &[&space, &kens.account],
+    );
+    held("isn't a member's");
+    // Not in the directory.
+    sql("DELETE FROM devices WHERE id = ?1", &[&kens.device]);
+    held("isn't in the directory");
+}
