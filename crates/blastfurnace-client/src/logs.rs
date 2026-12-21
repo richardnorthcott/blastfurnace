@@ -167,6 +167,18 @@ impl Client {
     }
 }
 
+/// Shreds a run's private folder when dropped, if it is still there: a run
+/// that failed or was stopped leaves nothing readable behind either.
+pub struct Leftovers(pub std::path::PathBuf);
+
+impl Drop for Leftovers {
+    fn drop(&mut self) {
+        if self.0.is_dir() {
+            let _ = seal_workdir(&self.0);
+        }
+    }
+}
+
 /// Seals a run's working folder into log records, then shreds the files.
 pub fn seal_workdir(dir: &Path) -> Result<Vec<Value>> {
     let mut out = Vec::new();
@@ -190,14 +202,18 @@ pub fn seal_workdir(dir: &Path) -> Result<Vec<Value>> {
             .unwrap_or(p)
             .to_string_lossy()
             .to_string();
-        let bytes = std::fs::read(p).unwrap_or_default();
-        if total + bytes.len() <= MAX_FILES {
+        let size = std::fs::metadata(p).map_or(0, |m| m.len()) as usize;
+        let bytes = match total.saturating_add(size) <= MAX_FILES {
+            true => std::fs::read(p).unwrap_or_default(),
+            false => vec![],
+        };
+        if bytes.len() == size && total + size <= MAX_FILES {
             total += bytes.len();
             out.push(
                 json!({ "kind": "file", "name": rel, "bytes": bytes.len(), "data": b64(&bytes) }),
             );
         } else {
-            out.push(json!({ "kind": "file", "name": rel, "bytes": bytes.len(), "data": null, "note": "too big to keep" }));
+            out.push(json!({ "kind": "file", "name": rel, "bytes": size, "data": null, "note": "too big to keep" }));
         }
         seclog::shred(p)?;
     }

@@ -10,6 +10,7 @@ use serde::Serialize;
 /// (an email address) is not a mention, and code is skipped.
 pub fn mentions(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut in_fence = false;
     for line in body.lines() {
         if line.trim_start().starts_with("```") {
@@ -41,7 +42,7 @@ pub fn mentions(body: &str) -> Vec<String> {
                     .collect::<String>()
                     .trim_end_matches('.')
                     .to_lowercase();
-                if !h.is_empty() && !out.contains(&h) {
+                if !h.is_empty() && seen.insert(h.clone()) {
                     out.push(h);
                 }
                 i = j;

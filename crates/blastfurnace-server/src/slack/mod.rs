@@ -625,6 +625,57 @@ fn looks_like_id(c: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// Whether the person may bring this channel into a space. Anyone can make
+/// a space and be its admin, so that isn't enough: a server admin may, and
+/// someone whose Slack identity is confirmed and who is in the channel.
+async fn may_link(srv: &Shared, actor: &str, c: &Conn, channel: &str) -> Result<()> {
+    let (a, conn) = (actor.to_string(), c.id.clone());
+    let (admin, user): (bool, Option<String>) = srv.with_store(|s| {
+        Ok((
+            db::is_admin(s, &a)?,
+            s.conn()
+                .query_row(
+                    "SELECT user FROM srv_slack_users WHERE conn = ?1 AND account = ?2",
+                    params![conn, a],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        ))
+    })?;
+    if admin {
+        return Ok(());
+    }
+    let user = user.context(
+        "forbidden: link your Slack account first (slack_link_me), or ask a server admin to link this channel",
+    )?;
+    let mut cursor = String::new();
+    for _ in 0..50 {
+        let v = c
+            .bot()
+            .call(
+                "conversations.members",
+                &[("channel", channel), ("limit", "200"), ("cursor", &cursor)],
+            )
+            .await?;
+        if v["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m.as_str() == Some(user.as_str()))
+        {
+            return Ok(());
+        }
+        cursor = v["response_metadata"]["next_cursor"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        if cursor.is_empty() {
+            break;
+        }
+    }
+    bail!("forbidden: you aren't in that Slack channel; join it, or ask a server admin to link it")
+}
+
 pub async fn link(srv: &Shared, actor: &str, req: &LinkReq) -> Result<Value> {
     let (sp, a, cid) = (req.space.clone(), actor.to_string(), req.connection.clone());
     let c = srv.with_store(|s| {
@@ -685,6 +736,7 @@ pub async fn link(srv: &Shared, actor: &str, req: &LinkReq) -> Result<Value> {
         .as_str()
         .context("Slack gave no channel id")?
         .to_string();
+    may_link(srv, actor, &c, &channel).await?;
     let name = info["name"].as_str().unwrap_or(&channel).to_string();
     let mut note = None;
     if info["is_member"] != true {

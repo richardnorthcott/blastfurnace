@@ -162,18 +162,20 @@ async fn auth_meta(State(srv): State<Shared>) -> Json<Value> {
 // MARK: registration
 
 fn redirect_ok(u: &str) -> bool {
-    u.starts_with("https://")
-        || u.starts_with("http://localhost:")
-        || u.starts_with("http://localhost/")
-        || u.starts_with("http://127.0.0.1:")
+    // What people are shown is the host the browser goes to.
+    let host = crate::forge_write::host_of(u);
+    (u.starts_with("https://") && !host.is_empty())
+        || (u.starts_with("http://")
+            && matches!(host.split(':').next(), Some("localhost" | "127.0.0.1")))
 }
 
 async fn register(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
     Json(b): Json<Value>,
 ) -> Response {
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("oauth-register", &addr, &h) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({"error": "slow_down"})),
@@ -321,13 +323,27 @@ fn form(q: &AuthQ, client: &str, space: Option<(String, String)>, error: Option<
     page(&format!(
         "<h2>Connect {client}</h2>\
          <p><b>{client}</b> wants to work in {where_} as you: read and search, post and reply, and take Apprentice runs. \
-         It gets its own device on your account, which you can sign out at any time.</p>{err}\
+         It gets its own device on your account, which you can sign out at any time.</p>\
+         <p style=\"border:1px solid #b60;padding:.7em\">Access goes to <b>{to}</b>. Anyone can register an app under any name, \
+         and this server hasn't checked this one. Go on only if you started this from {client} yourself.</p>{err}\
          <form method=post action=\"/oauth/authorize\">{hidden}\
          <p><label>Handle<br><input name=handle autocomplete=username required style=\"width:100%\"></label></p>\
          <p><label>Password<br><input name=password type=password autocomplete=current-password required style=\"width:100%\"></label></p>\
          <p><button>Allow</button></p></form>",
-        client = esc(client)
+        client = esc(client),
+        to = esc(&goes_to(&q.redirect_uri))
     ))
+}
+
+/// Where the sign-in's answer goes, for the person to read.
+fn goes_to(redirect: &str) -> String {
+    match crate::forge_write::host_of(redirect) {
+        h if h.is_empty() => "an unknown address".into(),
+        h if matches!(h.split(':').next(), Some("localhost" | "127.0.0.1")) => {
+            "a program on this computer".into()
+        }
+        h => h,
+    }
 }
 
 fn space_named(s: &Store, id: &str) -> Result<Option<(String, String)>> {
@@ -363,13 +379,17 @@ async fn authorize_page(State(srv): State<Shared>, Query(q): Query<AuthQ>) -> Re
 async fn authorize_post(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
     Form(q): Form<AuthQ>,
 ) -> Response {
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("login", &addr, &h) {
         return page("<p>Too many attempts; try again in a few minutes.</p>");
     }
     let ip = addr.ip();
     let r = blocking(move || {
+        let ahead = db::Ahead::of(&srv, q.password.as_deref().unwrap_or(""), |_| {
+            Ok(q.handle.clone().unwrap_or_default())
+        });
         srv.with_store(|s| {
             let client = check_request(s, &q)?;
             let space = match q.space.as_deref().filter(|v| !v.is_empty()) {
@@ -377,7 +397,7 @@ async fn authorize_post(
                 None => None,
             };
             let handle = q.handle.clone().unwrap_or_default();
-            let Some(account) = db::check_password(s, handle.trim_start_matches('@'), q.password.as_deref().unwrap_or(""))? else {
+            let Some(account) = db::check_password_ahead(s, handle.trim_start_matches('@'), q.password.as_deref().unwrap_or(""), &ahead)? else {
                 db::audit(s, "-", "connector_login_failed", &format!("{} from {ip}", handle.chars().take(40).collect::<String>()))?;
                 return Ok(Err(form(&q, &client, space, Some("Wrong handle or password."))));
             };
@@ -569,14 +589,29 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
                             |r| r.get(0),
                         )
                         .optional()?;
+                    if id.is_none() {
+                        used_again(s, &rt)?;
+                    }
                     let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
                         return Ok(Err(("invalid_grant", "sign in again")));
                     };
+                    let client: String = s.conn().query_row(
+                        "SELECT client FROM srv_connectors WHERE id = ?1",
+                        [&id],
+                        |r| r.get(0),
+                    )?;
+                    if t.client_id.as_deref().is_some_and(|c| c != client) {
+                        return Ok(Err(("invalid_grant", "that token is another client's")));
+                    }
                     if refresh_until(s, &id, now_ms())? <= now_ms() {
                         return Ok(Err(("invalid_grant", "allowed too long ago; sign in again")));
                     }
-                    // Refresh tokens turn over each time.
-                    s.conn().execute("DELETE FROM srv_connector_tokens WHERE hash = ?1", [sha(&rt)])?;
+                    // Refresh tokens turn over each time; a used one is
+                    // remembered (see `used_again`).
+                    s.conn().execute(
+                        "UPDATE srv_connector_tokens SET kind = 'used:' || ?2 WHERE hash = ?1",
+                        params![sha(&rt), now_ms()],
+                    )?;
                     Ok(Ok(issue_at(s, &id, now_ms())?))
                 }
                 _ => Ok(Err(("unsupported_grant_type", "authorization_code or refresh_token"))),
@@ -589,6 +624,31 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
         Ok(Err((c, d))) => oauth_error(c, d),
         Err(e) => oauth_error("server_error", &e.1),
     }
+}
+
+/// A refresh token that was already used, shown again: someone else has a
+/// copy, and there is no telling who is the app, so both sign in again. An
+/// app that asks twice at once, or tries again when an answer got lost, is
+/// only refused.
+fn used_again(s: &Store, token: &str) -> Result<()> {
+    let row: Option<(String, String)> = s
+        .conn()
+        .query_row(
+            "SELECT connector, kind FROM srv_connector_tokens WHERE hash = ?1 AND kind LIKE 'used:%'",
+            [sha(token)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((connector, kind)) = row {
+        let at: i64 = kind[5..].parse().unwrap_or(0);
+        if now_ms() - at > 60_000 {
+            s.conn().execute(
+                "DELETE FROM srv_connector_tokens WHERE connector = ?1",
+                [connector],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The connector exists and its device isn't signed out.

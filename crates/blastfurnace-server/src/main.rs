@@ -522,8 +522,9 @@ fn main() -> Result<()> {
                     blastfurnace_server::report!("Flux node beside {n}");
                 }
             }
+            more_files();
             let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(4)
                 .enable_all()
                 .build()?;
             let pq = if pq_only {
@@ -945,6 +946,21 @@ fn main() -> Result<()> {
             );
             println!("{}", k["key"].as_str().unwrap_or(""));
             Ok(())
+        }
+    }
+}
+
+/// Each connection is an open file, and the usual limit (256 on macOS,
+/// 1,024 on Linux) is soon reached: asks for as many as the listener takes
+/// ([`blastfurnace_server::tls`]) and room for the database and files.
+fn more_files() {
+    #[cfg(unix)]
+    // SAFETY: both calls only read and write the struct they're given.
+    unsafe {
+        let mut l: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 8192 {
+            l.rlim_cur = l.rlim_max.min(8192);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
 }

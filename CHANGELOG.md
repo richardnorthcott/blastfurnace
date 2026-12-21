@@ -9,6 +9,20 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Fixes from the review of 2026-12-21**
+  (`docs/security/REVIEW-2026-12-21.md`): the client, the permission
+  engine, the integrations and standing up to overload. What may need a
+  change where you run it:
+  - Forges, calendars, Radicle seeds, T3 Code and remote MCP servers on
+    your own network must be listed in `outbound_lan_allow`; repository
+    addresses can't carry a user name.
+  - A worker takes other people's runs only in the spaces named with
+    `space=` (now a list), gives a policy's variables only when named with
+    `credentials=`, and has its own `min_isolation` (`account`). `repos` in
+    `acp.json` match a space's id only.
+  - Linking a Slack channel needs a server admin, or a confirmed Slack
+    identity that is in the channel; a Teams channel a server admin.
+  - Engine migration 21 adds indexes to the log.
 - **No first-come admin.** The first account registered no longer becomes
   the server admin. A new server waits for setup: it listens on loopback
   only (Tailscale, `--https-listen`, Bonjour and a non-loopback `--listen`

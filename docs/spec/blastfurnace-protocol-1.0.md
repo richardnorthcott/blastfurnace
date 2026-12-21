@@ -1205,24 +1205,32 @@ starts `forbidden:`.
 | Op | Who may |
 | --- | --- |
 | `space_update` | managers |
-| `member_set` | managers; or an account naming itself with role `member` in an `open` space it isn't in. Making someone `owner`, or changing the role of an `owner`, needs the author to be an `owner`. |
+| `member_set` | managers; or an account naming itself with role `member` in an `open` space it isn't in, unless the last role someone else gave it there was `guest`. Making someone `owner`, or changing the role of an `owner`, needs the author to be an `owner`; the last `owner` can't become less. |
 | `member_remove` | managers, or an account removing itself. Removing an `owner` needs the author to be an `owner`, and another `owner` to remain. |
 | `post_create`, `branch`, `task_set`, `goal_set`, `goal_link`, `list_set`, `list_item_set` | writers |
-| `post_edit` | the post's author, or managers |
-| `post_set_state` | the post's author, or checkers |
+| `post_edit` | the post's author while a member, or managers |
+| `post_set_state` | the post's author while a member, or checkers |
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
-| `comment_edit` | the comment's author only |
+| `comment_edit` | the comment's author only, while a member |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
-| `delete` | the author of the post or comment, or managers |
+| `delete` | the author of the post or comment while a member, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
-| `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
+| `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space; into another space, only a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
+
+A `guest` can't start a run, queue one again or place one on a node.
 
 With feature `roles`, these rules are stated in permissions, which a
 space's roles can change: see [§6.12](#612-permissions-from-roles).
+
+A host also refuses, with an error that starts `invalid:` or `forbidden:`,
+what every replica would pay for: more than 100 different mentions in one
+post or comment, replies nested 100 deep, and a `branch` that copies more
+than 500 replies or 2 MB of their words. A replica applies such an event
+when the log has one.
 
 Every other refusal (a missing post, a bad reference, a broken shape) is
 checked by host and replica alike.
@@ -1336,7 +1344,7 @@ Both remove the item's reactions and earlier versions, and the host
 redacts the log entries that carried the words and cards, and the
 `attach` entries of the files on them ([§4.6](#46-log-entries-and-redaction)),
 which takes those files off. A host deletes a file's bytes once nothing
-holds it.
+holds it. A delete reaches the entries of its own space only.
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes

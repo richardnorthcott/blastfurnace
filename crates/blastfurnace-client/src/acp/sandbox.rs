@@ -251,6 +251,24 @@ impl Terminals {
             .flatten()
             .filter_map(|a| a.as_str().map(str::to_string))
             .collect();
+        // The agent's own variables. Around a sandboxed command they are set
+        // inside, by `env`: the program that holds the agent never sees them.
+        let own: Vec<(&str, &str)> = params["env"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e["name"].as_str()?, e["value"].as_str()?)))
+            .filter(|(k, _)| !k.is_empty() && !k.contains('='))
+            .collect();
+        let inside = sb.iso.is_some() && !own.is_empty();
+        ensure!(
+            !inside
+                || (!command.contains('=')
+                    && own.iter().all(|(k, _)| k
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'))),
+            "invalid: a variable's name has only letters, digits and _, and a command with variables has no ="
+        );
         let cwd = sb.dir(params["cwd"].as_str())?;
         let limit = params["outputByteLimit"]
             .as_u64()
@@ -258,6 +276,16 @@ impl Terminals {
             .unwrap_or(sb.max_output);
         let build = |group: Option<u32>| {
             let mut cmd = match &sb.iso {
+                Some(w) if inside => {
+                    let mut all: Vec<String> =
+                        own.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    all.push(match command.starts_with('-') {
+                        true => format!("./{command}"),
+                        false => command.to_string(),
+                    });
+                    all.extend(args.iter().cloned());
+                    w.command("/usr/bin/env", &all)
+                }
                 Some(w) => w.command(command, &args),
                 None => {
                     let mut c = Command::new(command);
@@ -271,12 +299,8 @@ impl Terminals {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            for e in params["env"].as_array().into_iter().flatten() {
-                if let (Some(k), Some(v)) = (e["name"].as_str(), e["value"].as_str()) {
-                    if !k.is_empty() && !k.contains('=') {
-                        cmd.env(k, v);
-                    }
-                }
+            if !inside {
+                cmd.envs(own.iter().copied());
             }
             #[cfg(unix)]
             {

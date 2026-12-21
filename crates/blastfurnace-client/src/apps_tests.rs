@@ -201,6 +201,9 @@ fn guests_join_by_link_and_only_do_what_guests_may() {
     );
     assert_eq!(j["state"], "member", "{j}");
     assert_eq!(j["role"], "guest");
+    // The link is for that community: open team spaces aren't hers to join.
+    let e = err(&mia, json!({"action": "join", "space": team}));
+    assert!(e.to_string().contains("join link"), "{e}");
     let spaces = ok(&mia, json!({"action": "spaces"}));
     let ids: Vec<&str> = spaces
         .as_array()

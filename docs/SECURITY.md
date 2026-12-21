@@ -211,8 +211,9 @@ hold to:
   approval is signed by the old device and checked by the new one. A
   server that swaps a key shows different numbers. What this can't stop: a
   server could always list a device of its own in the directory. Others
-  would see it there, and it still couldn't sign as your devices or read
-  an encrypted space it wasn't added to.
+  would see it there, and it still couldn't sign as your devices. Members'
+  apps let a listed device into encrypted spaces, so compare fingerprints
+  until devices approve each other.
 - **Git tokens** go only to hosts the admin listed, through the same
   checked connection as other outbound requests (address pinned, no
   redirects), are used for a few reads and dropped: not stored, logged or
@@ -984,11 +985,19 @@ the host's filter) and the run says so in its gaps; `none` is enforced.
 
 Credentials: the agent gets the few variables every run needs, its own
 home and temporary folder (removed after the run), and the variables its
-policy names, from the node's environment. Nothing else of the node's
+policy names that the node's owner also allows (`credentials=` on the
+worker), from the node's environment. Never one of Blastfurnace's own
+(`BLASTFURNACE_…`). Nothing else of the node's
 environment, not `SSH_AUTH_SOCK`, not the node's Blastfurnace folder or
 key (so an isolated agent can't call `blastfurnace` itself). When the
 policy names none, an ACP agent gets the variables its `acp.json` entry
 names (its AI key), and a shell worker none.
+
+The node's owner has the last word: the worker takes other people's runs
+only in the spaces it was started with, and never runs with less than its
+own `min_isolation`, whatever the server says. A run can't write what
+holds it (the profile or filter is kept outside its folders), nor git's
+hooks and configuration in a checkout.
 
 What remains: ACP file requests are answered by the worker itself, held in
 code to the run's folder and to the folders the backend enforces; the
@@ -1679,7 +1688,8 @@ only); see "Link previews".
 
 ## Known limitations
 
-Severities as in the review (docs/security/REVIEW-2026-12-18.md).
+Severities as in the reviews (docs/security/REVIEW-2026-12-18.md and
+docs/security/REVIEW-2026-12-21.md; the second lists what is still open).
 
 - **Project mail's webhook has no replay window** (low). `/v1/mail/inbound`
   and `/v1/mail/status` are signed over the body, without a timestamp, so
@@ -1706,8 +1716,6 @@ Severities as in the review (docs/security/REVIEW-2026-12-18.md).
   mustn't.
 - The server orders events and could withhold some; it can't forge them
   without a device key.
-- Behind a reverse proxy, every sign-in comes from the proxy's address,
-  so the rate limit is shared. Forwarded-address support is to do.
 - Read state (what you've read, follow and snoozed) is synced through the
   server so it follows you between devices. Only you can fetch yours, but
   the server can see it.

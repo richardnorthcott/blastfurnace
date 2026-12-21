@@ -1574,7 +1574,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
     // 18 kept entries, 19 sandboxes and policies, 20 search rows).
-    assert_eq!(latest, "20");
+    assert_eq!(latest, "21");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
@@ -2090,3 +2090,5 @@ fn writing_words_doesnt_read_the_whole_search_index() {
         .unwrap();
     assert_eq!(left, 1);
 }
+#[path = "security_tests.rs"]
+mod security_tests;

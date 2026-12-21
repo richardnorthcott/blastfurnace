@@ -106,12 +106,9 @@ const MESSAGE_MAX: usize = 20_000;
 
 type HmacSha256 = Hmac<Sha256>;
 
-fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .user_agent(AGENT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?)
+/// For the environment at `base`, an address a space admin gave.
+async fn http(srv: &Shared, base: &str) -> Result<reqwest::Client> {
+    crate::outbound::client_to(srv, base, Duration::from_secs(60)).await
 }
 
 /// T3 Code environments are reached over https; tests use a loopback
@@ -282,13 +279,13 @@ fn tool_result(r: &Value) -> Result<Value> {
 }
 
 impl Mcp {
-    async fn open(base: &str, token: &str) -> Result<Mcp> {
+    async fn open(srv: &Shared, base: &str, token: &str) -> Result<Mcp> {
         let mut m = Mcp {
             url: format!("{base}/mcp"),
             token: token.to_string(),
             session: None,
             next: 1,
-            h: http()?,
+            h: http(srv, base).await?,
         };
         m.request(
             "initialize",
@@ -476,7 +473,8 @@ async fn sign_in_link(srv: &Shared, id: &str) -> Result<String> {
     let mut c = load(srv, id)?;
     let redirect_uri = redirect(srv)?;
     if c.sec["client_id"].as_str().is_none() {
-        let r = http()?
+        let r = http(srv, &c.base)
+            .await?
             .post(format!("{}/oauth/mcp/register", c.base))
             .json(&json!({
                 "client_name": "Blastfurnace",
@@ -688,7 +686,8 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<()> {
         ("code_verifier", c.sec["verifier"].as_str().unwrap_or("")),
         ("resource", format!("{}/mcp", c.base).as_str()),
     ])?;
-    let r = http()?
+    let r = http(srv, &c.base)
+        .await?
         .post(format!("{}/oauth/mcp/token", c.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form)
@@ -1480,7 +1479,7 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     let _g = lock.lock().await;
     let c = load(srv, id)?;
     let token = token_of(&c)?;
-    let mut mcp = Mcp::open(&c.base, &token).await?;
+    let mut mcp = Mcp::open(srv, &c.base, &token).await?;
     // Webhooks are a speed-up: polling still works without them, so a
     // failure is only shown as the connection's error.
     let hook_err = subscribe(srv, id, &c, &mut mcp)
@@ -1572,7 +1571,7 @@ async fn sync_one(srv: &Shared, id: &str, tid: &str) -> Result<usize> {
     let lock = lock_of(id);
     let _g = lock.lock().await;
     let c = load(srv, id)?;
-    let mut mcp = Mcp::open(&c.base, &token_of(&c)?).await?;
+    let mut mcp = Mcp::open(srv, &c.base, &token_of(&c)?).await?;
     let n = sync_thread(srv, id, &mut mcp, tid).await?;
     if n > 0 {
         srv.notify();
@@ -1719,7 +1718,7 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
         bail!("unsupported: T3 Code lets only its own apps approve an agent's request; open the thread in T3 Code to approve it, or deny it here");
     }
     let c = load(srv, &id)?;
-    let mut mcp = Mcp::open(&c.base, &token_of(&c)?).await?;
+    let mut mcp = Mcp::open(srv, &c.base, &token_of(&c)?).await?;
     let text = req
         .body
         .as_deref()

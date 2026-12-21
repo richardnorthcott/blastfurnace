@@ -709,6 +709,12 @@ pub async fn link(srv: &Shared, actor: &str, req: &LinkReq) -> Result<Value> {
             can_manage(s, &sp, &a)?,
             "forbidden: space admins link Teams channels"
         );
+        // Anyone can make a space and be its admin; what the company
+        // writes in Teams isn't theirs to bring there.
+        ensure!(
+            db::is_admin(s, &a)?,
+            "forbidden: ask a server admin to link a Teams channel to this space"
+        );
         ensure!(
             s.role(&sp, &srv.bot.account)?.is_some(),
             "add @furnace to the space as an agent first; it signs the posts from Teams"

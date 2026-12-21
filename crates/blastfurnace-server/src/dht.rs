@@ -8,6 +8,7 @@
 //! It starts from the peers it is given (--dht-peer), the ones it has met,
 //! and anyone who asks it something. The Enfour hub is just another peer.
 
+use crate::outbound::Lan;
 use crate::{Server, Shared};
 use anyhow::{ensure, Context, Result};
 use blastfurnace_engine::Store;
@@ -41,6 +42,12 @@ CREATE TABLE IF NOT EXISTS srv_dht_contacts(
     seen_at INTEGER NOT NULL
 );
 "#;
+
+/// The largest answer read from another node, and the rounds of one lookup.
+const MAX_REPLY: usize = 256 * 1024;
+const MAX_ROUNDS: usize = 20;
+/// Contacts remembered between restarts, the latest seen.
+const MAX_CONTACTS: i64 = 2_000;
 
 pub struct State {
     pub table: Table,
@@ -343,28 +350,29 @@ pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> 
 
 /// Read a peer's capabilities and agree on what both servers speak.
 pub async fn check_peer(
-    http: &reqwest::Client,
+    lan: &Lan,
     here: &Capabilities,
     url: &str,
 ) -> Result<(Capabilities, Agreement)> {
-    let v: Value = http
-        .get(format!(
-            "{}/.well-known/blastfurnace",
-            url.trim_end_matches('/')
-        ))
-        .timeout(Duration::from_secs(5))
-        .send()
+    let url = format!("{}/.well-known/blastfurnace", url.trim_end_matches('/'));
+    let r = crate::outbound::client_for(&url, lan, Duration::from_secs(5))
         .await?
-        .json()
+        .get(url)
+        .send()
         .await?;
+    let v: Value = serde_json::from_slice(&crate::outbound::read_capped(r, MAX_REPLY).await?)?;
     let there = Capabilities::from_json(&v)?;
     let agreed = negotiate(here, &there)?;
     Ok((there, agreed))
 }
 
-async fn ask(http: &reqwest::Client, to: &Contact, m: &Message) -> Result<Reply> {
-    let r = http
-        .post(format!("{}/v1/dht", to.url.trim_end_matches('/')))
+/// `lan` lets a contact a server admin named be on their own network;
+/// others' addresses came from strangers.
+async fn ask(lan: &Lan, to: &Contact, m: &Message) -> Result<Reply> {
+    let url = format!("{}/v1/dht", to.url.trim_end_matches('/'));
+    let r = crate::outbound::client_for(&url, lan, Duration::from_secs(5))
+        .await?
+        .post(url)
         .json(m)
         .timeout(Duration::from_secs(5))
         .send()
@@ -375,7 +383,17 @@ async fn ask(http: &reqwest::Client, to: &Contact, m: &Message) -> Result<Reply>
         to.url,
         r.status()
     );
-    Ok(r.json().await?)
+    Ok(serde_json::from_slice(
+        &crate::outbound::read_capped(r, MAX_REPLY).await?,
+    )?)
+}
+
+/// The addresses a server admin gave: the peers, and hosts on their list.
+fn known(srv: &Server, s: &Store) -> Lan {
+    Lan::of(s).and(Lan::from_urls(
+        [],
+        srv.config.dht_peers.iter().map(String::as_str),
+    ))
 }
 
 /// An iterative lookup: asks the closest nodes it knows, then the closer ones
@@ -387,7 +405,7 @@ pub async fn lookup(
     value: bool,
 ) -> Result<(Vec<Contact>, Option<CompanyRecord>)> {
     let t = dht::key_of(target)?;
-    let (from, mut short) = {
+    let (from, mut short, lan) = {
         let s2 = srv.clone();
         let target = target.to_string();
         tokio::task::spawn_blocking(move || {
@@ -399,12 +417,12 @@ pub async fn lookup(
                         .context("no discovery table")?
                         .table
                         .closest(&dht::key_of(&target)?, dht::K),
+                    known(&s2, s),
                 ))
             })
         })
         .await??
     };
-    let http = reqwest::Client::new();
     let mut asked: HashSet<String> = HashSet::new();
     let mut found: Option<CompanyRecord> = None;
     let dist = |c: &Contact| {
@@ -412,7 +430,8 @@ pub async fn lookup(
             .map(|k| dht::distance(&k, &t))
             .unwrap_or([0xff; 32])
     };
-    loop {
+    // A hostile contact can always name closer ones.
+    for _ in 0..MAX_ROUNDS {
         short.sort_by_key(dist);
         short.dedup_by(|a, b| a.id == b.id);
         short.truncate(dht::K);
@@ -437,7 +456,7 @@ pub async fn lookup(
                 }
             },
         };
-        let replies = futures_join(batch.iter().map(|c| ask(&http, c, &req)).collect()).await;
+        let replies = futures_join(batch.iter().map(|c| ask(&lan, c, &req)).collect()).await;
         for (c, r) in batch.iter().zip(replies) {
             asked.insert(c.id.clone());
             match r {
@@ -513,12 +532,21 @@ pub async fn resolve(srv: &Shared, id: &str) -> Result<Option<CompanyRecord>> {
 /// Joins the table and publishes our record: at start, then every 30 minutes.
 pub async fn refresh(srv: &Shared) -> Result<usize> {
     let s2 = srv.clone();
-    let (me_c, peers, rec) = tokio::task::spawn_blocking(move || {
+    let (me_c, peers, rec, lan) = tokio::task::spawn_blocking(move || {
         s2.with_store(|s| {
             let m = me(&s2, s)?;
             s.conn().execute(
                 "DELETE FROM srv_dht_records WHERE expires_at < ?1",
                 [blastfurnace_proto::now_ms()],
+            )?;
+            s.conn().execute(
+                "DELETE FROM srv_dht_names WHERE expires_at < ?1",
+                [blastfurnace_proto::now_ms()],
+            )?;
+            s.conn().execute(
+                "DELETE FROM srv_dht_contacts WHERE id NOT IN
+                   (SELECT id FROM srv_dht_contacts ORDER BY seen_at DESC LIMIT ?1)",
+                [MAX_CONTACTS],
             )?;
             let rec = if m.is_some() {
                 own_record(&s2, s).ok()
@@ -532,16 +560,15 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
             }
             peers.sort();
             peers.dedup();
-            Ok((m, peers, rec))
+            Ok((m, peers, rec, known(&s2, s)))
         })
     })
     .await??;
-    let http = reqwest::Client::new();
     let mut seen_caps = serde_json::Map::new();
     for p in &peers {
         // Another team's server may run another version: agree on what both
         // speak first, and leave out a peer this server can't talk to.
-        match check_peer(&http, &srv.capabilities, p).await {
+        match check_peer(&lan, &srv.capabilities, p).await {
             Ok((caps, agreed)) => {
                 seen_caps.insert(
                     p.clone(),
@@ -558,7 +585,7 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
             url: p.clone(),
         };
         if let Ok(r) = ask(
-            &http,
+            &lan,
             &c,
             &Message {
                 from: me_c.clone(),
@@ -586,7 +613,7 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
     let mut stored = 0;
     for c in closest {
         if ask(
-            &http,
+            &lan,
             &c,
             &Message {
                 from: None,
@@ -606,7 +633,7 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
         let (closest, _) = lookup(srv, &dht::name_key(&rec.name), false).await?;
         for c in closest {
             let _ = ask(
-                &http,
+                &lan,
                 &c,
                 &Message {
                     from: None,

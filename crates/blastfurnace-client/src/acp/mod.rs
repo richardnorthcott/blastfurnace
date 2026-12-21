@@ -112,7 +112,7 @@ fn mib() -> u64 {
 ///     {"name": "claude", "registry": "claude-acp", "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]}
 ///   ],
 ///   "registry": "/Users/aiko/.config/acp/registry.json",
-///   "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+///   "repos": {"s_…": "/Users/aiko/src/app"},
 ///   "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
 ///   "permission_timeout_secs": 600
 /// }
@@ -125,7 +125,7 @@ pub struct AcpConfig {
     /// cdn.agentclientprotocol.com); never fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<PathBuf>,
-    /// The checkout to work in for runs in a space, by space id or name.
+    /// The checkout to work in for runs in a space, by space id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, PathBuf>,
     /// By ACP tool kind (`read`, `edit`, `delete`, `move`, `search`,
@@ -268,13 +268,10 @@ impl AcpConfig {
             .unwrap_or(Decision::Ask)
     }
 
-    /// The checkout for a run of `agent` in a space (by id or name).
-    pub fn repo_for(&self, agent: &AgentConfig, space: &str, space_name: &str) -> Option<PathBuf> {
-        agent
-            .cwd
-            .clone()
-            .or_else(|| self.repos.get(space).cloned())
-            .or_else(|| self.repos.get(space_name).cloned())
+    /// The checkout for a run of `agent` in a space, by its id: anyone can
+    /// give a space of theirs the name of one listed here.
+    pub fn repo_for(&self, agent: &AgentConfig, space: &str) -> Option<PathBuf> {
+        agent.cwd.clone().or_else(|| self.repos.get(space).cloned())
     }
 
     /// The runners a node offers for these agents: `acp:<name>` each.

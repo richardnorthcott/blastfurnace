@@ -286,6 +286,18 @@ impl Client {
             .connect_timeout(net::patient(std::time::Duration::from_secs(10)))
             .timeout(net::patient(std::time::Duration::from_secs(80)))
             .https_only(false)
+            // A server doesn't send this device's requests elsewhere, say
+            // to a program on this computer.
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                let same = a
+                    .previous()
+                    .last()
+                    .is_some_and(|p| p.origin() == a.url().origin());
+                match same && a.previous().len() < 5 {
+                    true => a.follow(),
+                    false => a.error("the server redirects to another address"),
+                }
+            }))
             .build()?;
         Ok(Self {
             dir: dir.to_path_buf(),

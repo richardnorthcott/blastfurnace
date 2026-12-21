@@ -246,6 +246,7 @@ pub struct Wrapper {
     pub enforced: Enforced,
     pub home: PathBuf,
     files: Vec<PathBuf>,
+    scratch: PathBuf,
     _proxy: Option<proxy::Proxy>,
 }
 
@@ -276,7 +277,7 @@ impl Wrapper {
             Some(h) if b.can_hold_to_proxy() => Some(proxy::Proxy::start(h.clone())?),
             _ => None,
         };
-        let scratch = plan.home.join(".isolation");
+        let scratch = scratch_for(&plan.home)?;
         std::fs::create_dir_all(&scratch)?;
         let p = b.prepare(plan, &scratch, proxy.as_ref().map(|x| x.port()))?;
         let (mut env, given) = run_env(&plan.policy, &plan.home, lookup);
@@ -304,6 +305,7 @@ impl Wrapper {
             enforced,
             home: plan.home.clone(),
             files: p.files,
+            scratch,
             _proxy: proxy,
         })
     }
@@ -312,7 +314,12 @@ impl Wrapper {
     /// caller sets the folder, pipes and process group.
     pub fn command(&self, program: &str, args: &[String]) -> Command {
         let mut all: Vec<String> = self.prefix.clone();
-        all.push(program.to_string());
+        // A name like an option would be read as one by the program in
+        // front (`sandbox-exec -p` takes a profile).
+        all.push(match program.starts_with('-') {
+            true => format!("./{program}"),
+            false => program.to_string(),
+        });
         all.extend(args.iter().cloned());
         let mut cmd = Command::new(&all[0]);
         cmd.args(&all[1..])
@@ -337,7 +344,83 @@ impl Drop for Wrapper {
         for f in &self.files {
             let _ = std::fs::remove_file(f);
         }
+        let _ = std::fs::remove_dir_all(&self.scratch);
         let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// Where a run's profile or filter is kept: beside its home, never in it.
+/// It is read again for each command the agent starts, so the agent must
+/// not be able to write it.
+fn scratch_for(home: &Path) -> Result<PathBuf> {
+    let mut name = home
+        .file_name()
+        .context("the run's home has no name")?
+        .to_os_string();
+    name.push(".isolation");
+    Ok(home.with_file_name(name))
+}
+
+/// git's own files in a checkout, which a run doesn't write: hooks and
+/// configuration name programs that whoever uses git there next would run
+/// outside the sandbox. None when the folder isn't a git checkout.
+pub(crate) fn git_own(checkout: &Path) -> Option<PathBuf> {
+    let git = checkout.join(".git");
+    std::fs::symlink_metadata(&git).is_ok().then_some(git)
+}
+
+/// The full path of a program the wrapper itself uses. The agent chooses
+/// variables for its commands, `PATH` among them, and must not choose the
+/// program that holds it.
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| d.starts_with('/'))
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.is_file())
+}
+
+/// What the owner of this node allows, whatever a server or a space's
+/// admin asks for. Kept in this device's own library.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NodeRules {
+    /// No run with less than this.
+    pub minimum: Level,
+    /// The variables of the node's environment an agent's policy may name.
+    #[serde(default)]
+    pub credentials: Vec<String>,
+}
+
+impl Default for NodeRules {
+    fn default() -> Self {
+        Self {
+            minimum: Level::Account,
+            credentials: vec![],
+        }
+    }
+}
+
+const NODE_RULES: &str = "node_rules";
+
+impl NodeRules {
+    pub fn load(c: &crate::Client) -> Result<Self> {
+        Ok(match c.with_store(|s| s.meta_get(NODE_RULES))? {
+            Some(j) => serde_json::from_str(&j)?,
+            None => Self::default(),
+        })
+    }
+
+    pub fn save(&self, c: &crate::Client) -> Result<()> {
+        let j = serde_json::to_string(self)?;
+        c.with_store(|s| s.meta_set(NODE_RULES, &j))
+    }
+
+    /// Whether a run may get this variable; never one of Blastfurnace's own
+    /// (the node's key opens its whole library).
+    fn gives(&self, name: &str, own: &[String]) -> bool {
+        !name.to_ascii_uppercase().starts_with("BLASTFURNACE_")
+            && (own.iter().any(|n| n == name) || self.credentials.iter().any(|n| n == name))
     }
 }
 
@@ -444,6 +527,18 @@ pub fn for_run(
     if policy.credentials.is_none() {
         policy.credentials = Some(own_env.to_vec());
     }
+    let rules = NodeRules::load(c)?;
+    let mut withheld = vec![];
+    if let Some(names) = &mut policy.credentials {
+        names.retain(|n| {
+            let ok = rules.gives(n, own_env);
+            if !ok {
+                withheld.push(n.clone());
+            }
+            ok
+        });
+    }
+    policy.isolation_min = Some(minimum(&settings, &policy).max(rules.minimum));
     let all = backends();
     let b = match choose(&all, &settings, &policy) {
         Ok(b) => b,
@@ -484,6 +579,12 @@ pub fn for_run(
         w.enforced.gaps.push(Gap::because(
             "the agent can't call blastfurnace itself",
             "the node's own folder and key stay outside the sandbox",
+        ));
+    }
+    if !withheld.is_empty() {
+        w.enforced.gaps.push(Gap::because(
+            format!("credentials: not given: {}", withheld.join(", ")),
+            "this node's owner hasn't allowed them (worker credentials=…)",
         ));
     }
     w.announce(c, run, space, "running");
@@ -572,5 +673,7 @@ impl Wrapper {
     }
 }
 
+#[cfg(test)]
+mod security_tests;
 #[cfg(test)]
 mod tests;

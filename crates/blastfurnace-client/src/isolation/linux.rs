@@ -21,13 +21,6 @@ pub struct Bubblewrap;
 /// Says what to do: a Linux node without it refuses runs.
 pub const NO_BWRAP: &str = "bubblewrap isn't installed on this node. Install it (apt install bubblewrap, or dnf install bubblewrap) and restart the worker, or a server admin allows a weaker level (isolation_set allow_none=true minimum=none)";
 
-fn on_path(name: &str) -> bool {
-    std::env::var("PATH")
-        .unwrap_or_default()
-        .split(':')
-        .any(|d| Path::new(d).join(name).is_file())
-}
-
 impl Backend for Bubblewrap {
     fn level(&self) -> Level {
         Level::Container
@@ -43,7 +36,7 @@ impl Backend for Bubblewrap {
                 false,
                 Some("no seccomp filter for this processor yet".into()),
             )
-        } else if !on_path(BWRAP) {
+        } else if on_path(BWRAP).is_none() {
             (false, Some(NO_BWRAP.into()))
         } else {
             (true, None)
@@ -72,9 +65,16 @@ impl Backend for Bubblewrap {
         )?;
         let offline = plan.policy.network_or_default().is_none();
         let mut prefix = vec![];
-        let has_prlimit = on_path("prlimit");
-        if has_prlimit {
-            prefix.extend(prlimit(&plan.policy));
+        let limiter = on_path("prlimit");
+        let has_prlimit = limiter.is_some();
+        if let Some(p) = &limiter {
+            let mut v = prlimit(&plan.policy);
+            v[0] = p.display().to_string();
+            prefix.extend(v);
+        }
+        if let Some(git) = super::git_own(&plan.checkout).filter(|g| g.is_dir()) {
+            // There to be bound read-only (see `args`).
+            let _ = std::fs::create_dir(git.join("hooks"));
         }
         // bwrap reads the filter from descriptor 3, opened by a shell.
         prefix.extend([
@@ -84,7 +84,10 @@ impl Backend for Bubblewrap {
                 "exec \"$0\" \"$@\" 3< {}",
                 shell_quote(&filter.display().to_string())
             ),
-            BWRAP.into(),
+            on_path(BWRAP)
+                .context("bubblewrap isn't installed")?
+                .display()
+                .to_string(),
         ]);
         prefix.extend(args(plan, offline));
         let mut enforced = Enforced::expected(Level::Container, "bubblewrap", &plan.policy);
@@ -201,6 +204,18 @@ pub fn args(plan: &Plan, offline: bool) -> Vec<String> {
     for w in super::under(&plan.checkout, &plan.policy.write_paths()) {
         let w = w.display().to_string();
         a.extend(["--bind-try".into(), w.clone(), w]);
+    }
+    if let Some(git) = super::git_own(&plan.checkout) {
+        // Not git's hooks and configuration, which run programs for
+        // whoever uses git here next. A `.git` file points elsewhere.
+        let own = match git.is_dir() {
+            true => vec![git.join("hooks"), git.join("config")],
+            false => vec![git],
+        };
+        for g in own {
+            let g = g.display().to_string();
+            a.extend(["--ro-bind-try".into(), g.clone(), g]);
+        }
     }
     for d in &plan.extra_read {
         let d = d.display().to_string();

@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 /// The most notes a notebook lists, and the biggest note.
 const MAX_NOTES: usize = 5000;
 pub const MAX_NOTE: usize = 512 * 1024;
+/// All notes together: search reads every one.
+const MAX_ALL: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Note {
@@ -125,6 +127,15 @@ impl Notebook<'_> {
                 ensure!(
                     exists || (n as usize) < MAX_NOTES,
                     "invalid: the notebook is full"
+                );
+                let others: i64 = s.conn().query_row(
+                    "SELECT coalesce(sum(length(v)), 0) FROM meta WHERE k >= ?1 AND k < ?2 AND k != ?3",
+                    params![pre, upper(pre), format!("{pre}{path}")],
+                    |r| r.get(0),
+                )?;
+                ensure!(
+                    *pre != MEMORY || others as usize + body.len() <= MAX_ALL,
+                    "invalid: the team's memory is full (64 MB); forget notes no one needs"
                 );
                 let v = serde_json::json!({ "body": body, "by": by, "at": now_ms() });
                 s.meta_set(&format!("{pre}{path}"), &v.to_string())

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! End to end: findings of the security review of 2026-12-18
-//! (docs/security/REVIEW-2026-12-18.md) stay fixed.
+//! (docs/security/REVIEW-2026-12-18.md) and of 2026-12-21 stay fixed.
 
 use crate::tests::{client, err, ok, start_server};
 use hmac::{Hmac, Mac};
@@ -175,4 +175,141 @@ fn lan_targets_need_the_admins_list() {
 
     ok(&aiko, set(""));
     refused("http://10.20.0.5:5678/hook");
+}
+
+fn owner(dir: &tempfile::TempDir, url: &str) -> (crate::Client, String) {
+    let aiko = client(dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": PW}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (aiko, space)
+}
+
+/// Whoever holds a webhook's secret can sign deliveries, but not say where
+/// the connection's tokens go: its address changes on its own host only.
+#[test]
+fn a_delivery_cant_move_a_connection_to_another_host() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space) = owner(&dir, &url);
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea",
+               "repo_url": "https://git.example/enfour/butter"}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap(),
+        hook["secret"].as_str().unwrap(),
+    );
+    let sess = aiko.session().unwrap().unwrap();
+    let kept = || {
+        let v: Value = crate::tests::http()
+            .get(format!("{url}/v1/hooks"))
+            .bearer_auth(&sess.token)
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        v.to_string()
+    };
+    for to in [
+        "https://evil.example/enfour/butter",
+        "https:evil.example/?://git.example/enfour/butter",
+        "https://git.example@evil.example/enfour/butter",
+        "http://git.example/enfour/butter",
+    ] {
+        let body = json!({"action": "opened", "number": 1,
+            "repository": {"full_name": "enfour/butter", "html_url": to}, "sender": {"login": "ken"},
+            "pull_request": {"number": 1, "title": "Hello", "body": "", "html_url": format!("{to}/pulls/1"),
+                "merged": false, "user": {"login": "ken"}, "head": {"ref": "a", "sha": "aaaa"}, "base": {"ref": "main"}}});
+        crate::tests::deliver(&url, hook_url, Some(secret), "pull_request", &body);
+        let k = kept();
+        assert!(
+            k.contains("https://git.example/enfour/butter") && !k.contains("evil"),
+            "{to}: {k}"
+        );
+    }
+    // Nor does one start with such an address.
+    for bad in [
+        "https://git.example@evil.example/a/b",
+        "https:evil.example/?://git.example/a/b",
+    ] {
+        err(
+            &aiko,
+            json!({"action": "connect_forge", "space": space, "forge": "gitea", "repo_url": bad}),
+        );
+    }
+}
+
+/// A remote MCP server's address, given by any space admin, can't lead into
+/// the server's own network, directly or by a redirect.
+#[test]
+fn remote_mcp_servers_stay_off_the_private_network() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space) = owner(&dir, &url);
+    for private in ["https://10.1.2.3/mcp", "https://169.254.169.254/mcp"] {
+        let e = err(
+            &aiko,
+            json!({"action": "mcp_add", "space": space, "name": "Inside", "url": private}),
+        );
+        assert!(e.to_string().contains("private"), "{private}: {e}");
+    }
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let h2 = hits.clone();
+    let inside = crate::tests::tiny_server(std::sync::Arc::new(move |_, _, _, _| {
+        h2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (200, vec![], "{}".to_string())
+    }));
+    let door = crate::tests::tiny_server(std::sync::Arc::new(move |_, _, _, _| {
+        (
+            307,
+            vec![("location".to_string(), format!("{inside}/secret"))],
+            String::new(),
+        )
+    }));
+    let _ = aiko.call(
+        &json!({"action": "mcp_add", "space": space, "name": "Door", "url": format!("{door}/mcp")}),
+    );
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// The sign-in page for connectors says where access goes, since anyone can
+/// register an app called anything.
+#[test]
+fn the_sign_in_page_says_where_access_goes() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    owner(&dir, &url);
+    let http = crate::tests::http();
+    let to = "https://not-claude.example/callback";
+    let reg: Value = http
+        .post(format!("{url}/oauth/register"))
+        .json(&json!({"client_name": "Claude", "redirect_uris": [to]}))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let page = http
+        .get(format!("{url}/oauth/authorize"))
+        .query(&[
+            ("response_type", "code"),
+            ("client_id", reg["client_id"].as_str().unwrap()),
+            ("redirect_uri", to),
+            ("code_challenge", &"c".repeat(43)),
+            ("code_challenge_method", "S256"),
+        ])
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(
+        page.contains("Access goes to <b>not-claude.example</b>"),
+        "{page}"
+    );
 }

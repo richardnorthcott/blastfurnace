@@ -169,6 +169,7 @@ async fn s2s_events(State(srv): State<Shared>, uri: Uri, h: HeaderMap, body: Byt
             format!("invalid: send at most {MAX_EVENTS} events at a time"),
         ));
     }
+    let s2 = srv.clone();
     let results = store(&srv, move |s| {
         let l = link(s, &req.link)?.context("not found")?;
         ensure!(l.role == "host" && l.peer == from.domain, "forbidden: no such link with {}", from.domain);
@@ -194,6 +195,10 @@ async fn s2s_events(State(srv): State<Shared>, uri: Uri, h: HeaderMap, body: Byt
                 );
                 guard::check_event(s, &ev)?;
                 host_guard(s, &ev)?;
+                // The same rules as for the host's own people.
+                crate::community::check_event(s, &ev)?;
+                crate::roles::check_event(s, &ev)?;
+                crate::automod::screen(&s2, s, &ev)?;
                 Ok(s.host_apply(&ev)?.seq)
             })();
             out.push(match r {

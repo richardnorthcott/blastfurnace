@@ -57,14 +57,68 @@ fn web_base(repo_url: &str, repo: &str) -> String {
 }
 
 /// The host part of a web address, which personal tokens are keyed by.
+/// Read by the parser the requests use, so both see the same host; empty
+/// when it isn't a web address (or carries a user name).
 pub fn host_of(url: &str) -> String {
-    url.split("://")
-        .nth(1)
-        .unwrap_or(url)
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
+    let url = url.trim();
+    let u = match url.contains("://") {
+        true => reqwest::Url::parse(url),
+        false => reqwest::Url::parse(&format!("https://{url}")),
+    };
+    match u {
+        Ok(u)
+            if matches!(u.scheme(), "https" | "http")
+                && u.username().is_empty()
+                && u.password().is_none() =>
+        {
+            match (u.host_str(), u.port()) {
+                (Some(h), Some(p)) => format!("{h}:{p}"),
+                (Some(h), None) => h.to_string(),
+                _ => String::new(),
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// A repository's web address, as it is kept: the scheme, host and path,
+/// with nothing a request would read differently.
+pub(crate) fn clean_repo_url(url: &str) -> Result<String> {
+    let bad = "invalid: the repository address must be like https://git.example/owner/repo";
+    let u = reqwest::Url::parse(url.trim()).ok().context(bad)?;
+    ensure!(
+        !host_of(url).is_empty()
+            && url.trim().starts_with(&format!("{}://", u.scheme()))
+            && u.query().is_none()
+            && u.fragment().is_none(),
+        bad
+    );
+    Ok(u.as_str()
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .to_string())
+}
+
+/// The address a delivery may set on its connection. Tokens go to the
+/// connection's host, so once that is known a delivery changes the
+/// repository's path at most (a rename), never the scheme or host.
+pub(crate) fn delivered_url(known: Option<&str>, sent: Option<&str>) -> Option<String> {
+    let sent = clean_repo_url(sent?).ok()?;
+    let scheme = |u: &str| u.split("://").next().unwrap_or("").to_string();
+    match known {
+        Some(k) if host_of(k) != host_of(&sent) || scheme(k) != scheme(&sent) => None,
+        _ => Some(sent),
+    }
+}
+
+/// A repository's name goes into API addresses.
+fn repo_ok(repo: &str) -> bool {
+    !repo.is_empty()
+        && repo.len() <= 300
+        && !repo
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+        && !repo.contains(|c: char| c.is_whitespace() || c.is_control() || "?#%\\@:".contains(c))
 }
 
 /// Where the forge's REST API lives.
@@ -175,6 +229,8 @@ pub(crate) struct Target {
     pub(crate) who: String,
     /// GitCafe: the id of the connected repository, once it is known.
     pub(crate) repo_id: Option<String>,
+    /// Private hosts a server admin lets the server reach.
+    pub(crate) lan: crate::outbound::Lan,
 }
 
 impl Target {
@@ -253,7 +309,11 @@ pub(crate) fn hook_target(s: &Store, actor: &str, hook: &str, repo: &str) -> Res
     let repo_url = repo_url.context(
         "invalid: the forge hasn't sent a delivery yet, so its address isn't known; set repo_url on the connection",
     )?;
-    let web = web_base(&repo_url, repo);
+    ensure!(
+        repo_ok(repo),
+        "invalid: that repository's name can't be used"
+    );
+    let web = web_base(&clean_repo_url(&repo_url)?, repo);
     let personal: Option<String> = s
         .conn()
         .query_row(
@@ -284,6 +344,7 @@ pub(crate) fn hook_target(s: &Store, actor: &str, hook: &str, repo: &str) -> Res
         personal: is_personal,
         who,
         repo_id,
+        lan: crate::outbound::Lan::of(s),
     })
 }
 
@@ -339,11 +400,11 @@ pub(crate) async fn send(t: &Target, call: &Call) -> Result<Value, ApiError> {
     if t.forge == crate::forge_gitcafe::FORGE {
         return crate::forge_gitcafe::send(t, call).await;
     }
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // A space admin gave the address: it is checked, and followed nowhere
+    // else with the token.
+    let http = crate::outbound::client_for(&call.url, &t.lan, std::time::Duration::from_secs(20))
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let method = reqwest::Method::from_bytes(call.method.as_bytes()).expect("known method");
     let auth_header = if t.forge == "github" || t.forge == "gitlab" {
         format!("Bearer {}", t.token)
@@ -353,6 +414,10 @@ pub(crate) async fn send(t: &Target, call: &Call) -> Result<Value, ApiError> {
     let mut req = http
         .request(method, &call.url)
         .header("authorization", auth_header)
+        .header(
+            "user-agent",
+            concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")),
+        )
         .header("accept", "application/json");
     if !call.body.is_null() {
         req = req.json(&call.body);
@@ -364,7 +429,7 @@ pub(crate) async fn send(t: &Target, call: &Call) -> Result<Value, ApiError> {
         )
     })?;
     let status = resp.status();
-    let out: Value = resp.json().await.unwrap_or(Value::Null);
+    let out: Value = crate::outbound::json_capped(resp, 16 << 20).await;
     if !status.is_success() {
         let msg = out["message"]
             .as_str()
@@ -655,6 +720,43 @@ pub fn routes() -> Router<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review's attack: an address that splits as github.com but is
+    /// evil.example to the HTTP client.
+    #[test]
+    fn a_token_goes_only_to_the_host_it_is_for() {
+        let odd = "https:evil.example/?://github.com/o/r";
+        assert_eq!(host_of(odd), "evil.example");
+        for bad in [
+            odd,
+            "https://github.com@evil.example/o/r",
+            "https://user:pw@github.com/o/r",
+            "https:\\\\evil.example/o/r",
+            "https://github.com/o/r?x",
+            "https://github.com/o/r#x",
+            "ftp://github.com/o/r",
+            "",
+        ] {
+            assert!(clean_repo_url(bad).is_err(), "{bad}");
+        }
+        assert_eq!(host_of("https://github.com@evil.example/o/r"), "");
+        assert_eq!(host_of("git.example"), "git.example");
+        assert_eq!(host_of("http://10.0.0.5:3000/o/r"), "10.0.0.5:3000");
+        let known = Some("https://git.example/o/r");
+        // A rename is taken; another host, or no encryption, isn't.
+        assert_eq!(
+            delivered_url(known, Some("https://git.example/o/new")).as_deref(),
+            Some("https://git.example/o/new")
+        );
+        for bad in ["https://evil.example/o/r", "http://git.example/o/r", odd] {
+            assert_eq!(delivered_url(known, Some(bad)), None, "{bad}");
+        }
+        assert!(delivered_url(None, Some(odd)).is_none());
+        assert!(repo_ok("group/sub/project") && repo_ok("o/r.js"));
+        for bad in ["../admin", "o/..", "o/r?x", "o/r#x", "a//b", ""] {
+            assert!(!repo_ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn addresses_and_calls() {

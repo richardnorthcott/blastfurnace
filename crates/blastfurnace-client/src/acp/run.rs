@@ -233,19 +233,9 @@ pub fn work_lent(
     react(c, run, "👀", true);
     let detail = c.call(&json!({"action": "tree", "post": post, "max_depth": 64}))?;
     let space = detail["card"]["space"].as_str().unwrap_or("").to_string();
-    let space_name: String = c
-        .call(&json!({"action": "spaces"}))
-        .ok()
-        .and_then(|v| {
-            v.as_array()?
-                .iter()
-                .find(|s| s["id"] == space.as_str())
-                .and_then(|s| s["name"].as_str().map(str::to_string))
-        })
-        .unwrap_or_default();
     // The checkout this agent works in, or a private folder for the run
     // that is sealed into the encrypted log and shredded afterwards.
-    let (root, private) = match cfg.repo_for(agent, &space, &space_name) {
+    let (root, private) = match cfg.repo_for(agent, &space) {
         Some(p) => (p, false),
         None => {
             let w = c.dir().join("work").join(&run_id);
@@ -258,6 +248,7 @@ pub fn work_lent(
             (w, true)
         }
     };
+    let _left = private.then(|| crate::logs::Leftovers(root.clone()));
     let set = |state: &str, summary: &str| {
         c.call(
             &json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],

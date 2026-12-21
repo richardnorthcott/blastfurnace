@@ -1393,7 +1393,7 @@ async fn deliver(
     let (row, schemes) = match checked {
         (Ok(r), sc) => (r, sc),
         (Err(e), _) => {
-            if e.0 == StatusCode::UNAUTHORIZED && !srv.rate_ok(addr.ip()) {
+            if e.0 == StatusCode::UNAUTHORIZED && !srv.rate_ok("space-hook", &addr, &h) {
                 return Err(ApiError(
                     StatusCode::TOO_MANY_REQUESTS,
                     "slow down: too many bad deliveries".into(),

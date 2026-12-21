@@ -647,7 +647,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
      "cwd": "/Users/aiko/src/app"}
   ],
   "registry": "/Users/aiko/.config/acp/registry.json",
-  "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+  "repos": {"s_…": "/Users/aiko/src/app"},
   "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
   "permission_timeout_secs": 600,
   "fs": true, "terminal": true, "max_file_bytes": 1048576, "max_output_bytes": 1048576
@@ -664,7 +664,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
 | `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
 | `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
-| `repos` | The checkout for runs in a space, by space id or name; else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `repos` | The checkout for runs in a space, by space id (not its name, which anyone can give a space of theirs); else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
 | `permission_timeout_secs` | How long a question waits before it's denied (600) |
 

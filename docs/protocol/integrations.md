@@ -216,7 +216,7 @@ in the server's encrypted database and never answered.
 | `POST /v1/slack {bot_token, signing_secret?, app_token?}` | server admins; checks the token with `auth.test`. One connection per workspace (connecting again replaces its tokens). `{id, team, team_name, bot_user, status, socket_mode, events_url}` |
 | `GET /v1/slack` | `{connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links}]}`; server admins also see `error` and `events_url` |
 | `DELETE /v1/slack?connection` | server admins; unlinks its channels too (posts stay) |
-| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
+| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space, who are server admins or whose confirmed Slack identity (`link_me`) is in the channel; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
 | `GET /v1/slack/links?space` | `[{id, connection, space, channel, channel_name, outbound, team_name, created_at}]` |
 | `DELETE /v1/slack/links/{id}` | space admins |
 | `POST /v1/slack/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent messages and, unless `replies` is false, the replies of up to 50 threads, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |

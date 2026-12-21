@@ -80,6 +80,25 @@ fn q(p: &Path) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// A path inside a profile's `#"…"` regular expression.
+fn regex_quote(p: &Path) -> String {
+    let mut o = String::new();
+    for c in p.display().to_string().chars() {
+        match c {
+            // A quote would end the literal: any one character instead.
+            '"' => o.push('.'),
+            c if c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | ' ') || !c.is_ascii() => {
+                o.push(c)
+            }
+            c => {
+                o.push('\\');
+                o.push(c);
+            }
+        }
+    }
+    o
+}
+
 fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
@@ -124,6 +143,18 @@ pub fn profile(plan: &Plan, proxy: Option<u16>) -> Result<String> {
     s.push_str(
         "; No keychain, no pasteboard, no signals outside.\n(deny mach-lookup\n  (global-name \"com.apple.SecurityServer\")\n  (global-name \"com.apple.securityd.xpc\")\n  (global-name \"com.apple.security.agent\")\n  (global-name \"com.apple.pasteboard.1\"))\n(deny signal (target others))\n",
     );
+    s.push_str(
+        "; Nothing that asks a program outside to do it: opening files and apps, Apple events, jobs.\n(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n",
+    );
+    if let Some(git) = super::git_own(&checkout) {
+        // Submodules' and worktrees' own hooks and configuration too.
+        let base = regex_quote(&git);
+        write!(
+            s,
+            "; Not git's hooks and configuration, which run programs for whoever uses git here next.\n(deny file-write*\n  (literal {})\n  (regex #\"^{base}/(.*/)?(hooks|hooks/.*|config|config\\.worktree|commondir|gitdir)$\"))\n",
+            q(&git)
+        )?;
+    }
     let network = plan.policy.network_or_default();
     match (&network, proxy) {
         (Network::Named(NetworkKind::Open), _) => s.push_str(

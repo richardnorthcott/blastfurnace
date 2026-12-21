@@ -1082,6 +1082,7 @@ impl Hook {
             personal: false,
             who: String::new(),
             repo_id: self.repo_id.clone(),
+            lan: Default::default(),
         })
     }
 }

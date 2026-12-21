@@ -89,11 +89,12 @@ cargo build --release -j2 -p blastfurnace-server
 
 ### Webhooks to your own network
 
-App webhooks, community and Counter `notify_url`s and workflow
+Forges (Gitea, GitLab and others), calendars, Radicle seeds, T3 Code and
+remote MCP servers that people connect to a space, app webhooks, community and Counter `notify_url`s and workflow
 `call_url` steps reach only public internet addresses over `https://`:
 anyone can make a space, an app or a community, so the server never sends
 into its own network for them. To let them reach a service on your
-network (an automation server, a mailer), list it in the admin setting
+network (a Gitea, an automation server, a mailer), list it in the admin setting
 `outbound_lan_allow` (Settings ▸ Network ▸ "Private hosts webhooks may
 reach", or `PUT /v1/admin/settings {"values": {"outbound_lan_allow":
 "10.20.0.0/16, n8n.lan:5678, 192.168.1.20"}}`): host names, addresses,
@@ -232,6 +233,19 @@ blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 ```
 
+The worker takes the runs your own account asks for, in any space. To take
+everyone's in a space, name it: `space=s_…` (several, separated by
+commas). Anyone can add your account to a space of theirs, so it never
+does so by itself. Two more things are yours alone to say, whatever a
+server or a space's admin asks:
+
+- `credentials=ANTHROPIC_API_KEY,GITHUB_TOKEN`: the variables of this
+  machine an agent's policy may name. None otherwise, except those an ACP
+  agent's own `env` lists.
+- `min_isolation=none|account|process|container|vm`: the weakest isolation
+  it accepts (`account` otherwise). A machine that can't keep runs apart
+  needs `min_isolation=none` here as well as the server's `allow_none`.
+
 #### Coding agents over ACP
 
 Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
@@ -253,7 +267,7 @@ or give `acp_config=path`:
     {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
     {"name": "opencode", "command": "opencode", "args": ["acp"]}
   ],
-  "repos": {"Osaka app": "/Users/aiko/src/osaka"}
+  "repos": {"s_…": "/Users/aiko/src/osaka"}
 }
 ```
 
@@ -1213,7 +1227,8 @@ anything starts. Per platform:
   folder (a gap on the run says which folder); a runtime it needs there
   too (Node under `~/.nvm`, say) goes in `BLASTFURNACE_ISOLATION_READ`
   (folders separated by `:`), readable, never writable. Give it its AI key through
-  the policy's `credentials` or the ACP agent's `env`. For `ai_only` the
+  the ACP agent's `env`, or the policy's `credentials` together with the
+  worker's `credentials=`. For `ai_only` the
   worker runs a host filter on 127.0.0.1; set `BLASTFURNACE_AI_HOSTS` to
   change the hosts (default: the Anthropic, OpenAI, Google and Mistral
   APIs).

@@ -292,17 +292,46 @@ impl Store {
 
     /// Events in spaces `account` belongs to, after `since`, oldest first.
     pub fn events_for(&self, account: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
+        // Space by space, each from its own index and no further than the
+        // limit: one query over all of them walks the whole log for
+        // someone in quiet spaces.
+        let spaces: Vec<String> = self
+            .conn
+            .prepare("SELECT space FROM members WHERE account = ?1")?
+            .query_map([account], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        // The events that removed them, so their replica knows.
+        let mut seqs: Vec<i64> = self
+            .conn
+            .prepare(
+                "SELECT seq FROM events
+                 WHERE kind IN ('member_set', 'member_remove') AND kind = 'member_remove'
+                   AND json_extract(json, '$.event.op.account') = ?1 AND seq > ?2
+                 ORDER BY seq LIMIT ?3",
+            )?
+            .query_map(params![account, since, limit], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut st = self.conn.prepare(
+            "SELECT seq FROM events WHERE space = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+        )?;
+        for space in &spaces {
+            for seq in st.query_map(params![space, since, limit], |r| r.get(0))? {
+                seqs.push(seq?);
+            }
+        }
+        seqs.sort_unstable();
+        seqs.dedup();
+        seqs.truncate(limit.max(0) as usize);
         let mut st = self.conn.prepare(
             "SELECT e.seq, e.json, e.redacted,
                     (SELECT d.json FROM events d WHERE d.id = e.redacted_by) FROM events e
-             WHERE e.seq > ?2 AND (
-                 e.space IN (SELECT space FROM members WHERE account = ?1)
-                 -- the event that removed you, so your replica knows
-                 OR (e.kind = 'member_remove' AND json_extract(e.json, '$.event.op.account') = ?1))
-             ORDER BY e.seq LIMIT ?3",
+             WHERE e.seq = ?1",
         )?;
-        let out = collect_log(st.query(params![account, since, limit])?);
-        out
+        let mut out = Vec::with_capacity(seqs.len());
+        for seq in seqs {
+            out.extend(collect_log(st.query([seq])?)?);
+        }
+        Ok(out)
     }
 
     /// All events of one space after `since` (for a new member's backfill).
