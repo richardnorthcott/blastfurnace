@@ -229,7 +229,7 @@ fn sensitive_admin_changes_need_a_fresh_password() {
     let r = Http::new()
         .put(format!("{url}/v1/admin/settings"))
         .bearer_auth(key)
-        .json(&json!({"values": {"reauth_minutes": 10}}))
+        .json(&json!({"values": {"name": "The forge"}}))
         .send()
         .unwrap();
     assert_eq!(r.status().as_u16(), 200, "{:?}", r.text());
