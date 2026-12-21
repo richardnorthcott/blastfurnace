@@ -23,6 +23,15 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
   that its author could delete the item. The server can't pass off an
   unsigned event as a redacted one; it could still alter the structure
   (parent, kind) of a deleted item for a replica that never saw it.
+- An event made by a newer version, which an app can't read yet, is
+  kept unapplied only when its author's device signed it as sent; the app
+  counts it and says so ("N items need a newer version"). The server
+  can't hide an event by mangling it: one of a known kind that doesn't
+  verify is refused (a security warning), and one renamed to an unknown
+  kind is kept, flagged as unchecked and counted as a security warning.
+  It can still withhold an event altogether, as it always could. Kept
+  entries stay in the encrypted library; a delete of what they are about
+  takes their words at once.
 - Cards (structured content with buttons) can be posted by any writer, so
   their buttons may only run a short list of actions that act on the
   card's own post (react, resolve, comment on or close the linked issue,
@@ -288,6 +297,22 @@ HMAC-SHA256 signature (Gitea/Forgejo `X-Gitea-Signature`, GitHub
 secret itself (`X-Gitlab-Token`) rather than a signature, so a GitLab hook
 must be reached over HTTPS; the token is compared in constant time. Events created from
 webhooks are signed by the server's own agent account (`@furnace`).
+
+GitCafe signs with a secret it makes itself:
+
+- A connection accepts nothing until a space admin, in person, gives it that
+  secret. It is kept in the server's encrypted database like the other
+  hooks' secrets, can be replaced, and is never answered or logged.
+- The HMAC covers the timestamp and the body. A delivery signed more than
+  five minutes ago is refused, and each event is handled once for 45 days,
+  across restarts.
+- The repository is checked by name and by the id GitCafe gave it, so
+  someone who takes over a freed name is refused.
+- Tokens go only to `https://git.cafe`, at a checked address, and redirects
+  aren't followed. They are cut out of any error.
+- A merge carries the head and base commits and a request id that is stored
+  first, so a lost answer can't turn into a second merge, and nothing is
+  shown as merged until GitCafe says it is.
 
 ## Slack
 
@@ -829,7 +854,9 @@ agent can set a policy, its own least of all: every replica refuses it, not
 only the host (OWASP's excessive agency and privilege escalation).
 
 A node enforces it, since it runs the agent, and signs what it actually
-enforced on the run (`enforced`), gaps included, so a reviewer sees it. A
+enforced on the run (`enforced`), gaps included, so a reviewer sees it.
+Anything a level doesn't hold is in the gaps every time, asked for or not,
+in the same words `sandbox_check` gives before the start. A
 node that can't meet a run's minimum refuses the run with the reason; it
 never runs it with less. A node that can't read the policy from a server
 that has the feature refuses the run too.
@@ -896,19 +923,33 @@ on a node, or a cloud machine on Boat.
   the node the run is placed on (checked in the engine).
 - **What leaves.** To a cloud provider: the thread, the team memory,
   approved skills granted to the agent, the code of one repository at
-  one commit, and the server's AI key (in each command's environment,
-  never a command line; Boat keeps neither command environments nor
-  stdin in its history). No forge credential, and no Boat account
+  one commit, and, only if an admin allowed it, the server's AI key (in
+  each command's environment, never a command line; Boat keeps neither
+  command environments nor stdin in its history). No forge credential, and no Boat account
   secret (`noEnv`), goes onto the machine; snapshots and monitoring are
   off. Encrypted spaces and spaces whose AI label is not `allowed` don't
   use cloud sandboxes.
+- **The agent can read the AI key.** The agent's AI runs inside the cloud
+  sandbox, so the key is there, and with outbound open a misled agent could
+  send it anywhere; cutting it from the output doesn't prevent that. So a
+  provider's sandboxes don't get it until a server admin sets
+  `allow_ai_key`, and runs that need it are refused with the reason. Before
+  allowing it, make a separate key with a spending limit at the AI provider
+  and give the server that one (`set_server_ai`); replace it if a run looks
+  wrong. Turning it off refuses new runs and those not yet at work; it
+  doesn't take the key back from a sandbox already working.
 - **The network.** Nothing listens for us: no ports or public addresses
   are opened. On Boat, inbound is limited to Boat itself when the plan
   and key allow (`sandbox_providers` warns when not); outbound stays open
   because the agent needs its AI. `network: "none"` is refused unless it
   is enforced (Docker's `--network none`, on a node whose agent works
-  offline). A Docker container on the default bridge can reach the
-  node's local network.
+  offline). A container with a network can reach the internet, the node
+  and the node's local network (routers, printers, other machines).
+  Blastfurnace can't block private addresses there without root on the
+  node: it takes firewall rules (Docker's `DOCKER-USER` chain on Linux),
+  and an `--internal` network would cut off the agent's AI too. Set such
+  rules yourself, or run the worker on a machine in a network of its own.
+  Every such run, and `sandbox_check` before it, says so in its gaps.
 - **Containers on nodes** run as a non-root user with every capability
   dropped, `no-new-privileges`, CPU, memory and process limits, no
   mounts (the code is copied in), no Docker socket and no published

@@ -456,39 +456,18 @@ fn say(srv: &Shared, x: &Sb, state: &str) {
 /// What a cloud sandbox enforces (feature `isolation`): a machine of its
 /// own, the checkout copied in, and plainly what isn't restricted.
 pub(crate) fn cloud_enforced(x: &Sb, inbound_closed: bool) -> blastfurnace_proto::policy::Enforced {
-    let mut gaps = vec![format!(
-        "outbound network is open: {} doesn't restrict where a sandbox connects, so the agent can reach any host",
-        x.name
-    )];
-    if !inbound_closed {
-        gaps.push("inbound: the plan or key can't close the sandbox to the internet; a program in it could open a port".into());
-    }
-    gaps.push(format!(
-        "the code and the ask leave this server for {}'s machines; its staff and systems could see them",
-        x.name
-    ));
-    gaps.push(
-        "credentials: the server's AI key is in the sandbox while it runs; no git credential is (the server pushes)".into(),
-    );
-    use blastfurnace_proto::policy::{Enforced, Files, Gap, Level, Limits};
-    let mut e = Enforced::new(Level::Cloud, &x.kind, "open");
-    e.files = Files {
-        read: Some(vec![".".into()]),
-        write: Some(vec![".".into()]),
-    };
-    e.limits = Limits {
-        max_minutes: Some(x.minutes),
-        cpus: Some(x.cpus.ceil() as i64),
-        memory_gb: Some(x.memory_gb.ceil() as i64),
-        disk_gb: None,
-        processes: None,
-    };
-    e.gaps = gaps.into_iter().map(Gap::new).collect();
-    e.gaps.push(Gap::because(
-        "processes and disk aren't capped",
-        "the machine is the sandbox; it has a fixed size",
-    ));
-    e
+    use blastfurnace_proto::policy::{Enforced, Level, SandboxFacts};
+    Enforced::sandbox(
+        Level::Cloud,
+        &x.kind,
+        &SandboxFacts {
+            inbound_closed,
+            minutes: Some(x.minutes),
+            cpus: x.cpus,
+            memory_gb: x.memory_gb,
+            ..Default::default()
+        },
+    )
 }
 
 fn react(srv: &Shared, x: &Sb, emoji: &str, on: bool) {
@@ -889,6 +868,13 @@ fn ending(srv: &Shared, x: &Sb, why: &str) -> Result<Next> {
 
 /// The prompt, skills, code and AI key that go in.
 fn build_job(srv: &Shared, x: &Sb) -> Result<Job> {
+    // The admin may have taken the choice back since it was reserved.
+    let key_ok = srv
+        .with_store(|s| prov(s, &x.provider))?
+        .is_some_and(|p| p.ai_key);
+    if !key_ok {
+        bail!("forbidden: {}", super::NO_AI_KEY);
+    }
     let (command, env, _) = srv
         .with_store(|s| Ok(harness(s)))
         .and_then(|r| r.map_err(|e| anyhow!(e)))?;

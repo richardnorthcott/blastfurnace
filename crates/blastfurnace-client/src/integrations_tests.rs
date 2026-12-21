@@ -70,7 +70,7 @@ fn space(c: &Client, name: &str) -> String {
 }
 
 fn http() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::new()
+    crate::tests::http()
 }
 
 /// `(status, body)` of a JSON POST with a bearer token.

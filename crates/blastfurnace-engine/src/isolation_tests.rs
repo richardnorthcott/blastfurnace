@@ -6,7 +6,7 @@
 //! replica shows the same.
 
 use super::*;
-use blastfurnace_proto::policy::{Level, Network, NetworkKind, Offer, Policy};
+use blastfurnace_proto::policy::{Gap, Level, Network, NetworkKind, Offer, Policy};
 
 const S: &str = "s_iso";
 
@@ -136,7 +136,7 @@ fn nodes_show_their_isolation() {
             backend: "sandbox-exec".into(),
             ready: true,
             reason: None,
-            gaps: vec!["can't cap memory".into()],
+            gaps: vec![Gap::because("memory: not capped", "it can't")],
         },
         Offer {
             level: Level::Account,
@@ -160,6 +160,7 @@ fn nodes_show_their_isolation() {
     assert_eq!(n[0].isolation, offers);
     let v = serde_json::to_value(&n[0]).unwrap();
     assert_eq!(v["isolation"][0]["level"], "process");
+    assert_eq!(v["isolation"][0]["gaps"][0]["reason"], "it can't");
     assert_eq!(v["isolation"][1]["reason"], "no account");
 }
 
@@ -233,7 +234,10 @@ fn only_the_node_says_what_it_enforced_and_it_stays() {
     // "gone" without it keeps what was enforced.
     s.host_apply(&ken.ev(S, say("gone", None))).unwrap();
     let w = s.run_work("r_i").unwrap();
-    assert_eq!(w.sandbox.unwrap().state, "gone");
+    assert!(
+        w.sandbox.is_none(),
+        "no sandbox of its own: only `enforced`"
+    );
     let v = w.enforced.unwrap();
     assert_eq!(v["isolation"]["level"], "process");
     assert_eq!(v["gaps"][0]["reason"], "sandbox-exec can't enforce it");

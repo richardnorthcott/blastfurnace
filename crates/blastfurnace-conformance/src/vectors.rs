@@ -13,8 +13,9 @@ use anyhow::{ensure, Context, Result};
 use blastfurnace_proto::capabilities::Capabilities;
 use blastfurnace_proto::dht::{self, CompanyRecord};
 use blastfurnace_proto::{
-    anchor, b64, canonical, derived_id, unb64, Card, CardAction, CardField, CommentKind, DeviceKey,
-    Event, Op, PostType, PublicDeviceKey, Signed, SpaceKind, EVENT_CTX, PROTOCOL_VERSION,
+    anchor, b64, canonical, derived_id, newer, unb64, Card, CardAction, CardField, CommentKind,
+    DeviceKey, Event, Op, PostType, PublicDeviceKey, Signed, SpaceKind, EVENT_CTX,
+    PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -72,6 +73,34 @@ fn event_vector(name: &str, signed: &Signed) -> Value {
         "id": signed.id,
         "signed": signed,
     })
+}
+
+/// What a replica does with a log entry as sent (spec §4.7), given the
+/// keys of the devices it knows.
+fn verdict(
+    entry: &Value,
+    keys: &std::collections::HashMap<String, PublicDeviceKey>,
+) -> &'static str {
+    let signed = &entry["event"];
+    let typed = serde_json::from_value::<Signed>(signed.clone());
+    let key = keys
+        .values()
+        .find(|k| signed["event"]["device"] == k.id().as_str());
+    let ok = |s: &Signed| key.is_some_and(|k| s.verify(k).is_ok());
+    if let Ok(s) = &typed {
+        if s.event.id() == s.id {
+            return if ok(s) { "apply" } else { "refuse" };
+        }
+    }
+    if key.is_some_and(|k| newer::verify_raw(signed, k).is_ok()) {
+        return "keep";
+    }
+    let kind = signed["event"]["op"]["kind"].as_str().unwrap_or("");
+    if typed.is_ok() || newer::known_kind(kind) {
+        "refuse"
+    } else {
+        "keep_unchecked"
+    }
 }
 
 /// Every vector, as written to docs/spec/vectors.json.
@@ -186,6 +215,51 @@ pub fn generate() -> Value {
     )
     .sign(&bob);
 
+    // Entries a replica can't read (spec §4.7).
+    let as_sent = |e: &Signed| serde_json::to_value(e).expect("event");
+    let raw_event = json!({"v": PROTOCOL_VERSION, "space": space, "author": "a_alice0000000000000000001",
+        "device": a_dev, "ts": TS + 4_000});
+    let with_op = |op: Value| {
+        let mut e = raw_event.clone();
+        e["op"] = op;
+        newer::sign_raw(e, &alice)
+    };
+    let mut altered = as_sent(&post_ev);
+    altered["event"]["op"]["title"] = json!("Build passes on main");
+    let mut renamed = as_sent(&comment_ev);
+    renamed["event"]["op"]["kind"] = json!("hologram_set");
+    let mut padded = as_sent(&comment_ev);
+    padded["event"]["op"]["mood"] = json!("cheerful");
+    let entry = |name: &str, seq: i64, e: Value, verdict: &str| json!({"name": name, "entry": {"seq": seq, "event": e}, "verdict": verdict});
+    let newer_entries = vec![
+        entry("an ordinary entry", 10, as_sent(&comment_ev), "apply"),
+        entry(
+            "an op kind from a newer version",
+            11,
+            with_op(json!({"kind": "hologram_set", "hologram": "h_1", "title": "Kiln"})),
+            "keep",
+        ),
+        entry(
+            "a known kind with a member from a newer version",
+            12,
+            with_op(json!({"kind": "delete", "target": post, "reason": "duplicate"})),
+            "keep",
+        ),
+        entry("a known kind altered by the host", 13, altered, "refuse"),
+        entry(
+            "a known kind renamed by the host to an unknown one",
+            14,
+            renamed,
+            "keep_unchecked",
+        ),
+        entry(
+            "a member the host added, which nobody signed",
+            15,
+            padded,
+            "apply",
+        ),
+    ];
+
     // Anchoring: three threads in one batch.
     let threads: Vec<(String, i64, Vec<String>)> = vec![
         (
@@ -278,6 +352,7 @@ pub fn generate() -> Value {
             event_vector("comment_create by another device", &comment_ev),
             event_vector("task_set with plan fields", &task_ev),
         ],
+        "newer_entries": newer_entries,
         "anchor": {
             "threads": anchor_threads,
             "root": hex::encode(root),
@@ -362,6 +437,14 @@ pub fn verify(v: &Value) -> Result<usize> {
             .find(|k| k.id() == s.event.device)
             .context("the event's device is one of the keys")?;
         s.verify(key)?;
+        n += 1;
+    }
+    for e in v["newer_entries"].as_array().context("newer_entries")? {
+        ensure!(
+            verdict(&e["entry"], &keys) == e["verdict"],
+            "verdict on {}",
+            e["name"]
+        );
         n += 1;
     }
     let a = &v["anchor"];

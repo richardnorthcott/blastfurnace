@@ -16,15 +16,15 @@ use std::time::Duration;
 type Answer = (u16, Vec<(String, String)>, String);
 const PW: &str = "correct horse battery";
 
-struct Srv {
-    url: String,
+pub(crate) struct Srv {
+    pub(crate) url: String,
     srv: Arc<blastfurnace_server::Server>,
     _dir: tempfile::TempDir,
     dir: tempfile::TempDir,
 }
 
 /// A server people join by invite, knowing its own address.
-fn server() -> Srv {
+pub(crate) fn server() -> Srv {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -66,12 +66,12 @@ fn server() -> Srv {
 }
 
 impl Srv {
-    fn client(&self, name: &str) -> Client {
+    pub(crate) fn client(&self, name: &str) -> Client {
         client(&self.dir, name)
     }
 
     /// The first account: a server admin.
-    fn admin(&self) -> Client {
+    pub(crate) fn admin(&self) -> Client {
         let c = self.client("aiko");
         ok(
             &c,
@@ -109,7 +109,7 @@ impl Srv {
 
     /// POSTs as a browser elsewhere would, from `net`.
     fn raw(&self, path: &str, net: &str, body: &Value) -> (u16, Value) {
-        let r = reqwest::blocking::Client::new()
+        let r = crate::tests::http()
             .post(format!("{}{path}", self.url))
             .header("x-forwarded-for", net)
             .json(body)
@@ -591,7 +591,7 @@ fn invites_by_mail_and_link() {
     err(&ken, acc.clone());
 
     // The page and the app link lead to it.
-    let page = reqwest::blocking::get(link).unwrap().text().unwrap();
+    let page = crate::tests::http_get(link).unwrap().text().unwrap();
     assert!(
         !page.contains("Attic")
             && page.contains("Kiln Works")
@@ -658,10 +658,10 @@ fn invites_by_mail_and_link() {
         .unwrap()
         .trim_matches(['<', '>'])
         .to_string();
-    assert!(reqwest::blocking::get(&stop).unwrap().status().is_success());
+    assert!(crate::tests::http_get(&stop).unwrap().status().is_success());
     let again = json!({"action": "invites_send", "people": [{"email": "ken@example.com"}]});
     assert_eq!(ok(&aiko, again.clone())["people"][0]["state"], "queued");
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let mut forged = stop.clone();
     forged.pop();
     forged.push('z');
@@ -769,7 +769,7 @@ fn invites_keep_to_the_senders_rights() {
         json!({"action": "invite_link", "spaces": [plaza], "uses": 5}),
     );
     let info = |l: &Value| {
-        reqwest::blocking::get(
+        crate::tests::http_get(
             l["link"]
                 .as_str()
                 .unwrap()
@@ -920,7 +920,7 @@ fn pairing_codes_and_approvals_hold() {
     let sess = aiko.session().unwrap().unwrap();
     let id = p["pair"].as_str().unwrap();
     let post = |path: &str, token: &str, b: Value| {
-        let r = reqwest::blocking::Client::new()
+        let r = crate::tests::http()
             .post(format!("{}{path}", sv.url))
             .bearer_auth(token)
             .json(&b)
@@ -1013,7 +1013,7 @@ fn a_meddling_server_is_seen() {
             if p == "/v1/signin/pair" && !so.load(Ordering::SeqCst) {
                 b["device"]["public"] = json!(e2);
             }
-            let http = reqwest::blocking::Client::new();
+            let http = crate::tests::http();
             let mut rq = if m == "GET" {
                 http.get(format!("{url}{p}"))
             } else {
@@ -1302,7 +1302,7 @@ fn agents_and_connectors_let_nobody_in() {
     ] {
         refused(&err(&bot, b), "only a person");
     }
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     // An admin key runs the server; it doesn't decide who gets in.
     let key = ok(
         &aiko,

@@ -33,7 +33,8 @@ pub mod windows;
 
 use anyhow::{bail, Context, Result};
 pub use blastfurnace_proto::policy::{
-    minimum, Enforced, Files, Gap, Level, Limits, Network, NetworkKind, Offer, Policy, Settings,
+    minimum, offer_gaps, Enforced, Files, Gap, Level, Limits, Network, NetworkKind, Offer, Policy,
+    Settings,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -104,7 +105,7 @@ impl Backend for NoIsolation {
             backend: "none".into(),
             ready: true,
             reason: None,
-            gaps: vec![NONE_GAP.into()],
+            gaps: offer_gaps("none"),
         }
     }
     fn can_be_offline(&self) -> bool {
@@ -113,40 +114,14 @@ impl Backend for NoIsolation {
     fn can_hold_to_proxy(&self) -> bool {
         false
     }
-    fn prepare(&self, _plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
+    fn prepare(&self, plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
         Ok(Prepared {
             prefix: vec![],
-            enforced: enforced(
-                Level::None,
-                "none",
-                "open",
-                Files::default(),
-                Limits::default(),
-                vec![NONE_GAP.into()],
-            ),
+            enforced: Enforced::expected(Level::None, "none", &plan.policy),
             files: vec![],
         })
     }
 }
-
-/// What a backend enforced, gaps as text.
-pub(crate) fn enforced(
-    level: Level,
-    backend: &str,
-    network: &str,
-    files: Files,
-    limits: Limits,
-    gaps: Vec<String>,
-) -> Enforced {
-    let mut e = Enforced::new(level, backend, network);
-    e.files = files;
-    e.limits = limits;
-    e.gaps = gaps.into_iter().map(Gap::new).collect();
-    e
-}
-
-const NONE_GAP: &str =
-    "no isolation: the agent can do anything this node's account can (an admin allowed none)";
 
 /// Every backend this node knows, weakest first.
 pub fn backends() -> Vec<Box<dyn Backend>> {
@@ -322,13 +297,6 @@ impl Wrapper {
         enforced.credentials = given;
         // The worker holds the run to its time.
         enforced.limits.max_minutes = plan.policy.max_minutes;
-        if hosts.is_some() && proxy.is_none() && b.level() != Level::None {
-            enforced.gaps.push(Gap::because(
-                format!("network: {} isn't enforced; it's open", network.describe()),
-                format!("{} can't hold connections to the host filter; only the proxy setting steers them", b.name()),
-            ));
-            enforced.network = "open".into();
-        }
         enforced.note_unenforced(&plan.policy);
         Ok(Self {
             prefix: p.prefix,

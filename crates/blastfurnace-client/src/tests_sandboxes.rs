@@ -125,7 +125,8 @@ fn world(usd_month: Value) -> World {
     let p = ok(
         &aiko,
         json!({"action": "sandbox_connect", "provider": "boat", "name": "Boat", "api_key": standin::KEY,
-               "base": boat, "limits": {"usd_month": usd_month, "minutes_per_run": 120, "running": 5}}),
+               "base": boat, "limits": {"usd_month": usd_month, "minutes_per_run": 120, "running": 5},
+               "allow_ai_key": true}),
     );
     let provider = text(&p["id"]);
     for c in [&aiko, &ken, &builder] {
@@ -426,11 +427,18 @@ fn a_restart_an_unclear_create_and_failed_deletions_leave_nothing_behind() {
 #[test]
 fn the_time_limit_saves_the_work_with_or_without_a_push() {
     let w = world(json!(5.0));
-    w.fake.knobs().agent = "cat > /dev/null\necho changed > main.txt\nsleep 600\n".into();
+    // Says when it has changed something, so that a slow machine doesn't end
+    // it before that.
+    let changed = w.dir.path().join("changed");
+    w.fake.knobs().agent = format!(
+        "cat > /dev/null\necho changed > main.txt\ntouch '{}'\nsleep 600\n",
+        changed.display()
+    );
     for fail_push in [false, true] {
         w.fake.knobs().fail_push = fail_push;
         let run = run_of(&w.start(&w.aiko, json!({})).unwrap());
-        w.drive(|w| w.phase(&run) == "working");
+        w.drive(|w| w.phase(&run) == "working" && changed.exists());
+        std::fs::remove_file(&changed).unwrap();
         // Its time is nearly up.
         w.sql(
             "UPDATE srv_sandboxes SET ends_at = strftime('%s','now') * 1000 + 30000 WHERE run = ?1",
@@ -680,7 +688,7 @@ fn isolation_floors_policies_and_refusals() {
         &w.ken,
         json!({"action": "offer_node", "name": "Mac", "runners": ["shell"], "space": w.space,
                "isolation": [{"level": "process", "backend": "sandbox-exec", "ready": true,
-                              "gaps": ["can't cap memory"]}]}),
+                              "gaps": [{"text": "can't cap memory"}]}]}),
     );
     ok(&w.aiko, json!({"action": "sync"}));
     let nodes = ok(&w.aiko, json!({"action": "nodes", "space": w.space}));
@@ -691,6 +699,7 @@ fn isolation_floors_policies_and_refusals() {
         .find(|n| n["name"] == "Mac")
         .unwrap();
     assert_eq!(mac["isolation"][0]["backend"], "sandbox-exec");
+    assert_eq!(mac["isolation"][0]["gaps"][0]["text"], "can't cap memory");
     let c = ok(
         &w.aiko,
         json!({"action": "sandbox_check", "space": w.space, "agents": ["@builder"], "ask": "x"}),
@@ -721,4 +730,282 @@ fn isolation_floors_policies_and_refusals() {
     let e = w.start(&w.aiko, json!({"minutes": 10})).unwrap_err();
     assert!(e.to_string().contains("doesn't name"), "{e}");
     assert!(w.fake.creates.lock().unwrap().is_empty());
+}
+
+/// The server's AI key goes into a cloud sandbox only when an admin said
+/// so: the agent in it can read the key.
+#[test]
+fn the_ai_key_is_an_explicit_choice() {
+    let w = world(json!(5.0));
+    let connect = |extra: Value| {
+        let mut r = json!({"action": "sandbox_connect", "provider": "boat", "name": "Second", "api_key": standin::KEY,
+                           "base": w.boat, "limits": {"usd_month": 5}});
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        ok(&w.aiko, r)
+    };
+    let row = |id: &str| -> Value {
+        ok(
+            &w.aiko,
+            json!({"action": "sandbox_providers", "space": w.space}),
+        )
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .cloned()
+        .unwrap()
+    };
+    let p = connect(json!({}));
+    let id = text(&p["id"]);
+    assert_eq!(p["allow_ai_key"], false, "{p}");
+    // The row can still start; only a run that needs the key can't.
+    assert_eq!(row(&id)["allow_ai_key"], false);
+    assert_eq!(row(&id)["can_start"], true);
+    assert_eq!(row(&w.provider)["allow_ai_key"], true);
+    assert!(
+        row("local").get("allow_ai_key").is_none(),
+        "local rows leave it out"
+    );
+    let check = || {
+        ok(
+            &w.aiko,
+            json!({"action": "sandbox_check", "space": w.space, "agents": ["builder"],
+                   "sandbox": {"provider": id}}),
+        )
+    };
+    let c = check();
+    assert_eq!(c["can_start"], false, "{c}");
+    let why = text(&c["reason"]);
+    assert!(
+        why.contains("allow_ai_key") && why.contains("spending limit"),
+        "{why}"
+    );
+    let e = w
+        .start(&w.aiko, json!({"provider": id}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains(&why), "the same reason: {e}");
+    assert!(w.fake.creates.lock().unwrap().is_empty());
+    // Only an admin allows it.
+    let mut r = json!({"action": "sandbox_update", "id": id, "allow_ai_key": true});
+    assert!(err(&w.ken, r.clone()).to_string().contains("forbidden"));
+    let p = ok(&w.aiko, r.clone());
+    assert_eq!(p["allow_ai_key"], true, "{p}");
+    let c = check();
+    assert_eq!(c["can_start"], true, "{c}");
+    // Another change leaves it as it is.
+    let p = ok(
+        &w.aiko,
+        json!({"action": "sandbox_update", "id": id, "name": "Renamed"}),
+    );
+    assert_eq!(p["allow_ai_key"], true, "{p}");
+    // Taken back between the start and the work: the run ends, and the key
+    // never went.
+    let run = run_of(&w.start(&w.aiko, json!({"provider": id})).unwrap());
+    r["allow_ai_key"] = json!(false);
+    ok(&w.aiko, r);
+    w.drive(|w| w.phase(&run) == "done");
+    assert_eq!(w.run_state(&run), "failed");
+    assert!(
+        text(&w.row(&run)["error"]).contains("allow_ai_key"),
+        "{}",
+        w.row(&run)
+    );
+    assert!(w.fake.live().is_empty());
+}
+
+/// What isn't enforced is said before the start and signed on the run, in
+/// the same words, for a node's containers and for the cloud.
+#[test]
+fn gaps_are_said_before_and_after_the_start() {
+    let w = world(json!(5.0));
+    offer_containers(&w, "docker");
+    let check = |sandbox: Value| {
+        ok(
+            &w.aiko,
+            json!({"action": "sandbox_check", "space": w.space, "agents": ["builder"], "sandbox": sandbox}),
+        )
+    };
+    let has = |v: &Value, what: &str| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["text"].as_str().unwrap().contains(what))
+    };
+    let c = check(json!({"provider": "local"}));
+    assert_eq!(c["can_start"], true, "{c}");
+    assert_eq!(c["enforced_preview"]["isolation"]["backend"], "docker");
+    assert_eq!(c["enforced_preview"]["network"], "open");
+    assert!(has(&c["gaps"], "local network"), "{c}");
+    let c = check(json!({"provider": "local", "network": "none"}));
+    assert_eq!(c["enforced_preview"]["network"], "none");
+    assert!(!has(&c["gaps"], "local network"), "{c}");
+
+    let c = check(json!({"provider": w.provider}));
+    assert_eq!(c["enforced_preview"]["isolation"]["level"], "cloud");
+    for what in ["outbound is open", "AI key", "disk"] {
+        assert!(has(&c["gaps"], what), "{what}: {c}");
+    }
+    let run = run_of(&w.start(&w.aiko, json!({})).unwrap());
+    w.drive(|w| w.phase(&run) == "done");
+    let e = w
+        .srv
+        .with_store(|s| s.run_work(&run))
+        .unwrap()
+        .enforced
+        .unwrap();
+    for g in c["gaps"].as_array().unwrap() {
+        assert!(
+            e["gaps"].as_array().unwrap().contains(g),
+            "{g} was said before the start, not after: {e}"
+        );
+    }
+}
+
+/// Ken's Mac offers containers (played: no container tool is touched).
+fn offer_containers(w: &World, engine: &str) {
+    ok(
+        &w.ken,
+        json!({"action": "offer_node", "name": "Mac", "runners": ["sandbox:claude-code"], "space": w.space}),
+    );
+    let device = w.ken.session().unwrap().unwrap().device;
+    w.srv
+        .with_store(|s| {
+            s.conn().execute(
+                "INSERT INTO srv_sandbox_nodes(device, account, info, at) VALUES (?1, 'x', ?2, 0)",
+                rusqlite::params![
+                    device,
+                    json!({"engine": engine, "env": [], "offline": true}).to_string()
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The rest of a policy's limits, each held to by the start itself: CPUs,
+/// memory, the level, and time given later.
+#[test]
+fn a_policy_refuses_sizes_levels_and_more_time() {
+    let w = world(json!(null));
+    offer_containers(&w, "docker");
+    let floor = |f: Value| {
+        let mut r = json!({"action": "agent_policy_set", "agent": "*"});
+        for (k, v) in f.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        ok(&w.aiko, r);
+    };
+    for (policy, sandbox, why) in [
+        (json!({"cpus": 1}), json!({"size": "large"}), "CPUs"),
+        (
+            json!({"memory_gb": 1}),
+            json!({"size": "large"}),
+            "GB of memory",
+        ),
+        (
+            json!({"isolation_min": "vm"}),
+            json!({"provider": "local"}),
+            "at level vm or stronger; this sandbox gives container",
+        ),
+        (
+            json!({"isolation_min": "cloud"}),
+            json!({"provider": "local"}),
+            "at level cloud or stronger",
+        ),
+    ] {
+        floor(policy);
+        let e = w.start(&w.aiko, sandbox.clone()).unwrap_err().to_string();
+        assert!(e.contains(why), "{why}: {e}");
+        let mut sb = json!({"provider": w.provider});
+        for (k, v) in sandbox.as_object().unwrap() {
+            sb[k] = v.clone();
+        }
+        let c = ok(
+            &w.aiko,
+            json!({"action": "sandbox_check", "space": w.space, "agents": ["builder"], "sandbox": sb}),
+        );
+        assert_eq!(c["can_start"], false, "{c}");
+        assert!(text(&c["reason"]).contains(why), "{c}");
+    }
+    assert!(w.fake.creates.lock().unwrap().is_empty());
+
+    // Time given later counts too.
+    floor(json!({"max_minutes": 30}));
+    let run = run_of(&w.start(&w.aiko, json!({"minutes": 20})).unwrap());
+    let id: String = w
+        .srv
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT id FROM srv_sandboxes WHERE run = ?1", [&run], |r| {
+                    r.get(0)
+                })?)
+        })
+        .unwrap();
+    let more = |m: i64| json!({"action": "sandbox_extend", "id": id, "minutes": m});
+    let e = err(&w.aiko, more(20)).to_string();
+    assert!(e.contains("at most 30 minutes"), "{e}");
+    ok(&w.aiko, more(10));
+}
+
+/// A node that can't read the run's policy refuses the run, and never runs
+/// it with less.
+#[test]
+fn a_policy_that_cant_be_read_refuses_the_run() {
+    let w = world(json!(null));
+    let co = w.dir.path().join("checkout");
+    std::fs::create_dir_all(&co).unwrap();
+    let run = json!({"id": "r_x", "agent": {"id": "a_nobody"}});
+    let r = crate::isolation::for_run(&w.ken, &run, &w.space, &co, "true", &[]).unwrap();
+    let why = r.err().expect("refused");
+    assert!(
+        why.contains("couldn't read this agent's isolation policy"),
+        "{why}"
+    );
+}
+
+/// A run kept apart on its node has no sandbox of its own: `sandboxes`
+/// doesn't list it, and the run says only what was enforced.
+#[test]
+fn a_nodes_own_isolation_is_no_sandbox() {
+    use blastfurnace_proto::policy::{Enforced, Level};
+    let w = world(json!(null));
+    ok(
+        &w.ken,
+        json!({"action": "offer_node", "name": "Mac", "runners": ["claude-code"], "space": w.space}),
+    );
+    let started = ok(
+        &w.ken,
+        json!({"action": "agent_start", "space": w.space, "ask": "x", "agents": ["builder"], "node": "here"}),
+    );
+    let run = run_of(&started);
+    w.ken
+        .submit_now(
+            &w.space,
+            blastfurnace_proto::Op::RunSandbox {
+                run: run.clone(),
+                sandbox: "iso_x".into(),
+                name: "This node (sandbox-exec)".into(),
+                local: true,
+                state: "running".into(),
+                ends_at: None,
+                skills: vec![],
+                left: None,
+                enforced: Some(Enforced::new(Level::Process, "sandbox-exec", "none")),
+            },
+        )
+        .unwrap();
+    assert_eq!(w.rows(), json!([]));
+    ok(&w.aiko, json!({"action": "sync"}));
+    let runs = ok(&w.aiko, json!({"action": "runs", "space": w.space}));
+    let r = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == run)
+        .unwrap();
+    assert!(r.get("sandbox").is_none_or(Value::is_null), "{r}");
+    assert_eq!(r["enforced"]["isolation"]["backend"], "sandbox-exec");
 }

@@ -397,7 +397,7 @@ fn flux_links_a_space_with_a_buzz_channel() {
     // Discovery: profile, relay list and an announcement whose ML-DSA
     // attestation binds the npub to this server's company id. The relay
     // asked for NIP-42 sign-in first.
-    let company = reqwest::blocking::get(format!("{url}/v1/company"))
+    let company = crate::tests::http_get(format!("{url}/v1/company"))
         .unwrap()
         .json::<Value>()
         .unwrap();

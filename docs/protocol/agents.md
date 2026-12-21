@@ -1175,7 +1175,10 @@ the agent named. On the host: the author is a space admin, and the agent
 is one in the space. The latest by sequence number stands.
 
 **Nodes** add `isolation: [{level, backend, ready, reason?, gaps:
-[text]}]` to `node_set`: what the node can enforce, ready or not and why.
+[{text, reason?}]}]` to `node_set`: what the node can enforce, ready or
+not and why, and what each level leaves open. When no level a node has
+meets a run's minimum, the refusal gives the reasons of those that would
+once they are ready (on Linux: install bubblewrap).
 
 **Enforcement** is the node's: before a run it fetches the setting and the
 effective policy (`agent_policy`), picks the level (the setting's default
@@ -1190,15 +1193,20 @@ with `enforced`:
  "files": {"read": ["."], "write": ["src"]},
  "limits": {"max_minutes": 60},
  "credentials": ["ANTHROPIC_API_KEY"],
- "gaps": [{"text": "memory_gb isn't enforced", "reason": "sandbox-exec can't enforce it"}]}
+ "gaps": [{"text": "cpus, memory, disk, processes: not capped", "reason": "sandbox-exec can't cap them"}]}
 ```
 
-A limit is left out of `limits` when it isn't enforced, with a gap saying
-so. Sandboxes (below) sign `enforced` too: `container`/`vm` for local
-ones, `cloud` for Boat, with their open network as a gap. `runs` rows show
-it as `enforced`. `sandbox_check` answers for any start, sandbox or not:
+A limit is left out of `limits` when it isn't enforced, and whatever isn't
+enforced is always in `gaps`, whether or not the policy asked for it: each
+of `cpus`, `memory`, `disk` and `processes` that has no cap, and an open
+network, named before the colon. Sandboxes (below) sign `enforced` too:
+`container`/`vm` for local ones, `cloud` for Boat. Their gaps always say
+that a container reaches the node's local network and that Boat's outbound
+is open. `runs` rows show it as `enforced`; an `iso_…` run has no `sandbox`
+there, and `sandboxes` doesn't list it. `sandbox_check` answers for any start, sandbox or not:
 `{isolation, enforced_preview, gaps: [{text, reason?}], can_start,
-reason?}` from the nodes' offers and the effective policy.
+reason?}` from the nodes' offers and the effective policy; the gaps are the ones the
+run will be signed with.
 
 A node that can't read the policy from a server with the feature refuses
 the run. Starting or extending a sandbox is refused when it doesn't fit the
@@ -1267,6 +1275,11 @@ cost: `{sends: [{kind, name?}], usd_estimate?, can_start, reason?}`.
   or a size whose price isn't known when there is a monthly limit;
 - an agent, unless the provider has `agents_may_start`; and then only
   while it works on a run a person asked for, who becomes `asked_by`;
+- the server's AI key for a cloud agent, unless a server admin set the
+  provider's `allow_ai_key` (`sandbox_connect`, `sandbox_update`; false
+  until then): the agent in the sandbox can read the key. Cloud rows of
+  `sandbox_providers` show `allow_ai_key`; the row's own `can_start` stays
+  true;
 - no AI for a cloud agent (the server's AI set to an Anthropic or OpenAI
   key), or a space without @furnace.
 

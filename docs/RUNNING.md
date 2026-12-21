@@ -199,7 +199,12 @@ hour each), so an app without an AI of its own, such as the App Store
 Smithy, can use the plan or key you set. It goes on Spend and in the
 encrypted log, and passes the secret firewall both ways.
 
-Workers run agents on people's own machines with their own subscriptions:
+Workers run agents on people's own machines with their own subscriptions.
+**On Linux, install bubblewrap first** (`sudo apt install bubblewrap`, or
+`sudo dnf install bubblewrap`). Without it a Linux worker refuses every run
+and says so, unless a server admin allows a weaker level
+([Isolation for agent runs](#isolation-for-agent-runs)). macOS needs
+nothing more.
 
 ```bash
 blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
@@ -1100,6 +1105,34 @@ issue, confidential issue, comment, pipeline and release events.
 Write-back uses GitLab's API at `/api/v4` with a personal, project or
 group access token that has the `api` scope.
 
+### Connecting GitCafe
+
+GitCafe makes the webhook's secret itself, so connecting takes one more step.
+
+1. A space admin runs
+   `blastfurnace connect_forge space=s_… forge=gitcafe repo_url=https://git.cafe/owner/repo`.
+   It answers the connection's `id`, the webhook `url` and the `events`.
+2. On GitCafe, open the repository's Settings → Webhooks and add a webhook
+   with that URL (the server must be reachable over HTTPS) and those events.
+   Use the repository's settings, not the organization's.
+3. Save it. GitCafe shows the signing secret once; copy it.
+4. Back here, as yourself: `blastfurnace forge_hook_secret hook=h_… secret=…`.
+   Deliveries are refused until then, and GitCafe sends the early ones again.
+5. Optional, but worth it: give the connection a token with
+   `forge_connection_token`, made under Settings → Tokens on GitCafe, that
+   may read and write the repository's pull requests and issues. With it,
+   posts show people's names and GitCafe Actions checks, and members without
+   their own token can act. GitCafe tokens always expire, so put the date in
+   a calendar.
+
+Members link their own token with
+`blastfurnace forge_token host=git.cafe token=…`.
+
+If you rotate the secret on GitCafe, run step 4 again at once. If deliveries
+show 403 there, the secret is wrong, the clock is more than five minutes off,
+or the repository was renamed (disconnect it and connect it again). Use
+**Request redelivery** for the ones that were lost.
+
 ### Connecting a Radicle repository
 
 Radicle sends no webhooks, so the server reads a seed node's
@@ -1154,7 +1187,7 @@ blastfurnace agent_policy_set agent=@builder space=s_… credentials='["GITHUB_T
 ```
 
 `nodes` shows what each node offers (`isolation: [{level, backend, ready,
-reason?, gaps}]`); `sandbox_check` shows what a start would get before
+reason?, gaps: [{text, reason?}]}]`); `sandbox_check` shows what a start would get before
 anything starts. Per platform:
 
 - **macOS: `process` works out of the box** (`/usr/bin/sandbox-exec`).
@@ -1180,8 +1213,11 @@ anything starts. Per platform:
 
   Log out and in (for the group), then restart the worker. Other names:
   `BLASTFURNACE_AGENT_ACCOUNT`, `BLASTFURNACE_AGENT_GROUP`.
-- **Linux: `container` with bubblewrap** (`apt install bubblewrap`,
-  `prlimit` from util-linux for process and memory caps). Not yet tried on
+- **Linux: `container` with bubblewrap, which you install first**
+  (`apt install bubblewrap` or `dnf install bubblewrap`, then restart the
+  worker). Without it the node refuses every run, unless a server admin
+  allows a weaker level (`isolation_set allow_none=true minimum=none`).
+  `prlimit` (util-linux) caps processes and memory. Not yet tried on
   a real machine: check a run's `enforced` before relying on it. Needs
   unprivileged user namespaces (on by default on most distributions; on
   Ubuntu 24.04 and later, AppArmor may need a profile allowing `bwrap`).
@@ -1207,13 +1243,22 @@ blastfurnace worker name=Sandboxes sandbox=docker sandbox_image=ghcr.io/you/agen
 `sandbox_env` names the variables of the worker's environment the agent
 gets (only those); add `sandbox_offline=true` when the agent works with
 no network (then `network: "none"` can be asked for). The worker deletes
-containers it left behind when it starts.
+containers it left behind when it starts. A container with a network can
+also reach the node's local network; blocking that takes firewall rules set
+as root (see [SECURITY.md](SECURITY.md#agent-sandboxes)).
 
 **On Boat (paid).** As a server admin, in the app or the CLI:
 
 ```bash
-blastfurnace sandbox_connect provider=boat api_key=… 'limits={"usd_month":50,"minutes_per_run":120,"running":3}'
+blastfurnace sandbox_connect provider=boat api_key=… 'limits={"usd_month":50,"minutes_per_run":120,"running":3}' \
+  allow_ai_key=true
 ```
+
+`allow_ai_key=true` lets these sandboxes hold the server's AI key, which
+they need to work; without it such runs are refused. The agent can read
+the key and has an open network, so give the server a separate key with a
+spending limit first (`set_server_ai`). `sandbox_update id=…
+allow_ai_key=false` takes it back.
 
 `usd_month` is required (`null` for no limit). Give the key the
 `network.write` scope on a plan with network controls so the server can
@@ -1225,7 +1270,7 @@ work back to a new branch with the same token.
 
 **What leaves the server for Boat:** the thread and team memory, the
 approved skills granted to the agent, the repository at one commit, and
-the AI key. Never the forge token, and nothing from encrypted spaces.
+the AI key (if allowed). Never the forge token, and nothing from encrypted spaces.
 
 **Trying it without Boat** (debug builds only; the stand-in isolates
 nothing: its commands run as you):

@@ -25,7 +25,7 @@ impl Backend for WindowsSandbox {
     }
     fn offer(&self) -> Offer {
         let reason = if cfg!(windows) {
-            "Windows Sandbox isn't used for runs yet: its configuration is made, but handing runs to it is not built or tried"
+            "Windows nodes can't keep runs apart yet. Use a node on macOS or Linux, or a sandbox, or a server admin allows none (isolation_set allow_none=true minimum=none)"
                 .to_string()
         } else {
             format!("{OTHER_OS}: Windows Sandbox is Windows'")
@@ -35,7 +35,7 @@ impl Backend for WindowsSandbox {
             backend: "windows-sandbox".into(),
             ready: false,
             reason: Some(reason),
-            gaps: vec!["not yet tried on a real machine".into()],
+            gaps: offer_gaps("windows-sandbox"),
         }
     }
     fn can_be_offline(&self) -> bool {

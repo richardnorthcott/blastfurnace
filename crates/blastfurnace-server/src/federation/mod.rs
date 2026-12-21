@@ -27,7 +27,7 @@ pub mod voice;
 
 use crate::{db, guard, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use blastfurnace_engine::{LogEntry, Store};
+use blastfurnace_engine::{kept::entry_for_partner, LogEntry, Store};
 use blastfurnace_proto::federation::{
     self as fed, key_id, normalize_domain, remote_handle, valid_domain, Backfill, Invite, Policy,
     Rotation, Rules,
@@ -1337,10 +1337,15 @@ fn entry_events(entries: &[LogEntry]) -> Vec<&Signed> {
 
 /// Apply entries from the host to our copy, in order, after the link's
 /// cursor. Stops at the first that doesn't apply, and records why.
+///
+/// That goes for one made by a newer version too (spec §4.7): our copy is
+/// a log in its own right, with its own numbers, which our people's devices
+/// follow, so nothing can be put into it later. It waits there, and goes on
+/// from the same entry once this server is updated.
 pub fn apply_from_host(
     s: &mut Store,
     l: &Link,
-    entries: &[LogEntry],
+    entries: &[Value],
     accounts: &[Value],
     devices: &[DeviceInfo],
     next: i64,
@@ -1351,10 +1356,22 @@ pub fn apply_from_host(
     let start = link(s, &l.id)?.map(|x| x.cursor).unwrap_or(l.cursor);
     let mut cursor = start;
     let mut applied = 0;
-    for e in entries {
-        if e.seq <= cursor {
+    for raw in entries {
+        if raw["seq"].as_i64().is_some_and(|n| n <= cursor) {
             continue;
         }
+        let e = &match entry_for_partner(s, raw) {
+            Ok(e) => e,
+            Err(err) => {
+                set_link(
+                    s,
+                    &l.id,
+                    "cursor = ?2, error = ?3",
+                    &[&cursor, &err.to_string()],
+                )?;
+                return Err(err);
+            }
+        };
         if e.event.event.space != l.space {
             let msg = format!("the host sent an event of another space ({})", e.event.id);
             set_link(s, &l.id, "error = ?2", &[&msg])?;
@@ -1410,7 +1427,7 @@ pub async fn pull(srv: &Shared, link_id: &str) -> Result<usize> {
             None,
         )
         .await?;
-        let entries: Vec<LogEntry> = serde_json::from_value(r["entries"].clone())?;
+        let entries = r["entries"].as_array().cloned().unwrap_or_default();
         let accounts: Vec<Value> =
             serde_json::from_value(r["accounts"].clone()).unwrap_or_default();
         let devices: Vec<DeviceInfo> =
@@ -2001,7 +2018,7 @@ pub const DELEGATE_ROLE: Role = Role::Admin;
 mod discovery_tests {
     use super::*;
 
-    fn server(dir: &std::path::Path, name: &str) -> Shared {
+    pub(super) fn server(dir: &std::path::Path, name: &str) -> Shared {
         let store = Store::open(&dir.join(format!("{name}.db")), &[9u8; 32]).unwrap();
         crate::Server::new(
             store,
@@ -2119,5 +2136,99 @@ mod discovery_tests {
         assert!(listable(&st, "https://10.0.0.5/join/x"));
         assert!(!listable(&st, "https://10.0.0.6/join/x"));
         rt.shutdown_timeout(Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod newer_tests {
+    use super::*;
+    use blastfurnace_proto::{new_id, newer::sign_raw, DeviceKey, Event, Op, SpaceKind};
+
+    /// A partner's copy is a log of its own: it can't keep an entry aside
+    /// and put it in later, so it stops at one it can't read and says why,
+    /// and goes on from there once updated (spec §4.7, §14.6).
+    #[test]
+    fn a_partner_stops_at_an_entry_it_cant_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = discovery_tests::server(dir.path(), "beta");
+        srv.with_store(check).unwrap();
+    }
+
+    fn check(s: &mut Store) -> Result<()> {
+        let key = DeviceKey::generate();
+        let dev = key.public();
+        let (aiko, space) = (new_id("a"), new_id("s"));
+        let accounts =
+            vec![json!({"id": aiko, "handle": "aiko", "name": "Aiko", "home": "alpha.test"})];
+        let devices = vec![DeviceInfo {
+            id: dev.id(),
+            account: aiko.clone(),
+            public: dev.to_b64(),
+            name: "Mac".into(),
+            revoked: false,
+        }];
+        s.conn()
+            .execute(
+                "INSERT INTO fed_links(id, space, space_name, role, peer, state, rules, backfill, code,
+                                       created_at, updated_at)
+                 VALUES ('l_1', ?1, 'Joint', 'partner', 'alpha.test', 'active', ?2, 'full', 'x', 0, 0)",
+                params![space, serde_json::to_string(&Rules::default()).unwrap()],
+            )
+            .unwrap();
+        let l = link(s, "l_1").unwrap().unwrap();
+        let ev = |op: Op| Event::new(&space, &aiko, &dev.id(), op).sign(&key);
+        let entry = |seq: i64, e: Value| json!({"seq": seq, "event": e});
+        let create = ev(Op::SpaceCreate {
+            name: "Joint".into(),
+            topic: "".into(),
+            space_kind: SpaceKind::Closed,
+            project: false,
+            e2ee: false,
+        });
+        let future = sign_raw(
+            json!({"v": 1, "space": space, "author": aiko, "device": dev.id(), "ts": 1,
+                   "op": {"kind": "hologram_set", "hologram": "h_1"}}),
+            &key,
+        );
+        let post = ev(Op::PostCreate {
+            post: new_id("p"),
+            title: "After".into(),
+            body: "".into(),
+            post_type: Default::default(),
+            no_bump: false,
+            card: None,
+        });
+        let entries = [
+            entry(1, json!(create)),
+            entry(2, future),
+            entry(3, json!(post)),
+        ];
+        let e = apply_from_host(s, &l, &entries, &accounts, &devices, 3)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("unsupported:") && e.contains("newer version"),
+            "{e}"
+        );
+        let now = link(s, "l_1").unwrap().unwrap();
+        assert_eq!(now.cursor, 1);
+        assert_eq!(now.error.as_deref(), Some(e.as_str()));
+        assert!(s.has_event(&create.id)?);
+        assert!(!s.has_event(&post.id)?);
+        // Pulled again, it stops at the same place.
+        let e = apply_from_host(s, &now, &entries, &accounts, &devices, 3)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("host seq 2"), "{e}");
+        assert_eq!(link(s, "l_1").unwrap().unwrap().cursor, 1);
+        // An altered event of a known kind is refused as ever.
+        let mut bad = json!(post);
+        bad["event"]["op"]["title"] = json!("Altered");
+        let e = apply_from_host(s, &now, &[entry(2, bad)], &accounts, &devices, 2)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("doesn't apply"), "{e}");
+        assert!(!e.contains("newer"), "{e}");
+        Ok(())
     }
 }

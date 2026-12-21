@@ -291,23 +291,21 @@ pub fn preview(
     let min = p.isolation_min.unwrap_or(Level::Account);
     Ok(match best {
         Some(o) => {
-            let mut gaps: Vec<Value> = o.gaps.iter().map(|g| json!({"text": g})).collect();
-            if p.network_or_default()
-                != blastfurnace_proto::policy::Network::Named(
-                    blastfurnace_proto::policy::NetworkKind::Open,
-                )
-            {
-                gaps.push(json!({"text": "whether the network is held as asked depends on the node", "reason": "a node says what it enforced when the run starts"}));
+            use blastfurnace_proto::policy::Enforced;
+            // As the node will work it out, and what the node itself says.
+            let mut e = Enforced::expected(o.level, &o.backend, &p);
+            e.note_unenforced(&p);
+            let mut gaps = o.gaps;
+            for g in e.gaps {
+                if !gaps.contains(&g) {
+                    gaps.push(g);
+                }
             }
             json!({
                 "isolation": o.level,
                 "enforced_preview": {
-                    "isolation": {"level": o.level, "backend": o.backend},
-                    "network": p.network_or_default().describe(),
-                    "files": {"read": p.read_paths(), "write": p.write_paths()},
-                    "limits": {"max_minutes": p.max_minutes, "cpus": p.cpus, "memory_gb": p.memory_gb,
-                               "disk_gb": p.disk_gb, "processes": p.processes},
-                    "credentials": p.credentials.clone().unwrap_or_default(),
+                    "isolation": e.isolation, "network": e.network, "files": e.files,
+                    "limits": e.limits, "credentials": p.credentials.unwrap_or_default(),
                 },
                 "gaps": gaps,
                 "can_start": true,

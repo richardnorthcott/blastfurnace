@@ -42,6 +42,7 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "account_emails",
     "email_start",
     "email_verify",
+    "forge_hook_secret",
     "git_people",
     "git_verify",
     "identity",

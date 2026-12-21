@@ -258,7 +258,7 @@ struct Pushed {
     after: i64,
     #[serde(default)]
     next: i64,
-    entries: Vec<LogEntry>,
+    entries: Vec<Value>,
     #[serde(default)]
     accounts: Vec<Value>,
     #[serde(default)]

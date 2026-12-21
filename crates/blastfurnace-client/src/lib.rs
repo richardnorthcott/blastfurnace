@@ -34,6 +34,7 @@ pub mod logs;
 pub mod mcp;
 mod moderation;
 mod net;
+mod newer;
 mod onboarding;
 mod projects;
 mod readsync;
@@ -130,6 +131,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.gitcafe", 1),
     ("forge.merge", 2),
     ("forge.queue", 1),
     ("forge.radicle", 1),
@@ -234,7 +236,15 @@ pub struct Client {
     /// then nothing may name a path on that machine (see
     /// [`actions::LOCAL_ONLY`]).
     server_side: std::sync::atomic::AtomicBool,
+    /// Makes this client an older one, in tests: for an op it isn't to know,
+    /// answers whether it knows the kind (and not some member of it).
+    #[cfg(test)]
+    pub(crate) older: Mutex<Option<Older>>,
 }
+
+/// See [`Client::older`].
+#[cfg(test)]
+pub(crate) type Older = fn(&Value) -> Option<bool>;
 
 const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS outbox(
     id TEXT PRIMARY KEY,
@@ -288,6 +298,8 @@ impl Client {
             unlocked_at: Mutex::new(None),
             mls: Mutex::new(None),
             server_side: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            older: Mutex::new(None),
         })
     }
 
@@ -525,30 +537,8 @@ impl Client {
             s.meta_delete("session")?;
             if wipe {
                 s.meta_delete("device_key")?;
-                let tables = [
-                    "outbox",
-                    "events",
-                    "accounts",
-                    "devices",
-                    "spaces",
-                    "members",
-                    "posts",
-                    "comments",
-                    "versions",
-                    "branches",
-                    "tasks",
-                    "reactions",
-                    "runs",
-                    "commissions",
-                    "commission_runs",
-                    "run_sandboxes",
-                    "mentions",
-                    "participants",
-                    "readstate",
-                    "fts",
-                    "mls_kv",
-                    "e2ee_sent",
-                ];
+                let mut tables = Store::space_tables();
+                tables.extend(["outbox", "accounts", "devices", "mls_kv", "e2ee_sent"]);
                 for t in tables {
                     s.conn().execute(&format!("DELETE FROM {t}"), [])?;
                 }
@@ -562,7 +552,8 @@ impl Client {
                     s.meta_delete(k)?;
                 }
                 s.conn().execute(
-                    "DELETE FROM meta WHERE k LIKE 'e2ee\\_%' ESCAPE '\\' AND k != 'e2ee_off'",
+                    "DELETE FROM meta WHERE k LIKE 'e2ee\\_%' ESCAPE '\\' AND k != 'e2ee_off'
+                        OR k LIKE 'replay:%' OR k LIKE 'left:%'",
                     [],
                 )?;
                 s.conn().execute_batch("VACUUM;").ok();
@@ -669,11 +660,15 @@ mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
 #[cfg(test)]
+mod tests_gitcafe;
+#[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]
 mod tests_linear;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_newer;
 #[cfg(test)]
 mod tests_noise;
 #[cfg(test)]

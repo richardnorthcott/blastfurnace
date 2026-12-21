@@ -24,8 +24,9 @@ const HOME: &str = "/tmp/home";
 const USER: &str = "1000:1000";
 
 /// The most processes a Docker sandbox may have.
-pub const PIDS: i64 = 1024;
+/// `policy::SANDBOX_PIDS`, as an argument.
 const PIDS_ARG: &str = "1024";
+const _: () = assert!(blastfurnace_proto::policy::SANDBOX_PIDS == 1024);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {

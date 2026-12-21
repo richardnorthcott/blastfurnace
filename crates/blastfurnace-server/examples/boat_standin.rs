@@ -20,7 +20,7 @@ async fn main() -> anyhow::Result<()> {
     println!("Boat stand-in on http://127.0.0.1:{port} (it isolates nothing: commands run as you)");
     println!("connect it as a server admin, in the app or with the CLI:");
     println!(
-        "  blastfurnace sandbox_connect provider=boat api_key={} base=http://127.0.0.1:{port}/api/v1 'limits={{\"usd_month\":5}}'",
+        "  blastfurnace sandbox_connect provider=boat api_key={} base=http://127.0.0.1:{port}/api/v1 'limits={{\"usd_month\":5}}' allow_ai_key=true",
         standin::KEY
     );
     println!("a repository to work on: forge gitea, repo {}, repo_url http://127.0.0.1:{port}/{}, token {}",

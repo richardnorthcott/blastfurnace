@@ -2195,6 +2195,18 @@
         ],
         "type": "object"
       },
+      "forge_gitcafe.SecretB": {
+        "description": "Not `Debug`: it holds the secret.",
+        "properties": {
+          "secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret"
+        ],
+        "type": "object"
+      },
       "forge_prs.ListQ": {
         "properties": {
           "limit": {
@@ -2286,6 +2298,10 @@
           "action": {
             "type": "string"
           },
+          "base": {
+            "description": "GitCafe, merge and review: the base commit the person saw.",
+            "type": "string"
+          },
           "body": {
             "type": "string"
           },
@@ -2299,6 +2315,10 @@
           },
           "event": {
             "description": "review: approve, request_changes or comment.",
+            "type": "string"
+          },
+          "head": {
+            "description": "GitCafe, merge and review: the head commit the person saw; without it, the one the thread shows.",
             "type": "string"
           },
           "labels": {
@@ -2619,7 +2639,7 @@
       "lib.HookReq": {
         "properties": {
           "forge": {
-            "description": "gitea | forgejo | github",
+            "description": "gitea | forgejo | github | gitlab | gitcafe",
             "type": "string"
           },
           "repo_url": {
@@ -3170,7 +3190,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "github, gitea, forgejo or gitlab.",
+            "description": "github, gitea, forgejo, gitlab or gitcafe.",
             "type": "string"
           },
           "orgs": {
@@ -3609,6 +3629,10 @@
       },
       "sandboxes.ConnectB": {
         "properties": {
+          "allow_ai_key": {
+            "description": "Sandboxes here may hold the server's AI key (the agent can read it). False until an admin says so.",
+            "type": "boolean"
+          },
           "api_key": {
             "type": "string"
           },
@@ -5082,7 +5106,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 629 operations on 501 paths. Of 292 request bodies, 177 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 123 query extractors, 110 are typed. Answers are built with `json!`, so 373 of 564 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 630 operations on 502 paths. Of 293 request bodies, 178 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 123 query extractors, 110 are typed. Answers are built with `json!`, so 373 of 565 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -20933,18 +20957,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "can_manage": {},
-                    "created_at": {},
-                    "forge": {},
-                    "id": {},
-                    "last_delivery_at": {},
-                    "repo": {},
-                    "repo_url": {},
-                    "space": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -21021,6 +21035,76 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::delete_hook"
+      }
+    },
+    "/v1/hooks/{id}/secret": {
+      "put": {
+        "description": "Gives a connection the signing secret GitCafe showed (or a new one). Space admins, in person. The secret is never answered, and the audit log says only that it was set.",
+        "externalDocs": {
+          "description": "9.1 Forge webhooks",
+          "url": "../spec/blastfurnace-protocol-1.0.md#91-forge-webhooks"
+        },
+        "operationId": "put_v1_hooks_id_secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/forge_gitcafe.SecretB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "hook": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "replaced": {},
+                    "secret_set": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gives a connection the signing secret GitCafe showed (or a new one).",
+        "tags": [
+          "forge_gitcafe"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "forge_gitcafe::put_secret"
       }
     },
     "/v1/hooks/{id}/sync": {
@@ -31634,6 +31718,9 @@
                     },
                     "events": {},
                     "id": {},
+                    "needs_secret": {
+                      "type": "boolean"
+                    },
                     "secret": {},
                     "secret_header": {},
                     "url": {
@@ -37325,6 +37412,9 @@
     },
     {
       "name": "forge_flow"
+    },
+    {
+      "name": "forge_gitcafe"
     },
     {
       "name": "forge_prs"

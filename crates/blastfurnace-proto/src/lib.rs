@@ -30,6 +30,7 @@ pub mod hub;
 pub mod keys;
 pub mod links;
 pub mod netaddr;
+pub mod newer;
 pub mod noise;
 pub mod pairing;
 pub mod perms;

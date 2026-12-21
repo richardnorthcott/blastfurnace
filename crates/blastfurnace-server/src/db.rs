@@ -136,6 +136,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::forge_heat::SCHEMA)?;
     s.conn().execute_batch(crate::forge_flow::SCHEMA)?;
     s.conn().execute_batch(crate::forge_queue::SCHEMA)?;
+    s.conn().execute_batch(crate::forge_gitcafe::SCHEMA)?;
     s.conn().execute_batch(crate::forge_releases::SCHEMA)?;
     s.conn().execute_batch(crate::forge_stacks::SCHEMA)?;
     s.conn().execute_batch(crate::readstate::SCHEMA)?;
@@ -179,8 +180,14 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_hooks", "repo_url", "TEXT"),
         ("srv_hooks", "last_delivery_at", "INTEGER"),
         ("srv_hooks", "api_token", "TEXT"),
+        ("srv_hooks", "repo_id", "TEXT"),
         ("srv_spend", "run", "TEXT"),
         ("srv_spend", "estimated", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "srv_sandbox_providers",
+            "ai_key",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
     ]
     .iter()
     .chain(crate::onboarding::invites::COLUMNS)

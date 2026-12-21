@@ -520,7 +520,9 @@ impl Store {
         Ok(match row {
             None => RunWork::default(),
             Some((id, provider_name, local, state, ends_at, skills, left, enforced)) => RunWork {
-                sandbox: Some(RunSandboxRef {
+                // `iso_…` is a run kept apart on its node: no sandbox of its
+                // own to show, only what was enforced.
+                sandbox: (!(local && id.starts_with("iso_"))).then(|| RunSandboxRef {
                     id,
                     provider_name,
                     local,

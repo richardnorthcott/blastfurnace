@@ -604,7 +604,43 @@ CREATE TABLE commission_runs(
 CREATE INDEX commission_runs_commission ON commission_runs(commission);
 ALTER TABLE runs ADD COLUMN state_seq INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 18: the sandbox a run works in, what it left and what was enforced
+    // 18: log entries a replica can't apply yet (see kept.rs), kept as the
+    // host sent them, and the words of sealed events as this device opened
+    // them, so a space can be made again from its log.
+    r#"
+CREATE TABLE kept(
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    -- NULL once a delete took the words of what it is about
+    entry TEXT,
+    opened TEXT,
+    why TEXT NOT NULL
+);
+CREATE INDEX kept_space ON kept(space, seq);
+CREATE TABLE opened(id TEXT PRIMARY KEY, space TEXT NOT NULL, op TEXT NOT NULL);
+CREATE INDEX opened_space ON opened(space);
+-- What only this device knows about a space, while it is made again.
+CREATE TABLE kept_marks(
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    post TEXT NOT NULL,
+    seen_seq INTEGER NOT NULL,
+    followed INTEGER,
+    snoozed_until INTEGER,
+    PRIMARY KEY(account, post)
+);
+CREATE TABLE kept_words(
+    space TEXT NOT NULL,
+    tbl TEXT NOT NULL,
+    id TEXT NOT NULL,
+    col TEXT NOT NULL,
+    val TEXT NOT NULL,
+    PRIMARY KEY(tbl, id, col)
+);
+"#,
+    // 19: the sandbox a run works in, what it left and what was enforced
     // (`sandboxes`, `isolation`); agents' policies per space (`isolation`).
     // The latest event stands, by sequence number.
     r#"

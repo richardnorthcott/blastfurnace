@@ -16,10 +16,12 @@ All notable changes are recorded here. The format follows
   cloud machine on Boat, deleted at the end; limits are checked before
   anything starts, each cloud sandbox is a spend line, and the work comes
   back as a branch the server pushes, or a patch. New op `run_sandbox`
-  (engine migration 18); actions `sandbox_providers`, `sandbox_connect`,
+  (engine migration 19); actions `sandbox_providers`, `sandbox_connect`,
   `sandbox_update`, `sandbox_disconnect`, `sandbox_check`, `sandboxes`,
   `sandbox_stop`, `sandbox_extend`; spend kind `sandbox`; worker options
-  `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`.
+  `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`. A
+  cloud sandbox gets the server's AI key only if an admin sets the
+  provider's `allow_ai_key` (default false).
 - **Agent isolation** (`isolation`): every run on a node is kept apart by
   the operating system at a level (`none`, `account`, `process`,
   `container`, `vm`, `cloud`); new servers use the strongest a node can
@@ -28,11 +30,36 @@ All notable changes are recorded here. The format follows
   policy for an agent: files, network, credentials, time and resources;
   never set by an agent), `node_set` gains `isolation` (what a node can
   enforce), `run_sandbox` gains `enforced` (what it did, with gaps; runs
-  show it); both in engine migration 18. Actions `isolation_settings`,
+  show it); both in engine migration 19. Actions `isolation_settings`,
   `isolation_set`, `agent_policy`, `agent_policy_set`; `sandbox_check`
   answers for any start. macOS `sandbox-exec` with a host filter for
   `ai_only`; a dedicated macOS account, Linux bubblewrap with seccomp and
   Windows Sandbox are built but not yet tried on a real machine.
+- **GitCafe** (`forge.gitcafe`): repositories on git.cafe as a forge, for
+  `connect_forge`, `add_forge`, `forge_action`, the merge queue, stacks,
+  releases and Git sign-up. GitCafe makes the webhook secret, so the new
+  action `forge_hook_secret` takes it, and nothing is accepted before that.
+  `forge_action` takes `head` and `base`, the commits the person saw; a
+  merge may answer `merging: true` until GitCafe has done it. Tried against
+  a stand-in only.
+- **Apps keep working when the log holds something newer.** An event made
+  by a newer version (an op kind, or members, this app doesn't know) no
+  longer stops the sync: the app checks its id and signature from the
+  JSON as sent, keeps it unapplied, with its place in the log, goes on
+  with everything else, and says "N items need a newer version of
+  Blastfurnace" in `sync` and `status` (and the terminal app's status
+  line), naming the spaces. Later events about such an item wait with it
+  instead of raising a security warning. After an update the app makes
+  each space concerned again from the log, in the host's order (spaces
+  linked by a branch together, and ones it joined unknowingly fetched
+  from the host), so it ends up exactly as a device that was current all
+  along; read state and the words of encrypted spaces carry over, and an
+  interrupted rebuild picks up where it stopped. A delete takes the words
+  of kept items about what it deletes off the device at once. A partner
+  server in a federation stops at such an entry, says why in the link's
+  status, and goes on from it once updated. Spec §4.7. **Apps released
+  before this can't be fixed this way**: they stop syncing at an unknown
+  kind, and skip events of a known kind with new members as unverifiable.
 - **Build checks anyone can run.** `scripts/smoke.sh` builds the server and
   client and tries them together, restart included, then runs the
   conformance suite against them; `scripts/check.sh` runs it and lists any
@@ -1069,6 +1096,20 @@ All notable changes are recorded here. The format follows
   in docs/reference/http-api.md now links to a description.
 
 ### Security
+
+- **A host can't hide events by mangling them.** An entry that a replica
+  can't read is kept only when its author's signature holds over it as
+  sent; an altered entry of a known kind is refused as before, and one
+  renamed to an unknown kind is kept, counted, flagged as unchecked and
+  counted as a security warning, never dropped silently.
+- **Leaving a space forgets all of it.** Lists, goals, sprints, time
+  entries, nodes, field and status definitions, task dependencies, list
+  items and goal links of a space stayed on the device after leaving it,
+  and on signing out with erase; they go now.
+- **Coming back to a space.** Its history, fetched again on return,
+  holds the earlier removal of the person's own account, which made the
+  app forget the space again and refuse what followed; history no longer
+  removes anyone.
 
 - **Text in connected files stays in its space.** Server search treated the
   cards of OneDrive, SharePoint and other connected files as the whole

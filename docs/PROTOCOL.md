@@ -57,6 +57,7 @@ Where each section of this file went:
 - [Forge and pull requests](protocol/forge.md)
   - [Settling pull requests (`forge.merge`, `forge.review`)](protocol/forge.md#settling-pull-requests-forgemerge-forgereview)
   - [Stacks, the merge queue, swarms and releases (`forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`)](protocol/forge.md#stacks-the-merge-queue-swarms-and-releases-forgestacks-forgequeue-forgeswarms-forgereleases)
+  - [GitCafe (`forge.gitcafe`)](protocol/forge.md#gitcafe-forgegitcafe)
   - [Radicle (`forge.radicle`)](protocol/forge.md#radicle-forgeradicle)
   - [Jujutsu changes (`changes`)](protocol/forge.md#jujutsu-changes-changes)
 - [Integrations](protocol/integrations.md)

@@ -18,12 +18,8 @@ pub const BWRAP: &str = "bwrap";
 
 pub struct Bubblewrap;
 
-const GAPS: &[&str] = &[
-    "not yet tried on a real machine (bubblewrap and its seccomp filter are checked by unit tests only)",
-    "CPUs aren't capped (that needs cgroups); memory is capped per process, not in total",
-    "the process cap counts every process of this node's account",
-    "same kernel: a kernel flaw could reach the node",
-];
+/// Says what to do: a Linux node without it refuses runs.
+pub const NO_BWRAP: &str = "bubblewrap isn't installed on this node. Install it (apt install bubblewrap, or dnf install bubblewrap) and restart the worker, or a server admin allows a weaker level (isolation_set allow_none=true minimum=none)";
 
 fn on_path(name: &str) -> bool {
     std::env::var("PATH")
@@ -48,10 +44,7 @@ impl Backend for Bubblewrap {
                 Some("no seccomp filter for this processor yet".into()),
             )
         } else if !on_path(BWRAP) {
-            (
-                false,
-                Some("bwrap isn't installed (apt install bubblewrap)".into()),
-            )
+            (false, Some(NO_BWRAP.into()))
         } else {
             (true, None)
         };
@@ -60,7 +53,7 @@ impl Backend for Bubblewrap {
             backend: "bubblewrap".into(),
             ready,
             reason,
-            gaps: GAPS.iter().map(|g| g.to_string()).collect(),
+            gaps: offer_gaps("bubblewrap"),
         }
     }
     fn can_be_offline(&self) -> bool {
@@ -94,30 +87,30 @@ impl Backend for Bubblewrap {
             BWRAP.into(),
         ]);
         prefix.extend(args(plan, offline));
-        let mut gaps: Vec<String> = GAPS.iter().map(|g| g.to_string()).collect();
-        if plan.policy.disk_gb.is_some() && has_prlimit {
-            gaps.push("disk_gb caps each file's size, not the total".into());
-        }
+        let mut enforced = Enforced::expected(Level::Container, "bubblewrap", &plan.policy);
         if !has_prlimit {
-            gaps.push("prlimit isn't installed: no cap on processes or memory".into());
+            enforced.limits.memory_gb = None;
+            enforced.limits.processes = None;
+            enforced.gaps.push(Gap::because(
+                "memory, processes: not capped",
+                "prlimit isn't installed on this node (util-linux)",
+            ));
+        } else if plan.policy.disk_gb.is_some() {
+            enforced.gaps.push(Gap::because(
+                "disk: only the size of each file is capped, not the total",
+                "bubblewrap has no disk quota",
+            ));
+        }
+        if !plan.extra_read.is_empty() {
+            let l: Vec<String> = plan.extra_read.iter().map(|d| tilde(d)).collect();
+            enforced.gaps.push(Gap::because(
+                format!("files: readable outside the checkout: {}", l.join(", ")),
+                "the agent's own program, and folders the node's owner named",
+            ));
         }
         Ok(Prepared {
             prefix,
-            enforced: enforced(
-                Level::Container,
-                "bubblewrap",
-                if offline { "none" } else { "open" },
-                Files {
-                    read: Some(plan.policy.read_paths()),
-                    write: Some(plan.policy.write_paths()),
-                },
-                Limits {
-                    memory_gb: has_prlimit.then_some(plan.policy.memory_gb).flatten(),
-                    processes: has_prlimit.then_some(plan.policy.processes).flatten(),
-                    ..Default::default()
-                },
-                gaps,
-            ),
+            enforced,
             files: vec![filter],
         })
     }

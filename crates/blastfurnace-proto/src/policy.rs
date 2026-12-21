@@ -381,21 +381,168 @@ pub fn choose_offer(
     policy: &Policy,
 ) -> std::result::Result<Offer, String> {
     let min = minimum(settings, policy);
-    let ok: Vec<&Offer> = offers
-        .iter()
-        .filter(|o| o.ready && o.level >= min && (o.level != Level::None || settings.allow_none))
-        .collect();
-    settings
+    let offline = policy.network_or_default().is_none();
+    let fits = |o: &&Offer| {
+        o.level >= min
+            && (o.level != Level::None || settings.allow_none)
+            && (!offline || can_be_offline(&o.backend))
+    };
+    let ok: Vec<&Offer> = offers.iter().filter(|o| o.ready).filter(fits).collect();
+    if let Some(o) = settings
         .default
         .and_then(|d| ok.iter().find(|o| o.level == d))
         .or_else(|| ok.iter().max_by_key(|o| o.level))
-        .map(|o| (*o).clone())
-        .ok_or_else(|| {
-            format!(
-                "no node here can keep the run apart at level {} or stronger",
-                min.name()
-            )
+    {
+        return Ok((*o).clone());
+    }
+    // What isn't ready says what to do about it.
+    let why: Vec<String> = offers
+        .iter()
+        .filter(|o| !o.ready)
+        .filter(fits)
+        .filter_map(|o| {
+            let r = o.reason.as_deref()?;
+            Some(format!("{} ({}): {r}", o.backend, o.level.name()))
         })
+        .collect();
+    Err(format!(
+        "no node here can keep the run apart at level {} or stronger{}{}{}",
+        min.name(),
+        if offline { " with no network" } else { "" },
+        if why.is_empty() { "" } else { ": " },
+        why.join("; ")
+    ))
+}
+
+/// Whether a backend really keeps a run off the network.
+pub fn can_be_offline(backend: &str) -> bool {
+    !matches!(backend, "none" | "account" | "container" | "boat")
+}
+
+/// Whether a backend holds a run to the network the policy asks for.
+fn holds_network(backend: &str, n: &Network) -> bool {
+    backend == "sandbox-exec" || n.is_none() && can_be_offline(backend)
+}
+
+/// The most processes a Docker sandbox runs at once.
+pub const SANDBOX_PIDS: i64 = 1024;
+
+const CAPPABLE: &[&str] = &["cpus", "memory", "disk", "processes"];
+
+/// Which of [`CAPPABLE`] a backend can cap.
+fn can_cap(backend: &str, what: &str) -> bool {
+    let has: &[&str] = match backend {
+        "bubblewrap" => &["memory", "processes"],
+        "docker" => &["cpus", "memory", "processes"],
+        "container" | "boat" => &["cpus", "memory"],
+        "windows-sandbox" => &["memory"],
+        _ => &[],
+    };
+    has.contains(&what)
+}
+
+/// What bears on a sandbox's gaps.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SandboxFacts {
+    pub offline: bool,
+    /// Only the provider can reach it (cloud).
+    pub inbound_closed: bool,
+    pub minutes: Option<i64>,
+    pub cpus: f64,
+    pub memory_gb: f64,
+}
+
+/// What a backend never holds a run to, whatever its policy. The one list
+/// for a node's offers, `sandbox_check` and what runs show, so they agree.
+pub fn standing_gaps(backend: &str, f: &SandboxFacts) -> Vec<Gap> {
+    let mut v = vec![];
+    match backend {
+        "none" => v.push(Gap::new(
+            "no isolation: the agent can do anything this node's account can (an admin allowed none)",
+        )),
+        "account" => v.push(Gap::new(
+            "files: what every account on this computer can read, the agent can read too",
+        )),
+        "sandbox-exec" => {
+            v.push(Gap::because(
+                "files: outside the checkout, whether a file exists, its size and dates can be seen (not its contents)",
+                "programs need them to start",
+            ));
+            v.push(Gap::new(
+                "same kernel and account: a macOS sandbox flaw would reach this node's account",
+            ));
+        }
+        "bubblewrap" => v.push(Gap::new("same kernel: a kernel flaw could reach the node")),
+        "docker" | "container" => {
+            if backend == "docker" {
+                v.push(Gap::new("same kernel: a kernel flaw could reach the node"));
+            }
+            if !f.offline {
+                v.push(Gap::because(
+                    "network: the sandbox can reach the internet, this node and the node's local network",
+                    "blocking private addresses needs firewall rules only an administrator (root) of the node can set",
+                ));
+            }
+        }
+        "boat" => {
+            v.push(Gap::because(
+                "network: outbound is open; the agent can reach any host and send out what it can read",
+                "the agent needs its AI and package registries",
+            ));
+            if !f.inbound_closed {
+                v.push(Gap::because(
+                    "network: inbound isn't closed; a program in the sandbox could open a port to the internet",
+                    "the plan or key doesn't allow closing it",
+                ));
+            }
+            v.push(Gap::new(
+                "the code and the ask leave this server for the provider's machines",
+            ));
+            v.push(Gap::because(
+                "credentials: the agent can read the server's AI key, and could send it out",
+                "its AI runs inside the sandbox; use a separate key with a spending limit",
+            ));
+        }
+        _ => {}
+    }
+    let untried = match backend {
+        "account" | "bubblewrap" | "windows-sandbox" => {
+            "its configuration is checked by unit tests only"
+        }
+        "docker" | "container" | "boat" => "tested against a stand-in only",
+        _ => return v,
+    };
+    v.push(Gap::because("not yet tried on a real machine", untried));
+    v
+}
+
+/// What a node's offer says a backend can't do: the standing gaps, and the
+/// limits it can't hold at all.
+pub fn offer_gaps(backend: &str) -> Vec<Gap> {
+    let mut v = standing_gaps(backend, &SandboxFacts::default());
+    v.extend(cant_cap(backend, CAPPABLE));
+    if !holds_network(backend, &Network::Named(NetworkKind::AiOnly)) {
+        v.push(Gap::new(if can_be_offline(backend) {
+            "network: only none is enforced; ai_only and named hosts aren't"
+        } else {
+            "network: no limit on it is enforced"
+        }));
+    }
+    v
+}
+
+fn cant_cap(backend: &str, of: &[&str]) -> Option<Gap> {
+    let l: Vec<&str> = of
+        .iter()
+        .copied()
+        .filter(|w| !can_cap(backend, w))
+        .collect();
+    (!l.is_empty()).then(|| {
+        Gap::because(
+            format!("{}: not capped", l.join(", ")),
+            format!("{backend} can't cap them"),
+        )
+    })
 }
 
 /// One isolation level a node offers, as nodes show it.
@@ -407,7 +554,7 @@ pub struct Offer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gaps: Vec<String>,
+    pub gaps: Vec<Gap>,
 }
 
 impl Offer {
@@ -416,7 +563,7 @@ impl Offer {
             self.backend.len() <= 64
                 && self.reason.as_ref().is_none_or(|r| r.len() <= 500)
                 && self.gaps.len() <= 30
-                && self.gaps.iter().all(|g| g.len() <= 500),
+                && self.gaps.iter().all(Gap::fits),
             "invalid: a node's isolation is too long"
         );
         Ok(())
@@ -456,18 +603,41 @@ pub struct Gap {
     pub reason: Option<String>,
 }
 
+/// At most 500 bytes, whole characters: what an event takes.
+fn clip(s: String) -> String {
+    if s.len() <= 500 {
+        return s;
+    }
+    let mut n = 497;
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    format!("{}…", &s[..n])
+}
+
 impl Gap {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            text: clip(text.into()),
             reason: None,
         }
     }
 
+    fn fits(&self) -> bool {
+        self.text.len() <= 500 && self.reason.as_ref().is_none_or(|r| r.len() <= 500)
+    }
+
+    /// Whether it is about `what`: named before the colon.
+    pub fn about(&self, what: &str) -> bool {
+        self.text
+            .split_once(':')
+            .is_some_and(|(h, _)| h.split(", ").any(|x| x == what))
+    }
+
     pub fn because(text: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
-            reason: Some(reason.into()),
+            text: clip(text.into()),
+            reason: Some(clip(reason.into())),
         }
     }
 }
@@ -502,22 +672,103 @@ impl Enforced {
         }
     }
 
-    /// Adds a gap for each limit the policy asks for that isn't enforced.
+    /// What a backend on a node holds a run with this policy to, with its
+    /// standing gaps: what a node starts from, and what `sandbox_check`
+    /// expects of it. [`Enforced::note_unenforced`] says the rest.
+    pub fn expected(level: Level, backend: &str, p: &Policy) -> Self {
+        let n = p.network_or_default();
+        let network = if holds_network(backend, &n) {
+            clip(n.describe())
+        } else {
+            "open".into()
+        };
+        let mut e = Self::new(level, backend, &network);
+        let own = matches!(backend, "sandbox-exec" | "bubblewrap");
+        if level != Level::None {
+            let all = || vec![".".to_string()];
+            e.files = Files {
+                read: Some(if own { p.read_paths() } else { all() }),
+                write: Some(if own { p.write_paths() } else { all() }),
+            };
+        }
+        e.limits = Limits {
+            max_minutes: p.max_minutes,
+            memory_gb: p.memory_gb.filter(|_| can_cap(backend, "memory")),
+            processes: p.processes.filter(|_| can_cap(backend, "processes")),
+            ..Default::default()
+        };
+        e.gaps = standing_gaps(backend, &SandboxFacts::default());
+        e
+    }
+
+    /// What a sandbox (a container or a cloud machine) holds its run to.
+    pub fn sandbox(level: Level, backend: &str, f: &SandboxFacts) -> Self {
+        let mut e = Self::new(level, backend, if f.offline { "none" } else { "open" });
+        e.files = Files {
+            read: Some(vec![".".into()]),
+            write: Some(vec![".".into()]),
+        };
+        // An unknown size is no cap.
+        let size = |x: f64| (x > 0.0).then_some(x.ceil() as i64);
+        e.limits = Limits {
+            max_minutes: f.minutes,
+            cpus: size(f.cpus),
+            memory_gb: size(f.memory_gb),
+            disk_gb: None,
+            processes: can_cap(backend, "processes").then_some(SANDBOX_PIDS),
+        };
+        e.gaps = standing_gaps(backend, f);
+        e
+    }
+
+    /// Adds a gap for everything that isn't enforced and that no gap is
+    /// about yet, asked for or not, so nothing goes unsaid.
     pub fn note_unenforced(&mut self, asked: &Policy) {
-        let l = &self.limits;
-        for (name, want, got) in [
-            ("max_minutes", asked.max_minutes, l.max_minutes),
-            ("cpus", asked.cpus, l.cpus),
-            ("memory_gb", asked.memory_gb, l.memory_gb),
-            ("disk_gb", asked.disk_gb, l.disk_gb),
-            ("processes", asked.processes, l.processes),
-        ] {
-            if want.is_some() && got.is_none() {
-                self.gaps.push(Gap::because(
-                    format!("{name} isn't enforced"),
-                    format!("{} can't enforce it", self.isolation.backend),
+        let b = self.isolation.backend.clone();
+        let l = self.limits.clone();
+        let open: Vec<&str> = [
+            ("cpus", l.cpus),
+            ("memory", l.memory_gb),
+            ("disk", l.disk_gb),
+            ("processes", l.processes),
+        ]
+        .iter()
+        .filter(|(w, got)| got.is_none() && !self.gaps.iter().any(|g| g.about(w)))
+        .map(|(w, _)| *w)
+        .collect();
+        self.gaps.extend(cant_cap(&b, &open));
+        let unset: Vec<&str> = open.iter().copied().filter(|w| can_cap(&b, w)).collect();
+        if !unset.is_empty() {
+            self.gaps.push(Gap::because(
+                format!("{}: not capped", unset.join(", ")),
+                "the policy sets no limit",
+            ));
+        }
+        if b == "bubblewrap" {
+            if l.memory_gb.is_some() {
+                self.gaps
+                    .push(Gap::new("memory: capped for each process, not in total"));
+            }
+            if l.processes.is_some() {
+                self.gaps.push(Gap::new(
+                    "processes: the cap counts every process of this node's account",
                 ));
             }
+        }
+        if asked.max_minutes.is_some() && l.max_minutes.is_none() {
+            self.gaps.push(Gap::new("max_minutes: not enforced"));
+        }
+        let n = asked.network_or_default();
+        if self.network == "open" {
+            self.gaps.push(match &n {
+                Network::Named(NetworkKind::Open) => {
+                    Gap::because("network: open", "the policy allows it")
+                }
+                _ => Gap::because(
+                    format!("network: open; {} isn't enforced", n.describe()),
+                    format!("{b} can't hold a run to it"),
+                ),
+            });
         }
         // Folders narrower than the checkout.
         for (name, want, got) in [
@@ -527,13 +778,27 @@ impl Enforced {
             if want != ["."] && got.as_ref() != Some(&want) {
                 self.gaps.push(Gap::because(
                     format!("files: {name} isn't held to {}", want.join(", ")),
-                    format!(
-                        "{} gives the run its whole checkout",
-                        self.isolation.backend
-                    ),
+                    format!("{b} gives the run its whole checkout"),
                 ));
             }
         }
+    }
+
+    /// What is neither enforced nor said not to be. Always empty after
+    /// [`Enforced::note_unenforced`]; tests walk every backend with it.
+    pub fn unsaid(&self) -> Vec<&'static str> {
+        let l = &self.limits;
+        [
+            ("cpus", l.cpus.is_some()),
+            ("memory", l.memory_gb.is_some()),
+            ("disk", l.disk_gb.is_some()),
+            ("processes", l.processes.is_some()),
+            ("network", self.network != "open"),
+        ]
+        .into_iter()
+        .filter(|(w, held)| !held && !self.gaps.iter().any(|g| g.about(w)))
+        .map(|(w, _)| w)
+        .collect()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -543,10 +808,7 @@ impl Enforced {
             "invalid: enforced is too long"
         );
         ensure!(
-            self.gaps.len() <= 30
-                && self.gaps.iter().all(
-                    |g| g.text.len() <= 500 && g.reason.as_ref().is_none_or(|r| r.len() <= 500)
-                ),
+            self.gaps.len() <= 30 && self.gaps.iter().all(Gap::fits),
             "invalid: at most 30 gaps of 500 bytes"
         );
         ensure!(
@@ -629,5 +891,122 @@ mod tests {
                 && Level::Process < Level::Container
                 && Level::Vm < Level::Cloud
         );
+    }
+
+    /// Every backend, with a policy that asks for everything, one that asks
+    /// for nothing and one with no network: whatever isn't enforced is said.
+    #[test]
+    fn every_backend_says_what_it_doesnt_enforce() {
+        let all = p(serde_json::json!({
+            "network": ["example.org"], "files": {"read": ["src", "docs"], "write": ["src"]},
+            "max_minutes": 30, "cpus": 2, "memory_gb": 4, "disk_gb": 10, "processes": 50}));
+        let long = Policy {
+            network: Some(Network::Hosts(
+                (0..50)
+                    .map(|i| format!("{i}.{}", "x".repeat(200)))
+                    .collect(),
+            )),
+            ..Default::default()
+        };
+        let off = p(serde_json::json!({"network": "none"}));
+        let open = p(serde_json::json!({"network": "open"}));
+        let has = |e: &Enforced, s: &str| e.gaps.iter().any(|g| g.text.contains(s));
+        for (level, b) in [
+            (Level::None, "none"),
+            (Level::Account, "account"),
+            (Level::Process, "sandbox-exec"),
+            (Level::Container, "bubblewrap"),
+            (Level::Vm, "windows-sandbox"),
+        ] {
+            assert!(!offer_gaps(b).is_empty(), "{b}");
+            for pol in [&all, &long, &off, &open, &Policy::default()] {
+                let mut e = Enforced::expected(level, b, pol);
+                e.note_unenforced(pol);
+                assert!(e.unsaid().is_empty(), "{b}: {:?} {e:?}", e.unsaid());
+                e.validate().unwrap();
+            }
+            let mut e = Enforced::expected(level, b, &all);
+            e.note_unenforced(&all);
+            // Sizes nothing here can hold.
+            assert!(e.limits.cpus.is_none() && e.limits.disk_gb.is_none());
+            assert!(e.gaps.iter().any(|g| g.about("cpus")), "{b}");
+            assert!(e.gaps.iter().any(|g| g.about("disk")), "{b}");
+            // Named hosts are held by sandbox-exec's filter only.
+            assert_eq!(
+                has(&e, "example.org isn't enforced"),
+                b != "sandbox-exec",
+                "{b}"
+            );
+            // Folders by sandbox-exec and bubblewrap.
+            let own = matches!(b, "sandbox-exec" | "bubblewrap");
+            assert_eq!(has(&e, "write isn't held to src"), !own, "{b}");
+        }
+        for (level, b) in [
+            (Level::Container, "docker"),
+            (Level::Vm, "container"),
+            (Level::Cloud, "boat"),
+        ] {
+            for offline in [false, true] {
+                let f = SandboxFacts {
+                    offline,
+                    minutes: Some(30),
+                    cpus: 2.0,
+                    memory_gb: 4.0,
+                    ..Default::default()
+                };
+                for pol in [&all, &long, &open, &Policy::default()] {
+                    let mut e = Enforced::sandbox(level, b, &f);
+                    e.note_unenforced(pol);
+                    assert!(e.unsaid().is_empty(), "{b}: {:?} {e:?}", e.unsaid());
+                    e.validate().unwrap();
+                    assert!(e.gaps.iter().any(|g| g.about("disk")), "{b}");
+                    if b == "boat" {
+                        assert!(has(&e, "outbound is open"));
+                        assert!(has(&e, "inbound isn't closed"));
+                        assert!(has(&e, "AI key"));
+                    } else {
+                        assert_eq!(has(&e, "local network"), !offline, "{b}");
+                    }
+                }
+                let mut e = Enforced::sandbox(level, b, &f);
+                e.note_unenforced(&all);
+                assert!(has(&e, "write isn't held to src"), "{b}");
+                assert_eq!(has(&e, "example.org isn't enforced"), !offline, "{b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_that_cant_do_it_says_how_to_fix_it() {
+        let offer = |level, b: &str, ready, reason: Option<&str>| Offer {
+            level,
+            backend: b.into(),
+            ready,
+            reason: reason.map(Into::into),
+            gaps: vec![],
+        };
+        let s = Settings::default();
+        let e = choose_offer(
+            &[
+                offer(Level::None, "none", true, None),
+                offer(
+                    Level::Container,
+                    "bubblewrap",
+                    false,
+                    Some("install bubblewrap"),
+                ),
+            ],
+            &s,
+            &Policy::default(),
+        )
+        .unwrap_err();
+        assert!(e.contains("install bubblewrap"), "{e}");
+        // A backend that leaves the network open doesn't do for none.
+        let off = p(serde_json::json!({"network": "none"}));
+        let acc = [offer(Level::Account, "account", true, None)];
+        assert!(choose_offer(&acc, &s, &Policy::default()).is_ok());
+        assert!(choose_offer(&acc, &s, &off)
+            .unwrap_err()
+            .contains("no network"));
     }
 }

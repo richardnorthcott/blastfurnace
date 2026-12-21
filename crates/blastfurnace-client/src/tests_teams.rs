@@ -97,7 +97,7 @@ impl World {
     }
 
     fn post(&self, what: &str, b: Value) -> Value {
-        reqwest::blocking::Client::new()
+        crate::tests::http()
             .post(format!("{}/standin/{what}", self.ms))
             .timeout(Duration::from_secs(30))
             .json(&b)
@@ -135,7 +135,7 @@ impl World {
     /// Waits for what the bridge did in Teams (`sent`, `updated`, `deleted`).
     fn did(&self, list: &str, n: usize) -> Vec<Value> {
         self.until(list, || {
-            let v: Value = reqwest::blocking::get(format!("{}/standin", self.ms))
+            let v: Value = crate::tests::http_get(format!("{}/standin", self.ms))
                 .unwrap()
                 .json()
                 .unwrap();
@@ -337,7 +337,7 @@ fn teams_deliveries_are_checked() {
         let r = w.deliver(b.clone());
         assert_eq!(r["status"], code, "{} {}", r["body"], b["claims"]);
     }
-    let r = reqwest::blocking::Client::new()
+    let r = crate::tests::http()
         .post(format!("{}/v1/teams/events", w.server))
         .json(&json!({}))
         .send()

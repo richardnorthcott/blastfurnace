@@ -340,10 +340,15 @@ Therefore:
 - A signer MUST NOT add members this document doesn't define, and MUST NOT
   use a member that belongs to a feature ([§7.4](#74-features)) unless the
   host advertises that feature. An implementation that doesn't know a
-  feature can't verify events that use its members.
+  feature can't verify events that use its members through its own
+  types; it can still check their id and signature from the event as sent
+  ([§4.7](#47-entries-a-replica-cant-read)).
 
-Hosts and replicas MUST refuse an event that doesn't verify under these
-rules ([§4.5](#45-verifying-an-event)).
+Hosts MUST refuse an event that doesn't verify under these rules
+([§4.5](#45-verifying-an-event)), and an event whose op kind they don't
+know. A replica MUST refuse an event that doesn't verify; one made by a
+newer version, which verifies only from the event as sent, it keeps
+without applying ([§4.7](#47-entries-a-replica-cant-read)).
 
 ### 4.3 Event ids
 
@@ -435,6 +440,95 @@ item signed the delete, and the entry claims the author, device, time and
 structure of an event that existed. It can't prove the structure is
 unchanged (which parent, which kind); anyone who kept the original event
 can still check it against the id.
+
+### 4.7 Entries a replica can't read
+
+A host refuses op kinds it doesn't know ([§8.5](#85-sync)), but its log
+can still hold events a replica can't read: the host, or another device,
+runs a newer version, and an event has an op kind, or members, that the
+replica's version doesn't know (a feature, [§7.4](#74-features), that it
+doesn't implement). Such an entry MUST NOT stop the replica's sync, and
+MUST NOT be applied, and the replica MUST NOT drop it silently either.
+
+A replica reads each log entry as the JSON it was sent in. When it reads
+every member of the entry, and the event's id computed from what it read
+([§4.3](#43-event-ids)) is the entry's id, it is an ordinary entry
+([§4.5](#45-verifying-an-event), [§4.6](#46-log-entries-and-redaction)).
+Otherwise it checks the entry **as sent**:
+
+- not redacted: checks 2 to 5 and 7 of [§4.5](#45-verifying-an-event)
+  over the canonical bytes of `event` exactly as sent;
+- redacted: the same checks of its `redaction`, which MUST be a `delete`
+  in the entry's space, and that `event.device` is a device of
+  `event.author` that isn't revoked.
+
+Then:
+
+1. If that holds, the entry was **made by a newer version**: the replica
+   MUST keep it, with its seq, as sent, and MUST NOT apply it.
+2. If it doesn't hold and the replica knows the op's kind, it is an event
+   with a bad signature or id, refused as any other
+   ([§6.1](#61-hosts-and-replicas)). A replica MUST NOT treat an entry of
+   a known kind that doesn't verify as one made by a newer version.
+3. If it doesn't hold and the kind is unknown, nothing vouches for the
+   entry: a newer version would refuse it too, or the host altered an
+   entry (renaming its kind, say) to hide it. The replica MUST keep it
+   as in 1, count it, and SHOULD tell the person that the host may have
+   altered it.
+
+Members a signer didn't sign, added by the host, are not a newer
+version's: a replica that reads the signed event without them applies it
+as before.
+
+An entry of a kind the replica knows that verifies, but doesn't apply
+because of something kept under 1 or 3 earlier in its space (a comment on
+a post made by an unknown op, say), SHOULD be kept the same way rather
+than refused. So SHOULD one that fails only the shape checks of
+[§5](#5-operations), which a newer version may have relaxed.
+
+The replica MUST tell the person how many entries it keeps (the reference
+client: "N items need a newer version of Blastfurnace", in `sync` and
+`status`). It goes on applying the entries after them.
+
+**Words of kept entries.** A kept entry is sent again by no one: the
+replica keeps it as it came, in its encrypted store. A sealed one
+([§17](#17-end-to-end-encrypted-spaces)) is decrypted when it comes, since
+the key doesn't last, and its decrypted content is kept with it. When a
+`delete` comes for something a kept entry may be about (one of the ids in
+its op is the target, or a comment on the target), the replica MUST drop
+the kept entry's content, keeping only its seq, id, space and kind; once
+it can read it, it fetches the entry again from the host, which has
+redacted it as [§4.6](#46-log-entries-and-redaction) requires.
+
+**After an update.** When the replica's version or features change, it
+reads its kept entries again. Applying one late, after entries that came
+after it, can't give the state a replica that read it in time has: most
+ops depend on the order of the log ([§6.5](#65-ordering-causality-and-replays)).
+So the replica MUST bring its state to what applying the whole log in seq
+order gives. The reference client makes every space with a kept entry it
+can now read again, from its own copy of the space's log with the kept
+entries in their places, in seq order, together with every space that
+shares a `branch` with one of them ([§6.8](#68-branch-copies)); a space it
+joined or left without knowing (a kept `member_set` or `member_remove`
+naming its own account) is fetched from the host again. Events are
+verified as they are applied, except that a device revoked since doesn't
+stop an event that verified when it came. What only the device knows
+(read state, follows, snoozes, and sealed words it opened) is kept
+through it. A replica cut short in the middle continues from where it
+was.
+
+A replica's own events it applied once stay applied: a device revoked
+since doesn't remove them. A replica made from nothing refuses those
+events ([§4.5](#45-verifying-an-event)), so the two can differ there.
+
+**Older replicas.** These rules came with this draft. A replica built
+before them can't keep what it can't read: the reference client before
+1.0 stops syncing at the first entry of an unknown kind, and skips an
+event of a known kind with unknown members as one that doesn't verify (a
+security warning); nothing can change that for copies already installed.
+Hosts SHOULD therefore keep the rule of [§4.2](#42-field-presence) and use
+a feature's events only in spaces whose members' clients can be expected
+to know it, and people SHOULD update their apps.
 
 ## 5. Operations
 
@@ -659,7 +753,7 @@ agents in the space.
 | `name` | string | always | 1 to 100 bytes, not only whitespace |
 | `runners` | array of strings | always | at most 32, each 1 to 64 bytes |
 | `accepting` | boolean | always | |
-| `isolation` | array | omit when empty | *feature `isolation`*: at most 16 of `{level, backend, ready, reason?, gaps?}`: `level` one of `none`, `account`, `process`, `container`, `vm`, `cloud`; `backend` at most 64 bytes; `ready` boolean; `reason` at most 500 bytes; `gaps` at most 30 strings of at most 500 bytes |
+| `isolation` | array | omit when empty | *feature `isolation`*: at most 16 of `{level, backend, ready, reason?, gaps?}`: `level` one of `none`, `account`, `process`, `container`, `vm`, `cloud`; `backend` at most 64 bytes; `ready` boolean; `reason` at most 500 bytes; `gaps` at most 30 of `{text, reason?}`, each at most 500 bytes |
 
 **`run_review`** (*feature `floor`*): who asked for a finished run accepts
 its result or sends it back.
@@ -1069,7 +1163,10 @@ host's log entries in **replica mode**, in seq order: it verifies each
 entry that isn't redacted and applies the state changes, but does not
 re-check the rules marked *host* below, which depend on membership of
 spaces a replica may not hold. Rules not marked *host* are checked by both;
-a replica that finds one broken has a log it can't trust.
+a replica that finds one broken has a log it can't trust, unless an entry
+it couldn't read came earlier in the space
+([§4.7](#47-entries-a-replica-cant-read)): then it keeps the entry and
+tries again with the rest when it can read that one.
 
 Applying an event is atomic: it either changes nothing or makes every
 change the op describes.
@@ -1578,16 +1675,16 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `community.templates`, `counter`, `counter.mail`, `counter.reports`,
 `counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`, `epics`,
 `events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
-`forecourt`, `forge.merge`, `forge.queue`, `forge.radicle`,
-`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
-`forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
-`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
-`pins`, `portfolios`, `receipts`, `recurring`, `reminders`, `saved`,
-`scheduled`, `search`, `signin.email`, `signup.git`, `slack`, `smelter`,
-`space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
-`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
-`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
-`workload`.
+`forecourt`, `forge.gitcafe`, `forge.merge`, `forge.queue`,
+`forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
+`forge.swarms`, `forge.write`, `forms`, `integrations`, `keywords`,
+`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
+`noise`, `pairing`, `pins`, `portfolios`, `receipts`, `recurring`,
+`reminders`, `saved`, `scheduled`, `search`, `signin.email`,
+`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
+`status`, `t3code`, `teams`, `time`, `tongs`, `tongs.kintone`, `tools`,
+`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
@@ -1794,9 +1891,13 @@ after `since`, for a member backfilling a space it joined (limit default
 **`GET /v1/spaces/joinable`**: `{"spaces": [{id, name, topic, kind, project, archived, members, …}]}`,
 the `open`, unarchived spaces the account isn't in.
 
-A replica keeps the highest seq it has applied and polls from there. When
-it joins a space it backfills it, and when it leaves or is removed it
-SHOULD delete what it holds of the space.
+A replica keeps the highest seq it has applied and polls from there. An
+entry it can't read doesn't stop it ([§4.7](#47-entries-a-replica-cant-read)).
+When it joins a space it backfills it, and when it leaves or is removed it
+SHOULD delete what it holds of the space, the entries it keeps unread
+included. A backfill brings the space's whole log, which may hold an
+earlier `member_remove` of the replica's own account (it left and came
+back): that one MUST NOT make the replica delete the space again.
 
 ### 8.6 Invites and administration
 
@@ -1946,7 +2047,7 @@ An `owner` is a handle or account id; times are milliseconds since 1970
 *Feature: `forge_webhooks`.*
 
 A space admin connects a forge with **`POST /v1/spaces/{space}/hooks`**
-`{forge: "gitea" | "forgejo" | "github" | "gitlab", repo_url?}`. The
+`{forge: "gitea" | "forgejo" | "github" | "gitlab" | "gitcafe", repo_url?}`. The
 server's bot ([§7.1](#71-the-well-known-document) `bot`) MUST already be a
 member of the space, since it signs the posts the forge's events become.
 Answer: `{id, url, secret, content_type, events, secret_header}`, where
@@ -1960,11 +2061,20 @@ The forge delivers to **`POST /hooks/{id}`** with its own headers:
 | Forgejo | `X-Forgejo-Event` | `X-Forgejo-Signature`: as Gitea |
 | GitHub | `X-GitHub-Event` | `X-Hub-Signature-256`: `sha256=` and the hex HMAC-SHA256 |
 | GitLab | `X-Gitlab-Event` | `X-Gitlab-Token`: the secret itself |
+| GitCafe | `X-GitCafe-Event` | `X-GitCafe-Signature`: `sha256=` and the hex HMAC-SHA256 of `X-GitCafe-Timestamp`, `.` and the raw body |
 
 The server MUST check the HMAC over the exact bytes received (or compare
 the GitLab token) in constant time, and MUST refuse a delivery with no
 signature, or one that doesn't match, with 401 or 403 and change nothing.
 A delivery without a forge event header is 400; an unknown hook id is 404.
+
+*Feature `forge.gitcafe`* (informative; see [protocol/forge.md](../protocol/forge.md)).
+GitCafe makes the secret, so the answer's `secret` is null and
+`needs_secret` is true, and a space admin gives it with
+`PUT /v1/hooks/{id}/secret` `{secret}`. Until then the server MUST refuse
+every delivery (425, so that it is sent again). It MUST also refuse a
+timestamp more than five minutes away and another repository, and MUST
+handle each event `id` once.
 
 `GET /v1/hooks` lists the hooks of the caller's spaces (never secrets);
 `DELETE /v1/hooks/{id}` removes one (space admins);
@@ -2686,6 +2796,14 @@ The host orders every event of a shared space with its seq as usual. A
 partner stores the host's entries in order, verifying each as a replica
 does ([§4.5](#45-verifying-an-event), [§6](#6-applying-events)); it keeps
 the host's seq as the link's **cursor**.
+
+A partner's copy is a log of its own, which its people's devices follow,
+so it can't keep an entry aside and put it in later
+([§4.7](#47-entries-a-replica-cant-read)). At an entry it can't read
+(made by a newer version, or of an unknown kind) it MUST stop, keep its
+cursor before that entry, and say why in the link's status; it goes on
+from the same entry once it has been updated. The rest of its own spaces
+and links are not held up.
 
 - **Pull.** `GET /v1/federation/spaces/{space}/events?since=<seq>` answers
   `{link, entries, next, more, accounts, devices}`: log entries after
@@ -3636,6 +3754,14 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 
 **An anchor root** of three leaves ([§11](#11-anchoring)): `a9b75b78f4e4c1294574ef6af1d601a1814c6ad2d2df90785be8a57358428827`; payload `424c4153544655524e41434531…` (`BLASTFURNACE1` then the root).
 
+**Entries a replica can't read** ([§4.7](#47-entries-a-replica-cant-read)):
+`newer_entries` in vectors.json holds log entries by the device "alice"
+and what a replica does with each: `apply` (an ordinary entry, and one
+with a member the host added that nobody signed), `keep` (an op kind, or
+a member of a known kind, from a newer version), `refuse` (a known kind
+the host altered) and `keep_unchecked` (a known kind the host renamed to
+an unknown one).
+
 ## Appendix B. Known differences and open questions
 
 Open items found while writing this draft from the code, and parts the
@@ -3647,9 +3773,13 @@ statuses, `GET /v1/company` re-signing, `closed` spaces, docs/protocol's
 enumerations, the anchor payload's length) are recorded in
 [CHANGELOG.md](../../CHANGELOG.md).
 
-1. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
-   This is by design today, but means a new optional member always needs a
-   feature, and events using it can't be checked by older replicas.
+1. **Unknown members make events unverifiable** to a replica's own types
+   ([§4.2](#42-field-presence)). Replicas check such events from the JSON
+   as sent and keep them until they can read them
+   ([§4.7](#47-entries-a-replica-cant-read)), so a new optional member
+   still needs a feature, but no longer breaks older replicas built to
+   this draft. Replicas built before it are another matter (§4.7, "Older
+   replicas").
 2. **Comment paths** use at least six digits per level; a post or comment
    with more than 999999 direct replies would sort out of order.
 3. **System comments** may be posted by `agent`, `admin` and `owner`, but

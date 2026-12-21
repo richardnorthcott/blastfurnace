@@ -20,13 +20,6 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
 pub struct SandboxExec;
 
-/// What `sandbox-exec` can't do, always said on the run.
-const SBX_GAPS: &[&str] = &[
-    "sandbox-exec can't cap memory, CPUs or processes; the time limit is the worker's",
-    "outside the checkout, whether a file exists, its size and dates can still be read (not its contents)",
-    "same kernel and account: a macOS sandbox flaw would reach this node's account",
-];
-
 impl Backend for SandboxExec {
     fn level(&self) -> Level {
         Level::Process
@@ -47,7 +40,7 @@ impl Backend for SandboxExec {
             backend: "sandbox-exec".into(),
             ready,
             reason,
-            gaps: SBX_GAPS.iter().map(|g| g.to_string()).collect(),
+            gaps: offer_gaps("sandbox-exec"),
         }
     }
     fn can_be_offline(&self) -> bool {
@@ -61,31 +54,21 @@ impl Backend for SandboxExec {
         let file = scratch.join("profile.sb");
         std::fs::write(&file, text)?;
         let network = plan.policy.network_or_default();
-        let mut gaps: Vec<String> = SBX_GAPS.iter().map(|g| g.to_string()).collect();
-        for d in &plan.extra_read {
-            gaps.push(format!(
-                "readable outside the checkout: {} (the agent's own program)",
-                tilde(d)
+        let mut enforced = Enforced::expected(Level::Process, "sandbox-exec", &plan.policy);
+        // Without the host filter nothing connects.
+        if proxy.is_none() && network != Network::Named(NetworkKind::Open) {
+            enforced.network = "none".into();
+        }
+        if !plan.extra_read.is_empty() {
+            let l: Vec<String> = plan.extra_read.iter().map(|d| tilde(d)).collect();
+            enforced.gaps.push(Gap::because(
+                format!("files: readable outside the checkout: {}", l.join(", ")),
+                "the agent's own program, and folders the node's owner named",
             ));
         }
         Ok(Prepared {
             prefix: vec![SANDBOX_EXEC.into(), "-f".into(), file.display().to_string()],
-            enforced: enforced(
-                Level::Process,
-                "sandbox-exec",
-                &match (&network, proxy) {
-                    (Network::Named(NetworkKind::Open), _) => "open".to_string(),
-                    (n, _) if n.is_none() => "none".into(),
-                    (n, Some(_)) => n.describe(),
-                    (_, None) => "none".into(),
-                },
-                Files {
-                    read: Some(plan.policy.read_paths()),
-                    write: Some(plan.policy.write_paths()),
-                },
-                Limits::default(),
-                gaps,
-            ),
+            enforced,
             files: vec![file],
         })
     }
@@ -219,13 +202,6 @@ impl Account {
     }
 }
 
-const ACCOUNT_GAPS: &[&str] = &[
-    "a dedicated account: files other accounts can read (world-readable ones) it can read too",
-    "network: open; a separate account doesn't limit the network",
-    "no limits on memory, CPUs or processes; the time limit is the worker's",
-    "not yet tried on a real machine",
-];
-
 impl Backend for Account {
     fn level(&self) -> Level {
         Level::Account
@@ -268,7 +244,7 @@ impl Backend for Account {
             backend: "account".into(),
             ready,
             reason,
-            gaps: ACCOUNT_GAPS.iter().map(|g| g.to_string()).collect(),
+            gaps: offer_gaps("account"),
         }
     }
     fn can_be_offline(&self) -> bool {
@@ -291,17 +267,7 @@ impl Backend for Account {
                 self.name.clone(),
                 "--".into(),
             ],
-            enforced: enforced(
-                Level::Account,
-                "account",
-                "open",
-                Files {
-                    read: Some(vec![".".into()]),
-                    write: Some(vec![".".into()]),
-                },
-                Limits::default(),
-                ACCOUNT_GAPS.iter().map(|g| g.to_string()).collect(),
-            ),
+            enforced: Enforced::expected(Level::Account, "account", &plan.policy),
             files: vec![],
         })
     }

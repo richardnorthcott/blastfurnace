@@ -63,6 +63,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 - [Forge and pull requests](forge.md)
   - [Settling pull requests (`forge.merge`, `forge.review`)](forge.md#settling-pull-requests-forgemerge-forgereview)
   - [Stacks, the merge queue, swarms and releases (`forge.stacks`, `forge.queue`, `forge.swarms`, `forge.releases`)](forge.md#stacks-the-merge-queue-swarms-and-releases-forgestacks-forgequeue-forgeswarms-forgereleases)
+  - [GitCafe (`forge.gitcafe`)](forge.md#gitcafe-forgegitcafe)
   - [Radicle (`forge.radicle`)](forge.md#radicle-forgeradicle)
   - [Jujutsu changes (`changes`)](forge.md#jujutsu-changes-changes)
 - [Integrations](integrations.md)

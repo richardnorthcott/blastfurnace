@@ -151,10 +151,15 @@ pub(crate) struct Prov {
     pub error: Option<String>,
     pub caps: Value,
     pub removed: bool,
+    /// An admin let sandboxes here hold the server's AI key.
+    pub ai_key: bool,
 }
 
+/// Why a run that needs the server's AI key is refused.
+pub(crate) const NO_AI_KEY: &str = "This run needs the server's AI key inside the sandbox, where the agent can read it. A server admin allows that for this provider with allow_ai_key (sandbox_update); use a separate key with a spending limit";
+
 const PROV_COLS: &str =
-    "id, kind, name, key, base, spaces, usd_month, minutes, running, agents, status, error, caps, removed";
+    "id, kind, name, key, base, spaces, usd_month, minutes, running, agents, status, error, caps, removed, ai_key";
 
 fn prov_row(r: &rusqlite::Row) -> rusqlite::Result<Prov> {
     Ok(Prov {
@@ -174,6 +179,7 @@ fn prov_row(r: &rusqlite::Row) -> rusqlite::Result<Prov> {
         error: r.get(11)?,
         caps: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
         removed: r.get(13)?,
+        ai_key: r.get(14)?,
     })
 }
 
@@ -584,7 +590,7 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
         "id": p.id, "provider": p.kind, "name": p.name, "paid": true, "local": false,
         "status": status, "error": p.error.as_ref().filter(|_| status == "error"),
         "can_start": reason.is_none(), "reason": reason, "limit": limit,
-        "sends": sends,
+        "sends": sends, "allow_ai_key": p.ai_key,
         "sizes": p.sizes().iter().map(size_json).collect::<Vec<_>>(),
         "limits": {
             "usd_month": p.usd_month.map(usd), "minutes_per_run": p.minutes, "running": p.running,
@@ -739,6 +745,10 @@ pub struct ConnectB {
     pub spaces: Option<Option<Vec<String>>>,
     #[serde(default)]
     pub limits: Option<LimitsB>,
+    /// Sandboxes here may hold the server's AI key (the agent can read
+    /// it). False until an admin says so.
+    #[serde(default)]
+    pub allow_ai_key: Option<bool>,
     /// A stand-in on this machine (debug builds only).
     #[serde(default)]
     pub base: Option<String>,
@@ -853,17 +863,18 @@ pub fn connect(srv: &Shared, who: &str, device: &str, b: ConnectB) -> Result<Val
     srv.with_store(|s| {
         s.conn().execute(
             "INSERT INTO srv_sandbox_providers(id, kind, name, key, base, spaces, usd_month, minutes, running, agents,
-                                               status, error, caps, created_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                               status, error, caps, created_by, created_at, ai_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 id, kind, name.trim(), key, base, spaces.as_ref().map(|x| json!(x).to_string()),
                 usd_month.map(micros).transpose()?, l.minutes_per_run.unwrap_or(DEFAULT_MINUTES),
                 l.running.unwrap_or(3), l.agents_may_start.unwrap_or(false), status, error,
-                caps.to_string(), who, now_ms()
+                caps.to_string(), who, now_ms(), b.allow_ai_key.unwrap_or(false)
             ],
         )?;
         // Never the key: only that one was given.
-        db::audit(s, who, "sandbox_connect", &format!("{id} {kind} {}", name.trim()))?;
+        db::audit(s, who, "sandbox_connect", &format!(
+            "{id} {kind} {} allow_ai_key={}", name.trim(), b.allow_ai_key.unwrap_or(false)))?;
         Ok(())
     })?;
     srv.notify_pub();
@@ -953,17 +964,26 @@ pub fn update(srv: &Shared, who: &str, device: &str, b: ConnectB) -> Result<Valu
                 params![id, a],
             )?;
         }
+        if let Some(a) = b.allow_ai_key {
+            c.execute(
+                "UPDATE srv_sandbox_providers SET ai_key = ?2 WHERE id = ?1",
+                params![id, a],
+            )?;
+        }
         db::audit(
             s,
             who,
             "sandbox_update",
             &format!(
-                "{id}{}",
+                "{id}{}{}",
                 if b.api_key.is_some() {
                     " (new key)"
                 } else {
                     ""
-                }
+                },
+                b.allow_ai_key
+                    .map(|a| format!(" allow_ai_key={a}"))
+                    .unwrap_or_default()
             ),
         )?;
         Ok(())
@@ -1050,8 +1070,13 @@ pub(crate) struct Look {
     asked_by: Option<String>,
     /// Skills the agent must have.
     need: Vec<String>,
-    /// How far apart this keeps the run (feature `isolation`).
+    /// How far apart this keeps the run, and by what (feature
+    /// `isolation`).
     level: Level,
+    backend: String,
+    inbound_closed: bool,
+    /// Variables the agent gets, by name.
+    credentials: Vec<String>,
 }
 
 /// Why a sandbox like this doesn't meet the agents' policies (feature
@@ -1294,8 +1319,18 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         if let Some(r) = policy_refusal(s, &agents, &b.space, &fit)? {
             reason.get_or_insert(r);
         }
+        let names = |k: &str| -> Vec<String> {
+            pick.and_then(|n| serde_json::from_value(n.3[k].clone()).ok())
+                .unwrap_or_default()
+        };
         return Ok(Look {
             level,
+            backend: pick
+                .and_then(|n| n.3["engine"].as_str())
+                .unwrap_or("docker")
+                .into(),
+            inbound_closed: true,
+            credentials: names("env"),
             provider: want.into(),
             kind: "local".into(),
             name,
@@ -1338,6 +1373,9 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         Ok((_, env, name)) => {
             sends.push(json!({"kind": "ai_key", "name": name}));
             ai = env.into_iter().map(|(k, _)| k).collect();
+            if !p.ai_key {
+                reason.get_or_insert(NO_AI_KEY.into());
+            }
         }
         Err(e) => {
             reason.get_or_insert(e);
@@ -1361,7 +1399,7 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         offline,
         minutes,
         size: &size,
-        ai,
+        ai: ai.clone(),
     };
     if let Some(r) = policy_refusal(s, &agents, &b.space, &fit)? {
         reason.get_or_insert(r);
@@ -1428,6 +1466,9 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
     }
     Ok(Look {
         level: Level::Cloud,
+        backend: p.kind.clone(),
+        inbound_closed: p.caps["inbound"] == true,
+        credentials: ai,
         provider: p.id.clone(),
         kind: p.kind.clone(),
         name: p.name.clone(),
@@ -1969,17 +2010,43 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
             serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
         let mut o = check(s, viewer, &b)?;
         let l = look(s, viewer, &b, now_ms())?;
-        let level = l.level;
-        o["isolation"] = json!(level);
-        o["enforced_preview"] = json!({"isolation": {"level": level, "backend": l.kind}});
-        o["gaps"] = json!(if l.local {
-            vec![json!({"text": "the container's network is open unless the node runs offline"})]
-        } else {
-            vec![
-                json!({"text": "outbound network is open", "reason": "the provider doesn't restrict where a sandbox connects"}),
-                json!({"text": "the code and the ask leave this server for the provider's machines"}),
-            ]
+        // The same words the run will be signed with.
+        use blastfurnace_proto::policy::{Enforced, SandboxFacts};
+        let base = Enforced::sandbox(
+            l.level,
+            &l.backend,
+            &SandboxFacts {
+                offline: l.offline,
+                inbound_closed: l.inbound_closed,
+                minutes: Some(l.minutes),
+                cpus: l.size.cpus,
+                memory_gb: l.size.memory_gb,
+            },
+        );
+        let mut gaps = vec![];
+        let mut credentials = l.credentials.clone();
+        for id in &l.agents {
+            let p = crate::isolation::effective(s, id, Some(&space))?;
+            if let Some(c) = &p.credentials {
+                credentials.retain(|k| c.contains(k));
+            }
+            let mut e = base.clone();
+            e.note_unenforced(&p);
+            for g in e.gaps {
+                if !gaps.contains(&g) {
+                    gaps.push(g);
+                }
+            }
+        }
+        if l.agents.is_empty() {
+            gaps = base.gaps.clone();
+        }
+        o["isolation"] = json!(l.level);
+        o["enforced_preview"] = json!({
+            "isolation": base.isolation, "network": base.network, "files": base.files,
+            "limits": base.limits, "credentials": credentials,
         });
+        o["gaps"] = json!(gaps);
         o
     } else {
         let node = v["node"].as_str();

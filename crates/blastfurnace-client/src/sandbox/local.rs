@@ -184,57 +184,26 @@ struct At<'a> {
 /// What a container on this node enforces (feature `isolation`), as the
 /// run shows it.
 fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
-    use super::container::Engine;
-    use blastfurnace_proto::policy::{Enforced, Gap, Level};
-    let engine = cfg.engine;
-    let offline = job["offline"] == true;
-    let mut gaps: Vec<String> = vec![];
-    if !offline {
-        gaps.push(
-            "network: open; the container can reach anything this node can, its local network included"
-                .to_string(),
-        );
-    }
-    if engine == Engine::Docker {
-        gaps.push(
-            "a container shares this node's kernel: a kernel flaw could reach the node".into(),
-        );
-    }
-    let mut e = Enforced::new(
-        if engine == Engine::Apple {
-            Level::Vm
-        } else {
-            Level::Container
+    use blastfurnace_proto::policy::{Enforced, Level, Policy, SandboxFacts};
+    let level = if cfg.engine == super::container::Engine::Apple {
+        Level::Vm
+    } else {
+        Level::Container
+    };
+    let mut e = Enforced::sandbox(
+        level,
+        cfg.engine.name(),
+        &SandboxFacts {
+            offline: job["offline"] == true,
+            minutes: job["minutes"].as_i64(),
+            cpus: job["cpus"].as_f64().unwrap_or(0.0),
+            memory_gb: job["memory_gb"].as_f64().unwrap_or(0.0),
+            ..Default::default()
         },
-        engine.name(),
-        if offline { "none" } else { "open" },
     );
-    e.files = blastfurnace_proto::policy::Files {
-        read: Some(vec![".".into()]),
-        write: Some(vec![".".into()]),
-    };
-    e.limits = blastfurnace_proto::policy::Limits {
-        max_minutes: job["minutes"].as_i64(),
-        cpus: job["cpus"].as_f64().map(|x| x.ceil() as i64),
-        memory_gb: job["memory_gb"].as_f64().map(|x| x.ceil() as i64),
-        disk_gb: None,
-        processes: (engine == Engine::Docker).then_some(super::container::PIDS),
-    };
     e.credentials = given(job, cfg);
-    e.gaps = gaps.into_iter().map(Gap::new).collect();
-    if engine == Engine::Apple {
-        e.gaps.push(Gap::because(
-            "processes aren't capped",
-            "Apple's container tool has no process limit",
-        ));
-    }
-    e.gaps.push(Gap::because(
-        "disk isn't capped",
-        "containers here have no disk quota",
-    ));
-    if let Ok(p) = serde_json::from_value(job["policy"].clone()) {
-        e.note_unenforced(&p);
-    }
+    let p: Policy = serde_json::from_value(job["policy"].clone()).unwrap_or_default();
+    e.note_unenforced(&p);
     e
 }
 

@@ -234,7 +234,7 @@ fn files_go_up_in_pieces_and_only_members_read_them_until_the_post_goes() {
 
     // Raw: download headers keep it a download.
     let token = ken.session().unwrap().unwrap().token;
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let r = http
         .get(format!(
             "{url}/v1/files/{}",

@@ -18,6 +18,7 @@
 //! | Gitea, Forgejo | `POST /repos/{o}/{r}/pulls/{n}/merge` `{Do, delete_branch_after_merge, head_commit_id}` | `POST …/pulls/{n}/reviews` `{event: APPROVED \| REQUEST_CHANGES \| COMMENT, body}` |
 //! | GitHub | `PUT /repos/{o}/{r}/pulls/{n}/merge` `{merge_method, sha}`, then `DELETE /repos/{o}/{r}/git/refs/heads/{branch}` | `POST …/pulls/{n}/reviews` `{event: APPROVE \| REQUEST_CHANGES \| COMMENT, body}` |
 //! | GitLab | `PUT /projects/{id}/merge_requests/{iid}/merge` `{squash, should_remove_source_branch, sha}`; rebase first with `PUT …/rebase` | approve `POST …/approve`; request changes `POST …/unapprove` and a note; comment a note |
+//! | GitCafe | `POST …/pulls/{n}/merge` with the exact head and base (`forge_gitcafe`) | `POST …/pulls/{n}/reviews` `{verdict, commitOid, …}` |
 //! | Radicle | none: `rad` has no merge command | `rad patch review --accept \| --reject` |
 //!
 //! GitLab's REST API has no "request changes" review, so it is a note
@@ -112,6 +113,9 @@ fn st(v: &Value) -> String {
 
 /// Reads a pull request (Gitea, GitHub) or merge request (GitLab).
 pub fn parse_info(forge: &str, v: &Value) -> PrInfo {
+    if forge == crate::forge_gitcafe::FORGE {
+        return crate::forge_gitcafe::info(v);
+    }
     if forge == "gitlab" {
         let status = v["detailed_merge_status"]
             .as_str()
@@ -389,7 +393,9 @@ pub(crate) async fn act(
             t.name()
         )));
     }
-    if b.action == "merge" {
+    if b.action == "merge" && t.forge == crate::forge_gitcafe::FORGE {
+        crate::forge_gitcafe::merge(srv, account, post, &b, t).await
+    } else if b.action == "merge" {
         merge(srv, account, post, &b, t).await
     } else {
         review(srv, account, post, &b, t).await
@@ -566,11 +572,17 @@ async fn review(
     let (s2, ev, body) = (srv.clone(), event.clone(), b.body.clone());
     let text = blocking(move || s2.with_store(|s| review_text(s, &ev, body.as_deref()))).await?;
     let text = t.sign(&text);
-    let info = read_info(&t, "").await?;
-    check_open(&name, &info, false)?;
     let mut out = Value::Null;
     let mut notes = vec![];
-    for (call, optional) in review_plan(&t.forge, &t.api, &t.repo, t.number, &event, &text)? {
+    let mut calls = vec![];
+    if t.forge == crate::forge_gitcafe::FORGE {
+        out = crate::forge_gitcafe::review(srv, &t, b, &event, &text).await?;
+    } else {
+        let info = read_info(&t, "").await?;
+        check_open(&name, &info, false)?;
+        calls = review_plan(&t.forge, &t.api, &t.repo, t.number, &event, &text)?;
+    }
+    for (call, optional) in calls {
         match send(&t, &call).await {
             Ok(v) => {
                 if call.url.ends_with("/notes") {
@@ -798,6 +810,13 @@ pub fn list(
         }));
         if out.len() >= limit && !by_heat {
             break;
+        }
+    }
+    // GitCafe: the commits to send back with a merge or review.
+    for r in out.iter_mut().filter(|r| r["forge"] == "gitcafe") {
+        let more = crate::forge_gitcafe::list_extra(s, r["post"].as_str().unwrap_or_default())?;
+        for (k, v) in more.as_object().into_iter().flatten() {
+            r[k] = v.clone();
         }
     }
     // Heat for the open ones, in one query; merged and closed have none.

@@ -45,6 +45,19 @@ pub(crate) fn client(dir: &tempfile::TempDir, name: &str) -> Client {
     Client::open(&dir.path().join(name), &[3u8; 32]).unwrap()
 }
 
+/// For the tests' own requests: waits long enough for a busy machine, where
+/// reqwest's 30 seconds run out.
+pub(crate) fn http() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .unwrap()
+}
+
+pub(crate) fn http_get(url: impl reqwest::IntoUrl) -> reqwest::Result<reqwest::blocking::Response> {
+    http().get(url).send()
+}
+
 pub(crate) fn ok(c: &Client, req: serde_json::Value) -> serde_json::Value {
     let out: serde_json::Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], true, "{req} -> {out}");
@@ -261,7 +274,7 @@ pub(crate) fn deliver(
     use hmac::{Hmac, Mac};
     let path = &hook_url[hook_url.find("/hooks/").unwrap()..];
     let raw = body.to_string();
-    let mut req = reqwest::blocking::Client::new()
+    let mut req = crate::tests::http()
         .post(format!("{base}{path}"))
         .header("content-type", "application/json")
         .header("x-gitea-event", event)
@@ -981,7 +994,7 @@ fn a_browser_signs_its_own_posts_and_reads_through_views() {
     // The browser: its own key, from the same code the page runs as WebAssembly.
     let web = |r: serde_json::Value| blastfurnace_wasm::call(&r).unwrap();
     let key = web(json!({"fn": "generate"}));
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let login: serde_json::Value = http
         .post(format!("{url}/v1/login"))
         .json(
@@ -1086,7 +1099,7 @@ fn deliver_gitlab(
     body: &serde_json::Value,
 ) -> u16 {
     let path = &hook_url[hook_url.find("/hooks/").unwrap()..];
-    reqwest::blocking::Client::new()
+    crate::tests::http()
         .post(format!("{base}{path}"))
         .header("x-gitlab-event", event)
         .header("x-gitlab-token", token)
@@ -1309,7 +1322,7 @@ impl crate::discover::Txt for FakeDns {
 fn find_a_server_by_domain_address_or_company_name() {
     let (url, _sd) = start_named_server("Blue Kiln Pottery, Inc.");
     let (other, _sd2) = start_named_server("Someone Else");
-    let company: serde_json::Value = reqwest::blocking::get(format!("{url}/v1/company"))
+    let company: serde_json::Value = crate::tests::http_get(format!("{url}/v1/company"))
         .unwrap()
         .json()
         .unwrap();
@@ -1353,11 +1366,11 @@ fn find_a_server_by_domain_address_or_company_name() {
     // And for names filed with it: the other company files its record here
     // (as servers do with the nodes nearest their name), and it's found
     // through this server alone. A record whose signature fails is refused.
-    let theirs: serde_json::Value = reqwest::blocking::get(format!("{other}/v1/company"))
+    let theirs: serde_json::Value = crate::tests::http_get(format!("{other}/v1/company"))
         .unwrap()
         .json()
         .unwrap();
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let store = |record: &serde_json::Value| {
         http.post(format!("{url}/v1/dht"))
             .json(&json!({"op": "store_name", "record": record}))
@@ -1847,7 +1860,7 @@ fn agents_use_remote_mcp_servers_they_are_granted() {
         .unwrap();
     let state = state.replace("%2E", ".");
     let back = |st: &str| {
-        reqwest::blocking::get(format!("{url}/v1/mcp/oauth?code=code-1&state={st}"))
+        crate::tests::http_get(format!("{url}/v1/mcp/oauth?code=code-1&state={st}"))
             .unwrap()
             .text()
             .unwrap()
@@ -2000,7 +2013,7 @@ fn basecamp_todos_and_messages_become_posts() {
         "{link}"
     );
     let st8 = link.split("state=").nth(1).unwrap().replace("%2E", ".");
-    let page = reqwest::blocking::get(format!("{url}/v1/basecamp/oauth?code=code-b&state={st8}"))
+    let page = crate::tests::http_get(format!("{url}/v1/basecamp/oauth?code=code-b&state={st8}"))
         .unwrap()
         .text()
         .unwrap();
@@ -2786,6 +2799,7 @@ fn claude_connects_to_one_workspace_with_oauth() {
 
     let http = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(300))
         .build()
         .unwrap();
     // Without a token: where to sign in.
@@ -3093,7 +3107,7 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
     let a = ok(&aiko, json!({"action": "admin_anchor"}));
     assert_eq!(a["chain"], "btc");
     assert_eq!(a["every_minutes"], 30);
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let sess = aiko.session().unwrap().unwrap();
     http.put(format!("{url}/v1/admin/anchor"))
         .bearer_auth(&sess.token)
@@ -3686,7 +3700,7 @@ fn intake_forms_turn_answers_into_work() {
     );
     let wf_id = wf["id"].as_str().unwrap().to_string();
 
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let api = format!("{url}/v1/public/form/{slug}");
     let page: serde_json::Value = http.get(&api).send().unwrap().json().unwrap();
     assert_eq!(page["title"], "Feedback");
@@ -4117,7 +4131,7 @@ fn slack_channels_bridge_both_ways() {
     );
 
     // Signed deliveries to the events endpoint.
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let now = || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4508,7 +4522,7 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
         .unwrap();
     assert_eq!(tgl["capabilities"]["buttons"], true);
 
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let update = |secret: &str, u: serde_json::Value| {
         http.post(&hook)
             .header("x-telegram-bot-api-secret-token", secret)
@@ -4741,7 +4755,7 @@ fn line_checks_signatures_and_turns_quoted_replies_into_comments() {
     );
     assert_eq!(a["config"]["basic_id"], "@kiln");
     let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
-    let http = reqwest::blocking::Client::new();
+    let http = crate::tests::http();
     let event = |secret: &str, events: serde_json::Value| {
         let raw = json!({"destination": "Ubot", "events": events}).to_string();
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
@@ -5372,7 +5386,7 @@ fn deliver_github(
     let raw = body.to_string();
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
     mac.update(raw.as_bytes());
-    reqwest::blocking::Client::new()
+    crate::tests::http()
         .post(format!("{base}{path}"))
         .header("content-type", "application/json")
         .header("x-github-event", event)

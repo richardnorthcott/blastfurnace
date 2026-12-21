@@ -193,7 +193,7 @@ fn deliver(url: &str, conn: &str, secret: &str, body: &Value, tamper: bool) -> u
     if tamper {
         sig = blastfurnace_server::t3code::sign(secret, "msg_1", &ts, b"{}");
     }
-    reqwest::blocking::Client::new()
+    crate::tests::http()
         .post(format!("{url}/v1/t3/hook/{conn}"))
         .header("content-type", "application/json")
         .header("webhook-id", "msg_1")
@@ -294,7 +294,7 @@ fn t3_code_threads_become_posts() {
         .next()
         .unwrap()
         .replace("%2E", ".");
-    let page = reqwest::blocking::get(format!("{url}/v1/t3/oauth?code=code-1&state={st8}"))
+    let page = crate::tests::http_get(format!("{url}/v1/t3/oauth?code=code-1&state={st8}"))
         .unwrap()
         .text()
         .unwrap();

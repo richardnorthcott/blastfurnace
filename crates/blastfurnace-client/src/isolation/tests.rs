@@ -238,6 +238,48 @@ fn bubblewrap_arguments() {
     assert_eq!(lim, "prlimit --nproc=64 --as=2147483648 --");
 }
 
+/// The real backends, not only the shared list: what each one's `prepare`
+/// reports, for a policy asking for everything and for one asking nothing.
+#[test]
+fn every_backend_here_says_what_it_doesnt_enforce() {
+    let d = tempfile::tempdir().unwrap();
+    for v in [
+        serde_json::json!({"network": ["example.org"], "cpus": 1, "memory_gb": 1, "disk_gb": 1,
+                           "processes": 9, "max_minutes": 5, "files": {"write": ["src"]}}),
+        serde_json::json!({}),
+    ] {
+        let mut pl = plan(&d.path().join("co"), &d.path().join("home"), policy(v));
+        pl.extra_read = vec!["/opt/agent".into()];
+        for b in backends() {
+            assert!(!b.offer().gaps.is_empty(), "{}", b.name());
+            // The account needs its group on this machine; Windows isn't
+            // used for runs. Their lists are walked in the protocol crate.
+            let Ok(p) = b.prepare(&pl, d.path(), b.can_hold_to_proxy().then_some(1)) else {
+                assert!(
+                    matches!(b.name(), "account" | "windows-sandbox" | "bubblewrap"),
+                    "{}",
+                    b.name()
+                );
+                continue;
+            };
+            let mut e = p.enforced;
+            e.note_unenforced(&pl.policy);
+            assert!(e.unsaid().is_empty(), "{}: {:?}", b.name(), e.unsaid());
+            e.validate().unwrap();
+            assert_eq!(
+                blastfurnace_proto::policy::can_be_offline(b.name()),
+                b.can_be_offline(),
+                "{}",
+                b.name()
+            );
+            if b.level() > Level::None && b.name() != "account" {
+                assert!(e.gaps.iter().any(|g| g.text.contains("/opt/agent")));
+            }
+        }
+    }
+    assert!(linux::NO_BWRAP.contains("Install it") && linux::NO_BWRAP.contains("isolation_set"));
+}
+
 #[test]
 fn windows_sandbox_configuration() {
     let p =
@@ -258,7 +300,7 @@ fn windows_sandbox_configuration() {
         ro.contains("<ReadOnly>true</ReadOnly>") && ro.contains("<Networking>Enable</Networking>")
     );
     let o = windows::WindowsSandbox.offer();
-    assert!(!o.ready && o.gaps.iter().any(|g| g.contains("not yet tried")));
+    assert!(!o.ready && o.gaps.iter().any(|g| g.text.contains("not yet tried")));
 }
 
 #[test]
