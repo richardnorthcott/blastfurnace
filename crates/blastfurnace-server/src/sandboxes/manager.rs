@@ -527,7 +527,8 @@ fn step_cloud(srv: &Shared, x: &Sb) -> Result<Next> {
                 if now > x.created_at + RESERVE_MS {
                     return release(srv, x, "Its run never arrived", false);
                 }
-                return Ok(Next::At(x.created_at + RESERVE_MS + 1));
+                // It arrives with the client's next events: look again soon.
+                return Ok(Next::At(now + 1000));
             };
             if r.node.as_deref() != Some(device.as_str()) || r.state != "queued" {
                 return release(srv, x, "Its run went elsewhere", false);
@@ -1191,7 +1192,7 @@ fn step_local(srv: &Shared, x: &Sb) -> Result<Next> {
                 None if now > x.created_at + RESERVE_MS => {
                     release(srv, x, "Its run never arrived", false)
                 }
-                None => Ok(Next::At(x.created_at + RESERVE_MS + 1)),
+                None => Ok(Next::At(now + 1000)),
                 Some(r) if !matches!(r.state.as_str(), "queued" | "running") => {
                     release(srv, x, "Its run ended", false)
                 }

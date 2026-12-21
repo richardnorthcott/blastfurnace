@@ -46,7 +46,7 @@ All notable changes are recorded here. The format follows
   and its branch is fetched back into the checkout's repository as data; a
   run with no isolation gets a `git worktree`. `run_sandbox` gains
   `worktree: {kind, branch, base, dirty, ahead, removed?}` (engine
-  migration 20), shown on runs; the node's owner also sees `path`. New
+  migration 21), shown on runs; the node's owner also sees `path`. New
   action `worktree_remove {run, discard?}`, on the node only, refuses to
   lose work. `worktrees.json` on the node sets checkouts for `command=`
   workers, the base, a setup command, tidying, and whether
@@ -62,6 +62,14 @@ All notable changes are recorded here. The format follows
   `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`. A
   cloud sandbox gets the server's AI key only if an admin sets the
   provider's `allow_ai_key` (default false).
+- Fixed: every post, comment, edit and delete read the whole search index,
+  so writing (and an app's first sync) got slower as a library grew. Engine
+  migration 20 keeps where each one's words are.
+- Nodes that run no programs: `offer_node {runs_programs: false}` offers
+  the backend `no_programs`, which meets any minimum isolation level.
+  Fixed: a sandbox whose run arrived a moment after the server first looked
+  waited two minutes; `blastfurnace --home` with a relative folder failed
+  every isolated run; the container stand-in script.
 - **Agent isolation** (`isolation`): every run on a node is kept apart by
   the operating system at a level (`none`, `account`, `process`,
   `container`, `vm`, `cloud`); new servers use the strongest a node can

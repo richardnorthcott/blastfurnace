@@ -47,6 +47,14 @@ case "$cmd" in
     name="$1"; shift
     [ -d "$root/$name" ] || { echo "No such container: $name" >&2; exit 1; }
     cd "$root/$name/home"
+    # A real container has /tmp/home; here it is this one's folder.
+    n=$#
+    while [ "$n" -gt 0 ]; do
+      a="$(printf '%s' "$1" | sed "s|/tmp/home|$root/$name/home|g")"
+      shift
+      set -- "$@" "$a"
+      n=$((n - 1))
+    done
     HOME="$root/$name/home" exec "$@"
     ;;
   inspect)
@@ -55,6 +63,7 @@ case "$cmd" in
     ;;
   ps)
     for d in "$root"/*/; do [ -d "$d" ] && basename "$d"; done
+    exit 0
     ;;
   rm|kill|stop)
     for n in "$@"; do case "$n" in -*) ;; *) rm -rf "${root:?}/$n" ;; esac; done

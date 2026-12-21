@@ -155,7 +155,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("memory_context", "Your and the team's memory index, for an agent's prompt"),
     ("nodes", "{space?}: machines offering to run agents"),
     ("share", "{file | text+name, start?, end?, post? | space?, title?, note?}: send code from a file (lines start..end) to a thread; with neither post nor space, to the last thread shared to"),
-    ("offer_node", "{name, runners?, accepting?, space?}: this device runs agents (in one space, or all of yours)"),
+    ("offer_node", "{name, runners?, accepting?, runs_programs?, space?}: this device runs agents (in one space, or all of yours); runs_programs false: it only asks its AI and posts the answer, so there is no program to isolate"),
     ("hand_off", "{run, node}: move a run to another node (a device id, or \"here\")"),
     ("node_runs", "Runs placed on this device that are waiting, under way, paused or waiting for approval"),
     ("acp_agents", "{space?, node?, local?}: ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: \"acp:<name>\", node, node_name, space, account, accepting, active_runs}]; node is a device id or \"here\"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos}"),
@@ -1911,9 +1911,13 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 }
                 None => None,
             };
+            let starts = matches!(&op, Op::RunSet { state: blastfurnace_proto::RunState::Running, .. });
             let mut out = c.submit_now(&space, op)?;
             if let Some(extra) = artifacts {
                 c.submit_now(&space, extra)?;
+            }
+            if starts {
+                crate::isolation::say_no_programs(c, &run, &space)?;
             }
             out["run"] = json!(run);
             Ok(out)
@@ -2881,6 +2885,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             // the caller says (feature `isolation`).
             let isolation: Vec<blastfurnace_proto::policy::Offer> = match r.get("isolation").filter(|v| !v.is_null()) {
                 Some(v) => serde_json::from_value(v.clone()).map_err(|_| anyhow!("invalid: isolation"))?,
+                None if r["runs_programs"] == json!(false) => vec![blastfurnace_proto::policy::Offer::no_programs()],
                 None => crate::isolation::offers(),
             };
             let spaces: Vec<String> = match os(r, "space") {

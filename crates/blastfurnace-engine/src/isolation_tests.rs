@@ -314,3 +314,33 @@ fn a_runs_working_copy_is_said_by_its_node_and_kept_until_it_starts_again() {
         assert!(say("running", Some(bad)).validate().is_err());
     }
 }
+
+#[test]
+fn a_run_from_before_working_copies_is_still_there_after_the_upgrade() {
+    use blastfurnace_proto::policy::Enforced;
+    let (mut s, _, ken, _) = placed();
+    let say = |state: &str| Op::RunSandbox {
+        run: "r_i".into(),
+        sandbox: "iso_i".into(),
+        name: "This node".into(),
+        local: true,
+        state: state.into(),
+        ends_at: None,
+        skills: vec![],
+        left: None,
+        enforced: Some(Enforced::new(Level::Process, "sandbox-exec", "none")),
+        worktree: None,
+    };
+    s.host_apply(&ken.ev(S, say("running"))).unwrap();
+    // As the version before left it.
+    s.conn
+        .execute_batch(
+            "ALTER TABLE run_sandboxes DROP COLUMN worktree;
+             UPDATE meta SET v = '20' WHERE k = 'schema';",
+        )
+        .unwrap();
+    crate::schema::migrate(&s.conn).unwrap();
+    let w = s.run_work("r_i").unwrap();
+    assert!(w.enforced.is_some() && w.worktree.is_none());
+    s.host_apply(&ken.ev(S, say("gone"))).unwrap();
+}

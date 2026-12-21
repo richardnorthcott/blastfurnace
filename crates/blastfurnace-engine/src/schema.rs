@@ -669,7 +669,14 @@ CREATE TABLE agent_policies(
 );
 ALTER TABLE nodes ADD COLUMN isolation TEXT NOT NULL DEFAULT '[]';
 "#,
-    // 20: a run's own working copy on its node (`worktrees`), but for where
+    // 20: where each post's or comment's words are in the search index, so
+    // changing them doesn't read all of it.
+    r#"
+CREATE TABLE fts_rows(target TEXT PRIMARY KEY, space TEXT NOT NULL, row INTEGER NOT NULL);
+INSERT OR REPLACE INTO fts_rows(target, space, row) SELECT target, space, rowid FROM fts;
+CREATE INDEX fts_rows_space ON fts_rows(space);
+"#,
+    // 21: a run's own working copy on its node (`worktrees`), but for where
     // it is: the node's client adds that for its owner.
     r#"
 ALTER TABLE run_sandboxes ADD COLUMN worktree TEXT;

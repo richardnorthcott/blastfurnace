@@ -1180,6 +1180,15 @@ not and why, and what each level leaves open. When no level a node has
 meets a run's minimum, the refusal gives the reasons of those that would
 once they are ready (on Linux: install bubblewrap).
 
+A node that starts no programs for a run (it sends the thread to its AI and
+posts the answer, as an app can) offers one level: `none` by backend
+`no_programs` (`offer_node {runs_programs: false}`). There is nothing to
+isolate, so it meets every minimum except a policy of no network at all,
+since it still asks its AI. Its runs get an `enforced` with that backend,
+`ai_only`, and no files, credentials or caps. The node signs this claim and
+nobody else checks it, which its gaps say. Show the backend, not "no
+isolation".
+
 **Enforcement** is the node's: before a run it fetches the setting and the
 effective policy (`agent_policy`), picks the level (the setting's default
 if it has it, else its strongest, never below the minimum), and refuses
@@ -1228,7 +1237,9 @@ When a node's checkout (`cwd` or `repos` in `acp.json`, or `repos` in
 run works in a **copy** of its own on a **branch** of its own, never in the
 checkout. Two runs share no file and no branch. A folder that isn't in a
 repository, or a folder of one that its base commit doesn't have, is used
-itself, as before; a repository with no commits fails the run.
+itself, as before; a repository with no commits fails the run. A node that
+starts no programs (`no_programs`) has no copies, and its runs no
+`worktree`.
 
 - **What it starts from.** The commit the checkout is at (`HEAD`), without
   changes that aren't committed; or, when the node's owner says so, the

@@ -551,6 +551,55 @@ pub(crate) fn sandbox_id(run: &str) -> String {
     format!("iso_{}", run.trim_start_matches("r_"))
 }
 
+/// On a run this device has taken and offers no programs for
+/// (`offer_node {runs_programs: false}`): signs that as what was enforced,
+/// once.
+pub(crate) fn say_no_programs(c: &crate::Client, run: &str, space: &str) -> Result<()> {
+    use blastfurnace_proto::policy::NO_PROGRAMS;
+    let sess = c.require_session()?;
+    let mine = c.with_store(|st| {
+        let r = st.run(run)?;
+        let here = r.as_ref().and_then(|r| r.node.as_deref()) == Some(sess.device.as_str());
+        let said = st
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM run_sandboxes WHERE run = ?1",
+                [run],
+                |q| q.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)?;
+        let offers = st
+            .nodes(&sess.account, Some(space))?
+            .into_iter()
+            .find(|n| n.device == sess.device)
+            .map(|n| n.isolation)
+            .unwrap_or_default();
+        Ok(here && !said && offers.len() == 1 && offers[0].backend == NO_PROGRAMS)
+    })?;
+    if !mine {
+        return Ok(());
+    }
+    let mut enforced = Enforced::expected(Level::None, NO_PROGRAMS, &Policy::default());
+    enforced.gaps.push(Gap::new("max_minutes: not enforced"));
+    c.submit_now(
+        space,
+        blastfurnace_proto::Op::RunSandbox {
+            run: run.into(),
+            sandbox: sandbox_id(run),
+            name: "This node (runs no programs)".into(),
+            local: true,
+            state: "gone".into(),
+            ends_at: None,
+            skills: vec![],
+            left: None,
+            enforced: Some(enforced),
+            // Nothing works in a folder, so there is no copy.
+            worktree: None,
+        },
+    )?;
+    Ok(())
+}
+
 /// When dropped (the agent has ended), looks at what the run left in its
 /// working copy and says that its isolation is gone.
 pub struct Gone<'a> {
