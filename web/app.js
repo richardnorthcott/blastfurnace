@@ -75,7 +75,7 @@ async function go(button, f) {
   if (button) button.disabled = true;
   try { await f(); await refresh(); } catch (err) { fail(err); } finally { if (button) button.disabled = false; }
 }
-const app = { api, send, sendAll, person, open: (post) => to(`p/${post}`), go, fail };
+const app = { api, send, sendAll, person, open: (post) => to(`p/${post}`), go, fail, patchOf: (run) => patchOf(run) };
 
 // --- small pieces --------------------------------------------------------------
 
@@ -131,6 +131,8 @@ function fileView(f) {
   })();
   return el("figure", {}, img, el("figcaption", {}, label));
 }
+// The patch a run's node attached to its answer.
+const patchOf = (run) => run.result_comment && (state.detail?.attachments || []).find((a) => a.target === run.result_comment && a.file.mime === "text/x-patch")?.file.id;
 const filesOf = (target) => {
   const list = (state.detail.attachments || []).filter((a) => a.target === target);
   return list.length ? el("div", { class: "files" }, list.map((a) => fileView(a.file))) : null;
@@ -424,7 +426,10 @@ function heading(title, sub, { back } = {}) {
 // News came: the side and this page, unless someone is writing in it.
 async function refresh() {
   await loadSpaces();
-  const busy = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker");
+  const busy = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker")
+    // Remarks being written, and a patch being read, would be lost.
+    || document.querySelector("#view .remarks li, #view .changes[open]")
+    || [...document.querySelectorAll("#view textarea")].some((x) => x.value.trim());
   if (busy && busy.value) { state.stale = true; return; }
   state.stale = false;
   const v = $("view"), top = v.scrollTop, end = v.scrollHeight - v.clientHeight - top < 60;

@@ -90,6 +90,7 @@ All notable changes are recorded here. The format follows
   `GET /v1/view/space/{space}/members` are new, and `GET /v1/view/spaces`
   says where to wait for news from (`seq`) and who a direct message is with
   (`people`).
+
 #### The protocol and the server
 
 - **A working copy for each run** (`worktrees`): a run on a node whose
