@@ -343,8 +343,11 @@ impl Drop for Wrapper {
     }
 }
 
-/// The agent's own program's folder when it sits in the node's home folder
-/// (an install under `~/.local`, say), so it can still be read.
+/// The agent's own program's folder when it sits where runs can't read
+/// (the node's home folder, other home folders, volumes, temporary
+/// folders), so it can still be read. Under the home folder, two levels up
+/// from the program covers `bin/` and `versions/x/`, never the home folder
+/// itself.
 pub fn program_dir(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
     let p = Path::new(program);
     let found = if p.is_absolute() {
@@ -356,13 +359,17 @@ pub fn program_dir(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
             .find(|c| c.is_file())
     }?;
     let real = found.canonicalize().ok()?;
-    let home = std::env::var_os("HOME").map(PathBuf::from)?.canonicalize().ok()?;
-    if !real.starts_with(&home) {
-        return None;
+    let home = std::env::var_os("HOME").and_then(|h| PathBuf::from(h).canonicalize().ok());
+    if let Some(home) = home.filter(|h| real.starts_with(h)) {
+        let dir = real.parent()?.parent()?.to_path_buf();
+        return (dir != home && dir.starts_with(&home)).then_some(dir);
     }
-    // Two levels up from the binary covers bin/ and versions/x/.
-    let dir = real.parent()?.parent()?.to_path_buf();
-    (dir != home).then_some(dir)
+    let hidden = ["/Users", "/home", "/Volumes", "/private/var/folders", "/var/folders"];
+    if hidden.iter().any(|h| real.starts_with(h)) {
+        let dir = real.parent()?.to_path_buf();
+        return (dir.components().count() > 3).then_some(dir);
+    }
+    None
 }
 
 /// `p` with the node's home folder written `~`, for what a run shows.

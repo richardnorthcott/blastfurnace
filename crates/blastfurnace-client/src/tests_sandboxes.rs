@@ -124,6 +124,9 @@ fn world(usd_month: Value) -> World {
                "base": boat, "limits": {"usd_month": usd_month, "minutes_per_run": 120, "running": 5}}),
     );
     let provider = text(&p["id"]);
+    for c in [&aiko, &ken, &builder] {
+        ok(c, json!({"action": "sync"}));
+    }
     World {
         url,
         srv,
@@ -364,7 +367,7 @@ fn a_restart_an_unclear_create_and_failed_deletions_leave_nothing_behind() {
     assert!(w.fake.live().is_empty());
     assert_eq!(w.fake.creates.lock().unwrap().len(), 1);
     // One made by a crash we never recorded: deleted.
-    let instance = w.srv.with_store(blastfurnace_server::sandboxes::instance).unwrap();
+    let instance = w.srv.with_store(|s| blastfurnace_server::sandboxes::instance(s)).unwrap();
     let orphan = w.fake.plant(
         [
             ("blastfurnace.server".to_string(), instance),
@@ -414,7 +417,7 @@ fn starts_that_must_be_refused_are() {
     assert_eq!(c["can_start"], false);
     // An agent can't start a paid one unless the provider allows it.
     let e = w.start(&w.builder, json!({})).unwrap_err();
-    assert!(e.to_string().contains("gents"), "{e}");
+    assert!(e.to_string().contains("agent"), "{e}");
     // No network: an agent in a cloud sandbox needs its AI.
     let e = w.start(&w.aiko, json!({"network": "none"})).unwrap_err();
     assert!(e.to_string().contains("network"), "{e}");
@@ -448,7 +451,8 @@ fn starts_that_must_be_refused_are() {
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_start", "arguments":
             {"space": w.space, "ask": "x", "agents": ["builder"], "sandbox": {"provider": w.provider}}}}),
     );
-    assert!(mcp.to_string().contains("gents may not"), "{mcp}");
+    let mcp = format!("{mcp:?}");
+    assert!(mcp.contains("gents may not"), "{mcp}");
     // When the admin allows agents, the person's run they work on is who asked.
     ok(
         &w.aiko,
@@ -554,7 +558,9 @@ fn isolation_floors_policies_and_refusals() {
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_policy_set",
             "arguments": {"agent": "@builder", "space": w.space, "network": "open"}}}),
     );
-    assert!(mcp.to_string().contains("gents may not") || mcp.to_string().contains("person"), "{mcp}");
+    let mcp = format!("{mcp:?}");
+    // Not even offered as a tool over MCP.
+    assert!(mcp.contains("no tool called agent_policy_set"), "{mcp}");
     // A member who isn't an admin can't either.
     let e = err(
         &w.ken,
