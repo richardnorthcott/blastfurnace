@@ -122,6 +122,17 @@ fn comment_row(c: &Connection, id: &str) -> Result<Option<CommentRow>> {
     .optional()?)
 }
 
+/// Takes a post's or comment's words out of the search index. By row id:
+/// `target` isn't indexed there, so looking for it reads the whole index.
+pub(crate) fn fts_drop(c: &Connection, target: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM fts WHERE rowid = (SELECT row FROM fts_rows WHERE target = ?1)",
+        [target],
+    )?;
+    c.execute("DELETE FROM fts_rows WHERE target = ?1", [target])?;
+    Ok(())
+}
+
 pub(crate) fn fts_set(
     c: &Connection,
     target: &str,
@@ -130,11 +141,15 @@ pub(crate) fn fts_set(
     title: &str,
     body: &str,
 ) -> Result<()> {
-    c.execute("DELETE FROM fts WHERE target = ?1", [target])?;
+    fts_drop(c, target)?;
     if !(title.is_empty() && body.is_empty()) {
         c.execute(
             "INSERT INTO fts(target, post, space, title, body) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![target, post, space, title, body],
+        )?;
+        c.execute(
+            "INSERT INTO fts_rows(target, space, row) VALUES (?1, ?2, ?3)",
+            params![target, space, c.last_insert_rowid()],
         )?;
     }
     Ok(())
@@ -1189,14 +1204,14 @@ fn apply(
                             "UPDATE comments SET deleted = 2, body = '', card = NULL WHERE id = ?1",
                             [id],
                         )?;
-                        c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
+                        fts_drop(c, id)?;
                         c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;
                     }
                     c.execute(
                         "UPDATE comments SET deleted = 2, kind = 'moved', body = ?2 WHERE id = ?1",
                         params![from_comment, title],
                     )?;
-                    c.execute("DELETE FROM fts WHERE target = ?1", [from_comment])?;
+                    fts_drop(c, from_comment)?;
                     c.execute(
                         "UPDATE posts SET comment_count = max(0, comment_count - ?2) WHERE id = ?1",
                         params![from_post, rows.len() as i64],
@@ -2948,7 +2963,7 @@ fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
         "DELETE FROM opened WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = opened.id AND e.redacted = 1)",
         [],
     )?;
-    c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
+    fts_drop(c, id)?;
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;
     c.execute("DELETE FROM versions WHERE target = ?1", [id])?;
     c.execute("DELETE FROM reactions WHERE target = ?1", [id])?;

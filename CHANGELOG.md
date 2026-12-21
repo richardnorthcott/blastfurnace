@@ -50,6 +50,9 @@ All notable changes are recorded here. The format follows
   `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`. A
   cloud sandbox gets the server's AI key only if an admin sets the
   provider's `allow_ai_key` (default false).
+- Fixed: every post, comment, edit and delete read the whole search index,
+  so writing (and an app's first sync) got slower as a library grew. Engine
+  migration 20 keeps where each one's words are.
 - Nodes that run no programs: `offer_node {runs_programs: false}` offers
   the backend `no_programs`, which meets any minimum isolation level.
   Fixed: a sandbox whose run arrived a moment after the server first looked
