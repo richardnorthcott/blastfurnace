@@ -562,6 +562,8 @@ fn skills_request(args: &[String]) -> Result<Option<Value>> {
 fn main() {
     let cli = Cli::parse();
     let home = cli.home.unwrap_or_else(default_home);
+    // Agents run in their own folder, where a relative one means another.
+    let home = std::path::absolute(&home).unwrap_or(home);
     let interactive = cli.args.is_empty()
         && std::io::IsTerminal::is_terminal(&std::io::stdin())
         && std::io::IsTerminal::is_terminal(&std::io::stdout());

@@ -50,6 +50,11 @@ All notable changes are recorded here. The format follows
   `sandbox=`, `sandbox_image=`, `sandbox_command=`, `sandbox_env=`. A
   cloud sandbox gets the server's AI key only if an admin sets the
   provider's `allow_ai_key` (default false).
+- Nodes that run no programs: `offer_node {runs_programs: false}` offers
+  the backend `no_programs`, which meets any minimum isolation level.
+  Fixed: a sandbox whose run arrived a moment after the server first looked
+  waited two minutes; `blastfurnace --home` with a relative folder failed
+  every isolated run; the container stand-in script.
 - **Agent isolation** (`isolation`): every run on a node is kept apart by
   the operating system at a level (`none`, `account`, `process`,
   `container`, `vm`, `cloud`); new servers use the strongest a node can

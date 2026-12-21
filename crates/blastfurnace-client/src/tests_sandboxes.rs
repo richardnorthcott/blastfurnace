@@ -1032,6 +1032,153 @@ fn a_nodes_own_isolation_is_no_sandbox() {
     assert_eq!(r["enforced"]["isolation"]["backend"], "sandbox-exec");
 }
 
+/// The server looks for a run that hasn't arrived yet every second or so,
+/// not only when the reservation runs out two minutes later.
+#[test]
+fn a_run_that_arrives_after_the_first_look_starts_at_once() {
+    let w = world(json!(5.0));
+    let run = run_of(&w.start(&w.ken, json!({})).unwrap());
+    let set = |r: &str| {
+        w.srv
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE srv_sandboxes SET run = ?1, next_at = 0", [r])?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    let row = || {
+        w.srv
+            .with_store(|s| {
+                Ok(s.conn()
+                    .query_row("SELECT id, phase, next_at FROM srv_sandboxes", [], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    })?)
+            })
+            .unwrap()
+    };
+    // As if the server looked before the run's event came.
+    set("r_notyet");
+    let id = row().0;
+    manager::step(&w.srv, &id).unwrap();
+    let (_, phase, next) = row();
+    assert_eq!(phase, "reserved");
+    assert!(
+        next <= blastfurnace_proto::now_ms() + 2000,
+        "waits too long"
+    );
+    set(&run);
+    manager::step(&w.srv, &id).unwrap();
+    assert_ne!(row().1, "reserved");
+}
+
+/// An app that only asks its AI and posts the answer says so: it meets a
+/// high minimum without claiming a sandbox, and its runs show it.
+#[test]
+fn a_node_that_runs_no_programs_says_so() {
+    let w = world(json!(null));
+    ok(
+        &w.aiko,
+        json!({"action": "isolation_set", "minimum": "container"}),
+    );
+    ok(
+        &w.ken,
+        json!({"action": "offer_node", "name": "Mac", "runners": ["claude-code"], "space": w.space,
+               "runs_programs": false}),
+    );
+    ok(&w.aiko, json!({"action": "sync"}));
+    let check = ok(
+        &w.aiko,
+        json!({"action": "sandbox_check", "space": w.space, "agents": ["builder"]}),
+    );
+    assert_eq!(check["can_start"], true, "{check}");
+    let placed = json!({"level": "none", "backend": "no_programs"});
+    assert_eq!(check["enforced_preview"]["isolation"], placed, "{check}");
+    let run = run_of(&ok(
+        &w.ken,
+        json!({"action": "agent_start", "space": w.space, "ask": "x", "agents": ["builder"], "node": "here"}),
+    ));
+    let find = |c: &Client| {
+        ok(c, json!({"action": "sync"}));
+        ok(c, json!({"action": "runs", "space": w.space}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == run)
+            .unwrap()
+            .clone()
+    };
+    let r = find(&w.ken);
+    assert!(r.get("enforced").is_none_or(Value::is_null), "{r}");
+    for _ in 0..2 {
+        ok(
+            &w.ken,
+            json!({"action": "run", "run": run, "post": r["post"], "agent": "builder",
+                   "state": "running", "node": "here"}),
+        );
+    }
+    let r = find(&w.aiko);
+    assert_eq!(r["enforced"]["isolation"], placed, "{r}");
+    assert!(r.get("sandbox").is_none_or(Value::is_null), "{r}");
+}
+
+/// `scripts/fake-container.sh` takes a whole job, as RUNNING.md says.
+#[cfg(unix)]
+#[test]
+fn the_container_stand_in_takes_a_job() {
+    use crate::sandbox::{
+        container::{Containers, Engine},
+        job, Provider, Spec,
+    };
+    let bin = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/fake-container.sh"
+    );
+    let c = Containers::new(Engine::Docker, bin, "any", &blastfurnace_proto::new_id("d"));
+    // It answers when it has no containers yet.
+    c.check().unwrap();
+    let id = c
+        .create(&Spec {
+            tag: "one".into(),
+            cpus: 1.0,
+            memory_gb: 1.0,
+            lifetime_s: 60,
+            offline: false,
+            ..Default::default()
+        })
+        .map_err(|_| "refused")
+        .unwrap();
+    let handle = job::prepare(
+        &c,
+        &id,
+        &job::Job {
+            skills: vec![],
+            code: None,
+            prompt: "make a note".into(),
+            command: "cat > note.txt; echo done".into(),
+            env: vec![],
+        },
+    )
+    .unwrap();
+    for _ in 0..500 {
+        if c.poll(&id, &handle).unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let work = job::collect(&c, &id).unwrap();
+    c.stop(&id).unwrap();
+    c.delete(&id, None).unwrap();
+    assert!(
+        format!("{work:?}").contains("note.txt"),
+        "its work didn't come out: {work:?}"
+    );
+}
+
 /// An admin key can't loosen isolation or touch what costs money: not at
 /// its routes, and not if it ever got past the fence around
 /// `/v1/admin/`.
