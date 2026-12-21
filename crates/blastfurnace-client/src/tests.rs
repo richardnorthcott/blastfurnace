@@ -1089,6 +1089,20 @@ fn a_browser_signs_its_own_posts_and_reads_through_views() {
     let (code, t) = get(&format!("/v1/view/post/{post}"), &token);
     assert_eq!(code, 200);
     assert_eq!(t["body"], "Signed in the browser");
+    // A long back and forth: as many levels as the page asks for.
+    let mut parent = ok(
+        &mac,
+        json!({"action": "comment", "post": post, "body": "Level 0"}),
+    )["comment"]
+        .clone();
+    for i in 1..6 {
+        parent = ok(&mac, json!({"action": "comment", "post": post, "parent": parent, "body": format!("Level {i}")}))["comment"].clone();
+    }
+    let (_, t) = get(&format!("/v1/view/post/{post}"), &token);
+    assert_eq!(t["comments"].as_array().unwrap().len(), 4);
+    assert_eq!(t["comments"][3]["hidden_replies"], 2);
+    let (_, t) = get(&format!("/v1/view/post/{post}?depth=64"), &token);
+    assert_eq!(t["comments"][5]["body"], "Level 5");
 
     let (_, f) = get(&format!("/v1/view/feed?whole=true&space={space}"), &token);
     assert_eq!(f["posts"][0]["body"], "Signed in the browser");

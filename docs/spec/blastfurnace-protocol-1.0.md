@@ -1955,7 +1955,7 @@ and reaches only paths under `/v1/admin/` (see [protocol/admin.md](../protocol/a
 
 *Feature: `view`.* For clients that keep no replica, such as the web
 client: `GET /v1/view/spaces`, `GET /v1/view/feed?space=&before=&limit=`
-and `GET /v1/view/post/{post}` answer what an app would build from its
+and `GET /v1/view/post/{post}?focus=&depth=` answer what an app would build from its
 replica. Version 2 adds `GET /v1/view/lanes` (what needs the account, under
 its own mutes, noise settings, keywords and user groups),
 `GET /v1/view/search?q=` (posts and comments in the account's spaces) and

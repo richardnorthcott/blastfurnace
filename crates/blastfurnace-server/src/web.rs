@@ -365,13 +365,28 @@ async fn feed(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<FeedQ>) -
     ))
 }
 
-async fn tree(State(srv): State<Shared>, h: HeaderMap, Path(post): Path<String>) -> ApiResult {
+#[derive(Deserialize)]
+struct TreeQ {
+    /// Only this comment and what answers it.
+    focus: Option<String>,
+    /// How many levels of replies to give (4); deeper ones are counted in
+    /// `hidden_replies`.
+    depth: Option<i64>,
+}
+
+async fn tree(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(post): Path<String>,
+    Query(q): Query<TreeQ>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let out = blocking(move || {
         srv.with_store(|s| {
             // Posts and comments a connector, integration or hook wrote carry `via`.
             crate::integrations::sync_via(s)?;
-            let mut v = serde_json::to_value(s.tree(&a.account, &post, None, None)?)?;
+            let mut v =
+                serde_json::to_value(s.tree(&a.account, &post, q.focus.as_deref(), q.depth)?)?;
             // Files on the post and its comments (`files.attachments`).
             v["attachments"] = serde_json::to_value(s.attachments(None, Some(&post), None)?)?;
             Ok(v)

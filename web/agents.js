@@ -56,28 +56,36 @@ export function readPatch(patch) {
 }
 
 // What a run changed, read when it's opened. `remark(path, line)` makes a
-// line something to remark on, when the run can be sent back.
+// line something to remark on, when the run can be sent back. Patches read
+// are kept (a file never changes), so a redrawn page shows them at once.
+const read = new Map();
 function changes(file, app, remark) {
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   let asked = false;
+  const fill = (text) => {
+    const files = readPatch(text);
+    const left = text.split("diff --git ", 1)[0].split("\n").filter((l) => l.startsWith("Left out: "));
+    box.replaceChildren(...files.map((f) => el("details", { class: "file", open: files.length <= 3 && f.lines.length <= 400 },
+      el("summary", {}, el("code", {}, f.path), " ", WHAT[f.what] ? el("span", { class: "tag" }, WHAT[f.what]) : null,
+        el("span", { class: "muted small" }, f.what === "renamed" ? ` was ${f.old} ` : " ", `+${f.add} −${f.del}`)),
+      el("div", { class: "patch" }, f.lines.slice(0, 2000).map((l) => (l.kind === "at"
+        ? el("div", { class: "at" }, l.text)
+        : el("div", { class: l.kind },
+          remark ? el("button", { class: "n", title: "Remark on this line", "aria-label": `Remark on line ${l.n}`, onclick: () => remark(l.side === "old" ? f.old || f.path : f.path, l) }, l.n) : el("span", { class: "n" }, l.n),
+          el("code", {}, `${{ add: "+", del: "−" }[l.kind] || " "} ${l.text}`)))),
+        f.lines.length > 2000 ? el("p", { class: "muted" }, `${f.lines.length - 2000} more lines. Save the file to see them all.`) : null))),
+      ...left.map((l) => el("p", { class: "muted small" }, l)));
+    if (!box.childNodes.length) box.append(el("p", { class: "muted" }, "Nothing changed."));
+  };
+  if (read.has(file)) { asked = true; fill(read.get(file)); }
   return el("details", { class: "changes", ontoggle: async (e) => {
     if (asked || !e.target.open) return;
     asked = true;
     try {
       const text = await (await app.api("GET", `/v1/files/${encodeURIComponent(file)}`, undefined, { raw: true })).text();
-      const files = readPatch(text);
-      const left = text.split("diff --git ", 1)[0].split("\n").filter((l) => l.startsWith("Left out: "));
-      box.replaceChildren(...files.map((f) => el("details", { class: "file", open: files.length <= 3 && f.lines.length <= 400 },
-        el("summary", {}, el("code", {}, f.path), " ", WHAT[f.what] ? el("span", { class: "tag" }, WHAT[f.what]) : null,
-          el("span", { class: "muted small" }, f.what === "renamed" ? ` was ${f.old} ` : " ", `+${f.add} −${f.del}`)),
-        el("div", { class: "patch" }, f.lines.slice(0, 2000).map((l) => (l.kind === "at"
-          ? el("div", { class: "at" }, l.text)
-          : el("div", { class: l.kind },
-            remark ? el("button", { class: "n", title: "Remark on this line", "aria-label": `Remark on line ${l.n}`, onclick: () => remark(l.side === "old" ? f.old || f.path : f.path, l) }, l.n) : el("span", { class: "n" }, l.n),
-            el("code", {}, `${{ add: "+", del: "−" }[l.kind] || " "} ${l.text}`)))),
-          f.lines.length > 2000 ? el("p", { class: "muted" }, `${f.lines.length - 2000} more lines. Save the file to see them all.`) : null))),
-        ...left.map((l) => el("p", { class: "muted small" }, l)));
-      if (!box.childNodes.length) box.append(el("p", { class: "muted" }, "Nothing changed."));
+      if (read.size >= 20) read.delete(read.keys().next().value);
+      read.set(file, text);
+      fill(text);
     } catch (err) { asked = false; e.target.open = false; app.fail(err); }
   } }, el("summary", {}, "What changed"), box);
 }

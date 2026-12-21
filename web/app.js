@@ -73,7 +73,7 @@ const fail = (err) => { console.error(err); say(err.message || String(err), true
 // Runs what a button does: once at a time, then shows what came of it.
 async function go(button, f) {
   if (button) button.disabled = true;
-  try { await f(); await refresh(); } catch (err) { fail(err); } finally { if (button) button.disabled = false; }
+  try { await f(); await refresh(button?.closest?.("[data-run]")); } catch (err) { fail(err); } finally { if (button) button.disabled = false; }
 }
 const app = { api, send, sendAll, person, open: (post) => to(`p/${post}`), go, fail, patchOf: (run) => patchOf(run) };
 
@@ -385,6 +385,7 @@ const VIEWS = { needs: viewNeeds, all: viewFeed, s: viewFeed, agents: viewAgents
 // later one.
 async function show() {
   keepDraft();
+  $("news").hidden = true;
   const turn = ++state.turn;
   const at = where();
   document.body.classList.remove("side");
@@ -423,20 +424,22 @@ function heading(title, sub, { back } = {}) {
   $("back").onclick = () => to(back || "needs");
 }
 
-// News came: the side and this page, unless someone is writing in it.
-async function refresh() {
+// News came: the side and this page, unless someone is writing in it (then a
+// line says there's news). `done` is the run whose buttons were just used.
+async function refresh(done) {
   await loadSpaces();
-  const on = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker");
-  // Anything half written, the menu in use, and a patch being read.
-  const busy = on?.value || on?.matches(".picker, select")
-    || document.querySelector("#view .remarks li, #view .changes[open]")
-    || [...document.querySelectorAll("#view textarea")].some((x) => x.value.trim());
-  if (busy) { state.stale = true; return; }
-  state.stale = false;
+  const writing = (q) => [...document.querySelectorAll(q)].some((x) => !done?.contains(x) && (x.tagName === "LI" || x.value.trim()));
+  let on = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker");
+  if (done?.contains(on)) on = null;
+  // Anything half written, and the menu in use.
+  state.stale = Boolean(on?.value || on?.matches(".picker, select") || writing("#view .remarks li, #view textarea"));
+  $("news").hidden = !state.stale;
+  if (state.stale) return;
   const v = $("view"), top = v.scrollTop, end = v.scrollHeight - v.clientHeight - top < 60;
-  const open = new Set([...v.querySelectorAll("[data-run] details[open]")].map((d) => d.closest("[data-run]").dataset.run));
+  const folds = () => [...v.querySelectorAll("[data-run]")].flatMap((r) => [...r.querySelectorAll("details")].map((d, i) => [`${r.dataset.run} ${i}`, d]));
+  const were = new Map(folds().map(([k, d]) => [k, d.open]));
   await draw(where(), state.turn);
-  for (const d of v.querySelectorAll("[data-run] details")) if (open.has(d.closest("[data-run]").dataset.run)) d.open = true;
+  for (const [k, d] of folds()) if (were.has(k)) d.open = were.get(k);
   v.scrollTop = end && (where().kind === "p" || v.querySelector(".chat")) ? v.scrollHeight : top;
 }
 $("view").addEventListener("focusout", () => { if (state.stale) setTimeout(() => refresh().catch(fail), 200); });
@@ -564,7 +567,7 @@ async function viewAgents(_, now) {
 }
 
 async function viewPost(id, now) {
-  const d = await api("GET", `/v1/view/post/${enc(id)}`);
+  const d = await api("GET", `/v1/view/post/${enc(id)}?depth=64`);
   if (!now()) return null;
   const first = !state.detail;
   // What was new when you came stays marked while you're here.
@@ -587,7 +590,7 @@ async function viewPost(id, now) {
   const comment = (x) => (x.deleted && !x.replies ? null : el("li", { id: `c-${x.id}`, class: `${x.kind === "system" ? "system" : ""} ${news.has(x.id) ? "new" : ""} d${Math.min(x.depth, 6)}` },
     x.deleted ? el("p", { class: "muted small" }, "Deleted") : [
       el("div", { class: "row" }, person(x.author), el("span", { class: "muted small" }, when(x.created_at), x.edited_at ? " · edited" : ""), x.id === d.answer ? el("span", { class: "tag ok" }, "Answer") : null),
-      words(x.body), cardView(x.card, x), filesOf(x.id), x.moved_to ? el("a", { href: `#p/${x.moved_to}`, class: "small" }, "This went on in its own post") : null,
+      words(x.body), cardView(x.card, x), filesOf(x.id), x.hidden_replies ? el("p", { class: "muted small" }, `${x.hidden_replies} more below, too deep to show here`) : null, x.moved_to ? el("a", { href: `#p/${x.moved_to}`, class: "small" }, "This went on in its own post") : null,
       tools(x, x.author, x.body, false)]));
   // Read on this device: read everywhere.
   if (!document.hidden && c.activity_seq > d.seen_seq) {
