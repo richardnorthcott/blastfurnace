@@ -304,6 +304,53 @@ pub struct ReviewAt {
     pub t_ms: Option<u64>,
 }
 
+/// A remark on lines of a run's diff (feature `run.diff`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewNote {
+    /// The file, as the diff names it.
+    pub path: String,
+    /// The line, from 1, in the file as `side` has it.
+    pub line: u32,
+    /// The last line, when it's about several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    /// `new` (the run's version) or `old` (before it).
+    #[serde(default = "side_new")]
+    pub side: String,
+    pub text: String,
+}
+
+fn side_new() -> String {
+    "new".into()
+}
+
+/// Remarks in one review.
+pub const MAX_REVIEW_NOTES: usize = 50;
+
+impl ReviewNote {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.path.is_empty()
+                && self.path.len() <= 1024
+                && !self.path.chars().any(char::is_control),
+            "a remark's path is a file in the diff"
+        );
+        ensure!(
+            self.line >= 1 && self.end_line.is_none_or(|e| e >= self.line),
+            "a remark's lines count from 1, the last not before the first"
+        );
+        ensure!(
+            matches!(self.side.as_str(), "new" | "old"),
+            "a remark's side is new or old"
+        );
+        ensure!(
+            !self.text.trim().is_empty() && self.text.len() <= 4000,
+            "a remark is 1 to 4000 bytes"
+        );
+        Ok(())
+    }
+}
+
 impl ReviewAt {
     pub fn is_empty(&self) -> bool {
         self.check.is_none() && self.evidence.is_none() && self.t_ms.is_none()
@@ -343,6 +390,12 @@ pub struct RunArtifact {
     pub post: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// A file (`f_…`) attached to `comment` (or `post`), and its SHA-256
+    /// (feature `run.diff`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// The kinds of artifact a run may report.
@@ -439,6 +492,19 @@ impl RunArtifact {
         ensure!(
             self.url.is_some() || self.post.is_some() || self.comment.is_some(),
             "an artifact needs a url, post or comment"
+        );
+        self.file.as_deref().map(check_id).transpose()?;
+        ensure!(
+            self.file.is_none() || self.post.is_some() || self.comment.is_some(),
+            "an artifact's file is one attached to its comment or post"
+        );
+        ensure!(
+            self.sha256.as_ref().is_none_or(|h| {
+                self.file.is_some()
+                    && h.len() == 64
+                    && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            }),
+            "sha256 is the file's, as 64 lowercase hex digits"
         );
         Ok(())
     }
@@ -752,6 +818,10 @@ pub enum Op {
         /// a piece of its evidence and a time in it (feature `run.checks`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<ReviewAt>,
+        /// With `sent_back`: remarks on lines of the run's diff (feature
+        /// `run.diff`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<ReviewNote>,
     },
     /// Record a check on a run, or change one (by `check`): a test, build,
     /// lint or UI walkthrough and its evidence (feature `run.checks`). By
@@ -1226,9 +1296,11 @@ impl Op {
                 .map(|x| &mut x.text)
                 .chain(summary.iter_mut())
                 .collect(),
-            Op::RunReview { note, .. } | Op::CommissionReview { note, .. } => {
-                note.iter_mut().collect()
-            }
+            Op::RunReview { note, notes, .. } => note
+                .iter_mut()
+                .chain(notes.iter_mut().flat_map(|n| [&mut n.path, &mut n.text]))
+                .collect(),
+            Op::CommissionReview { note, .. } => note.iter_mut().collect(),
             Op::CommissionSet { title, brief, .. } => vec![title, brief],
             Op::RunCheck {
                 name,
@@ -1816,8 +1888,15 @@ impl Op {
                 note,
                 request_comment,
                 at,
+                notes,
             } => {
                 check_id(run)?;
+                ensure!(
+                    notes.is_empty()
+                        || (*verdict == ReviewVerdict::SentBack && notes.len() <= MAX_REVIEW_NOTES),
+                    "a review has up to 50 remarks, and only when it sends the run back"
+                );
+                notes.iter().try_for_each(ReviewNote::validate)?;
                 request_comment.as_deref().map(check_id).transpose()?;
                 if let Some(a) = at {
                     ensure!(

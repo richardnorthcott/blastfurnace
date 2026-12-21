@@ -765,13 +765,14 @@ its result or sends it back.
 | `note` | string | omit when absent | a body |
 | `request_comment` | id | present exactly when `verdict` is `sent_back` | |
 | `at` | object | omit when absent; only with `sent_back` | *feature `run.checks`*: `{check?, evidence?, t_ms?}`, at least one member: `check` an id, `evidence` an integer 0 to 19, `t_ms` a non-negative integer; absent members omitted |
+| `notes` | array | omit when empty; only with `sent_back` | *feature `run.diff`*: at most 50 of `{path, line, end_line?, side, text}`: `path` 1 to 1024 bytes with no control characters, `line` an integer from 1, `end_line` not less than `line`, `side` `new` or `old` (`new` when absent), `text` 1 to 4000 bytes. `path` and `text` are words: sealed in an encrypted space |
 
 **`run_artifacts`** (*feature `floor`*): add what a run made.
 
 | Member | Type | Presence | Rules |
 | --- | --- | --- | --- |
 | `run` | id | always | |
-| `artifacts` | array | always | 1 to 20 of `{kind, title, url?, post?, comment?}`: `kind` one of `plan`, `screenshot`, `walkthrough`, `diff`, `change_post`, `file`; `title` a title-sized string (may be empty); `url` an `http://` or `https://` link of at most 2048 bytes; `post`, `comment` ids; at least one of `url`, `post`, `comment`; absent members omitted |
+| `artifacts` | array | always | 1 to 20 of `{kind, title, url?, post?, comment?, file?, sha256?}`: `kind` one of `plan`, `screenshot`, `walkthrough`, `diff`, `change_post`, `file`; `title` a title-sized string (may be empty); `url` an `http://` or `https://` link of at most 2048 bytes; `post`, `comment` ids; at least one of `url`, `post`, `comment`; `file` (*feature `run.diff`*) the id of a file attached to `comment`, else to `post`, and `sha256` its hash as 64 lowercase hex digits; absent members omitted |
 
 **`run_check`** (*feature `run.checks`*): record a check on a run (a test
 suite, build, lint, UI walkthrough…), or replace one with the same
@@ -1286,7 +1287,9 @@ each op says.
   the event's `ts`; `sent_back` records them too and sets the run's
   `state` to `queued` and its `request_comment` to the given one.
 - `run_artifacts`: adds each artifact not already on the run (equal in
-  every member); a run keeps at most 100.
+  every member); a run keeps at most 100. A host refuses a `file` that
+  isn't attached to the artifact's `comment` (else its `post`), or whose
+  `sha256` differs from the attached file's.
 - `run_check`: records the check, or replaces the check with the same
   id on the same run (keeping when it was first recorded); a check never
   moves to another run, and a run keeps at most 200 checks. A replica
@@ -1638,6 +1641,7 @@ the core ops whether or not it does.
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `run.checks` | `run_check`, `run_review.at`; verdicts, summaries and video evidence ([protocol/agents.md](../protocol/agents.md#run-checks-runchecks)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `run.diff` | `run_artifacts` `file` and `sha256`, `run_review.notes` ([protocol/agents.md](../protocol/agents.md#what-a-run-changed-rundiff)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `isolation` | `agent_policy_set`; `isolation` on `node_set`, `enforced` on `run_sandbox`: runs kept apart by the operating system, to each agent's policy ([protocol/agents.md](../protocol/agents.md#isolation-isolation)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `sandboxes` | `run_sandbox`: runs in machines of their own, deleted at the end ([protocol/agents.md](../protocol/agents.md#sandboxes-sandboxes)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |

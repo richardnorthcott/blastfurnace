@@ -1060,7 +1060,7 @@ impl Store {
         };
         let (mut ops, mut reviewed, mut refused) = (vec![], vec![], vec![]);
         for run in targets {
-            match self.plan_run_review(viewer, &run, word, note, None) {
+            match self.plan_run_review(viewer, &run, word, note, None, vec![]) {
                 Ok(p) => {
                     ops.extend(p.ops);
                     reviewed.push(run);

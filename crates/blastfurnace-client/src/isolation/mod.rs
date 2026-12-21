@@ -752,6 +752,14 @@ impl Drop for Gone<'_> {
 }
 
 impl Wrapper {
+    /// Hosts the agent asked for and the policy doesn't allow.
+    pub fn refused_hosts(&self) -> Vec<String> {
+        self._proxy
+            .as_ref()
+            .map(|p| p.refused())
+            .unwrap_or_default()
+    }
+
     /// Signs on the run what this node enforces, how it stands, and its
     /// working copy (but not where that is).
     pub fn announce(

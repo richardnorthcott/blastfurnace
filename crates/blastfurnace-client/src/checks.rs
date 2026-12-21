@@ -48,7 +48,13 @@ impl Client {
     /// One piece of evidence from a request: a file on this device
     /// (`local_file`, uploaded first), an `f_` id or file object (`file`),
     /// or a link (`url`). Fills in sha256, size and type from the upload.
-    fn evidence_from(&self, v: &Value) -> Result<CheckEvidence> {
+    fn evidence_from(&self, space: &str, v: &Value) -> Result<CheckEvidence> {
+        if ["local_file", "file", "poster"]
+            .iter()
+            .any(|k| !v[*k].is_null())
+        {
+            self.may_hold_files(space)?;
+        }
         let mut v = v.clone();
         let local = v
             .get("local_file")
@@ -106,15 +112,15 @@ impl Client {
         let sess = self.require_session()?;
         let run = s(r, "run")?;
         // Check the right to record before uploading anything.
-        self.with_store(|st| st.may_record_check(&sess.account, &sess.device, run))?;
+        let space = self.with_store(|st| st.may_record_check(&sess.account, &sess.device, run))?;
         let mut input = r.clone();
         let evidence: Vec<CheckEvidence> = match r.get("evidence") {
             None | Some(Value::Null) => vec![],
             Some(Value::Array(a)) => a
                 .iter()
-                .map(|e| self.evidence_from(e))
+                .map(|e| self.evidence_from(&space, e))
                 .collect::<Result<_>>()?,
-            Some(e) => vec![self.evidence_from(e)?],
+            Some(e) => vec![self.evidence_from(&space, e)?],
         };
         input["evidence"] = json!(evidence);
         if input.get("id").is_none() {
@@ -147,7 +153,8 @@ impl Client {
             o.remove("run");
             o.remove("check");
         }
-        let e = self.evidence_from(&ev)?;
+        let space = self.with_store(|st| st.may_record_check(&sess.account, &sess.device, run))?;
+        let e = self.evidence_from(&space, &ev)?;
         let mut evidence = c.evidence.clone();
         evidence.retain(|x| e.file.is_none() || x.file != e.file);
         evidence.push(e);

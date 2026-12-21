@@ -635,4 +635,62 @@ impl Eye {
         }
         Ok(out)
     }
+
+    /// Everything `work` has that `base` doesn't, committed or not, as one
+    /// patch. Comes after [`Eye::loose`], which filled our index with the
+    /// copy's last commit. Files over [`BIG`] that aren't committed, and
+    /// what's in submodules, are named and left out.
+    pub fn diff(&self, work: &Path, loose: &Loose, base: &str) -> Result<Diff> {
+        let mut out = Diff::default();
+        let mut names = vec![];
+        for p in loose.changed.iter().chain(&loose.new) {
+            match std::fs::symlink_metadata(work.join(p)) {
+                Ok(m) if m.is_dir() || m.len() > BIG => out.left_out.push(p.clone()),
+                _ => {
+                    names.extend_from_slice(p.as_bytes());
+                    names.push(0);
+                }
+            }
+        }
+        let mut c = git();
+        c.arg("--git-dir")
+            .arg(&self.dir)
+            .arg("--work-tree")
+            .arg(work)
+            .args(["update-index", "--add", "--remove", "-z", "--stdin"])
+            .current_dir(work);
+        run(c, Some(names), LONG)?.good()?;
+        out.patch = run(
+            self.git(&[
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--cached",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--find-renames",
+                "--ignore-submodules=all",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                base,
+                "--",
+            ]),
+            None,
+            LONG,
+        )?
+        .good()?;
+        Ok(out)
+    }
+}
+
+/// An uncommitted file bigger than this isn't put in a [`Diff`].
+const BIG: u64 = 1024 * 1024;
+
+/// What a run changed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Diff {
+    pub patch: Vec<u8>,
+    /// Changed files that aren't in it.
+    pub left_out: Vec<String>,
 }

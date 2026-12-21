@@ -565,6 +565,25 @@ fn dirty_and_ahead_count_files_and_commits_whatever_the_copys_index_says() {
         let r = t.finish(&n.c);
         // a.txt, src/b.txt, three, four; the ignored file isn't counted.
         assert_eq!((r.dirty, r.ahead), (4, 2), "{level:?}");
+        // The diff has all of it, committed or not.
+        let d = t.changed().lock().unwrap().take().unwrap();
+        let of = crate::diff::files(std::str::from_utf8(&d.patch).unwrap());
+        let of: Vec<(&str, &str)> = of
+            .iter()
+            .map(|f| (f["path"].as_str().unwrap(), f["status"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            of,
+            [
+                ("a.txt", "changed"),
+                ("four", "added"),
+                ("one", "added"),
+                ("src/b.txt", "deleted"),
+                ("three", "added"),
+                ("two", "added")
+            ],
+            "{level:?}"
+        );
         // On another branch, or on none.
         sh(
             &t.dir,

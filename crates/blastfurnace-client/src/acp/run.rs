@@ -265,6 +265,7 @@ pub fn work_lent(
     // this ends, however it ends.
     let gone: std::cell::RefCell<Option<crate::isolation::Gone<'_>>> = Default::default();
     let mut setup: Option<String> = None;
+    let mut changed = None;
     let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
         // Kept apart as the server's setting and the agent's policy say,
         // or refused (feature `isolation`).
@@ -284,6 +285,7 @@ pub fn work_lent(
                 ready.level(),
             )?,
         };
+        changed = copy.as_ref().map(|t| t.changed());
         let root = copy.as_ref().map_or(&checkout, |t| &t.dir);
         prompt = super::prompt(
             c,
@@ -429,8 +431,16 @@ pub fn work_lent(
         Ok(x) => x,
         Err(e) => {
             // Couldn't start, or the agent broke the protocol or quit.
+            let refused = gone.borrow().as_ref().map(|g| g.w.refused_hosts());
             drop(gone.take());
-            let mut text = format!("{} couldn't finish: {}", agent.display(), e.root_cause());
+            let mut why = e.root_cause().to_string();
+            if let Some(hosts) = refused.filter(|h| !h.is_empty()) {
+                why.push_str(&format!(
+                    ". It asked for {}, which this run may not reach: the node's owner can add hosts to BLASTFURNACE_AI_HOSTS, or a space admin to the agent's policy",
+                    hosts.join(", ")
+                ));
+            }
+            let mut text = format!("{} couldn't finish: {why}", agent.display());
             let ctx = e.to_string();
             if !ctx.trim().is_empty() && ctx != e.root_cause().to_string() {
                 text.push_str(&format!("\n\n```\n{}\n```", cut(ctx.trim(), 4000)));
@@ -456,7 +466,7 @@ pub fn work_lent(
             react(c, run, "👀", false);
             react(c, run, "❌", true);
             c.call(&json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
-                           "state": "failed", "summary": "The agent couldn't finish", "result_comment": posted["comment"]}))?;
+                           "state": "failed", "summary": cut(&blastfurnace_proto::firewall::redact(&format!("The agent couldn't finish: {why}")).0, 400), "result_comment": posted["comment"]}))?;
             return Ok(Outcome::Failed);
         }
     };
@@ -589,6 +599,14 @@ pub fn work_lent(
         reply["parent"] = json!(rc);
     }
     let posted = c.call(&reply)?;
+    // What it changed, for whoever reviews it (feature `run.diff`).
+    let diff = changed.and_then(|d| d.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let (Some(d), Some(at)) = (diff, posted["comment"].as_str()) {
+        match crate::diff::keep(c, &space, at, &d) {
+            Ok(a) => artifacts.extend(a),
+            Err(e) => eprintln!("acp: couldn't share what the run changed: {e:#}"),
+        }
+    }
     react(c, run, "👀", false);
     react(c, run, if ok { "✅" } else { "❌" }, true);
     let mut req = json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],

@@ -1823,6 +1823,8 @@ fn floor_pause_is_kept_and_reviews_requeue() {
                     url: Some("https://example.com/d".into()),
                     post: None,
                     comment: None,
+                    file: None,
+                    sha256: None,
                 }],
             },
         )
@@ -1841,6 +1843,7 @@ fn floor_pause_is_kept_and_reviews_requeue() {
                 note: None,
                 request_comment: rc.map(Into::into),
                 at: None,
+                notes: vec![],
             },
         )
     };

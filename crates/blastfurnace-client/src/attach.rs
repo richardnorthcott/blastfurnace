@@ -174,6 +174,17 @@ impl Client {
         }
     }
 
+    /// Refuses files for an encrypted space. Asked before anything is
+    /// uploaded: the server would hold the file readable until it refused
+    /// the event that names it, and a day after.
+    pub(crate) fn may_hold_files(&self, space: &str) -> Result<()> {
+        ensure!(
+            !self.space_is_e2ee(space)?,
+            "e2ee: files can't be attached in an end-to-end encrypted space yet (the server would hold them readable); nothing was sent"
+        );
+        Ok(())
+    }
+
     /// Signs one attach event per file on `target` (a post or comment).
     pub(crate) fn attach_files(
         &self,
@@ -183,6 +194,9 @@ impl Client {
         on: bool,
     ) -> Result<Vec<Value>> {
         let sess = self.require_session()?;
+        if on {
+            self.may_hold_files(space)?;
+        }
         let mut out = vec![];
         for v in files {
             let file = self.file_ref(&sess, v)?;
@@ -202,12 +216,15 @@ impl Client {
     /// The files given as `files` on a post or comment action, resolved
     /// (and uploaded, for paths) before the post or comment is signed, so
     /// a file that can't be sent stops it.
-    pub(crate) fn files_from_request(&self, r: &Value) -> Result<Vec<Value>> {
+    pub(crate) fn files_from_request(&self, space: &str, r: &Value) -> Result<Vec<Value>> {
         let given = match r.get("files") {
             None | Some(Value::Null) => return Ok(vec![]),
             Some(Value::Array(a)) => a.clone(),
             Some(v) => vec![v.clone()],
         };
+        if !given.is_empty() {
+            self.may_hold_files(space)?;
+        }
         let sess = self.require_session()?;
         given
             .iter()
@@ -361,13 +378,16 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
     let sess = c.require_session()?;
     match name {
         "file_upload" => {
+            let target = r["comment"].as_str().or(r["post"].as_str());
+            if let Some(t) = target {
+                c.may_hold_files(&c.space_of_target(t)?)?;
+            }
             let mut up = c.file_upload(
                 &sess,
                 s(r, "local_file")?,
                 r["name"].as_str(),
                 r["mime"].as_str(),
             )?;
-            let target = r["comment"].as_str().or(r["post"].as_str());
             if let Some(t) = target {
                 let space = c.space_of_target(t)?;
                 let done = c.attach_files(&space, t, &[up["file"].clone()], true)?;

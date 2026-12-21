@@ -485,6 +485,7 @@ fn statuses_in_order() {
             note: None,
             request_comment: None,
             at: None,
+            notes: vec![],
         },
     );
     t.go(ev);

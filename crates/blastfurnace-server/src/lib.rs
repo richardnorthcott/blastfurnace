@@ -608,6 +608,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("rest.writes", 1),
     ("roles", 1),
     ("run.checks", 1),
+    ("run.diff", 1),
     ("runs", 1),
     ("sandboxes", 1),
     ("saved", 2),

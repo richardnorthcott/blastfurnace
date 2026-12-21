@@ -78,12 +78,39 @@ When the run is next `done` (or retried), the review starts over.
 **Artifacts.** A node or agent adds what a run made with `run_artifacts`
 (or `artifacts` on the `run` action, sent with a step update):
 `{kind: plan|screenshot|walkthrough|diff|change_post|file, title, url?,
-post?, comment?}`, at least one of url (http or https), post or comment
-(in the space); up to 20 at a time and 100 a run, duplicates ignored.
+post?, comment?, file?, sha256?}`, at least one of url (http or https),
+post or comment (in the space); up to 20 at a time and 100 a run,
+duplicates ignored. `file` is a file attached to the artifact's comment (or
+post), with its SHA-256.
 Forge Floor adds the result comment (`{kind: "result", title: "Result",
 comment}`) and Change posts made since the run started that name the run
-id, or that the agent made and that name the run's post. Attached files
-will be listed as `file` artifacts once a store for them exists.
+id, or that the agent made and that name the run's post.
+
+#### What a run changed (`run.diff`)
+
+When a run that worked in [its own copy](#working-copies-worktrees) ends
+with an answer, its node attaches everything the copy has that its base
+commit doesn't, committed or not, to that answer as one Git patch
+(`changes.patch`, type `text/x-patch`), and adds a `diff` artifact naming
+the file: `{kind: "diff", title: "3 files, +10 −2", comment, file,
+sha256}`. Whoever reads the thread can read it. An agent that works
+elsewhere uploads a patch, attaches it to its comment and adds the same
+artifact with `run`. Secrets in the patch are redacted before it leaves the
+machine. Uncommitted files over 1 MB, submodules, and whole files past 8 MB
+of patch are left out and named in lines `Left out: <path>` before the
+first `diff --git`. In an end-to-end encrypted space no patch is sent: the
+server would hold it readable.
+
+`run_diff` reads the run's latest one, checked against the signed SHA-256:
+`files` is `[{path, old_path?, status: added|changed|deleted|renamed,
+added, removed, binary?}]`. A run sent back and finished again adds a new
+artifact; the last is the run as it stands.
+
+Sending a run back can carry remarks on its lines: `notes` on `run_review`,
+up to 50 of `{path, line, end_line?, side: new|old, text}` (`side` is `new`
+when left out; lines count from 1 in the file as that side has it). They
+are in the signed event, and written into the request comment, which is
+what the agent reads.
 
 **Runner.** From the node's first runner: `claude-code`, `codex`, `t3`;
 the server's own AI (`claude`, `openai-compatible`, …) and runs on no node
@@ -98,7 +125,8 @@ Client actions and their answers:
 | `runs {space?, state?, agent?, mine?, node?, limit?, before?}` | `[run]`, newest activity first. `agent`: id or handle; `mine`: runs you asked for; `node`: a device id or `"here"`; `limit` 1 to 200 (50); `before`: the last run's `seq`, for the next page |
 | `run_control {run, do, node?}` | `{run, state, events, pending}` |
 | `agent_start {space, ask, agents, node?, title?, post?}` | `{post, comment, runs, node, events, pending}` |
-| `run_review {run, verdict, note?, at?}` | `{run, state, review, request_comment, at, events, pending}` (`at`: see [Run checks](#run-checks-runchecks)) |
+| `run_review {run, verdict, note?, at?, notes?}` | `{run, state, review, request_comment, at, events, pending}` (`at`: see [Run checks](#run-checks-runchecks)) |
+| `run_diff {run}` | `{run, title, comment, file, sha256, files, left_out, patch}` (see [What a run changed](#what-a-run-changed-rundiff)) |
 | `review_inbox` | `[run]` |
 
 A run:

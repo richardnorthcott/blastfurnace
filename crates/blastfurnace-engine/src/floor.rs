@@ -13,8 +13,8 @@
 use crate::{Person, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::{
-    new_id, CommentKind, Op, PostType, ReviewAt, ReviewVerdict, Role, RunArtifact, RunLeft,
-    RunState, RunStep, RunWorktree,
+    new_id, CommentKind, Op, PostType, ReviewAt, ReviewNote, ReviewVerdict, Role, RunArtifact,
+    RunLeft, RunState, RunStep, RunWorktree,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -389,6 +389,8 @@ impl Store {
                 url: None,
                 post: None,
                 comment: Some(rc.clone()),
+                file: None,
+                sha256: None,
             });
         }
         // Change posts that name the run, or the agent's that name its post.
@@ -411,6 +413,8 @@ impl Store {
                     url: None,
                     post: Some(p),
                     comment: None,
+                    file: None,
+                    sha256: None,
                 });
             }
         }
@@ -870,6 +874,7 @@ impl Store {
         verdict: &str,
         note: Option<&str>,
         at: Option<ReviewAt>,
+        notes: Vec<ReviewNote>,
     ) -> Result<FloorPlan> {
         let r = self
             .run(run)?
@@ -890,6 +895,29 @@ impl Store {
         );
         let note = note.map(str::trim).filter(|n| !n.is_empty());
         let at = at.filter(|a| !a.is_empty());
+        ensure!(
+            notes.is_empty() || matches!(verdict, "send_back" | "sent_back"),
+            "invalid: notes go with sending the run back"
+        );
+        // The agent reads them in the comment, like the rest of the ask.
+        let mut remarks = String::new();
+        for n in &notes {
+            n.validate().map_err(|e| anyhow!("invalid: notes: {e}"))?;
+            let lines = match n.end_line.filter(|e| *e != n.line) {
+                Some(e) => format!("{}-{e}", n.line),
+                None => n.line.to_string(),
+            };
+            let before = if n.side == "old" {
+                " (before the change)"
+            } else {
+                ""
+            };
+            remarks.push_str(&format!(
+                "\n\n`{}:{lines}`{before}: {}",
+                n.path.replace('`', "'"),
+                n.text.trim()
+            ));
+        }
         // Where the reviewer points: a check on this run, a piece of its
         // evidence and a moment in it (feature `run.checks`).
         let mut pointer = String::new();
@@ -948,9 +976,13 @@ impl Store {
                     post: r.post.clone(),
                     parent: r.result_comment.clone(),
                     body: format!(
-                        "@{} {}{pointer}",
+                        "@{} {}{remarks}{pointer}",
                         r.agent.handle,
-                        note.unwrap_or("Please take another look.")
+                        note.unwrap_or(if notes.is_empty() {
+                            "Please take another look."
+                        } else {
+                            "Please look at these lines."
+                        })
                     ),
                     comment_kind: CommentKind::Comment,
                     anchor: None,
@@ -966,6 +998,7 @@ impl Store {
             note: note.map(str::to_string),
             request_comment: request_comment.clone(),
             at: at.clone(),
+            notes,
         });
         Ok(FloorPlan {
             space,

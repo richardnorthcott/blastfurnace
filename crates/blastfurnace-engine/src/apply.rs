@@ -2109,6 +2109,9 @@ fn apply(
             note,
             request_comment,
             at,
+            // In the request comment too, for the agent; here they're kept
+            // as signed.
+            notes: _,
         } => {
             need(member, "you're not a member of this space")?;
             let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
@@ -2339,6 +2342,18 @@ fn apply(
                         post_row(c, &cr.post)?.is_some_and(|p| p.space == space),
                         "no such comment"
                     );
+                }
+                if let Some(f) = &a.file {
+                    // Its readers are those of the comment it's on.
+                    let on = a.comment.as_ref().or(a.post.as_ref());
+                    need(
+                        match on {
+                            Some(t) => crate::attach::sha_on(c, space, t, f)?
+                                .is_some_and(|h| a.sha256.as_ref().is_none_or(|w| *w == h)),
+                            None => false,
+                        },
+                        "attach the file to the artifact's comment first",
+                    )?;
                 }
             }
             let mut all: Vec<RunArtifact> = serde_json::from_str(&r.artifacts).unwrap_or_default();

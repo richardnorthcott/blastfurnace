@@ -357,7 +357,7 @@ impl Client {
         ))
     }
 
-    fn space_is_e2ee(&self, space: &str) -> Result<bool> {
+    pub(crate) fn space_is_e2ee(&self, space: &str) -> Result<bool> {
         Ok(self.with_store(|s| s.space_e2ee(space))?.unwrap_or(false))
     }
 

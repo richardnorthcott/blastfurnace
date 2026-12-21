@@ -117,7 +117,8 @@ pub const ACTIONS: &[Action] = &[
     ("commission_run", "{commission, run or runs: [ids], on?}: put runs in a commission, or take them out with on false (runs you asked for, or any as a space admin); a run is in one commission at a time, the last it was put in", &[Cap::PersonsDecision]),
     ("commission_control", "{commission, do: pause|resume|stop}: run_control on each of its runs you may control -> {commission, changed: [run], refused: [{run, reason}]}. stop also keeps its queued runs from starting, wherever they are placed, until it's resumed (who made it, its owner, a space admin; what a space admin stopped, only one resumes)", &[Cap::PersonsDecision]),
     ("commission_review", "{commission, verdict: accept|send_back, note?, runs?: [ids]}: its owner or a space admin accepts the outcome and every result waiting for review (not while a run is unfinished), or sends back the runs named (else all waiting) with the note -> {commission, reviewed: [run], refused: [{run, reason}]}", &[Cap::PersonsDecision]),
-    ("run_review", "{run, verdict: accept|send_back, note?, at?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link", &[Cap::StartAgents]),
+    ("run_review", "{run, verdict: accept|send_back, note?, at?, notes?}: accept a finished run's result, or send it back: the note becomes a new request comment and the run is queued again; at (an object of check?, evidence?, t_ms?) points at a check, a piece of its evidence and a moment in a recording, added to the comment as a blastfurnace://run/… link; notes (up to 50 of path, line, end_line?, side?: new|old, text) are remarks on lines of the run's diff, written into the comment for the agent", &[Cap::StartAgents]),
+    ("run_diff", "{run}: what a run changed in its own copy of the project, as its node shared it when the run ended, checked against the signed SHA-256 -> {run, title, comment, file, sha256, files: [{path, old_path?, status: added|changed|deleted|renamed, added, removed, binary?}], left_out: [paths too large to show], patch}", &[Cap::ReadMessages]),
     ("review_inbox", "Finished runs you asked for that wait for your review", &[Cap::ReadMessages]),
     ("run_check", "{run, name, kind: test|build|lint|typecheck|ui|e2e|manual|ci|other, status: running|pass|fail|skipped|error, id?, summary?, command?, started_at?, finished_at?, counts?, evidence?}: record a check on a run you're the agent, node or asker of, as a signed event; the same id again changes it (running, then pass). counts is [passed, failed, skipped] as an object; evidence is a list of [kind?: video|screenshot|log|file|url|trace, title?, local_file or file (f_ id) or url, mime?, duration_ms?, poster?, markers?: list of t_ms, label, step?, status?: pass|fail; captured_at?, device?]; a local_file is uploaded first and its sha256 signed -> {run, check, status, events}", &[Cap::ReportWork]),
     ("record_check", "{run, name, kind, status, id?, summary?, command?, counts?, evidence?}: the same as run_check: record test results, a build or a UI walkthrough on your run, with evidence (local_file paths are uploaded) -> {run, check, status, events}", &[Cap::ReportWork]),
@@ -1392,7 +1393,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             crate::attach::action(c, action, r)
         }
         "post" => {
-            let files = c.files_from_request(r)?;
+            let files = c.files_from_request(s(r, "space")?, r)?;
             let post = new_id("p");
             let op = Op::PostCreate {
                 post: post.clone(),
@@ -1412,7 +1413,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "comment" => {
             let post = s(r, "post")?;
             let space = c.space_of_post(post)?;
-            let files = c.files_from_request(r)?;
+            let files = c.files_from_request(&space, r)?;
             let comment = new_id("c");
             let op = Op::CommentCreate {
                 comment: comment.clone(),
@@ -1871,7 +1872,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let artifacts = match r.get("artifacts").filter(|v| !v.is_null()) {
                 Some(a) => {
                     let list: Vec<RunArtifact> =
-                        serde_json::from_value(a.clone()).map_err(|_| anyhow!("invalid: artifacts are [{{kind, title, url|post|comment}}]"))?;
+                        serde_json::from_value(a.clone()).map_err(|_| anyhow!("invalid: artifacts are [{{kind, title, url|post|comment, file?, sha256?}}]"))?;
                     let extra = Op::RunArtifacts { run: run.clone(), artifacts: list };
                     extra.validate().map_err(|e| anyhow!("invalid: {e}"))?;
                     Some(extra)
@@ -1951,13 +1952,18 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             })?;
             c.submit_plan(plan)
         }
+        "run_diff" => crate::diff::read(c, r),
         "run_review" => {
             let sess = c.require_session()?;
             let at: Option<blastfurnace_proto::ReviewAt> = match r.get("at").filter(|v| !v.is_null()) {
                 Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: at is {{check?, evidence?, t_ms?}}: {e}"))?),
                 None => None,
             };
-            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str(), at))?;
+            let notes: Vec<blastfurnace_proto::ReviewNote> = match r.get("notes").filter(|v| !v.is_null()) {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: notes are [{{path, line, end_line?, side?, text}}]: {e}"))?,
+                None => vec![],
+            };
+            let plan = c.with_store(|st| st.plan_run_review(&sess.account, s(r, "run")?, s(r, "verdict")?, r["note"].as_str(), at, notes))?;
             c.submit_plan(plan)
         }
         "share" => {

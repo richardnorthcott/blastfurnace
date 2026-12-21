@@ -11,7 +11,7 @@ use anyhow::Result;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The most a request's head may be.
@@ -20,7 +20,11 @@ const MAX_HEAD: usize = 8192;
 pub struct Proxy {
     port: u16,
     stop: Arc<AtomicBool>,
+    refused: Refused,
 }
+
+/// Hosts the agent asked for and may not reach, each once.
+type Refused = Arc<Mutex<Vec<String>>>;
 
 impl Proxy {
     /// Listens on a free port; `hosts` are names, or `*.example.com` for
@@ -31,6 +35,8 @@ impl Proxy {
         let stop = Arc::new(AtomicBool::new(false));
         let s2 = stop.clone();
         let hosts = Arc::new(hosts);
+        let refused = Refused::default();
+        let r2 = refused.clone();
         std::thread::spawn(move || {
             for conn in l.incoming() {
                 if s2.load(Ordering::SeqCst) {
@@ -38,16 +44,29 @@ impl Proxy {
                 }
                 let Ok(conn) = conn else { continue };
                 let hosts = hosts.clone();
+                let refused = r2.clone();
                 std::thread::spawn(move || {
-                    let _ = serve(conn, &hosts);
+                    let _ = serve(conn, &hosts, &refused);
                 });
             }
         });
-        Ok(Self { port, stop })
+        Ok(Self {
+            port,
+            stop,
+            refused,
+        })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The hosts it refused, for whoever wonders why the agent failed.
+    pub fn refused(&self) -> Vec<String> {
+        self.refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -77,7 +96,25 @@ pub fn allowed(hosts: &[String], host: &str, port: u16) -> bool {
     })
 }
 
-fn serve(mut c: TcpStream, hosts: &[String]) -> Result<()> {
+/// Remembers a refused host. The agent chose the name, so only one that
+/// could be a host's is kept, and no more than a few.
+fn note(refused: &Refused, target: &str) {
+    let host = match target.rsplit_once(':') {
+        Some((h, "443")) => h,
+        _ => target,
+    }
+    .to_ascii_lowercase();
+    let fine = (1..=100).contains(&host.len())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    let mut v = refused.lock().unwrap_or_else(|e| e.into_inner());
+    if fine && v.len() < 10 && !v.contains(&host) {
+        v.push(host);
+    }
+}
+
+fn serve(mut c: TcpStream, hosts: &[String], refused: &Refused) -> Result<()> {
     c.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut head = Vec::new();
     let mut b = [0u8; 1];
@@ -96,6 +133,14 @@ fn serve(mut c: TcpStream, hosts: &[String]) -> Result<()> {
         .and_then(|(h, p)| Some((h.trim_matches(['[', ']']), p.parse::<u16>().ok()?)))
         .filter(|(h, p)| method == "CONNECT" && allowed(hosts, h, *p));
     let Some((host, port)) = ok else {
+        // Plain HTTP names the whole address.
+        note(
+            refused,
+            match target.strip_prefix("http://") {
+                Some(t) => t.split('/').next().unwrap_or(""),
+                None => target,
+            },
+        );
         c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(());
     };

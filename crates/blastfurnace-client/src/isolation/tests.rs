@@ -168,6 +168,11 @@ fn proxy_allows_only_named_hosts() {
     let mut got = String::new();
     c.read_to_string(&mut got).unwrap();
     assert!(got.starts_with("HTTP/1.1 403"), "only tunnels: {got}");
+    // Each is remembered once, by name.
+    assert_eq!(
+        px.refused(),
+        ["127.0.0.1:1".to_string(), format!("127.0.0.1:{port}")]
+    );
 }
 
 #[test]

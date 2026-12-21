@@ -63,6 +63,30 @@ ORDER BY e.seq"
     )
 }
 
+/// The SHA-256 of `file` as it is attached to `target`, when it is.
+pub(crate) fn sha_on(
+    c: &rusqlite::Connection,
+    space: &str,
+    target: &str,
+    file: &str,
+) -> Result<Option<String>> {
+    let mut st = c.prepare(&live(true, false, true))?;
+    let rows = st
+        .query_map(params![space, None::<&str>, file], |r| {
+            r.get::<_, String>(1)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .iter()
+        .filter_map(|j| serde_json::from_str::<Signed>(j).ok())
+        .find_map(|s| match s.event.op {
+            blastfurnace_proto::Op::Attach {
+                target: t, file: f, ..
+            } if t == target => Some(f.sha256),
+            _ => None,
+        }))
+}
+
 impl Store {
     /// Files on a space's posts and comments, oldest first; only those on
     /// `post` (and its comments) when given, only `file` when given.

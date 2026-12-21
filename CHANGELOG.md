@@ -9,6 +9,10 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **A file meant for an encrypted space never leaves the device.** Clients
+  uploaded it first and were refused after, so the server held it readable
+  for up to a day. Posts, comments, uploads and check evidence are now
+  refused before anything is sent.
 - **The database key can be kept away from the database**: the macOS
   Keychain, a systemd credential, a Docker secret or another file, or
   wrapped by AWS, Google or Azure (`--db-key`, `key move`). The dashboard
@@ -72,6 +76,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **See what an agent changed** (feature `run.diff`): when a run ends, its
+  node attaches everything it changed in its own copy to the answer as one
+  patch, named with its SHA-256 in a signed `diff` artifact. `run_diff`
+  reads it file by file; `run_review` takes `notes`, remarks on lines, when
+  sending a run back.
 #### The protocol and the server
 
 - **A working copy for each run** (`worktrees`): a run on a node whose

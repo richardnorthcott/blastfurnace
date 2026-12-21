@@ -33,6 +33,7 @@ use crate::isolation::{Level, Wrapper};
 use crate::Client;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_proto::{now_ms, RunWorktree};
+pub use git::Diff;
 use git::{run, Eye, Source, LONG, QUICK};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -320,6 +321,8 @@ pub struct Copy {
     /// The folder to work in: the copy, or the same folder in it that the
     /// node's settings name in the checkout.
     pub dir: PathBuf,
+    /// What the run changed, once it has ended (feature `run.diff`).
+    changed: std::sync::Arc<std::sync::Mutex<Option<Diff>>>,
     _hold: Hold,
 }
 
@@ -448,6 +451,7 @@ pub fn prepare(
         home,
         record: std::sync::Mutex::new(record),
         dir,
+        changed: Default::default(),
         _hold: lock,
     }))
 }
@@ -880,6 +884,11 @@ impl Copy {
         self.record().row()
     }
 
+    /// Where [`Copy::finish`] leaves what the run changed.
+    pub(crate) fn changed(&self) -> std::sync::Arc<std::sync::Mutex<Option<Diff>>> {
+        self.changed.clone()
+    }
+
     /// What the agent is told about where it works.
     pub fn note(&self) -> String {
         let r = self.record();
@@ -943,6 +952,13 @@ impl Copy {
         let got = seen(&self.home, &r, |src, eye, lost| {
             let mut note = None;
             let mut now = brought.clone();
+            let diff = ours(&self.home, &r)?
+                .context("the copy isn't there any more")
+                .and_then(|p| eye.diff(&p, &lost.loose, &r.base_commit));
+            match diff {
+                Ok(d) => *self.changed.lock().unwrap_or_else(|e| e.into_inner()) = Some(d),
+                Err(e) => note = Some(format!("its changes couldn't be listed: {e:#}")),
+            }
             if r.kind == Kind::Clone {
                 match bring_back(src, eye, &r, &lost) {
                     Ok(at) => now = at,
@@ -1329,6 +1345,7 @@ pub fn enter(c: &Client, run: &str, program: &str) -> Result<std::result::Result
             home,
             record: std::sync::Mutex::new(r),
             dir,
+            changed: Default::default(),
             _hold: hold,
         },
     }))

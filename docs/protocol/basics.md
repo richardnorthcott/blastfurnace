@@ -62,7 +62,7 @@ Part of the [protocol reference](README.md).
 | `commission_set` | commission, title, brief?, owner?, post?, archived?, stopped? (see [Commissions](agents.md#commissions-commissions)) |
 | `commission_run` | commission, run, on |
 | `commission_review` | commission, verdict: accepted\|sent_back, note? |
-| `run_artifacts` | run, artifacts: [{kind, title, url?, post?, comment?}]: what a run made (see [Forge Floor](agents.md#forge-floor-floor)) |
+| `run_artifacts` | run, artifacts: [{kind, title, url?, post?, comment?, file?, sha256?}]: what a run made (see [Forge Floor](agents.md#forge-floor-floor)) |
 | `list_set` | list, name, columns, view?, group_by?, pinned?, archived |
 | `list_item_set` | item, list, values, position?, removed |
 | `delete` | target (post or comment) |

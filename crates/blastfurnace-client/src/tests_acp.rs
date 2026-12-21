@@ -955,6 +955,56 @@ fn a_run_in_a_copy(e2ee: bool) {
             .contains("kens-secret"),
         "{seen}"
     );
+    // What it changed is on its answer, for whoever reads the thread; from
+    // an encrypted space no file ever goes to the server.
+    let secret = dir.path().join("plain.txt");
+    std::fs::write(&secret, "words").unwrap();
+    let post = seen["post"].as_str().unwrap().to_string();
+    if e2ee {
+        assert!(
+            err(&aiko, json!({"action": "run_diff", "run": id}))["error"]
+                .as_str()
+                .unwrap()
+                .contains("no diff")
+        );
+        for r in [
+            json!({"action": "comment", "post": post, "body": "x", "files": [secret]}),
+            json!({"action": "post", "space": space, "title": "x", "files": [secret]}),
+            json!({"action": "file_upload", "local_file": secret, "post": post}),
+            json!({"action": "run_check", "run": id, "name": "t", "kind": "test", "status": "pass",
+                   "evidence": [{"local_file": secret}]}),
+        ] {
+            let e = err(&aiko, r);
+            // Refused here, before an upload.
+            assert!(
+                e["error"].as_str().unwrap().contains("nothing was sent"),
+                "{e}"
+            );
+        }
+    } else {
+        let d = ok(&aiko, json!({"action": "run_diff", "run": id}));
+        assert_eq!(
+            d["files"],
+            json!([
+                {"path": "loose.txt", "status": "added", "added": 1, "removed": 0},
+                {"path": "work.txt", "status": "added", "added": 1, "removed": 0},
+            ]),
+            "{d}"
+        );
+        assert_eq!(d["title"], "2 files, +2 −0");
+        assert_eq!(d["comment"], seen["result_comment"]);
+        assert!(d["patch"].as_str().unwrap().contains("+work"));
+        // An artifact can only name a file that is on its comment.
+        let e = err(
+            &aiko,
+            json!({"action": "run", "run": id, "post": post, "agent": "builder", "state": "done",
+                   "artifacts": [{"kind": "diff", "title": "", "comment": seen["request_comment"], "file": d["file"]}]}),
+        );
+        assert!(
+            e["error"].as_str().unwrap().contains("attach the file"),
+            "{e}"
+        );
+    }
     // The branch is in Ken's repository, and his checkout as it was.
     assert_eq!(
         git_in(&repo, &["log", "-1", "--format=%an %s", &branch]),
@@ -1005,6 +1055,27 @@ fn a_run_in_a_copy(e2ee: bool) {
     assert!(!raw.contains(path.parent().unwrap().to_str().unwrap()));
     assert_eq!(!raw.contains("trunk-of-osaka"), e2ee);
     assert_eq!(!raw.contains(&branch), e2ee);
+
+    // Sent back with remarks on lines: the agent reads them in its ask.
+    let back = ok(
+        &aiko,
+        json!({"action": "run_review", "run": id, "verdict": "send_back", "note": "Nearly.",
+               "notes": [{"path": "work.txt", "line": 1, "text": "Say which work."},
+                         {"path": "a.txt", "line": 2, "end_line": 4, "side": "old", "text": "Keep this."}]}),
+    );
+    let ask = comments(&aiko, &post)
+        .into_iter()
+        .find(|x| x["id"] == back["request_comment"])
+        .unwrap();
+    assert_eq!(
+        ask["body"],
+        "@builder Nearly.\n\n`work.txt:1`: Say which work.\n\n`a.txt:2-4` (before the change): Keep this."
+    );
+    ok(
+        &aiko,
+        json!({"action": "run_control", "run": id, "do": "stop"}),
+    );
+    ok(&node, json!({"action": "sync"}));
 
     // Only Ken, on that node, removes it; and not while there's work in it.
     let e = err(

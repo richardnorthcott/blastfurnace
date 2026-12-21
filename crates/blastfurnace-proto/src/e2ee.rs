@@ -179,6 +179,8 @@ mod tests {
                 url: Some("https://example.com/private/plan".into()),
                 post: None,
                 comment: None,
+                file: None,
+                sha256: None,
             }],
         };
         let blank = op.seal_view();
