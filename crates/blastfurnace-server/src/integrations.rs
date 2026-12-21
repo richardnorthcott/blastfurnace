@@ -34,6 +34,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use blastfurnace_client::capability::Cap;
 use blastfurnace_client::{Client, Session};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{links, new_id, now_ms, DeviceKey};
@@ -874,13 +875,17 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
         }));
     }
     Ok(crate::connect::by_access_token(srv, s, tok)?.map(
-        |(id, account, _device, client, space)| Writer {
+        |(id, account, _device, client, access)| Writer {
             id,
             kind: "connector",
             account,
             name: "connector".into(),
-            spaces: space.map(|sp| vec![sp]),
-            scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
+            scopes: SCOPES
+                .iter()
+                .filter(|sc| **sc != "task" || access.grants.allow(Cap::ModifyTasks))
+                .map(|s| s.to_string())
+                .collect(),
+            spaces: access.space.map(|sp| vec![sp]),
             client: Held::new(client),
         },
     ))

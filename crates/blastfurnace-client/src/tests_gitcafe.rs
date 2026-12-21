@@ -687,7 +687,7 @@ fn gitcafe_takes_nothing_before_its_secret() {
     let (ken, bot) = (w.member("ken", false), w.member("bot", true));
     assert!(said(&set(&ken, SECRET)).contains("space admins"));
     assert!(said(&set(&bot, SECRET)).contains("only a person"));
-    assert!(crate::mcp::PERSON_ONLY.contains(&"forge_hook_secret"));
+    assert!(crate::capability::never("forge_hook_secret"));
     let st = crate::tests::http()
         .put(format!("{}/v1/hooks/{}/secret", w.url, w.hook))
         .bearer_auth(connector_token(&w.url, "aiko", PW))

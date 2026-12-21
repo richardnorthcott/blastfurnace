@@ -276,13 +276,24 @@ Claude, ChatGPT and other MCP clients sign in with OAuth 2.1: dynamic
 registration (https redirect URIs, or localhost), the person's handle and
 password on the server's own page (no framing, no-store, rate limited,
 failures audited), and PKCE S256. Codes work once and last 5 minutes;
-access tokens last an hour, refresh tokens 60 days and turn over on every
-use; all are stored hashed.
+access tokens last an hour, and refresh tokens turn over on every use
+within the app limits above; all are stored hashed.
 
 Each connector becomes a device of the account with its own Ed25519 key,
 kept in a per-connector library encrypted with a random key that lives in
 the server's encrypted database. It acts only through the MCP tools, so
-the person's permissions and the prompt firewall apply. Signed in for one
+the person's permissions and the prompt firewall apply.
+
+**Capabilities.** Every client action declares what it can do, and each
+capability has one default for MCP: scoped (reading, posting), an explicit
+grant (tasks, source code, agents, other tools, managing a space) or
+denied (local files, commands, credentials, administrators, accounts, a
+person's own decisions). An action that declares nothing doesn't compile,
+so a new one can't be offered by oversight. The person ticks grants on the
+sign-in page and can take them back; an agent or a connector can't change
+them. Every call is checked, not only the tool list,
+and covers the action behind a card's button. See the
+[MCP reference](reference/mcp.md#permissions). Signed in for one
 workspace, it is offered only tools that name a space, post, run or
 comment, and anything in another workspace is refused. Signing the device
 out ends its tokens at once. The server does hold that device key: a
@@ -314,10 +325,10 @@ pasted into a prompt, so:
 - They are never uploaded: the actions only answer the app that asked,
   which keeps its index on the device. Nothing reaches a server or a
   space unless the person posts it.
-- They are fenced like every local-file action: in `LOCAL_ONLY` (a
+- They are fenced like every local-file action: they need `read_files` (a
   connector's client, inside a server, refuses them with `forbidden:`)
-  and in `PERSON_ONLY` (MCP never offers them to any agent, not even a
-  local `blastfurnace mcp`, so an agent can't read the person's other
+  and are a person's (`person`: MCP never offers them to any agent, not
+  even a local `blastfurnace mcp`, so an agent can't read the person's other
   agents' conversations). The web client has no such request. Tests
   prove each refusal.
 - They read only what they're for: a transcript must be a regular
@@ -335,7 +346,7 @@ pasted into a prompt, so:
 **UI maps.** `ui_map`, `ui_state`, `ui_do` and `ui_go` (macOS only) read
 an app's bundled UI map and its state file and ask that app to press a
 control or show a screen. They work only in the CLI and the local
-`blastfurnace mcp` on the person's own Mac, as that person: what an agent
+`blastfurnace mcp grant=control_app` on the person's own Mac, as that person: what an agent
 could already do by clicking. The app id is checked to be reverse-DNS
 before it reaches Spotlight; `mdfind`, `plutil` and `open` are run as
 programs with their arguments, never through a shell; files over 4 MiB
@@ -1731,7 +1742,7 @@ docs/security/REVIEW-2026-12-21.md; the second lists what is still open).
   `tool_submit dir`, `share file`, `skills_sync`, `tool_install`, …) used
   to reach the server's own disk when called through `/mcp`. A connector's
   client is now marked as running in the server and refuses them all in
-  one check in the dispatch path (see "Connectors" above). The list lives
-  in `LOCAL_ONLY` in the client's `actions.rs`; a new action that takes a
-  path must be added there.
+  one check in the dispatch path (see "Connectors" above). The rule lives
+  in the client's `capability.rs`; a parameter that takes a path must be
+  listed there (`PARAMS`, or a name in `LOCAL_KEYS`).
 - There is no third-party audit yet. Do one before a public launch.

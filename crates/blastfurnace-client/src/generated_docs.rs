@@ -31,7 +31,7 @@
 //!   that name its path (with its method, where one does), or else with
 //!   its handler's first doc sentence.
 //! - The actions reference (`docs/reference/actions.md`, `actions`): every
-//!   entry of `ACTIONS`, marked `PERSON_ONLY` (`mcp.rs`) and `LOCAL_ONLY`
+//!   entry of `ACTIONS`, with its capabilities (`capability.rs`)
 //!   (`actions.rs`).
 //! - The MCP reference (`docs/reference/mcp.md`, `mcp-tools` and
 //!   `mcp-person-only`): the tools `mcp::tools` offers, with their hints,
@@ -367,6 +367,7 @@ fn expected() -> Vec<(&'static str, String)> {
     );
     let mcp = put(&read(MCP_REF), MCP_REF, "mcp-tools", &mcp_tools());
     let mcp = put(&mcp, MCP_REF, "mcp-person-only", &mcp_person_only());
+    let mcp = put(&mcp, MCP_REF, "mcp-capabilities", &capability_table());
     vec![
         (SPEC, spec),
         (PROTOCOL_INDEX, index),
@@ -904,19 +905,56 @@ fn split_about(about: &str) -> (String, String) {
     (String::new(), about.to_string())
 }
 
-/// Where an action can't be used, from `LOCAL_ONLY` and `PERSON_ONLY`.
-fn fences(action: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if crate::mcp::PERSON_ONLY.contains(&action) {
-        out.push("PERSON_ONLY".to_string());
+/// What an action can do, with what a parameter adds.
+fn capabilities(action: &str) -> String {
+    let mut out: Vec<String> = crate::capability::of(action)
+        .iter()
+        .map(|c| format!("`{}`", c.name()))
+        .collect();
+    for (_, p, c) in crate::capability::PARAMS
+        .iter()
+        .filter(|(a, _, _)| *a == action)
+    {
+        out.push(format!("`{}` with `{p}`", c.name()));
     }
-    for (a, p) in crate::actions::LOCAL_ONLY {
-        if *a == action {
-            out.push(match p {
-                None => "LOCAL_ONLY".to_string(),
-                Some(p) => format!("LOCAL_ONLY with `{p}`"),
-            });
+    out.join("<br>")
+}
+
+/// What an MCP connection needs to be given to use an action.
+fn needs(action: &str) -> String {
+    use crate::capability::Permission;
+    let mut out: Vec<String> = vec![];
+    for c in crate::capability::of(action) {
+        if c.permission() == Permission::Grant || c.local_grant() {
+            out.push(format!("`{}`", c.name()));
         }
+    }
+    out.join(" and ")
+}
+
+fn capability_table() -> String {
+    use crate::capability::{Cap, Permission};
+    let mut out = String::from(
+        "| Capability | What it covers | Over MCP | Actions |\n| --- | --- | --- | --- |\n",
+    );
+    for c in Cap::ALL {
+        let n = crate::ACTIONS
+            .iter()
+            .filter(|(_, _, caps)| caps.contains(c))
+            .count();
+        let how = match c.permission() {
+            Permission::Scoped => "scoped: always, in the connection's spaces",
+            Permission::Grant => "explicit grant",
+            Permission::Denied if c.local_grant() => {
+                "denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server"
+            }
+            Permission::Denied => "denied",
+        };
+        out.push_str(&format!(
+            "| `{}` | {} | {how} | {n} |\n",
+            c.name(),
+            c.words()
+        ));
     }
     out
 }
@@ -931,15 +969,15 @@ fn params_cell(params: &str) -> String {
 
 fn actions_reference() -> String {
     let mut out = String::from(
-        "| Action | Parameters | What it does | Fencing |\n| --- | --- | --- | --- |\n",
+        "| Action | Parameters | What it does | Capabilities |\n| --- | --- | --- | --- |\n",
     );
-    for (a, about) in crate::ACTIONS {
+    for (a, about, _) in crate::ACTIONS {
         let (params, rest) = split_about(about);
         out.push_str(&format!(
             "| `{a}` | {} | {} | {} |\n",
             params_cell(&params),
             cell(&rest),
-            fences(a).join("<br>")
+            capabilities(a)
         ));
     }
     out
@@ -951,7 +989,7 @@ fn mcp_tools() -> String {
         .filter_map(|t| t["name"].as_str().map(str::to_string))
         .collect();
     let mut out = String::from(
-        "| Tool | Parameters | What it does | Hints | One workspace | On `/mcp` |\n| --- | --- | --- | --- | --- | --- |\n",
+        "| Tool | Parameters | What it does | Needs granting | Hints | One workspace | On `/mcp` |\n| --- | --- | --- | --- | --- | --- | --- |\n",
     );
     for t in crate::mcp::tools() {
         let name = t["name"].as_str().unwrap();
@@ -963,13 +1001,9 @@ fn mcp_tools() -> String {
         if t["annotations"]["destructiveHint"] == true {
             hints.push("destructive");
         }
-        let local: Vec<&Option<&str>> = crate::actions::LOCAL_ONLY
-            .iter()
-            .filter(|(a, _)| *a == name)
-            .map(|(_, p)| p)
-            .collect();
-        let remote = if local.iter().any(|p| p.is_none()) {
-            "no (LOCAL_ONLY)".to_string()
+        let local = crate::capability::local_only(name);
+        let remote = if local.contains(&None) {
+            "no (this computer's)".to_string()
         } else if local.is_empty() {
             "yes".to_string()
         } else {
@@ -980,9 +1014,10 @@ fn mcp_tools() -> String {
             format!("yes, without {}", ps.join(" or "))
         };
         out.push_str(&format!(
-            "| `{name}` | {} | {} | {} | {} | {remote} |\n",
+            "| `{name}` | {} | {} | {} | {} | {} | {remote} |\n",
             params_cell(&params),
             cell(&rest),
+            needs(name),
             hints.join(", "),
             if scoped.contains(name) { "yes" } else { "no" },
         ));
@@ -991,7 +1026,11 @@ fn mcp_tools() -> String {
 }
 
 fn mcp_person_only() -> String {
-    let mut names: Vec<&str> = crate::mcp::PERSON_ONLY.to_vec();
+    let mut names: Vec<&str> = crate::ACTIONS
+        .iter()
+        .map(|(a, _, _)| *a)
+        .filter(|a| crate::capability::never(a))
+        .collect();
     names.sort_unstable();
     wrap(&format!("{}.", and_list(&names)))
 }

@@ -19,8 +19,10 @@ use anyhow::{ensure, Context, Result};
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Form, Json, Router};
+use blastfurnace_client::capability::{Cap, Grants, Permission};
+use blastfurnace_client::mcp::Access;
 use blastfurnace_client::{Client, Session};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{new_id, now_ms, DeviceKey};
@@ -46,7 +48,8 @@ CREATE TABLE IF NOT EXISTS srv_oauth_codes(
     challenge TEXT NOT NULL,
     account TEXT NOT NULL,
     space TEXT,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    grants TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS srv_connectors(
     id TEXT PRIMARY KEY,
@@ -57,7 +60,8 @@ CREATE TABLE IF NOT EXISTS srv_connectors(
     device TEXT NOT NULL,
     library_key TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    last_used INTEGER
+    last_used INTEGER,
+    grants TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS srv_connector_tokens(
     hash TEXT PRIMARY KEY,
@@ -66,6 +70,34 @@ CREATE TABLE IF NOT EXISTS srv_connector_tokens(
     expires_at INTEGER NOT NULL
 );
 "#;
+
+/// Adds what tables made before permissions lack: a connector from then has
+/// none beyond the defaults until its person gives them.
+pub(crate) fn upgrade(s: &Store) -> Result<()> {
+    for table in ["srv_oauth_codes", "srv_connectors"] {
+        let has: i64 = s.conn().query_row(
+            "SELECT count(*) FROM pragma_table_info(?1) WHERE name = 'grants'",
+            [table],
+            |r| r.get(0),
+        )?;
+        if has == 0 {
+            s.conn().execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN grants TEXT NOT NULL DEFAULT ''"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// What a connector was given, as kept: names between commas. One that can
+/// no longer be given is dropped.
+fn grants_of(kept: &str) -> Grants {
+    let known: Vec<&str> = Grants::grantable(false)
+        .map(Cap::name)
+        .filter(|n| kept.split(',').any(|k| k == *n))
+        .collect();
+    Grants::parse(known, false).unwrap_or_default()
+}
 
 /// An access token lasts an hour, used or not.
 const ACCESS_TTL_MS: i64 = 3_600_000;
@@ -155,7 +187,9 @@ async fn auth_meta(State(srv): State<Shared>) -> Json<Value> {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["blastfurnace"],
+        "scopes_supported": std::iter::once("blastfurnace")
+            .chain(Grants::grantable(false).map(Cap::name))
+            .collect::<Vec<_>>(),
     }))
 }
 
@@ -256,6 +290,19 @@ struct AuthQ {
     password: Option<String>,
     #[serde(default)]
     space: Option<String>,
+    /// The ticked boxes, `grant_<name>`.
+    #[serde(flatten)]
+    rest: HashMap<String, String>,
+}
+
+impl AuthQ {
+    fn granted(&self) -> Grants {
+        let names: Vec<&str> = Grants::grantable(false)
+            .map(Cap::name)
+            .filter(|n| self.rest.contains_key(&format!("grant_{n}")))
+            .collect();
+        Grants::parse(names, false).unwrap_or_default()
+    }
 }
 
 /// The client's name, once the request is known to be well formed.
@@ -320,15 +367,31 @@ fn form(q: &AuthQ, client: &str, space: Option<(String, String)>, error: Option<
     let err = error
         .map(|e| format!("<p style=\"color:#b00\">{}</p>", esc(e)))
         .unwrap_or_default();
+    // Nothing is ticked for the person, whatever the client asked for.
+    let asked: Vec<&str> = q.scope.as_deref().unwrap_or("").split(' ').collect();
+    let ticked = q.granted();
+    let boxes: String = Grants::grantable(false)
+        .map(|c| {
+            format!(
+                "<label style=\"display:block\"><input type=checkbox name=grant_{n}{on}> {w}{a}</label>",
+                n = c.name(),
+                on = if ticked.has(c) { " checked" } else { "" },
+                w = esc(c.words()),
+                a = if asked.contains(&c.name()) { " <i>(asked for)</i>" } else { "" },
+            )
+        })
+        .collect();
     page(&format!(
         "<h2>Connect {client}</h2>\
-         <p><b>{client}</b> wants to work in {where_} as you: read and search, post and reply, and take Apprentice runs. \
+         <p><b>{client}</b> wants to work in {where_} as you: read and search, post and reply, write notes, and report on its own runs. \
          It gets its own device on your account, which you can sign out at any time.</p>\
          <p style=\"border:1px solid #b60;padding:.7em\">Access goes to <b>{to}</b>. Anyone can register an app under any name, \
          and this server hasn't checked this one. Go on only if you started this from {client} yourself.</p>{err}\
          <form method=post action=\"/oauth/authorize\">{hidden}\
          <p><label>Handle<br><input name=handle autocomplete=username required style=\"width:100%\"></label></p>\
          <p><label>Password<br><input name=password type=password autocomplete=current-password required style=\"width:100%\"></label></p>\
+         <fieldset style=\"border:1px solid #8884; border-radius:6px\"><legend>Also let it</legend>{boxes}\
+         <small>You can change these later. It can never use your password or keys, or change your account or this server's settings.</small></fieldset>\
          <p><button>Allow</button></p></form>",
         client = esc(client),
         to = esc(&goes_to(&q.redirect_uri))
@@ -408,8 +471,8 @@ async fn authorize_post(
             }
             let code = db::random_token();
             s.conn().execute(
-                "INSERT INTO srv_oauth_codes(hash, client, redirect_uri, challenge, account, space, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![sha(&code), q.client_id, q.redirect_uri, q.code_challenge, account, space.as_ref().map(|x| x.0.clone()), now_ms() + 5 * 60_000],
+                "INSERT INTO srv_oauth_codes(hash, client, redirect_uri, challenge, account, space, expires_at, grants) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![sha(&code), q.client_id, q.redirect_uri, q.code_challenge, account, space.as_ref().map(|x| x.0.clone()), now_ms() + 5 * 60_000, q.granted().names().join(",")],
             )?;
             let sep = if q.redirect_uri.contains('?') { '&' } else { '?' };
             let mut to = format!("{}{sep}code={}", q.redirect_uri, enc(&code));
@@ -466,10 +529,28 @@ fn refresh_until(s: &Store, connector: &str, now: i64) -> Result<i64> {
     Ok((now + p.app_idle).min(made + p.app_absolute))
 }
 
+/// What a connector may reach, read afresh for every request.
+fn access_of(s: &Store, id: &str) -> Result<Access> {
+    Ok(s.conn().query_row(
+        "SELECT space, grants FROM srv_connectors WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(Access {
+                space: r.get(0)?,
+                grants: grants_of(&r.get::<_, String>(1)?),
+            })
+        },
+    )?)
+}
+
 fn issue_at(s: &Store, connector: &str, now: i64) -> Result<Value> {
     let access = db::random_token();
     let refresh = db::random_token();
     let until = refresh_until(s, connector, now)?;
+    let scope = std::iter::once("blastfurnace")
+        .chain(access_of(s, connector)?.grants.names())
+        .collect::<Vec<_>>()
+        .join(" ");
     s.conn().execute(
         "INSERT INTO srv_connector_tokens(hash, connector, kind, expires_at) VALUES (?1, ?2, 'access', ?3), (?4, ?2, 'refresh', ?5)",
         params![sha(&access), connector, (now + ACCESS_TTL_MS).min(until), sha(&refresh), until],
@@ -480,7 +561,7 @@ fn issue_at(s: &Store, connector: &str, now: i64) -> Result<Value> {
     )?;
     Ok(json!({
         "access_token": access, "token_type": "Bearer", "expires_in": ACCESS_TTL_MS / 1000,
-        "refresh_token": refresh, "scope": "blastfurnace",
+        "refresh_token": refresh, "scope": scope,
     }))
 }
 
@@ -491,6 +572,7 @@ fn create_connector(
     account: &str,
     space: Option<&str>,
     client: &str,
+    grants: &Grants,
 ) -> Result<String> {
     let client_name: String = s.conn().query_row(
         "SELECT name FROM srv_oauth_clients WHERE id = ?1",
@@ -531,16 +613,23 @@ fn create_connector(
         .map_err(|_| anyhow::anyhow!("lock"))?
         .insert(id.clone(), Arc::new(c));
     s.conn().execute(
-        "INSERT INTO srv_connectors(id, account, space, client, name, device, library_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![id, account, space, client, name, device, hex::encode(lib), now_ms()],
+        "INSERT INTO srv_connectors(id, account, space, client, name, device, library_key, created_at, grants) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![id, account, space, client, name, device, hex::encode(lib), now_ms(), grants.names().join(",")],
     )?;
     db::audit(
         s,
         account,
         "connector_added",
-        &format!("{id} {name} device {device}"),
+        &format!("{id} {name} device {device} may {}", may(grants)),
     )?;
     Ok(id)
+}
+
+fn may(g: &Grants) -> String {
+    match g.names().as_slice() {
+        [] => "(defaults only)".into(),
+        n => n.join(","),
+    }
 }
 
 async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
@@ -549,17 +638,17 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
             match t.grant_type.as_str() {
                 "authorization_code" => {
                     let code = t.code.clone().unwrap_or_default();
-                    let row: Option<(String, String, String, String, Option<String>, i64)> = s
+                    let row: Option<(String, String, String, String, Option<String>, i64, String)> = s
                         .conn()
                         .query_row(
-                            "SELECT client, redirect_uri, challenge, account, space, expires_at FROM srv_oauth_codes WHERE hash = ?1",
+                            "SELECT client, redirect_uri, challenge, account, space, expires_at, grants FROM srv_oauth_codes WHERE hash = ?1",
                             [sha(&code)],
-                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
                         )
                         .optional()?;
                     // A code works once.
                     s.conn().execute("DELETE FROM srv_oauth_codes WHERE hash = ?1 OR expires_at < ?2", params![sha(&code), now_ms()])?;
-                    let Some((client, redirect, challenge, account, space, exp)) = row else {
+                    let Some((client, redirect, challenge, account, space, exp, grants)) = row else {
                         return Ok(Err(("invalid_grant", "unknown or used code")));
                     };
                     if exp < now_ms()
@@ -576,7 +665,7 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
                     if !bool::from(subtle::ConstantTimeEq::ct_eq(got.as_bytes(), challenge.as_bytes())) {
                         return Ok(Err(("invalid_grant", "PKCE check failed")));
                     }
-                    let id = create_connector(&srv, s, &account, space.as_deref(), &client)?;
+                    let id = create_connector(&srv, s, &account, space.as_deref(), &client, &grants_of(&grants))?;
                     Ok(Ok(issue_at(s, &id, now_ms())?))
                 }
                 "refresh_token" => {
@@ -668,9 +757,9 @@ fn live(s: &Store, id: &str) -> Result<bool> {
 }
 
 /// A connector, found by one of its live access tokens: `(id, account,
-/// device, client, workspace)`. Uploads and the REST writes take the same
+/// device, client, what it may reach)`. Uploads and the REST writes take the same
 /// token as `/mcp` (see `integrations`).
-pub(crate) type Found = (String, String, String, Arc<Client>, Option<String>);
+pub(crate) type Found = (String, String, String, Arc<Client>, Access);
 
 /// The connector of an access token live at `now`.
 fn access_at(s: &Store, tok: &str, now: i64) -> Result<Option<String>> {
@@ -697,8 +786,9 @@ pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Resu
         "UPDATE srv_connectors SET last_used = ?2 WHERE id = ?1",
         params![id, now_ms()],
     )?;
-    let (client, space) = client_for(srv, s, &id)?;
-    Ok(Some((id, account, device, client, space)))
+    let client = client_for(srv, s, &id)?;
+    let access = access_of(s, &id)?;
+    Ok(Some((id, account, device, client, access)))
 }
 
 // MARK: /mcp
@@ -717,19 +807,18 @@ fn unauthorized(srv: &crate::Server) -> Response {
 }
 
 /// The connector's client, opened (and its session renewed) when needed.
-fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, Option<String>)> {
-    let (account, space, device, key): (String, Option<String>, String, String) =
-        s.conn().query_row(
-            "SELECT account, space, device, library_key FROM srv_connectors WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
+fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<Arc<Client>> {
+    let (account, device, key): (String, String, String) = s.conn().query_row(
+        "SELECT account, device, library_key FROM srv_connectors WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     if let Some(c) = clients()
         .lock()
         .map_err(|_| anyhow::anyhow!("lock"))?
         .get(id)
     {
-        return Ok((c.clone(), space));
+        return Ok(c.clone());
     }
     let lib: [u8; 32] = hex::decode(&key)?
         .try_into()
@@ -749,7 +838,7 @@ fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<(Arc<Client>, 
         .lock()
         .map_err(|_| anyhow::anyhow!("lock"))?
         .insert(id.to_string(), c.clone());
-    Ok((c, space))
+    Ok(c)
 }
 
 async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Response {
@@ -776,11 +865,11 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
                 return Ok(None);
             };
             s.conn().execute("UPDATE srv_connectors SET last_used = ?2 WHERE id = ?1", params![id, now_ms()])?;
-            Ok(Some(client_for(&s2, s, &id)?))
+            Ok(Some((client_for(&s2, s, &id)?, access_of(s, &id)?)))
         })
     })
     .await;
-    let (client, scope) = match found {
+    let (client, access) = match found {
         Ok(Some(x)) => x,
         Ok(None) => return unauthorized(&srv),
         Err(e) => {
@@ -807,7 +896,7 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
         if any_call {
             let _ = client.call(&json!({"action": "sync"}));
         }
-        let handle = |m: &Value| blastfurnace_client::mcp::handle_in(&client, m, scope.as_deref());
+        let handle = |m: &Value| blastfurnace_client::mcp::handle(&client, m, &access);
         let out = match &msg {
             Value::Array(a) => {
                 let r: Vec<Value> = a.iter().filter_map(handle).collect();
@@ -837,12 +926,13 @@ async fn mcp_get() -> Response {
 
 pub fn list(s: &Store, account: &str) -> Result<Value> {
     let mut q = s.conn().prepare(
-        "SELECT id, space, name, device, created_at, last_used FROM srv_connectors WHERE account = ?1 ORDER BY created_at",
+        "SELECT id, space, name, device, created_at, last_used, grants FROM srv_connectors WHERE account = ?1 ORDER BY created_at",
     )?;
     let rows: Vec<Value> = q
         .query_map([account], |r| {
             Ok(json!({"id": r.get::<_, String>(0)?, "space": r.get::<_, Option<String>>(1)?, "name": r.get::<_, String>(2)?,
-                      "device": r.get::<_, String>(3)?, "created_at": r.get::<_, i64>(4)?, "last_used": r.get::<_, Option<i64>>(5)?}))
+                      "device": r.get::<_, String>(3)?, "created_at": r.get::<_, i64>(4)?, "last_used": r.get::<_, Option<i64>>(5)?,
+                      "grants": grants_of(&r.get::<_, String>(6)?).names()}))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = vec![];
@@ -852,6 +942,30 @@ pub fn list(s: &Store, account: &str) -> Result<Value> {
         out.push(v);
     }
     Ok(json!(out))
+}
+
+/// Sets what a connector may do beyond the defaults; it counts from its
+/// next request. Only the person, at a device of their own: never the
+/// connector, another one, or an agent's account.
+fn set_grants(s: &Store, a: &crate::Authed, id: &str, names: &[String]) -> Result<Value> {
+    ensure!(
+        !crate::integrations::is_server_device(s, &a.device)?
+            && !s.account(&a.account)?.is_some_and(|x| x.agent),
+        "forbidden: only a person, in the app, says what a connector may do"
+    );
+    let g = Grants::parse(names.iter().map(String::as_str), false)?;
+    let n = s.conn().execute(
+        "UPDATE srv_connectors SET grants = ?3 WHERE id = ?1 AND account = ?2",
+        params![id, a.account, g.names().join(",")],
+    )?;
+    ensure!(n > 0, "not found: no such connector");
+    db::audit(
+        s,
+        &a.account,
+        "connector_grants",
+        &format!("{id} may {}", may(&g)),
+    )?;
+    Ok(json!({"id": id, "grants": g.names()}))
 }
 
 pub fn remove(srv: &crate::Server, s: &Store, account: &str, id: &str) -> Result<()> {
@@ -891,6 +1005,40 @@ async fn list_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     ))
 }
 
+#[derive(Deserialize)]
+struct GrantsReq {
+    grants: Vec<String>,
+}
+
+async fn grants_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<GrantsReq>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| set_grants(s, &a, &id, &b.grants))).await?,
+    ))
+}
+
+/// What a person can give a connector, with words to show beside each.
+async fn grantable_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    auth(&srv, &h).await?;
+    let list = |p: Permission| -> Vec<Value> {
+        Cap::ALL
+            .iter()
+            .filter(|c| c.permission() == p)
+            .map(|c| json!({"name": c.name(), "words": c.words()}))
+            .collect()
+    };
+    Ok(Json(json!({
+        "always": list(Permission::Scoped),
+        "grantable": list(Permission::Grant),
+        "never": list(Permission::Denied),
+    })))
+}
+
 async fn remove_route(
     State(srv): State<Shared>,
     h: HeaderMap,
@@ -915,13 +1063,41 @@ pub fn routes() -> Router<Shared> {
         .route("/oauth/token", post(token))
         .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/v1/connectors", get(list_route))
+        .route("/v1/connectors/permissions", get(grantable_route))
         .route("/v1/connectors/{id}", delete(remove_route))
+        .route("/v1/connectors/{id}/grants", put(grants_route))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sessions::{DAY, HOUR};
+
+    /// A database from before permissions: its connectors keep working with
+    /// nothing given, and a grant that can't be given counts for nothing.
+    #[test]
+    fn connectors_from_before_grants_have_none() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(&d.path().join("t.db"), &[1u8; 32]).unwrap();
+        db::migrate(&s).unwrap();
+        for t in ["srv_oauth_codes", "srv_connectors"] {
+            s.conn()
+                .execute_batch(&format!("ALTER TABLE {t} DROP COLUMN grants"))
+                .unwrap();
+        }
+        let add = "INSERT INTO srv_connectors(id, account, client, name, device, library_key, created_at) VALUES (?1, 'a', 'c', 'Claude', 'd', 'k', 1)";
+        s.conn().execute(add, ["old"]).unwrap();
+        upgrade(&s).unwrap();
+        upgrade(&s).unwrap();
+        assert_eq!(access_of(&s, "old").unwrap().grants, Grants::default());
+        s.conn()
+            .execute(
+                "UPDATE srv_connectors SET grants = 'tasks,read_files,credentials,gone'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(access_of(&s, "old").unwrap().grants.names(), ["tasks"]);
+    }
 
     #[test]
     fn access_lasts_an_hour_and_the_chain_ninety_days() {

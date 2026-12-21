@@ -292,7 +292,7 @@ fn every_action_is_documented() {
         .map(str::trim)
         .collect::<Vec<_>>()
         .join(" ");
-    for (a, _) in ACTIONS {
+    for (a, _, _) in ACTIONS {
         assert!(
             src.contains(&format!("\"{a}\" =>"))
                 || src.contains(&format!("| \"{a}\""))

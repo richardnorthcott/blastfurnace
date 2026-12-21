@@ -517,7 +517,11 @@ project's connectors), add `<public URL>/mcp?space=<id>` (or `/mcp` for
 all your workspaces) and sign in on the page that opens. The server needs
 `--public-url` set to an address those services can reach over HTTPS,
 such as a Tailscale Funnel or a public host name. For Claude Code or
-Codex on your own machine, use `blastfurnace mcp space=<id>` instead. The
+Codex on your own machine, use `blastfurnace mcp space=<id>` instead.
+
+Either may read and post at once. To let it do more, tick the boxes on the
+sign-in page (or `connector_grants connector=… grants=tasks,read_code`
+later); on your own machine add `grant=tasks,read_code`, or `grant=all`. The
 [MCP reference](reference/mcp.md) lists the tools both offer.
 
 ### Connecting Basecamp

@@ -52,7 +52,9 @@ where to start and which tests cover it.
 - Rules about who may do what go in `blastfurnace-engine` (`apply.rs`), never
   only in the server or an app.
 - New client actions go in `ACTIONS` (`crates/blastfurnace-client/src/actions.rs`)
-  with a description. Actions that touch local files go in `LOCAL_ONLY` there.
+  with a description and its capabilities (`capability.rs`: what it can do,
+  which decides what an MCP connection may do with it). An empty list doesn't
+  compile. A parameter that adds a capability goes in `PARAMS` there.
 - Feature names: add to both `FEATURES` (server `lib.rs`) and
   `CLIENT_FEATURES` (client `lib.rs`); the lists stay identical and sorted.
 - Card buttons: a new action goes in `CARD_ACTIONS` (proto `lib.rs`), its

@@ -35,12 +35,24 @@ workspace. Without a token it answers 401 with
 | `GET`/`POST /oauth/authorize` | sign-in page; PKCE S256 required |
 | `POST /oauth/token` | `authorization_code`, `refresh_token` |
 | `POST /mcp` | JSON-RPC, bearer access token |
-| `GET /v1/connectors`, `DELETE /v1/connectors/{id}` | yours; removing signs its device out |
+| `GET /v1/connectors`, `DELETE /v1/connectors/{id}` | yours, each with its `grants`; removing signs its device out |
+| `PUT /v1/connectors/{id}/grants {grants: [names]}` | replaces what a connector was given; only its person, from the app |
+| `GET /v1/connectors/permissions` | every capability with its words and `scoped`, `grant` or `denied`, for a settings screen |
 
 A connector is a device of the person's account named after the client
 ("Claude (Studio)"). Client actions: `connector_url {space?}`,
-`connectors`, `disconnect_connector {connector}`. `blastfurnace mcp
-space=<id>` keeps a stdio session to one workspace the same way.
+`connectors`, `disconnect_connector {connector}`,
+`connector_permissions`, `connector_grants {connector, grants}`.
+`blastfurnace mcp space=<id>` keeps a stdio session to one workspace the
+same way.
+
+Each connector may read and post in its spaces; anything more (changing
+tasks, reading code, starting agents, managing a space…) is a box the
+person ticks on the sign-in page, unticked at first, or a later
+`connector_grants`. Files, commands, credentials, accounts and
+administrators can't be given to a connector at all. Connectors from
+before this start with nothing ticked. The list is in the
+[MCP reference](../reference/mcp.md#permissions).
 
 ## Remote MCP servers (`mcp`)
 

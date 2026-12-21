@@ -18,6 +18,7 @@ pub mod actions;
 mod ai_lend;
 mod attach;
 mod avatars;
+pub mod capability;
 mod cards;
 mod chat;
 mod checks;
@@ -235,7 +236,7 @@ pub struct Client {
     pub(crate) mls: Mutex<Option<e2ee::Mls>>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
-    /// [`actions::LOCAL_ONLY`]).
+    /// [`capability::local_only`]).
     server_side: std::sync::atomic::AtomicBool,
     /// Makes this client an older one, in tests: for an op it isn't to know,
     /// answers whether it knows the kind (and not some member of it).
@@ -672,6 +673,8 @@ mod tests_avatars;
 mod tests_checks;
 #[cfg(test)]
 mod tests_commissions;
+#[cfg(test)]
+mod tests_connectors;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

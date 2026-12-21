@@ -3,7 +3,7 @@
 **One job:** everything an app does on the person's device: sign-in,
 the encrypted replica, sync, the outbox, and one JSON action API.
 Start with `lib.rs` (`Client`, `CLIENT_FEATURES`) and `actions.rs`
-(`ACTIONS`, the dispatcher, `LOCAL_ONLY`). `actions.rs` is large: grep
+(`ACTIONS`, the dispatcher). `actions.rs` is large: grep
 for the action name.
 
 Flat files, by area:
@@ -24,8 +24,8 @@ Flat files, by area:
   tests (federation, hub, weld).
 
 **Rules:** a new action goes in `ACTIONS` with a one-line description
-(a test checks it); one that reads or writes local files also goes in
-`LOCAL_ONLY` and gets a case in `local_paths_tests.rs`; a new card
+(a test checks it) and its capabilities from `capability.rs`; one that
+reads or writes local files gets a case in `local_paths_tests.rs`; a new card
 button's confirm rule goes in `cards.rs`.
 
 **Read first:** `docs/ARCHITECTURE.md` (the action API), then the spec
