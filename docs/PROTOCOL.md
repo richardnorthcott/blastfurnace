@@ -79,6 +79,8 @@ Where each section of this file went:
   - [Pairing a device (`pairing`)](protocol/onboarding.md#pairing-a-device-pairing)
   - [Signing up with a Git account (`signup.git`)](protocol/onboarding.md#signing-up-with-a-git-account-signupgit)
   - [A repository that names its server](protocol/onboarding.md#a-repository-that-names-its-server)
+  - [Setting up a new server](protocol/onboarding.md#setting-up-a-new-server)
+  - [Sessions](protocol/onboarding.md#sessions)
 - [Projects: sprints, fields, statuses, epics, repeats and budgets](protocol/projects.md)
   - [Sprints (`sprints`)](protocol/projects.md#sprints-sprints)
   - [Custom fields and statuses (`fields`)](protocol/projects.md#custom-fields-and-statuses-fields)
