@@ -433,6 +433,10 @@ fn say(srv: &Shared, x: &Sb, state: &str) {
         .ok()
         .flatten()
         .is_some_and(|p| p.caps["inbound"] == true);
+    let mut enforced = cloud_enforced(&x, inbound_closed);
+    if let Ok(p) = srv.with_store(|s| crate::isolation::effective(s, &x.agent, Some(&x.space))) {
+        enforced.note_unenforced(&p);
+    }
     let op = Op::RunSandbox {
         run: x.run.clone(),
         sandbox: x.id.clone(),
@@ -442,7 +446,7 @@ fn say(srv: &Shared, x: &Sb, state: &str) {
         ends_at: Some(x.ends_at),
         skills: x.skills.clone(),
         left: x.left.clone(),
-        enforced: Some(cloud_enforced(&x, inbound_closed)),
+        enforced: Some(enforced),
     };
     if let Err(e) = srv.apply_as_bot(&x.space, op) {
         crate::report!("sandboxes: {}: couldn't say it's {state}: {e:#}", x.id);

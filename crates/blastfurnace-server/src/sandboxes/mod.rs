@@ -462,18 +462,22 @@ fn space_admin(s: &Store, space: &str, who: &str) -> Result<bool> {
 
 // MARK: Providers
 
-/// The AI a cloud sandbox's agent works with: the command, its key, and
-/// what the key is called.
-pub(crate) fn harness(s: &Store) -> Result<(String, Vec<(String, String)>, String), String> {
+/// The command, its variables, and what the key is called.
+pub(crate) type Harness = (String, Vec<(String, String)>, String);
+
+/// The AI a cloud sandbox's agent works with.
+pub(crate) fn harness(s: &Store) -> Result<Harness, String> {
     let cfg = crate::ai::get(s).map_err(|e| e.to_string())?;
     let key = s.meta_get("ai_key").ok().flatten().unwrap_or_default();
-    let model = (!cfg.model.is_empty()
-        && cfg
-            .model
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b)))
-    .then(|| format!(" --model {}", cfg.model))
-    .unwrap_or_default();
+    let plain = cfg
+        .model
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b));
+    let model = if !cfg.model.is_empty() && plain {
+        format!(" --model {}", cfg.model)
+    } else {
+        String::new()
+    };
     match cfg.provider.as_str() {
         _ if key.is_empty() || !cfg.endpoint.is_empty() => {}
         "anthropic" | "claude" => {
@@ -555,8 +559,12 @@ fn prov_json(s: &Store, p: &Prov, viewer: &str, space: Option<&str>, now: i64) -
         _ => None,
     };
     let mut sends = vec![json!({"kind": "thread"}), json!({"kind": "skills"})];
+    let mut ai = vec![];
     match harness(s) {
-        Ok((_, _, name)) => sends.push(json!({"kind": "ai_key", "name": name})),
+        Ok((_, env, name)) => {
+            sends.push(json!({"kind": "ai_key", "name": name}));
+            ai = env.into_iter().map(|(k, _)| k).collect();
+        }
         Err(e) => {
             reason.get_or_insert(e);
         }
@@ -1042,6 +1050,58 @@ pub(crate) struct Look {
     asked_by: Option<String>,
     /// Skills the agent must have.
     need: Vec<String>,
+    /// How far apart this keeps the run (feature `isolation`).
+    level: Level,
+}
+
+/// Why a sandbox like this doesn't meet the agents' policies (feature
+/// `isolation`): the start is refused, never run with less.
+struct Fit<'a> {
+    level: Level,
+    offline: bool,
+    minutes: i64,
+    size: &'a Size,
+    /// The names the server's AI key goes in under, for a cloud sandbox.
+    ai: Vec<String>,
+}
+
+fn policy_refusal(s: &Store, agents: &[String], space: &str, f: &Fit) -> Result<Option<String>> {
+    for a in agents {
+        let p = crate::isolation::effective(s, a, Some(space))?;
+        let min = p.isolation_min.unwrap_or(Level::Account);
+        if min > f.level {
+            return Ok(Some(format!(
+                "this agent's runs need isolation at level {} or stronger; this sandbox gives {}",
+                min.name(),
+                f.level.name()
+            )));
+        }
+        if p.network.as_ref().is_some_and(|n| n.is_none()) && !f.offline {
+            return Ok(Some(
+                "this agent's policy allows no network, and this sandbox would have it".into(),
+            ));
+        }
+        for (what, have, most) in [
+            ("minutes", f.minutes as f64, p.max_minutes),
+            ("CPUs", f.size.cpus, p.cpus),
+            ("GB of memory", f.size.memory_gb, p.memory_gb),
+        ] {
+            if let Some(m) = most.filter(|m| have > *m as f64) {
+                return Ok(Some(format!(
+                    "this agent's policy allows at most {m} {what}; this sandbox has {have}"
+                )));
+            }
+        }
+        if let Some(c) = &p.credentials {
+            if !f.ai.is_empty() && !f.ai.iter().any(|k| c.contains(k)) {
+                return Ok(Some(format!(
+                    "this agent's policy doesn't name {}, which a cloud sandbox needs for its AI",
+                    f.ai.join(" or ")
+                )));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The agent's account id from an id or handle.
@@ -1148,7 +1208,19 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         }
     };
     let want = b.sandbox.provider.as_str();
-    let mut minutes = b.sandbox.minutes.unwrap_or(DEFAULT_MINUTES);
+    let mut minutes = match b.sandbox.minutes {
+        Some(m) => m,
+        // Within the agents' policies when no time was asked for.
+        None => {
+            let mut m = DEFAULT_MINUTES;
+            for a in &agents {
+                if let Some(most) = crate::isolation::effective(s, a, Some(&b.space))?.max_minutes {
+                    m = m.min(most);
+                }
+            }
+            m.max(MIN_MINUTES)
+        }
+    };
     ensure!(
         minutes >= MIN_MINUTES,
         "invalid: a sandbox has at least {MIN_MINUTES} minutes"
@@ -1207,7 +1279,23 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
                 (String::new(), String::new())
             }
         };
+        let level = match pick {
+            // Apple's tool: a small VM for each container.
+            Some(n) if n.3["engine"] == "container" => Level::Vm,
+            _ => Level::Container,
+        };
+        let fit = Fit {
+            level,
+            offline,
+            minutes,
+            size: &size,
+            ai: vec![],
+        };
+        if let Some(r) = policy_refusal(s, &agents, &b.space, &fit)? {
+            reason.get_or_insert(r);
+        }
         return Ok(Look {
+            level,
             provider: want.into(),
             kind: "local".into(),
             name,
@@ -1263,6 +1351,16 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
     }
     if offline {
         reason.get_or_insert("An agent in a cloud sandbox needs its AI over the network, so it can't run with no network".into());
+    }
+    let fit = Fit {
+        level: Level::Cloud,
+        offline,
+        minutes,
+        size: &size,
+        ai,
+    };
+    if let Some(r) = policy_refusal(s, &agents, &b.space, &fit)? {
+        reason.get_or_insert(r);
     }
     match p.status.as_str() {
         "ready" => {}
@@ -1325,6 +1423,7 @@ pub(crate) fn look(s: &Store, viewer: &str, b: &StartIn, now: i64) -> Result<Loo
         ));
     }
     Ok(Look {
+        level: Level::Cloud,
         provider: p.id.clone(),
         kind: p.kind.clone(),
         name: p.name.clone(),
@@ -1629,6 +1728,12 @@ pub(crate) fn extend(
         "invalid: the sandbox is ending"
     );
     let total = x.minutes + minutes;
+    if let Some(m) = crate::isolation::effective(s, &x.agent, Some(&x.space))?.max_minutes {
+        ensure!(
+            total <= m,
+            "limit: this agent's policy allows at most {m} minutes"
+        );
+    }
     let p = if x.local {
         ensure!(
             total <= LOCAL_MINUTES,
@@ -1734,6 +1839,7 @@ pub fn claim(s: &Store, account: &str, device: &str, run: &str, now: i64) -> Res
         "sandbox": x.id, "space": space, "name": x.name, "size": x.size, "cpus": x.cpus, "memory_gb": x.memory_gb,
         "offline": x.offline, "ends_at": ends, "minutes": x.minutes, "code": x.repo.is_some(),
         "skills": wanted_skills(s, &x),
+        "policy": crate::isolation::effective(s, &x.agent, Some(&space))?,
     }))
 }
 
@@ -1859,11 +1965,7 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
             serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
         let mut o = check(s, viewer, &b)?;
         let l = look(s, viewer, &b, now_ms())?;
-        let level = if l.local {
-            Level::Container
-        } else {
-            Level::Cloud
-        };
+        let level = l.level;
         o["isolation"] = json!(level);
         o["enforced_preview"] = json!({"isolation": {"level": level, "backend": l.kind}});
         o["gaps"] = json!(if l.local {
@@ -1874,21 +1976,6 @@ pub fn check_any(s: &Store, viewer: &str, v: &Value) -> Result<Value> {
                 json!({"text": "the code and the ask leave this server for the provider's machines"}),
             ]
         });
-        for a in &agents {
-            let Ok(id) = crate::isolation::resolve(s, a) else {
-                continue;
-            };
-            let p = crate::isolation::effective(s, &id, Some(&space))?;
-            let min = p.isolation_min.unwrap_or(Level::Account);
-            if min > level && o["can_start"] == true {
-                o["can_start"] = json!(false);
-                o["reason"] = json!(format!(
-                    "this agent's runs need isolation at level {} or stronger; this sandbox gives {}",
-                    min.name(),
-                    level.name()
-                ));
-            }
-        }
         o
     } else {
         let node = v["node"].as_str();

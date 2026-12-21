@@ -220,7 +220,7 @@ fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
         disk_gb: None,
         processes: (engine == Engine::Docker).then_some(super::container::PIDS),
     };
-    e.credentials = cfg.env.clone();
+    e.credentials = given(job, cfg);
     e.gaps = gaps.into_iter().map(Gap::new).collect();
     if engine == Engine::Apple {
         e.gaps.push(Gap::because(
@@ -232,7 +232,24 @@ fn enforced(job: &Value, cfg: &Config) -> blastfurnace_proto::policy::Enforced {
         "disk isn't capped",
         "containers here have no disk quota",
     ));
+    if let Ok(p) = serde_json::from_value(job["policy"].clone()) {
+        e.note_unenforced(&p);
+    }
     e
+}
+
+/// The node's variables this run gets: those its policy names, when it
+/// names any. One a newer server's policy can't be read from gets none.
+fn given(job: &Value, cfg: &Config) -> Vec<String> {
+    let names = &job["policy"]["credentials"];
+    if names.is_null() {
+        return cfg.env.clone();
+    }
+    cfg.env
+        .iter()
+        .filter(|k| names.as_array().is_some_and(|n| n.iter().any(|x| x == *k)))
+        .cloned()
+        .collect()
 }
 
 /// Why the agent's time in the sandbox ended.
@@ -437,9 +454,7 @@ impl At<'_> {
             code,
             prompt: blastfurnace_proto::firewall::redact(&prompt).0,
             command: node.cfg.command.clone(),
-            env: node
-                .cfg
-                .env
+            env: given(self.job, &node.cfg)
                 .iter()
                 .filter_map(|k| std::env::var(k).ok().map(|v| (k.clone(), v)))
                 .collect(),

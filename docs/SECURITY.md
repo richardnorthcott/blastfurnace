@@ -831,8 +831,15 @@ only the host (OWASP's excessive agency and privilege escalation).
 A node enforces it, since it runs the agent, and signs what it actually
 enforced on the run (`enforced`), gaps included, so a reviewer sees it. A
 node that can't meet a run's minimum refuses the run with the reason; it
-never runs it with less. Without an answer from the server, a node uses
-the strict default.
+never runs it with less. A node that can't read the policy from a server
+that has the feature refuses the run too.
+
+Sandboxes hold to the same policies. A start (and an extension) is refused
+on the server when the sandbox gives a weaker level, more minutes, CPUs or
+memory than the policy allows, or a network where the policy says none; a
+cloud sandbox also when the policy names credentials and the AI's key
+isn't among them. Hosts, `ai_only` and narrower `files` aren't held inside
+a sandbox; the run's gaps say so.
 
 | Level | How | Keeps out | Still possible |
 | --- | --- | --- | --- |
@@ -858,8 +865,8 @@ key (so an isolated agent can't call `blastfurnace` itself). When the
 policy names none, an ACP agent gets the variables its `acp.json` entry
 names (its AI key), and a shell worker none.
 
-What remains: ACP file requests are answered by the worker itself, held to
-the run's folder in code but not to a policy's narrower `files`; the
+What remains: ACP file requests are answered by the worker itself, held in
+code to the run's folder and to the folders the backend enforces; the
 account level and the Linux and Windows backends are built and checked by
 unit tests only; Windows nodes refuse isolated runs until runs can be
 handed to Windows Sandbox; no backend here caps CPUs.

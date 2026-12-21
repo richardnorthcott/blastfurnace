@@ -681,6 +681,7 @@ fn isolation_floors_policies_and_refusals() {
                "isolation": [{"level": "process", "backend": "sandbox-exec", "ready": true,
                               "gaps": ["can't cap memory"]}]}),
     );
+    ok(&w.aiko, json!({"action": "sync"}));
     let nodes = ok(&w.aiko, json!({"action": "nodes", "space": w.space}));
     let mac = nodes
         .as_array()
@@ -700,4 +701,23 @@ fn isolation_floors_policies_and_refusals() {
         "sandbox-exec"
     );
     assert_eq!(c["gaps"][0]["text"], "can't cap memory");
+
+    // The start itself holds to the policy, not only the check; nothing is
+    // created.
+    let e = w.start(&w.aiko, json!({})).unwrap_err();
+    assert!(e.to_string().contains("no network"), "{e}");
+    let floor = |f: Value| {
+        let mut r = json!({"action": "agent_policy_set", "agent": "*"});
+        for (k, v) in f.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        ok(&w.aiko, r);
+    };
+    floor(json!({"max_minutes": 30}));
+    let e = w.start(&w.aiko, json!({"minutes": 45})).unwrap_err();
+    assert!(e.to_string().contains("at most 30 minutes"), "{e}");
+    // The space's policy names other credentials, not the AI's key.
+    let e = w.start(&w.aiko, json!({"minutes": 10})).unwrap_err();
+    assert!(e.to_string().contains("doesn't name"), "{e}");
+    assert!(w.fake.creates.lock().unwrap().is_empty());
 }

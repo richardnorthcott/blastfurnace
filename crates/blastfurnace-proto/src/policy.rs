@@ -519,6 +519,21 @@ impl Enforced {
                 ));
             }
         }
+        // Folders narrower than the checkout.
+        for (name, want, got) in [
+            ("read", asked.read_paths(), &self.files.read),
+            ("write", asked.write_paths(), &self.files.write),
+        ] {
+            if want != ["."] && got.as_ref() != Some(&want) {
+                self.gaps.push(Gap::because(
+                    format!("files: {name} isn't held to {}", want.join(", ")),
+                    format!(
+                        "{} gives the run its whole checkout",
+                        self.isolation.backend
+                    ),
+                ));
+            }
+        }
     }
 
     pub fn validate(&self) -> Result<()> {

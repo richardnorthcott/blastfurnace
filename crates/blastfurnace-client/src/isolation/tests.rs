@@ -343,7 +343,19 @@ fn sandbox_exec_really_blocks() {
         .status()
         .unwrap();
     assert!(plain.success());
-    drop(w);
+    // File requests this process does for the agent keep to its folders too.
+    let mut w = w;
+    w.enforced.files.write = Some(vec!["src".into()]);
+    let mut sb = crate::acp::sandbox::Sandbox::new(&co, 1000, 1000).unwrap();
+    sb.iso = Some(std::sync::Arc::new(w));
+    let base = sb.root.clone();
+    let path = |p: &str| base.join(p).display().to_string();
+    assert!(sb.for_read(&path("inside.txt")).is_ok());
+    assert!(sb.for_write(&path("inside.txt")).is_err());
+    assert!(sb.for_write(&path("new/a.txt")).is_err());
+    assert!(!base.join("new").exists());
+    assert!(sb.for_write(&path("src/a.txt")).is_ok());
+    drop(sb);
     assert!(
         !root_path.join("home").exists(),
         "the run's home is removed after"

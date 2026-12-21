@@ -1200,6 +1200,13 @@ it as `enforced`. `sandbox_check` answers for any start, sandbox or not:
 `{isolation, enforced_preview, gaps: [{text, reason?}], can_start,
 reason?}` from the nodes' offers and the effective policy.
 
+A node that can't read the policy from a server with the feature refuses
+the run. Starting or extending a sandbox is refused when it doesn't fit the
+policy: a weaker level, more `max_minutes`, `cpus` or `memory_gb`, a
+network where the policy says `none`, or, in the cloud, `credentials` that
+don't name the AI's key. With no `minutes` given, a sandbox gets the
+default or the policy's `max_minutes`, whichever is less.
+
 Not yet tried on a real machine: the `account` level, bubblewrap and
 Windows Sandbox (their configuration is checked by unit tests). macOS
 `sandbox-exec` is tested for real: a write outside the checkout fails, a

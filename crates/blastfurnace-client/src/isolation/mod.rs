@@ -186,18 +186,18 @@ pub fn choose<'a>(
 ) -> std::result::Result<&'a dyn Backend, String> {
     let min = minimum(settings, policy);
     let network = policy.network_or_default();
-    let fits = |b: &&Box<dyn Backend>| {
+    let fits = |b: &&dyn Backend| {
         b.level() >= min
             && (b.level() != Level::None || settings.allow_none)
             && (!network.is_none() || b.can_be_offline())
             && b.offer().ready
     };
-    let ok: Vec<&Box<dyn Backend>> = all.iter().filter(fits).collect();
+    let ok: Vec<&'a dyn Backend> = all.iter().map(|b| b.as_ref()).filter(fits).collect();
     let by_default = settings
         .default
         .and_then(|d| ok.iter().copied().find(|b| b.level() == d));
     if let Some(b) = by_default.or_else(|| ok.iter().copied().max_by_key(|b| b.level())) {
-        return Ok(b.as_ref());
+        return Ok(b);
     }
     let why: Vec<String> = all
         .iter()
@@ -447,18 +447,32 @@ pub fn for_run(
     program: &str,
     own_env: &[String],
 ) -> Result<std::result::Result<Wrapper, String>> {
-    // Fails closed: without an answer, the strict default.
-    let settings: Settings = c
-        .call(&serde_json::json!({"action": "isolation_settings"}))
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .unwrap_or_default();
+    // A server without the feature has no limits to give: the strict
+    // default. One that has it must answer, or the run is refused: a limit
+    // that couldn't be read is never taken for no limit.
+    let old = c
+        .with_store(|s| s.meta_get("server_capabilities"))?
+        .and_then(|x| serde_json::from_str::<serde_json::Value>(&x).ok())
+        .is_some_and(|x| x["features"]["isolation"].as_u64().unwrap_or(0) == 0);
     let agent = run["agent"]["id"].as_str().unwrap_or("");
-    let mut policy: Policy = c
-        .call(&serde_json::json!({"action": "agent_policy", "agent": agent, "space": space}))
-        .ok()
-        .and_then(|v| serde_json::from_value(v["effective"].clone()).ok())
-        .unwrap_or_default();
+    let asked = || -> Result<(Settings, Policy)> {
+        let s = c.call(&serde_json::json!({"action": "isolation_settings"}))?;
+        let p =
+            c.call(&serde_json::json!({"action": "agent_policy", "agent": agent, "space": space}))?;
+        Ok((
+            serde_json::from_value(s)?,
+            serde_json::from_value(p["effective"].clone())?,
+        ))
+    };
+    let (settings, mut policy) = match asked() {
+        Ok(x) => x,
+        Err(_) if old => Default::default(),
+        Err(e) => {
+            return Ok(Err(format!(
+                "couldn't read this agent's isolation policy from the server: {e}"
+            )))
+        }
+    };
     if policy.credentials.is_none() {
         policy.credentials = Some(own_env.to_vec());
     }
