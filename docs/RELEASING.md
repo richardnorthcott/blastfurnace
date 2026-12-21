@@ -74,6 +74,10 @@ anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
    - `blastfurnace-web-vX.Y.Z.wasm` and its `.sha256` (the module is the
      same on every platform; the Homebrew formula installs it);
    - `SHA256SUMS` for all of them;
+   - `blastfurnace-vX.Y.Z-<target>.cdx.json`, what the programs in that
+     archive are made of, and `provenance-vX.Y.Z.json`, where every file
+     came from (below), with `SHA256SUMS.sig` and `provenance-vX.Y.Z.json.sig`
+     when `RELEASE_KEY` is set;
    - `notes-vX.Y.Z.md`, the changelog's section for the version.
 
    It doesn't tag, push or publish anything. It ends by printing the
@@ -82,19 +86,45 @@ anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
 6. Publish with the `gh release create` command the script printed: the
    archives, their sums, the WebAssembly module and `SHA256SUMS`, titled
    "Blastfurnace X.Y.Z", notes from the changelog, `--prerelease` for
-   0.x. Add any security advisory to the notes. Optionally sign the sums
-   and upload the signature too:
-
-   ```bash
-   gpg --armor --detach-sign dist/SHA256SUMS   # or: ssh-keygen -Y sign -n file -f <key> dist/SHA256SUMS
-   gh release upload vX.Y.Z dist/SHA256SUMS.asc
-   ```
-
-   There is no hosted build provenance (that needed GitHub Actions): the
-   signed tag, `Cargo.lock` and the published sums are what make a build
-   checkable, since anyone can rebuild a release from its tag with
-   `cargo build --locked --release`.
+   0.x. Add any security advisory to the notes.
 7. Update the Homebrew formula (below).
+
+## What a release is made of, and where it came from
+
+`scripts/release-records.mjs` makes both on the maintainer's Mac, from what
+cargo and git say (`node`, no other tool, nothing sent anywhere):
+
+- **SBOM**, one for each archive: a CycloneDX 1.6 list of every crate with
+  its version, licence, the SHA-256 `Cargo.lock` holds it to, and what
+  needs what. `required` parts are linked into the programs; `excluded`
+  ones only help to build them. Crates that carry C code (SQLCipher,
+  AWS-LC, zstd) have a `cargo:links` property. Give it to any scanner that
+  reads CycloneDX to learn of advisories after a release; the same commit
+  gives the same list.
+- **Provenance**: an [in-toto](https://in-toto.io) statement with
+  [SLSA 1.0](https://slsa.dev/spec/v1.0/provenance) provenance naming each
+  file's SHA-256, the commit, the tag, `Cargo.lock` and the Rust version.
+  It is only written from a clean checkout of the tag.
+
+The statement and `SHA256SUMS` are signed with the release key
+(`RELEASE_KEY=<path> scripts/release.sh`), an SSH Ed25519 key kept by the
+maintainer and used for nothing else. The keys that count are listed in
+`docs/release/allowed_signers`. To check a download:
+
+```bash
+gh release download vX.Y.Z -R richardnorthcott/blastfurnace -D files
+scripts/verify-release.sh files vX.Y.Z
+```
+
+What this proves: the files are the ones the holder of the key signed, and
+they say which commit they came from. No independent service watched the
+build, so in SLSA's terms it is build level 1. Anyone can rebuild from the
+tag with `cargo build --locked --release` and compare how it behaves; the
+bytes aren't promised to be the same on another machine.
+
+A release key that is lost or leaked: take its line out of
+`allowed_signers` (or give it `valid-before`), add the new one, and say so
+in the changelog and in a security advisory.
 
 ## The HTTP API between releases
 

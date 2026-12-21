@@ -76,6 +76,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Releases say what they're made of and where they came from**: a
+  CycloneDX SBOM for each archive and SLSA provenance, signed with the
+  release key and checked with `scripts/verify-release.sh`.
 - **See what an agent changed** (feature `run.diff`): when a run ends, its
   node attaches everything it changed in its own copy to the answer as one
   patch, named with its SHA-256 in a signed `diff` artifact. `run_diff`

@@ -22,6 +22,13 @@
 # release), and the release stops when the API breaks against the newest
 # earlier openapi-*.json (blastfurnace-conformance --openapi-diff).
 #
+# Beside the archives go a list of what each is made of (a CycloneDX SBOM),
+# and a provenance statement: which commit, tag and tools they came from.
+# RELEASE_KEY=<path to an SSH private or public key> signs that statement
+# and the sums (a public key: the private one is in the ssh agent). Without
+# it they are written unsigned, and the script says so. Anyone checks them
+# with scripts/verify-release.sh.
+#
 # JOBS (default 2) sets cargo's -j; CARGO_TARGET_DIR is honoured. It never
 # installs anything: a target that isn't installed is skipped and the
 # command to add it is printed.
@@ -213,6 +220,7 @@ for tm in $TARGETS; do
     cp web/blastfurnace.wasm "$stage/web/"
     tar -C "$DIST" -czf "$DIST/$name.tar.gz" "$name"
     rm -rf "$stage"
+    node scripts/release-records.mjs sbom "$t" "$DIST/$name.cdx.json"
     (cd "$DIST" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
     echo "packed: $DIST/$name.tar.gz"
 done
@@ -224,8 +232,30 @@ if [ "$DRY" = 1 ]; then
 else
     cp web/blastfurnace.wasm "$DIST/$web"
     (cd "$DIST" && shasum -a 256 "$web" > "$web.sha256")
-    (cd "$DIST" && shasum -a 256 blastfurnace-*.tar.gz "$web" > SHA256SUMS)
+    (cd "$DIST" && shasum -a 256 "blastfurnace-$TAG"-*.tar.gz "$web" > SHA256SUMS)
+    (cd "$DIST" && shasum -a 256 "blastfurnace-$TAG"-*.cdx.json >> SHA256SUMS)
     echo "sums:   $DIST/SHA256SUMS"
+fi
+
+step "provenance"
+prov="$DIST/provenance-$TAG.json"
+rm -f "$prov" "$prov.sig" "$DIST/SHA256SUMS.sig"
+if [ "$DRY" = 1 ]; then
+    echo "would write: $prov, and sign it and SHA256SUMS with RELEASE_KEY (${RELEASE_KEY:-not set})"
+elif [ "$head_tag" != "$TAG" ] || [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "warning: no provenance: this isn't a clean checkout of $TAG, so nothing true can be said of where these files came from."
+else
+    node scripts/release-records.mjs provenance "$TAG" "$prov" \
+        "$DIST/blastfurnace-$TAG"-*.tar.gz "$DIST/blastfurnace-$TAG"-*.cdx.json "$DIST/$web" "$DIST/SHA256SUMS"
+    echo "wrote:  $prov"
+    if [ -n "${RELEASE_KEY:-}" ]; then
+        for f in "$prov" "$DIST/SHA256SUMS"; do
+            ssh-keygen -q -Y sign -f "$RELEASE_KEY" -n blastfurnace-release "$f"
+        done
+        scripts/verify-release.sh "$DIST" "$TAG"
+    else
+        echo "warning: not signed: set RELEASE_KEY to the release key (docs/RELEASING.md)."
+    fi
 fi
 
 step "release notes"
@@ -248,7 +278,7 @@ cat <<EOF
      git tag -s $TAG -m "Blastfurnace $VERSION" && git push origin $TAG
 3. Publish the release with the files in $DIST/:
      gh release create $TAG $DIST/blastfurnace-$TAG-*.tar.gz $DIST/blastfurnace-$TAG-*.tar.gz.sha256 \\
-       $DIST/$web $DIST/$web.sha256 $DIST/SHA256SUMS \\
+       $DIST/blastfurnace-$TAG-*.cdx.json $DIST/$web $DIST/$web.sha256 $DIST/SHA256SUMS* $DIST/provenance-$TAG.json* \\
        --title "Blastfurnace $VERSION" --notes-file $notes$pre
 4. Update the Homebrew formula (docs/RELEASING.md).
 EOF

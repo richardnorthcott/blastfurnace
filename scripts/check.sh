@@ -76,7 +76,7 @@ fi
 step "scripts and web client syntax"
 for f in scripts/*.sh; do sh -n "$f"; done
 if command -v node >/dev/null 2>&1; then
-    for f in web/*.js; do node --check "$f"; done
+    for f in web/*.js scripts/*.mjs; do node --check "$f"; done
 else
     skip "web client syntax" "node isn't installed"
 fi
