@@ -186,7 +186,7 @@ fn dir_size(p: &std::path::Path) -> u64 {
         .sum()
 }
 
-pub(crate) fn human(bytes: u64) -> String {
+pub fn human(bytes: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
     let mut u = 0;

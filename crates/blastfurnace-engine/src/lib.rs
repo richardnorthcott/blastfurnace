@@ -290,6 +290,34 @@ impl Store {
             > 0)
     }
 
+    /// Checks the signature of every event in the log, from its author's
+    /// device as registered here. For a restored copy: it takes a while on
+    /// a long log.
+    pub fn verify_log(&self) -> Result<LogCheck> {
+        let mut st = self
+            .conn
+            .prepare("SELECT seq, json, redacted FROM events ORDER BY seq")?;
+        let mut rows = st.query([])?;
+        let mut out = LogCheck::default();
+        while let Some(r) = rows.next()? {
+            let seq: i64 = r.get(0)?;
+            out.events += 1;
+            // The signature no longer covers what is left of it.
+            if r.get(2)? {
+                out.erased += 1;
+                continue;
+            }
+            let ok = serde_json::from_str::<Signed>(r.get_ref(1)?.as_str()?)
+                .map_err(anyhow::Error::from)
+                .and_then(|s| self.verify_by(&s, true));
+            if ok.is_err() {
+                out.bad += 1;
+                out.first_bad.get_or_insert(seq);
+            }
+        }
+        Ok(out)
+    }
+
     /// Events in spaces `account` belongs to, after `since`, oldest first.
     pub fn events_for(&self, account: &str, since: i64, limit: i64) -> Result<Vec<LogEntry>> {
         // Space by space, each from its own index and no further than the
@@ -344,6 +372,16 @@ impl Store {
         let out = collect_log(st.query(params![space, since, limit])?);
         out
     }
+}
+
+/// What [`Store::verify_log`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LogCheck {
+    pub events: u64,
+    /// Erased since by a delete: nothing left to check.
+    pub erased: u64,
+    pub bad: u64,
+    pub first_bad: Option<i64>,
 }
 
 /// One entry of the host's log, as it is sent to replicas.
