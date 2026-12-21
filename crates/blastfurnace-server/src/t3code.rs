@@ -26,6 +26,9 @@
 //! - the Reply button (`t3_action do: reply`) sends a message into the
 //!   thread (`t3_thread_send`), which then isn't posted a second time.
 //!
+//! Threads in a T3 Code thread group also join a commission, one for each
+//! group ([`crate::t3_groups`]).
+//!
 //! New milestones arrive by webhook (`/v1/t3/hook/{id}`, Standard Webhooks
 //! signatures with a secret we choose per connection) when the server has
 //! an https public URL; every few minutes (and on `t3_sync`) the server also
@@ -39,7 +42,7 @@
 //! and which are inferred); no live T3 Code server was used.
 
 use crate::forge::{clip, Ctx};
-use crate::{auth, blocking, db, ApiResult, Shared};
+use crate::{auth, blocking, db, t3_groups, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -580,11 +583,12 @@ pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
         String,
         Option<i64>,
         Option<String>,
+        String,
     );
     let rows: Vec<Row> = s
         .conn()
         .prepare(
-            "SELECT id, space, name, base, project, subs, status, last_sync, error FROM srv_t3
+            "SELECT id, space, name, base, project, subs, status, last_sync, error, cursors FROM srv_t3
              WHERE (?1 IS NULL OR space = ?1) ORDER BY created_at",
         )?
         .query_map([space], |r| {
@@ -598,17 +602,20 @@ pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = vec![];
-    for (id, sp, name, base, project, subs, status, last, error) in rows {
+    for (id, sp, name, base, project, subs, status, last, error, cursors) in rows {
         if s.role(&sp, account)?.is_some() || db::is_admin(s, account)? {
             let subs: Value = serde_json::from_str(&subs).unwrap_or_default();
+            let cursors: Value = serde_json::from_str(&cursors).unwrap_or_default();
             let webhooks = subs.as_object().is_some_and(|m| !m.is_empty());
             out.push(
                 json!({"id": id, "space": sp, "name": name, "url": base, "project": project,
-                "status": status, "webhooks": webhooks, "last_sync": last, "error": error}),
+                "status": status, "webhooks": webhooks, "last_sync": last, "error": error,
+                "groups": t3_groups::listed(&cursors)}),
             );
         }
     }
@@ -1366,6 +1373,7 @@ fn apply_page(
         }
     }
     cur["threads"][&tid] = entry;
+    t3_groups::follow(&mut cx, cur, t)?;
     Ok(cx.applied.len())
 }
 
@@ -1486,12 +1494,11 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     }
     let list = mcp.tool("t3_thread_list", args).await?;
     let since = c.cursors["since"].as_str().unwrap_or("").to_string();
-    let mut threads: Vec<Value> = list["threads"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
+    let all: Vec<Value> = list["threads"].as_array().cloned().unwrap_or_default();
+    let mut threads: Vec<Value> = all
+        .iter()
         .filter(|t| t["updatedAt"].as_str().unwrap_or("") > since.as_str())
+        .cloned()
         .collect();
     threads.sort_by(|a, b| {
         a["updatedAt"]
@@ -1501,6 +1508,18 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     });
     if since.is_empty() && threads.len() > FIRST {
         threads.drain(..threads.len() - FIRST);
+    }
+    // A thread in a group needs its post, however old it is.
+    for t in &all {
+        let Some(tid) = t["threadId"].as_str() else {
+            continue;
+        };
+        if t3_groups::group_of(t).is_some()
+            && !threads.iter().any(|x| x["threadId"] == tid)
+            && !srv.with_store(|s| t3_groups::has_post(s, id, tid))?
+        {
+            threads.insert(0, t.clone());
+        }
     }
     let mut total = 0;
     let mut newest = since.clone();
@@ -1517,6 +1536,23 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
     }
     let mut cur = load(srv, id)?.cursors;
     cur["since"] = json!(newest);
+    let (srv2, id2, space) = (srv.clone(), id.to_string(), c.space.clone());
+    // A group that couldn't be brought in is shown as the connection's
+    // error; the threads themselves are here.
+    let (n, cur, group_err) = blocking(move || {
+        srv2.with_store(|s| {
+            let r = t3_groups::sync(s, &srv2.bot, &id2, &space, &all, &mut cur);
+            let (n, e) = match r {
+                Ok(n) => (n, None),
+                Err(e) => (1, Some(clip(&format!("thread groups: {e:#}"), 300))),
+            };
+            Ok((n, cur, e))
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    total += n;
+    let hook_err = hook_err.or(group_err);
     save(srv, id, "cursors", &cur)?;
     srv.with_store(|s| {
         s.conn().execute(
@@ -1879,7 +1915,21 @@ async fn remove_route(
     Path(id): Path<String>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    blocking(move || srv.with_store(|s| remove(s, &a.account, &id))).await?;
+    blocking(move || {
+        let left = load(&srv, &id).ok();
+        srv.with_store(|s| {
+            remove(s, &a.account, &id)?;
+            if let Some(c) = &left {
+                if let Err(e) = t3_groups::release(s, &srv.bot, &id, &c.space, &c.cursors) {
+                    crate::report!("t3: {e:#}");
+                }
+            }
+            Ok(())
+        })?;
+        srv.notify();
+        Ok(())
+    })
+    .await?;
     Ok(Json(json!({"ok": true})))
 }
 

@@ -13,8 +13,10 @@ mod activity;
 mod apply;
 mod attach;
 mod checks;
+mod commissions;
 mod floor;
 pub mod ical;
+pub mod kept;
 pub mod memory;
 mod noise;
 mod plan;
@@ -33,6 +35,7 @@ pub use activity::*;
 pub use apply::{Applied, Mode};
 pub use attach::Attached;
 pub use checks::{CheckInput, CheckOut, ChecksSummary, RunChecks, Signer};
+pub use commissions::*;
 pub use floor::*;
 pub use noise::{Noise, NOISE_BOTS_KEY, NOISE_KEY};
 pub use plan::*;
@@ -254,6 +257,12 @@ impl Store {
     /// Check an event's signature against the device directory: the device
     /// must exist, belong to the author and not be revoked.
     pub fn verify(&self, s: &Signed) -> Result<()> {
+        self.verify_by(s, false)
+    }
+
+    /// [`Store::verify`]; `revoked`: a device revoked since will do, for an
+    /// event that was verified before it was.
+    pub(crate) fn verify_by(&self, s: &Signed, revoked: bool) -> Result<()> {
         let Some(d) = self.device(&s.event.device)? else {
             bail!("unknown device {}", s.event.device);
         };
@@ -261,7 +270,7 @@ impl Store {
             d.account == s.event.author,
             "device does not belong to the author"
         );
-        ensure!(!d.revoked, "device has been revoked");
+        ensure!(revoked || !d.revoked, "device has been revoked");
         s.verify(&PublicDeviceKey::from_b64(&d.public)?)
     }
 
@@ -305,59 +314,6 @@ impl Store {
         )?;
         let out = collect_log(st.query(params![space, since, limit])?);
         out
-    }
-}
-
-impl Store {
-    /// Drop everything a replica holds about a space (after you leave it or
-    /// are removed), so its content doesn't linger on this device.
-    pub fn forget_space(&self, space: &str) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        let posts: Vec<String> = tx
-            .prepare("SELECT id FROM posts WHERE space = ?1")?
-            .query_map([space], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        for p in &posts {
-            let comments: Vec<String> = tx
-                .prepare("SELECT id FROM comments WHERE post = ?1")?
-                .query_map([p], |r| r.get(0))?
-                .collect::<Result<_, _>>()?;
-            for c in comments.iter().chain(std::iter::once(p)) {
-                tx.execute("DELETE FROM reactions WHERE target = ?1", [c])?;
-                tx.execute("DELETE FROM versions WHERE target = ?1", [c])?;
-                tx.execute("DELETE FROM mentions WHERE source = ?1", [c])?;
-            }
-            for t in ["comments", "participants", "readstate", "runs", "branches"] {
-                let col = if t == "branches" { "new_post" } else { "post" };
-                tx.execute(&format!("DELETE FROM {t} WHERE {col} = ?1"), [p])?;
-            }
-        }
-        tx.execute("DELETE FROM fts WHERE space = ?1", [space])?;
-        tx.execute(
-            "DELETE FROM poll_votes WHERE poll IN (SELECT id FROM polls WHERE space = ?1)",
-            [space],
-        )?;
-        for t in [
-            "posts",
-            "tasks",
-            "members",
-            "events",
-            "mls_roster",
-            "roles",
-            "role_members",
-            "mod_timeouts",
-            "mod_bans",
-            "mod_log",
-            "emoji",
-            "polls",
-            "run_checks",
-            "run_check_files",
-        ] {
-            tx.execute(&format!("DELETE FROM {t} WHERE space = ?1"), [space])?;
-        }
-        tx.execute("DELETE FROM spaces WHERE id = ?1", [space])?;
-        tx.commit()?;
-        Ok(())
     }
 }
 

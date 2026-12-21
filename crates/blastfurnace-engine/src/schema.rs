@@ -556,6 +556,90 @@ CREATE TABLE run_check_files(
 CREATE INDEX run_check_files_check ON run_check_files(check_id);
 ALTER TABLE runs ADD COLUMN review_point TEXT;
 "#,
+    // 17: commissions (`commissions`): runs in one space toward one
+    // outcome. Every change keeps the sequence number it came with, and the
+    // highest wins, so the tables come out the same in whatever order a
+    // replica takes the events. A row whose `seq` is 0 was named before its
+    // `commission_set` came. `runs.state_seq` is when a run's state last
+    // changed, to tell runs a review covered from later ones.
+    r#"
+CREATE TABLE commissions(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    brief TEXT NOT NULL DEFAULT '',
+    owner TEXT,
+    post TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    created_seq INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL DEFAULT 0,
+    stopped INTEGER NOT NULL DEFAULT 0,
+    stopped_by TEXT,
+    -- a space admin stopped it, so only one starts it again
+    stopped_admin INTEGER NOT NULL DEFAULT 0,
+    stopped_at INTEGER,
+    stopped_seq INTEGER NOT NULL DEFAULT 0,
+    review TEXT,
+    review_by TEXT,
+    review_note TEXT,
+    review_at INTEGER,
+    review_seq INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX commissions_space ON commissions(space, archived);
+-- The last time each run was put in, and taken out of, each commission.
+-- A run is in the one it was last put in, unless since taken out of it.
+CREATE TABLE commission_runs(
+    run TEXT NOT NULL,
+    commission TEXT NOT NULL,
+    space TEXT NOT NULL,
+    added_by TEXT,
+    by_admin INTEGER NOT NULL DEFAULT 0,
+    on_seq INTEGER NOT NULL DEFAULT 0,
+    off_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(run, commission)
+);
+CREATE INDEX commission_runs_commission ON commission_runs(commission);
+ALTER TABLE runs ADD COLUMN state_seq INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 18: log entries a replica can't apply yet (see kept.rs), kept as the
+    // host sent them, and the words of sealed events as this device opened
+    // them, so a space can be made again from its log.
+    r#"
+CREATE TABLE kept(
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    -- NULL once a delete took the words of what it is about
+    entry TEXT,
+    opened TEXT,
+    why TEXT NOT NULL
+);
+CREATE INDEX kept_space ON kept(space, seq);
+CREATE TABLE opened(id TEXT PRIMARY KEY, space TEXT NOT NULL, op TEXT NOT NULL);
+CREATE INDEX opened_space ON opened(space);
+-- What only this device knows about a space, while it is made again.
+CREATE TABLE kept_marks(
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    post TEXT NOT NULL,
+    seen_seq INTEGER NOT NULL,
+    followed INTEGER,
+    snoozed_until INTEGER,
+    PRIMARY KEY(account, post)
+);
+CREATE TABLE kept_words(
+    space TEXT NOT NULL,
+    tbl TEXT NOT NULL,
+    id TEXT NOT NULL,
+    col TEXT NOT NULL,
+    val TEXT NOT NULL,
+    PRIMARY KEY(tbl, id, col)
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

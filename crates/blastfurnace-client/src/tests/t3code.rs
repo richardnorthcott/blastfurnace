@@ -104,13 +104,16 @@ fn stand_in(state: Arc<Mutex<Value>>) -> String {
                             .push(json!({"name": name, "args": args}));
                         match name.as_str() {
                             "t3_thread_list" => {
-                                let t = st["read"]["thread"].clone();
+                                let threads = match &st["threads"] {
+                                    Value::Array(a) => a.clone(),
+                                    _ => vec![st["read"]["thread"].clone()],
+                                };
                                 (
                                     200,
                                     vec![],
                                     tool(
                                         &id,
-                                        json!({"threads": [t], "nextCursor": null, "total": 1}),
+                                        json!({"threads": threads, "nextCursor": null, "total": threads.len()}),
                                     ),
                                 )
                             }
@@ -126,6 +129,12 @@ fn stand_in(state: Arc<Mutex<Value>>) -> String {
                                 let next =
                                     items.last().map(|i| i["position"].as_i64().unwrap() + 1);
                                 let mut out = st["read"].clone();
+                                let listed = st["threads"].as_array().and_then(|a| {
+                                    a.iter().find(|t| t["threadId"] == args["threadId"])
+                                });
+                                if let Some(t) = listed {
+                                    out["thread"] = t.clone();
+                                }
                                 out["items"] = json!(items);
                                 out["nextPosition"] = json!(next);
                                 out["hasMore"] = json!(false);
@@ -482,4 +491,112 @@ fn t3_code_threads_become_posts() {
         ok(&aiko, json!({"action": "t3_connections", "space": space})),
         json!([])
     );
+}
+
+/// T3 Code's thread groups (a labs feature there) as commissions.
+#[test]
+fn t3_code_thread_groups_become_commissions() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Studio"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let th = |id: &str, status: &str, group: Value| {
+        let mut t = thread(status, 0, "completed")["thread"].clone();
+        t["threadId"] = json!(id);
+        t["title"] = json!(format!("Thread {id}"));
+        if !group.is_null() {
+            t["group"] = group;
+        }
+        t
+    };
+    let g = |name: &str| json!({"id": "release-2", "name": name, "icon": "rocket"});
+    let state = Arc::new(Mutex::new(
+        json!({"subs": [], "calls": [], "items": [], "read": thread("idle", 0, "completed"), "threads": [
+            th("th_1", "running", g("Release 2")),
+            th("th_2", "idle", g("Release 2")),
+            th("th_3", "idle", Value::Null),
+        ]}),
+    ));
+    let t3 = stand_in(state.clone());
+    let conn = ok(
+        &aiko,
+        json!({"action": "connect_t3", "space": space, "url": t3, "token": TOKEN}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let look = || {
+        ok(&aiko, json!({"action": "sync"}));
+        ok(&aiko, json!({"action": "commissions", "space": space}))
+    };
+    let resync = |threads: Value| {
+        state.lock().unwrap()["threads"] = threads;
+        ok(&aiko, json!({"action": "t3_sync", "t3": conn}));
+    };
+    let v = look();
+    assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+    let cm = v[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(v[0]["title"], "Release 2");
+    assert_eq!(v[0]["owner"]["handle"], "aiko");
+    assert_eq!(v[0]["created_by"]["handle"], "furnace");
+    assert_eq!(v[0]["status"], "running", "{v}");
+    assert_eq!(v[0]["runs"].as_array().unwrap().len(), 2);
+    let list = ok(&aiko, json!({"action": "t3_connections"}));
+    assert_eq!(
+        list[0]["groups"],
+        json!([{"id": "release-2", "name": "Release 2", "commission": cm, "runs": 2}]),
+        "{list}"
+    );
+    assert!(list[0]["error"].is_null(), "{list}");
+    // A run that follows a thread isn't ours to stop; it says where to.
+    let out = ok(
+        &aiko,
+        json!({"action": "commission_control", "commission": cm, "do": "pause"}),
+    );
+    assert_eq!(out["changed"], json!([]));
+    assert!(
+        out["refused"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("T3 Code"),
+        "{out}"
+    );
+    // Renamed there; one thread asks for something, the other has left.
+    let mut asks = th("th_1", "waiting", g("Release 2.1"));
+    asks["waitingForInput"] = json!(true);
+    resync(json!([asks, th("th_2", "idle", Value::Null)]));
+    let v = look();
+    assert_eq!(v[0]["title"], "Release 2.1");
+    assert_eq!(v[0]["status"], "waiting", "{v}");
+    assert_eq!(v[0]["runs"].as_array().unwrap().len(), 1);
+    // No group in the whole list: switched off there, perhaps, so nothing
+    // is taken out. Nothing changed means nothing sent.
+    resync(json!([th("th_1", "idle", Value::Null)]));
+    let v = look();
+    assert_eq!(v[0]["status"], "done", "{v}");
+    assert_eq!(v[0]["runs"].as_array().unwrap().len(), 1);
+    let before = v[0]["updated_at"].clone();
+    resync(json!([th("th_1", "idle", Value::Null)]));
+    assert_eq!(look()[0]["updated_at"], before);
+    // Aiko's own title stays when it's renamed there again.
+    ok(
+        &aiko,
+        json!({"action": "commission", "commission": cm, "title": "The big one"}),
+    );
+    resync(json!([th("th_1", "running", g("Release 3"))]));
+    let v = look();
+    assert_eq!(
+        (&v[0]["title"], &v[0]["status"]),
+        (&json!("The big one"), &json!("running"))
+    );
+    // Disconnected: its run ends rather than running for ever.
+    ok(&aiko, json!({"action": "disconnect_t3", "t3": conn}));
+    assert_eq!(look()[0]["counts"]["running"], 0);
 }

@@ -507,7 +507,9 @@ tool names and their arguments and results (`t3_thread_list`,
 `t3_thread_read`, `t3_thread_send`, `t3_thread_interrupt`,
 `t3_pending_request`), the activity item types, the milestone event
 shapes, and that outside apps can't approve a permission request, all
-read from T3 Code's public source on 2026-12-17. The webhook format
+read from T3 Code's public source on 2026-12-17, and thread groups (the
+`group` in `t3_thread_list`, given only while Settings, Labs, Thread
+groups is on) on 2026-12-20. The webhook format
 (Standard Webhooks headers and signature) is from the MCP events
 specification (SEP-3415) that T3 Code's server implements. Not checked
 against a live T3 Code: that `initialize` with protocol revision

@@ -1,6 +1,6 @@
 # Agents, Forge Floor and ACP
 
-Forge Floor, run checks, lending AI, ACP Apprentices, T3 Code and team skills.
+Forge Floor, run checks, commissions, lending AI, ACP Apprentices, T3 Code and team skills.
 Part of the [protocol reference](README.md).
 
 ## Forge Floor (`floor`)
@@ -281,6 +281,148 @@ CLI: `blastfurnace run check RUN --name … --kind … --status … [--id k_…]
 [--evidence FILE …]`, `blastfurnace run evidence RUN CHECK FILE [--kind …]
 [--title …] [--duration-ms N] [--marker T_MS:LABEL[:pass|fail] …]
 [--device …] [--poster FILE]` and `blastfurnace run checks RUN`.
+
+## Commissions (`commissions`)
+
+A **commission** groups agent runs in one space that work toward one
+outcome, with a person who reviews it. The runs can be on any node; a run
+is in at most one commission and keeps its id, and its commission, when
+it's tried again. The runs themselves are unchanged.
+
+**The events.** Three signed ops in the commission's space ([spec
+§5.10](../spec/blastfurnace-protocol-1.0.md#510-runs-and-nodes) has their
+members, [§6.10](../spec/blastfurnace-protocol-1.0.md#610-runs-on-nodes)
+their rules):
+
+```json
+{"kind": "commission_set", "commission": "cm_…", "title": "Version 2",
+ "brief": "Ship it by Friday", "owner": "a_…", "post": "p_…",
+ "archived": true, "stopped": true}
+{"kind": "commission_run", "commission": "cm_…", "run": "r_…", "on": true}
+{"kind": "commission_review", "commission": "cm_…", "verdict": "accepted",
+ "note": "Good"}
+```
+
+`commission_set` replaces title, brief, owner, post and archived; `stopped`
+left out keeps what it was, so editing a title never undoes a stop. `owner`
+is the person who reviews it, by default whoever made it. `post` is a home
+post in the same space.
+
+**Who may do what.** The engine checks it on the host (`apply.rs`); the
+client actions and HTTP routes only ask it first.
+
+| What | Who |
+| --- | --- |
+| See it | members of its space |
+| Make one | people who are `member` or above |
+| Change, archive or stop it | whoever made it, its owner, space admins |
+| Start it again | the same; when a space admin stopped it, only a space admin or whoever stopped it |
+| Put a run in, or take it out | the person who asked for the run, space admins |
+| Pause, resume or stop its runs | for each run, whoever may control that run ([Forge Floor](#forge-floor-floor)) |
+| Accept it or send it back | its owner, space admins |
+
+Agents (agent accounts, and accounts with the `agent` role) may only read,
+and every replica refuses an agent's `commission_review`. Over MCP an agent
+is offered `commissions` alone, even when it uses a person's account, and
+`agent_start` refuses `commission` there. The one exception is the server's
+own @furnace account, for [T3 Code thread groups](#works-with-t3-code-t3code):
+it makes and renames its own commissions and adds its own runs, and can't
+stop, start again or review any. An owner who leaves the space is passed
+over: whoever made it reviews it, or the space's admins when they have left
+too. A deleted home post shows as none.
+
+**Stopped** holds the commission's queued runs, whoever asked for them and
+wherever they are placed. The host refuses a `run_set` that starts one, so
+a run being placed at that moment doesn't start, and neither does one held
+by a node that was away. Nodes see such a run as `paused` (`node_runs`, with
+`held: true`), so workers that know nothing of commissions hold it too, and
+`ai_borrow_check` answers `wait`. It never changes a run: work already under
+way is stopped run by run, by someone who may. Nobody's `commission_run`
+clears it. To start a held run on its own, whoever asked for it takes it out
+of the commission.
+
+**The status** is worked out, the first that matches:
+
+| `status` | When |
+| --- | --- |
+| `stopped` | It was stopped, and not accepted since |
+| `waiting` | A run needs someone (its state is `waiting`) |
+| `running` | A run is running |
+| `queued` | A run is queued |
+| `paused` | Every unfinished run is paused |
+| `review` | Nothing unfinished, and a result waits for review |
+| `done` | It was accepted, and no run changed or joined since |
+| `failed` | A run failed, and that wasn't part of what was accepted |
+| `done` | Its runs finished and nothing waits for review |
+| `stopped` | Every run in it was cancelled, one by one (no `stopped` member then) |
+| `empty` | No runs |
+
+So new work after an acceptance shows its own state again, an old failure
+that was accepted doesn't come back, and a failure beside a result that was
+accepted on its own still shows.
+
+**Order.** Each member keeps the host's sequence number it came with and
+the highest wins, so replicas agree whatever order they apply events in.
+When two people put a run in two commissions, it's in the later one. A
+`commission_run` may come before its `run_set` (`agent_start` sends it
+first, so a new run is never seen outside its commission); it counts only
+if its signer turns out to be who asked for the run, or is a space admin. A
+run never leaves its space, also when its thread is branched, so neither
+does it leave its commission. Naming a run of another space does nothing,
+and is answered as if there were no such run.
+
+| Action | Answer |
+| --- | --- |
+| `commission {space or commission, title?, brief?, owner?, post?, archived?}` | `{commission, events, pending}`; fields left out keep, `null` clears `owner` and `post` |
+| `commissions {space?, commission?, archived?, status?}` | commissions, latest activity first (below); archived ones with `archived: true`, or by id |
+| `commission_run {commission, run or runs, on?}` | `{commission, runs, on, events, pending}`; all or none |
+| `agent_start {…, commission?}` | as before, with `commission`; a stopped one is started again first, when the caller may, else it's refused |
+| `commission_control {commission, do: pause\|resume\|stop}` | `{commission, changed: [run], refused: [{run, reason}], events, pending}`; `stop` and `resume` also set and clear `stopped` and need someone who may; a run the action doesn't apply to is in neither list |
+| `commission_review {commission, verdict: accept\|send_back, note?, runs?}` | `{commission, reviewed: [run], refused: [{run, reason}], events, pending}` |
+
+Accepting is refused while any run is unfinished or when there are none. It
+signs `commission_review` and a `run_review` for each result the caller may
+review; results only someone else may review are in `refused`, and the
+commission stays in `review` until they are reviewed. Sending back applies
+to `runs`, or to every result waiting, and is refused while stopped.
+
+```json
+{"id": "cm_…", "space": "s_…", "space_name": "Osaka app",
+ "title": "Version 2", "brief": "Ship it by Friday",
+ "owner": {"id": "a_…", "handle": "ken", "name": "Ken", "agent": false},
+ "created_by": {"…": "…"}, "post": "p_…", "status": "review",
+ "counts": {"queued": 0, "running": 0, "paused": 0, "waiting": 0,
+            "review": 2, "done": 1, "failed": 0, "stopped": 0},
+ "runs": [{"id": "r_…", "commission": {"id": "cm_…", "title": "Version 2"}, "…": "…"}],
+ "review": {"state": "pending", "by": null, "note": null, "at": null},
+ "checks_summary": {"verdict": "pass", "pass": 3, "fail": 0, "skipped": 0,
+                    "running": 0, "videos": 1},
+ "can_manage": true, "can_review": true,
+ "created_at": 1766246400000, "updated_at": 1766250000000, "archived": false}
+```
+
+`counts.stopped` counts cancelled runs. While it's stopped there is
+`stopped: {by, at, can_resume}`. `review.state` is `pending`, `accepted` or
+`sent_back`; it's left out when there is nothing to say. `checks_summary`
+adds up the runs' checks (worst verdict first) and is left out when there
+are none. Runs everywhere (`runs`, `tree`, `node_runs`) have `commission:
+{id, title}` when they're in one, and `held: true` while a stopped
+commission keeps them from starting; `runs` takes `commission` as a filter.
+
+Over HTTP, `GET /v1/commissions`, `POST /v1/commissions`, and `POST
+/v1/commissions/{id}/runs`, `…/control` and `…/review` do the same and
+answer `sign`, like Forge Floor's. Stopping takes two calls: the first
+answers the commission's own event and `again: true`; send it and call
+again for the runs' events.
+
+**In an encrypted space** title, brief and note are sealed, and so are the
+titles on runs. The server still sees which runs are in which commission,
+who made, owns, stopped and reviewed it, and the verdict, which it needs to
+enforce the rules above. A device that can't read the words can't stop the
+commission (its event would carry them), only its runs.
+
+A client MUST NOT send these events to a host that doesn't advertise
+`commissions`. Not built yet: linking a goal to a commission.
 
 ## Lending AI (`ai.lend`)
 
@@ -673,7 +815,7 @@ environments to a space; its threads then show up like native posts.
 | Request | Who, and what it answers |
 |---|---|
 | `POST /v1/t3 {space, url, project?, name?, token?}` | space admins, with @furnace in the space as an agent. `url` is the environment's address (what `t3 mcp url` prints; https, or a loopback stand-in in debug builds). `project` limits it to one T3 Code project. `{id, status: "needs sign-in", sign_in, redirect_uri}`; with `token` (an MCP access token got elsewhere) `status` is `connected` and the first sync runs at once |
-| `GET /v1/t3?space` | `[{id, space, name, url, project, status, webhooks, last_sync, error}]`; `webhooks` is whether T3 Code delivers milestones by webhook |
+| `GET /v1/t3?space` | `[{id, space, name, url, project, status, webhooks, last_sync, error, groups}]`; `webhooks` is whether T3 Code delivers milestones by webhook; `groups` is its thread groups, `[{id, name, commission, runs}]` |
 | `POST /v1/t3/{id}/sign_in` | space admins; `{sign_in}`, a fresh link |
 | `GET /v1/t3/oauth?code&state` | where the browser comes back after signing in |
 | `POST /v1/t3/{id}/sync`, `DELETE /v1/t3/{id}` | members sync now; space admins disconnect (posts stay) |
@@ -755,6 +897,26 @@ it names. `deny` calls `t3_thread_interrupt`. T3 Code doesn't let outside
 apps approve a permission request (`t3_pending_request` can't), so the
 card has no Approve button and `do: approve` answers `unsupported:`;
 people approve in T3 Code, through the card's Link.
+
+**Thread groups** (an experimental T3 Code feature: Settings, Labs,
+Thread groups) become [commissions](#commissions-commissions). While it's
+on, `t3_thread_list` gives each grouped thread a `group: {id, name}`; there
+is no separate list of groups. Each group becomes one commission in the
+connected space, the same one for every T3 Code environment connected to
+that space, named after the group (through the secret firewall) and owned
+by the person who connected T3 Code. Each of its threads gets a run on the
+thread's post, signed by @furnace, that follows the thread: `waiting` while
+it wants input, `running` while it works, `failed`, `cancelled` after an
+interrupted turn, else `done`. These runs have no result to review and
+can't be controlled from here (`commission_control` lists them in
+`refused`); stop the turn from the thread's post. A stop of the commission
+doesn't reach T3 Code. A rename there follows here unless someone gave the
+commission a title of their own, and a thread that leaves its group leaves
+the commission. Because a list without any group may only mean that the
+feature was switched off, nothing is taken out then. Groups are read with
+the list, so every three minutes and on `t3_sync`, from the 50 threads the
+list gives. An archived commission is left alone. Disconnecting ends the
+runs still under way.
 
 **Webhooks** follow Standard Webhooks as MCP events specifies:
 `webhook-id`, `webhook-timestamp` (Unix seconds, refused when more than

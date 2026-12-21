@@ -1503,6 +1503,8 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              DROP TABLE mod_bans; DROP TABLE mod_log; DROP TABLE emoji;
              DROP TABLE polls; DROP TABLE poll_votes;
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
+             DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
+             DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
              ALTER TABLE spaces DROP COLUMN slow_mode;
              DROP TABLE mls_roster;
              ALTER TABLE spaces DROP COLUMN e2ee;
@@ -1552,6 +1554,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
             "UPDATE meta SET v = '12' WHERE k = 'schema';
              DELETE FROM meta WHERE k = 'schema_numbering';
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
+             DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
+             DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
              DROP INDEX tasks_parent; ALTER TABLE tasks DROP COLUMN parent;
@@ -1565,8 +1569,9 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
-    // 12 to 15 sprints, fields, epics, repeats, 16 run checks).
-    assert_eq!(latest, "16");
+    // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
+    // 18 kept entries).
+    assert_eq!(latest, "18");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
@@ -1579,7 +1584,9 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              ALTER TABLE tasks DROP COLUMN kind;
              DROP INDEX tasks_status_id; ALTER TABLE tasks DROP COLUMN status_id;
              ALTER TABLE tasks DROP COLUMN fields; DROP TABLE field_defs; DROP TABLE status_defs;
-             DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;",
+             DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
+             DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
+             DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;",
         )
         .unwrap();
     crate::schema::migrate(&host.conn).unwrap();
@@ -1860,6 +1867,8 @@ fn floor_pause_is_kept_and_reviews_requeue() {
     assert_eq!(f[0].review.as_ref().unwrap().state, "accepted");
 }
 
+#[path = "commissions_tests.rs"]
+mod commissions_tests;
 #[path = "roles_tests.rs"]
 mod roles_tests;
 

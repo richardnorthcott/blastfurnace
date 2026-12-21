@@ -161,6 +161,7 @@ Ids are ASCII strings: a kind prefix, `_`, and a body.
 | `t_` | task | random |
 | `g_` | goal | random |
 | `r_` | run | random |
+| `cm_` | commission | random, or derived for a T3 Code thread group |
 | `e_` | event | base64url SHA-256 of the canonical event ([§4.3](#43-event-ids)) |
 | `c_` | company (discovery) | SHA-256 of the company key, hex (64 digits) ([§10.1](#101-company-ids-and-records)) |
 | `n_` | discovery node | 64 hex digits |
@@ -339,10 +340,15 @@ Therefore:
 - A signer MUST NOT add members this document doesn't define, and MUST NOT
   use a member that belongs to a feature ([§7.4](#74-features)) unless the
   host advertises that feature. An implementation that doesn't know a
-  feature can't verify events that use its members.
+  feature can't verify events that use its members through its own
+  types; it can still check their id and signature from the event as sent
+  ([§4.7](#47-entries-a-replica-cant-read)).
 
-Hosts and replicas MUST refuse an event that doesn't verify under these
-rules ([§4.5](#45-verifying-an-event)).
+Hosts MUST refuse an event that doesn't verify under these rules
+([§4.5](#45-verifying-an-event)), and an event whose op kind they don't
+know. A replica MUST refuse an event that doesn't verify; one made by a
+newer version, which verifies only from the event as sent, it keeps
+without applying ([§4.7](#47-entries-a-replica-cant-read)).
 
 ### 4.3 Event ids
 
@@ -434,6 +440,95 @@ item signed the delete, and the entry claims the author, device, time and
 structure of an event that existed. It can't prove the structure is
 unchanged (which parent, which kind); anyone who kept the original event
 can still check it against the id.
+
+### 4.7 Entries a replica can't read
+
+A host refuses op kinds it doesn't know ([§8.5](#85-sync)), but its log
+can still hold events a replica can't read: the host, or another device,
+runs a newer version, and an event has an op kind, or members, that the
+replica's version doesn't know (a feature, [§7.4](#74-features), that it
+doesn't implement). Such an entry MUST NOT stop the replica's sync, and
+MUST NOT be applied, and the replica MUST NOT drop it silently either.
+
+A replica reads each log entry as the JSON it was sent in. When it reads
+every member of the entry, and the event's id computed from what it read
+([§4.3](#43-event-ids)) is the entry's id, it is an ordinary entry
+([§4.5](#45-verifying-an-event), [§4.6](#46-log-entries-and-redaction)).
+Otherwise it checks the entry **as sent**:
+
+- not redacted: checks 2 to 5 and 7 of [§4.5](#45-verifying-an-event)
+  over the canonical bytes of `event` exactly as sent;
+- redacted: the same checks of its `redaction`, which MUST be a `delete`
+  in the entry's space, and that `event.device` is a device of
+  `event.author` that isn't revoked.
+
+Then:
+
+1. If that holds, the entry was **made by a newer version**: the replica
+   MUST keep it, with its seq, as sent, and MUST NOT apply it.
+2. If it doesn't hold and the replica knows the op's kind, it is an event
+   with a bad signature or id, refused as any other
+   ([§6.1](#61-hosts-and-replicas)). A replica MUST NOT treat an entry of
+   a known kind that doesn't verify as one made by a newer version.
+3. If it doesn't hold and the kind is unknown, nothing vouches for the
+   entry: a newer version would refuse it too, or the host altered an
+   entry (renaming its kind, say) to hide it. The replica MUST keep it
+   as in 1, count it, and SHOULD tell the person that the host may have
+   altered it.
+
+Members a signer didn't sign, added by the host, are not a newer
+version's: a replica that reads the signed event without them applies it
+as before.
+
+An entry of a kind the replica knows that verifies, but doesn't apply
+because of something kept under 1 or 3 earlier in its space (a comment on
+a post made by an unknown op, say), SHOULD be kept the same way rather
+than refused. So SHOULD one that fails only the shape checks of
+[§5](#5-operations), which a newer version may have relaxed.
+
+The replica MUST tell the person how many entries it keeps (the reference
+client: "N items need a newer version of Blastfurnace", in `sync` and
+`status`). It goes on applying the entries after them.
+
+**Words of kept entries.** A kept entry is sent again by no one: the
+replica keeps it as it came, in its encrypted store. A sealed one
+([§17](#17-end-to-end-encrypted-spaces)) is decrypted when it comes, since
+the key doesn't last, and its decrypted content is kept with it. When a
+`delete` comes for something a kept entry may be about (one of the ids in
+its op is the target, or a comment on the target), the replica MUST drop
+the kept entry's content, keeping only its seq, id, space and kind; once
+it can read it, it fetches the entry again from the host, which has
+redacted it as [§4.6](#46-log-entries-and-redaction) requires.
+
+**After an update.** When the replica's version or features change, it
+reads its kept entries again. Applying one late, after entries that came
+after it, can't give the state a replica that read it in time has: most
+ops depend on the order of the log ([§6.5](#65-ordering-causality-and-replays)).
+So the replica MUST bring its state to what applying the whole log in seq
+order gives. The reference client makes every space with a kept entry it
+can now read again, from its own copy of the space's log with the kept
+entries in their places, in seq order, together with every space that
+shares a `branch` with one of them ([§6.8](#68-branch-copies)); a space it
+joined or left without knowing (a kept `member_set` or `member_remove`
+naming its own account) is fetched from the host again. Events are
+verified as they are applied, except that a device revoked since doesn't
+stop an event that verified when it came. What only the device knows
+(read state, follows, snoozes, and sealed words it opened) is kept
+through it. A replica cut short in the middle continues from where it
+was.
+
+A replica's own events it applied once stay applied: a device revoked
+since doesn't remove them. A replica made from nothing refuses those
+events ([§4.5](#45-verifying-an-event)), so the two can differ there.
+
+**Older replicas.** These rules came with this draft. A replica built
+before them can't keep what it can't read: the reference client before
+1.0 stops syncing at the first entry of an unknown kind, and skips an
+event of a known kind with unknown members as one that doesn't verify (a
+security warning); nothing can change that for copies already installed.
+Hosts SHOULD therefore keep the rule of [§4.2](#42-field-presence) and use
+a feature's events only in spaces whose members' clients can be expected
+to know it, and people SHOULD update their apps.
 
 ## 5. Operations
 
@@ -694,6 +789,39 @@ suite, build, lint, UI walkthrough…), or replace one with the same
 | `started_at`, `finished_at` | integer | omit when absent | ms since 1970; `finished_at` not before `started_at` |
 | `counts` | object | omit when absent | `{passed, failed, skipped}`, non-negative integers |
 | `evidence` | array | omit when empty | at most 20 of `{kind, title, file?, url?, mime?, size?, duration_ms?, poster?, sha256?, markers?, captured_at, device?}`: `kind` one of `video`, `screenshot`, `log`, `file`, `url`, `trace`; `title` a title-sized string (may be empty); exactly one of `file` (a file id, `f_…`, with `sha256`: 64 lower-case hex digits) and `url` (an `http://` or `https://` link of at most 2048 bytes); `poster` a file id; `mime` a media type; `markers` at most 500 of `{t_ms, label, step?, status?}` (`label` title-sized, `step` a non-negative integer, `status` `pass` or `fail`); `device` at most 200 bytes; absent members omitted |
+
+**`commission_set`** (*feature `commissions`*): create or replace a
+commission, agent runs in one space working toward one outcome. Described
+with its status and views in
+[protocol/agents.md](../protocol/agents.md#commissions-commissions).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `commission` | id | always | |
+| `title` | string | always | a title |
+| `brief` | string | omit when empty | a body |
+| `owner` | id | omit when absent | who reviews it; absent: who made it |
+| `post` | id | omit when absent | its home post |
+| `archived` | boolean | omit when false | |
+| `stopped` | boolean | omit when absent | true stops it, false starts it again, absent keeps it |
+
+**`commission_run`** (*feature `commissions`*): put a run in a commission,
+or take it out.
+
+| Member | Type | Presence |
+| --- | --- | --- |
+| `commission` | id | always |
+| `run` | id | always |
+| `on` | boolean | always |
+
+**`commission_review`** (*feature `commissions`*): accept a commission's
+outcome, or send it back.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `commission` | id | always | |
+| `verdict` | review verdict | always | |
+| `note` | string | omit when absent | a body |
 
 ### 5.11 Lists
 
@@ -1008,7 +1136,10 @@ host's log entries in **replica mode**, in seq order: it verifies each
 entry that isn't redacted and applies the state changes, but does not
 re-check the rules marked *host* below, which depend on membership of
 spaces a replica may not hold. Rules not marked *host* are checked by both;
-a replica that finds one broken has a log it can't trust.
+a replica that finds one broken has a log it can't trust, unless an entry
+it couldn't read came earlier in the space
+([§4.7](#47-entries-a-replica-cant-read)): then it keeps the entry and
+tries again with the rest when it can read that one.
 
 Applying an event is atomic: it either changes nothing or makes every
 change the op describes.
@@ -1055,6 +1186,7 @@ starts `forbidden:`.
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
 | `comment_edit` | the comment's author only |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
+| `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `delete` | the author of the post or comment, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
@@ -1076,7 +1208,8 @@ checked by host and replica alike.
   reaction target doesn't exist in that space, or that would create an id
   that already exists (`space_create` of an existing space, `post_create`
   or `branch` with an existing post id, `comment_create` with an existing
-  comment id). A client MUST therefore send events in the order it made
+  comment id). One exception: a `commission_run` with `on: true` may name
+  a run that isn't there yet ([§6.10](#610-runs-on-nodes)). A client MUST therefore send events in the order it made
   them; the outbox of the reference client does.
 - **Clock skew**: a host MUST refuse an event whose `ts` is more than 5
   minutes (300000 ms) ahead of its own clock. It MUST NOT refuse an event
@@ -1120,6 +1253,16 @@ each op says.
   id on the same run (keeping when it was first recorded); a check never
   moves to another run, and a run keeps at most 200 checks. A replica
   keeps the event's id with the check, so readers can verify it again.
+- `commission_set`: replaces `title`, `brief`, `owner`, `post` and
+  `archived`; `stopped` keeps its value when absent. Who made it is the
+  author of its first `commission_set`. It stays in its space.
+- `commission_run`: a run is in the commission of the latest counting
+  event with `on: true` for it, unless a later event with `on: false`
+  named that same commission. An event counts when its author asked for
+  the run or was a manager.
+- `commission_review`: the latest verdict stands, with its author, `note`
+  and `ts`. It covers the runs whose state hadn't changed, and which
+  weren't put in, after it.
 - Edits of a deleted post or comment are refused.
 
 ### 6.7 Comment paths
@@ -1199,6 +1342,31 @@ With *feature `floor`*:
   of the run's space may then read those files while the run's post
   exists.
 
+With *feature `commissions`*, a host MUST refuse:
+
+- a `commission_set` that makes a commission, unless its author is a
+  `member` or above and not an agent; one that changes a commission, unless
+  its author made it, is its owner or is a manager, and not an agent; one
+  whose `owner` isn't a person in the space or whose `post` isn't a post
+  there; and one with `stopped`, when the commission is stopped by a
+  manager, from anyone but a manager or the account that stopped it;
+- a `commission_run` from an agent, for a commission not in the space, or
+  for a run in the space whose author neither asked for it nor is a
+  manager. With `on: true` the commission MUST NOT be archived and holds at
+  most 200 runs. A run in another space MUST be answered like one that
+  doesn't exist. A run that doesn't exist may be named with `on: true`
+  only, and by one account only until it does;
+- a `commission_review` from anyone but the commission's owner (who made
+  it, when the owner isn't in the space) or a manager; with `accepted`,
+  while any of its runs is `queued`, `running`, `paused` or
+  `needs_approval`, or when it has none; with `sent_back`, while it's
+  stopped;
+- a `run_set` to `running`, `needs_approval` or `done` for a run in a
+  stopped commission that wasn't `running` or `needs_approval`.
+
+The server's own integration account is an agent that may make commissions,
+change those it made (not `stopped`), and put runs it asked for in them.
+
 A node SHOULD look at the runs placed on it after each sync, start a
 `queued` one it isn't working on, hold one that is `paused` (start
 nothing and suspend work under way), carry on with one it holds that is
@@ -1211,6 +1379,9 @@ agent's permission request, [protocol/agents.md](../protocol/agents.md#acp-appre
 answer, and the node takes the option from the newest reply to its
 `acp_permission` card comment that carries an `acp_permission_answer`
 card by such an account, ignoring anyone else's.
+
+A node MUST hold a `queued` run whose commission is stopped as if it were
+`paused` (*feature `commissions`*).
 
 ### 6.11 Task plans
 
@@ -1418,6 +1589,7 @@ the core ops whether or not it does.
 | `nodes` | `node_set`, `run_set.node` | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `floor` | `paused` runs, `run_review`, `run_artifacts`; Forge Floor's views ([protocol/agents.md](../protocol/agents.md#forge-floor-floor)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `run.checks` | `run_check`, `run_review.at`; verdicts, summaries and video evidence ([protocol/agents.md](../protocol/agents.md#run-checks-runchecks)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
+| `commissions` | `commission_set`, `commission_run`, `commission_review`: runs toward one outcome, stopped and reviewed together ([protocol/agents.md](../protocol/agents.md#commissions-commissions)) | [§5.10](#510-runs-and-nodes), [§6.10](#610-runs-on-nodes) |
 | `lists` | `list_set`, `list_item_set` | [§5.11](#511-lists) |
 | `cards.links` | The link rules for card fields, and `link_schemes` | [§5.13](#513-cards), [§7.1](#71-the-well-known-document) |
 | `files.attachments` | `attach`, and uploading and downloading files; version 2 adds single-request uploads and uploads with integration and connector tokens | [§5.14](#514-attachments), [§8.8](#88-other-feature-apis) |
@@ -1679,9 +1851,13 @@ after `since`, for a member backfilling a space it joined (limit default
 **`GET /v1/spaces/joinable`**: `{"spaces": [{id, name, topic, kind, project, archived, members, …}]}`,
 the `open`, unarchived spaces the account isn't in.
 
-A replica keeps the highest seq it has applied and polls from there. When
-it joins a space it backfills it, and when it leaves or is removed it
-SHOULD delete what it holds of the space.
+A replica keeps the highest seq it has applied and polls from there. An
+entry it can't read doesn't stop it ([§4.7](#47-entries-a-replica-cant-read)).
+When it joins a space it backfills it, and when it leaves or is removed it
+SHOULD delete what it holds of the space, the entries it keeps unread
+included. A backfill brings the space's whole log, which may hold an
+earlier `member_remove` of the replica's own account (it left and came
+back): that one MUST NOT make the replica delete the space again.
 
 ### 8.6 Invites and administration
 
@@ -2581,6 +2757,14 @@ partner stores the host's entries in order, verifying each as a replica
 does ([§4.5](#45-verifying-an-event), [§6](#6-applying-events)); it keeps
 the host's seq as the link's **cursor**.
 
+A partner's copy is a log of its own, which its people's devices follow,
+so it can't keep an entry aside and put it in later
+([§4.7](#47-entries-a-replica-cant-read)). At an entry it can't read
+(made by a newer version, or of an unknown kind) it MUST stop, keep its
+cursor before that entry, and say why in the link's status; it goes on
+from the same entry once it has been updated. The rest of its own spaces
+and links are not held up.
+
 - **Pull.** `GET /v1/federation/spaces/{space}/events?since=<seq>` answers
   `{link, entries, next, more, accounts, devices}`: log entries after
   `since` (at most 1000), and the directory entries needed to verify them.
@@ -3404,7 +3588,7 @@ signature key to the post-quantum device key.
 An event in an encrypted space whose op is sealable — `post_create`,
 `post_edit`, `comment_create`, `comment_edit`, `branch`, `task_set`,
 `goal_set`, `run_set`, `run_review`, `run_artifacts`, `run_check`,
-`list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
+`commission_set`, `commission_review`, `list_set` or `list_item_set` — MUST be sealed. Other ops MUST NOT be. A host MUST
 refuse `attach` in an encrypted space in this version.
 
 A sealed event's object has one more member, `e2ee`, omitted on every
@@ -3530,6 +3714,14 @@ Id: `e_Rwf2e2db5kmCUL51bNL-gagTu6IE5AI3oHMIeW7CMSE`. Signature (base64url, 4498 
 
 **An anchor root** of three leaves ([§11](#11-anchoring)): `a9b75b78f4e4c1294574ef6af1d601a1814c6ad2d2df90785be8a57358428827`; payload `424c4153544655524e41434531…` (`BLASTFURNACE1` then the root).
 
+**Entries a replica can't read** ([§4.7](#47-entries-a-replica-cant-read)):
+`newer_entries` in vectors.json holds log entries by the device "alice"
+and what a replica does with each: `apply` (an ordinary entry, and one
+with a member the host added that nobody signed), `keep` (an op kind, or
+a member of a known kind, from a newer version), `refuse` (a known kind
+the host altered) and `keep_unchecked` (a known kind the host renamed to
+an unknown one).
+
 ## Appendix B. Known differences and open questions
 
 Open items found while writing this draft from the code, and parts the
@@ -3541,9 +3733,13 @@ statuses, `GET /v1/company` re-signing, `closed` spaces, docs/protocol's
 enumerations, the anchor payload's length) are recorded in
 [CHANGELOG.md](../../CHANGELOG.md).
 
-1. **Unknown members make events unverifiable** ([§4.2](#42-field-presence)).
-   This is by design today, but means a new optional member always needs a
-   feature, and events using it can't be checked by older replicas.
+1. **Unknown members make events unverifiable** to a replica's own types
+   ([§4.2](#42-field-presence)). Replicas check such events from the JSON
+   as sent and keep them until they can read them
+   ([§4.7](#47-entries-a-replica-cant-read)), so a new optional member
+   still needs a feature, but no longer breaks older replicas built to
+   this draft. Replicas built before it are another matter (§4.7, "Older
+   replicas").
 2. **Comment paths** use at least six digits per level; a post or comment
    with more than 999999 direct replies would sort out of order.
 3. **System comments** may be posted by `agent`, `admin` and `owner`, but

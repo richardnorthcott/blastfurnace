@@ -8,13 +8,16 @@
 //! host can judge (membership of spaces the replica can't see) are the host's
 //! job, which is what the design calls "the host orders and checks".
 
+use crate::commissions;
 use crate::roles::{self, banned, outranks, perms_of, timed_out};
 use crate::{LogEntry, Store};
 use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::perms::{self, ModAction};
 use blastfurnace_proto::{
-    derived_id, e2ee::Sealed, text, BranchMode, CommentKind, Event, Op, PostState, PostType,
-    ReviewVerdict, Role, RunArtifact, RunState, Signed, SpaceKind, TaskDep,
+    derived_id,
+    e2ee::{Sealed, UNREADABLE},
+    text, BranchMode, CommentKind, Event, Op, PostState, PostType, ReviewVerdict, Role,
+    RunArtifact, RunState, Signed, SpaceKind, TaskDep,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -119,7 +122,7 @@ fn comment_row(c: &Connection, id: &str) -> Result<Option<CommentRow>> {
     .optional()?)
 }
 
-fn fts_set(
+pub(crate) fn fts_set(
     c: &Connection,
     target: &str,
     post: &str,
@@ -137,7 +140,7 @@ fn fts_set(
     Ok(())
 }
 
-fn set_mentions(
+pub(crate) fn set_mentions(
     c: &Connection,
     source: &str,
     post: &str,
@@ -286,6 +289,38 @@ impl Store {
         Ok(Some(applied))
     }
 
+    /// Apply an entry from the queue of kept ones ([`crate::kept`]), which
+    /// was verified when it came. Its signature is checked again, but its
+    /// device may have been revoked since. `own`: it is one of this
+    /// replica's own events, so one redacted before replicas kept the
+    /// delete behind it is taken without.
+    pub fn replica_reapply(
+        &mut self,
+        e: &LogEntry,
+        opened: Option<&Op>,
+        own: bool,
+    ) -> Result<Option<Applied>> {
+        let s = &e.event;
+        if self.has_event(&s.id)? {
+            return Ok(None);
+        }
+        let by = match &e.redaction {
+            None if e.redacted && own => {
+                let a = self.apply_at(e.seq, s, Mode::Replica, None, opened)?;
+                self.conn
+                    .execute("UPDATE events SET redacted = 1 WHERE id = ?1", [&s.id])?;
+                return Ok(Some(a));
+            }
+            _ if e.redacted => Some(self.check_redacted_by(e, true)?),
+            _ => {
+                self.verify_by(s, true)?;
+                None
+            }
+        };
+        let applied = self.apply_at(e.seq, s, Mode::Replica, by.as_deref(), opened)?;
+        Ok(Some(applied))
+    }
+
     /// Apply a log entry received from another server's host, as the next
     /// entry of this store's own log (spec §14.6): a federation partner
     /// keeps the host's order but numbers entries in its own log, which
@@ -323,6 +358,11 @@ impl Store {
     /// Whether the delete's author was allowed to delete it is checked when
     /// the delete is applied, in log order (see `Op::Delete`).
     pub fn check_redacted(&self, e: &LogEntry) -> Result<String> {
+        self.check_redacted_by(e, false)
+    }
+
+    /// [`Store::check_redacted`]; `revoked`: devices revoked since will do.
+    fn check_redacted_by(&self, e: &LogEntry, revoked: bool) -> Result<String> {
         let s = &e.event;
         let d = e.redaction.as_ref().ok_or_else(|| {
             anyhow!(
@@ -330,7 +370,7 @@ impl Store {
                 s.id
             )
         })?;
-        self.verify(d)?;
+        self.verify_by(d, revoked)?;
         let Op::Delete { target } = &d.event.op else {
             bail!("unverified: the redaction of {} isn't a delete", s.id);
         };
@@ -440,7 +480,7 @@ impl Store {
             dev.account == s.event.author,
             "device does not belong to the author"
         );
-        ensure!(!dev.revoked, "device has been revoked");
+        ensure!(revoked || !dev.revoked, "device has been revoked");
         Ok(d.id.clone())
     }
 
@@ -504,6 +544,16 @@ impl Store {
                 redacted_by
             ],
         )?;
+        // Keys of an encrypted space don't last: what was opened is kept, to
+        // make the space again from its log (kept.rs).
+        if let Some(op) = opened {
+            if mode == Mode::Replica && *op != s.event.op.fill_texts(UNREADABLE) {
+                tx.execute(
+                    "INSERT OR REPLACE INTO opened(id, space, op) VALUES (?1, ?2, ?3)",
+                    params![s.id, s.event.space, serde_json::to_string(op)?],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(applied)
     }
@@ -1390,6 +1440,203 @@ fn apply(
             )?;
             out.reply_to = owner.clone().filter(|o| o != me);
         }
+        Op::CommissionSet {
+            commission,
+            title,
+            brief,
+            owner,
+            post,
+            archived,
+            stopped,
+        } => {
+            let old = commissions::row(c, commission)?;
+            ensure!(
+                old.as_ref().is_none_or(|o| o.space == space),
+                "no such commission"
+            );
+            let old = old.filter(|o| o.seq > 0);
+            // The server's own account brings in groups from other tools. It
+            // makes and renames its own commissions, and nothing more.
+            let bot = host && commissions::is_integration(c, me)?;
+            match &old {
+                None => need(
+                    bot || (my_role.is_some_and(|r| r >= Role::Member)
+                        && !commissions::is_agent(c, space, me)?),
+                    "only a person who can write here can make a commission",
+                )?,
+                Some(o) => need(
+                    (bot && o.created_by == me) || commissions::may_manage(c, o, me)?,
+                    "only who made the commission, its owner or a space admin can change it",
+                )?,
+            }
+            if let Some(stop) = stopped {
+                need(
+                    !bot,
+                    "only a person can stop a commission or start it again",
+                )?;
+                if let Some(o) = &old {
+                    // What an admin stopped, only an admin (or who stopped
+                    // it) starts again, or stops in their own name.
+                    need(
+                        commissions::may_resume(c, o, me)?,
+                        if *stop {
+                            "a space admin has stopped this commission already"
+                        } else {
+                            "a space admin stopped this commission, so only a space admin can start it again"
+                        },
+                    )?;
+                }
+            }
+            if let Some(o) = owner {
+                need(
+                    role_of(c, space, o)?.is_some() && !commissions::is_agent(c, space, o)?,
+                    "the owner must be a person in the space",
+                )?;
+            }
+            if let Some(p) = post {
+                need(
+                    post_row(c, p)?.is_some_and(|r| r.space == space && !r.deleted),
+                    "no such post in this space",
+                )?;
+            }
+            let at = commissions::At {
+                space,
+                me,
+                admin: can_manage,
+                ts,
+                seq,
+            };
+            commissions::put_set(
+                c,
+                commission,
+                &at,
+                &commissions::Fields {
+                    title,
+                    brief,
+                    owner: owner.as_deref(),
+                    post: post.as_deref(),
+                    archived: *archived,
+                    stopped: *stopped,
+                },
+            )?;
+            out.reply_to = owner.clone().filter(|o| o != me);
+        }
+        Op::CommissionRun {
+            commission,
+            run,
+            on,
+        } => {
+            let cm = commissions::row(c, commission)?;
+            ensure!(
+                cm.as_ref().is_none_or(|o| o.space == space),
+                "no such commission"
+            );
+            if host {
+                let cm = cm.filter(|o| o.seq > 0);
+                need(cm.is_some(), "no such commission in this space")?;
+                let bot = commissions::is_integration(c, me)?;
+                need(
+                    my_role.is_some_and(|r| r >= Role::Agent)
+                        && (bot || !commissions::is_agent(c, space, me)?),
+                    "an agent can't put runs in a commission or take them out",
+                )?;
+                if bot {
+                    need(
+                        cm.as_ref().is_some_and(|o| o.created_by == me),
+                        "only a commission it made itself",
+                    )?;
+                }
+                if *on {
+                    need(
+                        cm.is_some_and(|o| !o.archived),
+                        "the commission is archived",
+                    )?;
+                }
+                // A run in another space is the same as one nobody has seen.
+                match run_row(c, run)?.filter(|r| r.space == space) {
+                    Some(r) => need(
+                        r.requested_by == me || can_manage,
+                        "only who asked for the run, or a space admin, can put it in a commission or take it out",
+                    )?,
+                    // The run comes next. Nobody else may name it meanwhile:
+                    // that could take it back out.
+                    None => {
+                        let other: bool = c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM commission_runs WHERE run = ?1 AND space = ?2 AND added_by != ?3)",
+                            params![run, space, me],
+                            |r| r.get(0),
+                        )?;
+                        need(*on && !other, "no such run in this space")?;
+                    }
+                }
+                if *on {
+                    let n: i64 = c.query_row(
+                        "SELECT count(*) FROM commission_runs WHERE commission = ?1 AND on_seq > off_seq AND run != ?2",
+                        params![commission, run],
+                        |r| r.get(0),
+                    )?;
+                    need(
+                        n < commissions::MAX_COMMISSION_RUNS,
+                        "a commission holds at most 200 runs",
+                    )?;
+                }
+            }
+            let at = commissions::At {
+                space,
+                me,
+                admin: can_manage,
+                ts,
+                seq,
+            };
+            commissions::put_run(c, commission, run, *on, &at)?;
+            out.post = run_row(c, run)?
+                .filter(|r| r.space == space)
+                .map(|r| r.post);
+        }
+        Op::CommissionReview {
+            commission,
+            verdict,
+            note,
+        } => {
+            // Checked on every copy: an agent's word never counts as a review.
+            all(
+                !commissions::is_agent(c, space, me)?,
+                "an agent can't review a commission",
+            )?;
+            let cm = commissions::row(c, commission)?;
+            ensure!(
+                cm.as_ref().is_none_or(|o| o.space == space),
+                "no such commission"
+            );
+            if host {
+                let cm = cm
+                    .filter(|o| o.seq > 0)
+                    .ok_or_else(|| anyhow!("no such commission"))?;
+                need(
+                    commissions::may_review(c, &cm, me)?,
+                    "only the commission's owner, or a space admin, can review it",
+                )?;
+                match verdict {
+                    ReviewVerdict::Accepted => {
+                        let (active, any) = commissions::activity(c, commission)?;
+                        ensure!(any, "the commission has no runs to accept");
+                        ensure!(!active, "some of its runs aren't finished yet");
+                    }
+                    ReviewVerdict::SentBack => {
+                        ensure!(!cm.stopped, "the commission is stopped; resume it first")
+                    }
+                }
+                out.reply_to = Some(cm.created_by).filter(|b| b != me);
+            }
+            let at = commissions::At {
+                space,
+                me,
+                admin: can_manage,
+                ts,
+                seq,
+            };
+            commissions::put_review(c, commission, &enum_str(verdict), note.as_deref(), &at)?;
+        }
         Op::GoalLink { goal, target, on } => {
             need(can_write, "you can't link work to goals in this space")?;
             let gs: Option<String> = c
@@ -1674,6 +1921,29 @@ fn apply(
                 ],
             )?;
             let changed = existing.as_ref().map(|e| e.3 != new_state).unwrap_or(true);
+            if changed {
+                c.execute(
+                    "UPDATE runs SET state_seq = max(state_seq, ?2) WHERE id = ?1",
+                    params![run, seq],
+                )?;
+                // A stopped commission holds its runs: one that wasn't under
+                // way doesn't start, whoever says so, wherever it's placed.
+                let under_way = existing
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.3.as_str(), "running" | "needs_approval"));
+                if host
+                    && !under_way
+                    && matches!(
+                        state,
+                        RunState::Running | RunState::NeedsApproval | RunState::Done
+                    )
+                {
+                    need(
+                        !commissions::held(c, run)?,
+                        "the run's commission is stopped, so the run can't start",
+                    )?;
+                }
+            }
             // A new result, or a run tried again, waits for a new review.
             let old_state = existing.as_ref().map(|e| e.3.as_str()).unwrap_or("");
             if changed
@@ -1746,7 +2016,7 @@ fn apply(
                     c.execute(
                         "UPDATE runs SET state = 'queued', request_comment = ?2, review = 'sent_back', review_by = ?3,
                                          review_note = ?4, review_at = ?5, updated_at = ?5, seq = ?6,
-                                         review_point = ?7 WHERE id = ?1",
+                                         review_point = ?7, state_seq = max(state_seq, ?6) WHERE id = ?1",
                         params![run, rc, me, note, ts, seq, point],
                     )?;
                 }
@@ -2600,6 +2870,12 @@ fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
              json = json_replace(json, '$.event.op.file.name', ?3)
          WHERE kind = 'attach' AND json_extract(json, '$.event.op.target') = ?1",
         params![id, by, REDACTED],
+    )?;
+    // The delete may have redacted it just now, or before (a post's delete
+    // after one of its comment's).
+    c.execute(
+        "DELETE FROM opened WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = opened.id AND e.redacted = 1)",
+        [],
     )?;
     c.execute("DELETE FROM fts WHERE target = ?1", [id])?;
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;

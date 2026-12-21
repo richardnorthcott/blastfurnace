@@ -157,6 +157,10 @@ doc comment, if it has one.
 | `/v1/channels/prefs` | GET: `get_prefs`<br>PUT: `put_prefs` | [Messaging channels (channels, channels.inbound)](../protocol/integrations.md#messaging-channels-channels-channelsinbound) | [tuyeres/mod.rs](../../crates/blastfurnace-server/src/tuyeres/mod.rs) |
 | `/v1/channels/receipts` | GET: `get_receipts` | [Messaging channels (channels, channels.inbound)](../protocol/integrations.md#messaging-channels-channels-channelsinbound) | [tuyeres/mod.rs](../../crates/blastfurnace-server/src/tuyeres/mod.rs) |
 | `/v1/chat/mine` | GET: `mine_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
+| `/v1/commissions` | GET: `list`<br>POST: `set` | [Commissions (commissions)](../protocol/agents.md#commissions-commissions) | [commissions.rs](../../crates/blastfurnace-server/src/commissions.rs) |
+| `/v1/commissions/{id}/control` | POST: `control` |  | [commissions.rs](../../crates/blastfurnace-server/src/commissions.rs) |
+| `/v1/commissions/{id}/review` | POST: `review` |  | [commissions.rs](../../crates/blastfurnace-server/src/commissions.rs) |
+| `/v1/commissions/{id}/runs` | POST: `runs` | [Commissions (commissions)](../protocol/agents.md#commissions-commissions) | [commissions.rs](../../crates/blastfurnace-server/src/commissions.rs) |
 | `/v1/community/forks/{link}` | POST: `r_action` | [14.8 Admin API](../spec/blastfurnace-protocol-1.0.md#148-admin-api)<br>[Communities](../protocol/communities.md#communities)<br>[Federation (federation)](../protocol/federation.md#federation-federation) | [federation/forks.rs](../../crates/blastfurnace-server/src/federation/forks.rs) |
 | `/v1/community/import` | POST: `r_import` | [Communities](../protocol/communities.md#communities) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
 | `/v1/community/join` | POST: `r_join` | [Communities](../protocol/communities.md#communities) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |

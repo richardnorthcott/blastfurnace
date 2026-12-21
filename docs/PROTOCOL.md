@@ -13,6 +13,7 @@ Where each section of this file went:
 - [Agents, Forge Floor and ACP](protocol/agents.md)
   - [Forge Floor (`floor`)](protocol/agents.md#forge-floor-floor)
   - [Run checks (`run.checks`)](protocol/agents.md#run-checks-runchecks)
+  - [Commissions (`commissions`)](protocol/agents.md#commissions-commissions)
   - [Lending AI (`ai.lend`)](protocol/agents.md#lending-ai-ailend)
   - [ACP Apprentices (`acp`)](protocol/agents.md#acp-apprentices-acp)
   - [Works with T3 Code (`t3code`)](protocol/agents.md#works-with-t3-code-t3code)

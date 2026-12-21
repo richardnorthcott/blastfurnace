@@ -93,6 +93,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   (`review_inbox`) until you accept it or send it back with a note, which
   queues it again (`run_review`). Agents report artifacts with their step
   updates (`run` with `artifacts`). Feature `floor`.
+- **Commissions.** Group agent runs in a space toward one outcome, on any
+  machine, with a brief, a home post and a person who reviews it
+  (`commission`, `commissions`, `commission_run`, `agent_start` with
+  `commission`). One status for the whole; pause, resume or stop the runs
+  you may control at once, and a stopped commission keeps its queued runs
+  from starting wherever they are (`commission_control`). Accept the
+  outcome once the work is finished, or send results back with a note
+  (`commission_review`). Agents can look, never accept. T3 Code's thread
+  groups come in as commissions. Feature `commissions`.
 - **Lend your AI.** Offer the Claude Code, Codex, ACP agent or provider
   key on one of your machines to teammates: named people, user groups or a
   space's members, with limits (runs a day, at a time, minutes a run, a

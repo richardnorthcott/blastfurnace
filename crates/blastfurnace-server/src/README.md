@@ -19,7 +19,8 @@ Flat files, by area (folders have their own README):
 - **Forge and pull requests:** `forge.rs` (webhooks), `forge_write.rs`,
   `forge_prs.rs`, `forge_flow.rs`, `forge_stacks.rs`, `forge_queue.rs`,
   `forge_releases.rs`, `radicle.rs`, `changes.rs` (jj).
-- **Agents and AI:** `floor.rs`, `ai.rs`, `ai_lend.rs`, `t3code.rs`,
+- **Agents and AI:** `floor.rs`, `commissions.rs`, `ai.rs`, `ai_lend.rs`,
+  `t3code.rs`, `t3_groups.rs`,
   `skills.rs`, `tools.rs`, `mcp.rs` (remote MCP servers), `connect.rs`
   (the server as an MCP server).
 - **Chat and community:** `chat.rs`, `scheduled.rs`, `unfurl.rs`,
