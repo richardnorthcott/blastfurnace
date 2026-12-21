@@ -601,7 +601,7 @@ fn values(option: &Value) -> Vec<&Value> {
 
 /// The option called `what` (its id, or its category), the value meant by
 /// `want` (a value, or its name), and whether it is that already.
-fn pick(offered: &Value, what: &str, want: &str) -> Result<(String, String, bool)> {
+fn option_for(offered: &Value, what: &str, want: &str) -> Result<(String, String, bool)> {
     let all = || offered.as_array().into_iter().flatten();
     let o = all()
         .find(|o| o["id"] == what)
@@ -704,7 +704,7 @@ impl Driver<'_> {
             .map(|m| ("model", m))
             .chain(self.agent.options.iter().map(|(k, v)| (k.as_str(), v)));
         for (what, value) in wanted {
-            let (id, value, now) = pick(&offered, what, value)?;
+            let (id, value, now) = option_for(&offered, what, value)?;
             if now {
                 continue;
             }
@@ -1384,19 +1384,21 @@ mod tests {
              "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}]);
         let s = |x: &str| x.to_string();
         assert_eq!(
-            pick(&offered, "model", "a/one").unwrap(),
+            option_for(&offered, "model", "a/one").unwrap(),
             (s("model"), s("a/one"), true)
         );
         assert_eq!(
-            pick(&offered, "model", "two").unwrap(),
+            option_for(&offered, "model", "two").unwrap(),
             (s("model"), s("a/two"), false)
         );
         assert_eq!(
-            pick(&offered, "thought_level", "high").unwrap(),
+            option_for(&offered, "thought_level", "high").unwrap(),
             (s("thinking"), s("high"), false)
         );
-        let e = pick(&offered, "model", "b/three").unwrap_err().to_string();
+        let e = option_for(&offered, "model", "b/three")
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("a/one, a/two"), "{e}");
-        assert!(pick(&Value::Null, "model", "x").is_err());
+        assert!(option_for(&Value::Null, "model", "x").is_err());
     }
 }

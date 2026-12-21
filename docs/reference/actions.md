@@ -430,7 +430,7 @@ don't edit it by hand.
 | `integration_token_revoke` | `{id}` | revoke an integration token (yours, one naming a space you're an admin of, or any as a server admin) or delete a space hook; its device is signed out at once | `credentials` |
 | `integration_policy` | `{space, who?: members\|admins}` | who may make integration tokens for the space, and the tokens and hooks that name it (space admins) | `manage_space` |
 | `space_hooks` | `{space}` | the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}] | `read` |
-| `space_hook_create` | `{space, name, kind: post\|comment\|card}` | an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). The secret is shown once: {hook, secret} | `credentials` |
+| `space_hook_create` | `{space, name, kind: post\|comment\|card\|dash0}` | an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). A dash0 one takes the alerts of a Dash0 webhook, one post per issue, with the secret in a header: Authorization: Bearer &lt;secret> (server feature space_hooks.dash0). The secret is shown once: {hook, secret} | `credentials` |
 | `space_hook_delete` | `{id}` | delete a space hook | `manage_space` |
 | `communities` | `{server?}` | the server's listed communities, for anyone (no sign-in needed with server): [{space, name, topic, description, members, verification, join_url?, counter?, forked_from?, moved_to?}] | `read` |
 | `community` | `{space}` | a community's settings and state; moderators also get settings, owner and open_posts | `read` |
