@@ -23,6 +23,10 @@
     "schemas": {
       "admin.KeyB": {
         "properties": {
+          "expires": {
+            "description": "When it ends (ms since 1970); default: the automation lifetime.",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
@@ -2740,6 +2744,10 @@
           "password": {
             "type": "string"
           },
+          "setup_token": {
+            "description": "The setup token (`setup`): makes this account the first admin.",
+            "type": "string"
+          },
           "ticket": {
             "description": "From `signin/email/verify` or `signin/git`, in place of an invite.",
             "type": "string"
@@ -3551,6 +3559,69 @@
         },
         "required": [
           "event"
+        ],
+        "type": "object"
+      },
+      "sessions.Policy": {
+        "description": "The limits in force, in milliseconds.",
+        "properties": {
+          "app_absolute": {
+            "type": "integer"
+          },
+          "app_idle": {
+            "type": "integer"
+          },
+          "automation": {
+            "description": "A new automation credential's lifetime, unless asked for less.",
+            "type": "integer"
+          },
+          "automation_max": {
+            "description": "The longest an automation credential may be given.",
+            "type": "integer"
+          },
+          "dashboard_absolute": {
+            "type": "integer"
+          },
+          "dashboard_idle": {
+            "type": "integer"
+          },
+          "overlap": {
+            "description": "How long a rotated automation credential keeps working.",
+            "type": "integer"
+          },
+          "reauth": {
+            "description": "How long a typed password counts as fresh.",
+            "type": "integer"
+          },
+          "web_absolute": {
+            "type": "integer"
+          },
+          "web_idle": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_absolute",
+          "app_idle",
+          "automation",
+          "automation_max",
+          "dashboard_absolute",
+          "dashboard_idle",
+          "overlap",
+          "reauth",
+          "web_absolute",
+          "web_idle"
+        ],
+        "type": "object"
+      },
+      "sessions.ReauthB": {
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -4829,7 +4900,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 595 operations on 476 paths. Of 278 request bodies, 169 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 118 query extractors, 108 are typed. Answers are built with `json!`, so 365 of 548 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 601 operations on 482 paths. Of 279 request bodies, 171 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 118 query extractors, 108 are typed. Answers are built with `json!`, so 369 of 554 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -6942,8 +7013,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Rust type `blastfurnace_proto::firewall::Policy`, not described here",
-                "x-blastfurnace-shape": "loose"
+                "$ref": "#/components/schemas/sessions.Policy"
               }
             }
           },
@@ -7436,15 +7506,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "account": {},
-                    "created_at": {},
-                    "id": {},
-                    "last_used": {},
-                    "name": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -7490,6 +7553,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "expires_at": {},
                     "id": {},
                     "key": {},
                     "name": {}
@@ -7571,6 +7635,58 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "admin::revoke_key_route"
+      }
+    },
+    "/v1/admin/keys/{id}/rotate": {
+      "post": {
+        "operationId": "post_v1_admin_keys_id_rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "id": {},
+                    "key": {},
+                    "name": {},
+                    "old_ends_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/admin/keys/{id}/rotate`: an admin (with a fresh password), or the key itself, rotates it.",
+        "tags": [
+          "admin"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "admin::rotate_key_route"
       }
     },
     "/v1/admin/logs": {
@@ -10387,8 +10503,10 @@
                 "schema": {
                   "properties": {
                     "app": {},
+                    "old_ends_at": {},
                     "secret": {},
-                    "token": {}
+                    "token": {},
+                    "token_expires_at": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -20721,6 +20839,46 @@
         "x-blastfurnace-handler": "integrations::whoami"
       }
     },
+    "/v1/integration/rotate": {
+      "post": {
+        "operationId": "post_v1_integration_rotate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "integration": {},
+                    "old_ends_at": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integration/rotate`: a token renews itself before it ends.",
+        "tags": [
+          "integrations"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integrations::self_rotate_route"
+      }
+    },
     "/v1/integrations": {
       "get": {
         "externalDocs": {
@@ -20864,6 +21022,56 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "integrations::revoke_route"
+      }
+    },
+    "/v1/integrations/{id}/rotate": {
+      "post": {
+        "operationId": "post_v1_integrations_id_rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "integration": {},
+                    "old_ends_at": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integrations/{id}/rotate`.",
+        "tags": [
+          "integrations"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "integrations::rotate_route"
       }
     },
     "/v1/interactions/{id}": {
@@ -21678,6 +21886,7 @@
                     "account": {},
                     "admin": {},
                     "device": {},
+                    "session": {},
                     "token": {}
                   },
                   "type": "object",
@@ -23223,7 +23432,8 @@
                     "account": {},
                     "admin": {},
                     "device": {},
-                    "devices": {}
+                    "devices": {},
+                    "session": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -26491,6 +26701,7 @@
                     "account": {},
                     "admin": {},
                     "device": {},
+                    "session": {},
                     "spaces": {},
                     "token": {}
                   },
@@ -27170,6 +27381,144 @@
         "x-blastfurnace-handler": "lib::team_search"
       }
     },
+    "/v1/session": {
+      "get": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "get_v1_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/session`: this session's kind and limits.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::get_session"
+      }
+    },
+    "/v1/session/reauth": {
+      "post": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "post_v1_session_reauth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/sessions.ReauthB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "session": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/session/reauth {password}`: the password typed again, for sensitive admin requests in the next few minutes.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::reauth"
+      }
+    },
+    "/v1/session/rotate": {
+      "post": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "post_v1_session_rotate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "old_ends_at": {},
+                    "session": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/session/rotate`: an agent's session, renewed.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::rotate"
+      }
+    },
     "/v1/signin/email": {
       "post": {
         "externalDocs": {
@@ -27290,6 +27639,7 @@
                     "expires_at": {},
                     "invites": {},
                     "may_register": {},
+                    "setup_needed": {},
                     "ticket": {}
                   },
                   "type": "object",
@@ -35786,6 +36136,9 @@
     },
     {
       "name": "scheduled"
+    },
+    {
+      "name": "sessions"
     },
     {
       "name": "skills"

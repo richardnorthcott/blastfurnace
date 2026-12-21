@@ -78,7 +78,7 @@ fn openapi_doesnt_break_the_previous_release() {
     );
 }
 
-fn start_server() -> (String, tempfile::TempDir) {
+fn start_server() -> (String, tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
@@ -106,17 +106,20 @@ fn start_server() -> (String, tempfile::TempDir) {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    let token = srv
+        .with_store(|s| blastfurnace_server::setup::issue_at(s, blastfurnace_proto::now_ms()))
+        .unwrap();
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(srv, listener, None))
             .unwrap();
     });
-    (format!("http://{addr}"), dir)
+    (format!("http://{addr}"), dir, token)
 }
 
 #[test]
 fn reference_server_answers_as_described() {
-    let (url, _dir) = start_server();
-    let o = openapi_live::check(&url, &generated(), 80).unwrap();
+    let (url, _dir, token) = start_server();
+    let o = openapi_live::check(&url, &generated(), 80, Some(&token)).unwrap();
     println!(
         "checked:\n  {}\nunavailable:\n  {}",
         o.checked.join("\n  "),

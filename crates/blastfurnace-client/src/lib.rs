@@ -503,7 +503,9 @@ impl Client {
 
     /// The envelope apps and the CLI use: `{"ok": true, "result": …}` or
     /// `{"ok": false, "error": "…", "code": "…"}`. Error codes: signed_out,
-    /// offline, locked, forbidden, not_found, invalid.
+    /// offline, locked, forbidden, not_found, invalid, reauth_required
+    /// (call `reauthenticate`, then retry), setup_required (the server
+    /// needs its setup token).
     pub fn call_json(&self, input: &str) -> String {
         let out = match serde_json::from_str::<Value>(input) {
             Ok(req) => match self.call(&req) {
@@ -575,6 +577,12 @@ pub fn error_json(e: &anyhow::Error) -> Value {
         ("locked", rest.to_string())
     } else if let Some(rest) = msg.strip_prefix("secret: ") {
         ("secret", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("reauth_required: ") {
+        // Sensitive admin work: `reauthenticate` with the password, then retry.
+        ("reauth_required", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("setup_required: ") {
+        // A server without an admin yet: register with its setup token.
+        ("setup_required", rest.to_string())
     } else if let Some(rest) = msg.strip_prefix("confirm: ") {
         // A card button that needs the person's yes first (cards.rs).
         ("confirm", rest.to_string())
@@ -621,6 +629,8 @@ pub fn normalize_server(url: &str) -> Result<String> {
 mod apps_tests;
 #[cfg(test)]
 mod attach_tests;
+#[cfg(test)]
+mod auth_tests;
 #[cfg(test)]
 mod forge_flow_tests;
 #[cfg(test)]

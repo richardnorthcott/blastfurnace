@@ -3,7 +3,7 @@
 
 //! Federation checks (spec §14): run when the server advertises
 //! `federation` and a second server is given with `--peer`. With admin
-//! accounts on both (the first account on a fresh server is its admin),
+//! accounts on both (on a fresh server set up with --setup-token, its admin),
 //! the suite turns federation on with test domains when it is off, shares
 //! a space from the server to the peer and checks posts travel both ways.
 
@@ -36,15 +36,15 @@ fn register_peer(c: &Ctx, peer: &Http) -> Result<(User, bool)> {
     let key = DeviceKey::generate();
     let handle = format!("cf-{}-peer", &new_id("x")[2..14]);
     let password = format!("cf-{}", &new_id("x")[2..]);
-    let r = peer
-        .post(
-            "/v1/register",
-            None,
-            &json!({"handle": handle, "name": "Conformance peer", "password": password,
-                    "device": {"public": key.public().to_b64(), "name": "blastfurnace-conformance"}}),
-        )?
-        .ok()?;
-    let _ = c;
+    let mut body = json!({"handle": handle, "name": "Conformance peer", "password": password,
+            "device": {"public": key.public().to_b64(), "name": "blastfurnace-conformance"}});
+    if wk["setup"]["needed"] == true {
+        match &c.opts.peer_setup_token {
+            Some(t) => body["setup_token"] = json!(t),
+            None => return Err(skip("the peer needs setup: give --peer-setup-token")),
+        }
+    }
+    let r = peer.post("/v1/register", None, &body)?.ok()?;
     Ok((
         User {
             handle,

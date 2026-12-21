@@ -38,6 +38,7 @@ fn start_server() -> (String, tempfile::TempDir) {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    crate::tests::note_setup(&srv, &format!("http://{addr}"));
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(srv, listener, None))
             .unwrap();
@@ -46,6 +47,7 @@ fn start_server() -> (String, tempfile::TempDir) {
 }
 
 fn ok(c: &Client, req: Value) -> Value {
+    let req = crate::tests::with_setup(req);
     let out: Value = serde_json::from_str(&c.call_json(&req.to_string())).unwrap();
     assert_eq!(out["ok"], true, "{req} -> {out}");
     out["result"].clone()

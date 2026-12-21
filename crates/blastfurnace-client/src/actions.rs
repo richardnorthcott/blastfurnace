@@ -16,7 +16,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("server_info", "{server}: what a server is: its protocol versions, software version and features"),
     ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has"),
     ("sign_in", "{server, handle?, password, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). link: true links the ticket's address or Git account to the account"),
-    ("register", "{server, handle, name, password, invite?, ticket?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites -> {account, handle, name, server, admin, spaces}"),
+    ("register", "{server, handle, name, password, invite?, ticket?, setup_token?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites. On a server whose server_info says setup.needed, only setup_token (bfsetup_…, from the file setup-token in its data folder or its console) registers, and makes the first server admin; refused otherwise with code setup_required -> {account, handle, name, server, admin, spaces, session}"),
+    ("reauthenticate", "{password}: type the password again for sensitive admin changes in the next few minutes (admin keys, sign-up, federation, secrets, whole-space exports), after an error with code reauth_required -> {ok, session}"),
+    ("session_info", "This device's session: {kind: web|app|agent|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?}"),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}"),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket"),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}"),
@@ -396,6 +398,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("connector_url", "{space?}: the address to add as a connector in Claude or ChatGPT (one workspace with space)"),
     ("integration_tokens", "{all?}: integration tokens (bfit_…) for apps such as Butter: yours and those naming spaces you're an admin of; all: true lists every token and space hook on the server (server admins): [{id, kind, name, account, handle, spaces, scopes, device, created_at, expires_at, last_used, revoked}]"),
     ("integration_token_create", "{name, spaces, scopes, expires?}: a token an app posts with as you, through a device of its own: spaces a list of space ids, scopes from post, comment, task, upload, read; expires in ms since 1970. The token is shown once: {token, integration}"),
+    ("integration_token_rotate", "{id}: a new token in place of an integration token (yours, one naming a space you're an admin of, or any as a server admin), lasting the server's automation lifetime; the old one keeps working for the overlap (an hour unless changed). The new token is shown once: {token, integration, old_ends_at}"),
     ("integration_token_revoke", "{id}: revoke an integration token (yours, one naming a space you're an admin of, or any as a server admin) or delete a space hook; its device is signed out at once"),
     ("integration_policy", "{space, who?: members|admins}: who may make integration tokens for the space, and the tokens and hooks that name it (space admins)"),
     ("space_hooks", "{space}: the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}]"),
@@ -464,8 +467,9 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("admin_audit", "The audit log, {verified_entries, entries} (server admins)"),
     ("admin_anchor", "Where important threads are anchored: {chain, command, every_minutes, explorer} (server admins)"),
     ("set_admin_anchor", "{chain?, every_minutes?, explorer?}: change anchoring (server admins; the command is set on the server's machine)"),
-    ("admin_keys", "Admin keys held by supervisors: [{id, name, account, created_at, last_used}] (server admins)"),
-    ("create_admin_key", "{name}: an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only, shown once: {id, name, key}"),
+    ("admin_keys", "Admin keys held by supervisors: [{id, name, account, created_at, last_used, expires_at, expires_soon, rotate_by}] (server admins)"),
+    ("create_admin_key", "{name, expires?}: an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only; ends at expires (ms since 1970) or after the server's automation lifetime, never past its maximum; shown once: {id, name, key, expires_at}"),
+    ("rotate_admin_key", "{key}: a new admin key in place of the one with this id, for a full lifetime; the old one works for the overlap (an hour unless changed); shown once: {id, name, key, expires_at, old_ends_at}"),
     ("revoke_admin_key", "{key}: revoke an admin key by id"),
     ("connect_meetings", "{space, provider: granola|fireflies, api_key, name?}: bring a meeting-notes tool's minutes into a space (space admins). Each meeting becomes a post with a meeting card (When, Attendees, Source, Link, Action items) and a Make to-dos button"),
     ("meeting_sources", "{space?}: meeting-notes connections: [{id, space, provider, name, last_sync, error}]"),
@@ -1244,12 +1248,22 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let (sess, v) = c.sign_in_full(
                 s(r, "server")?,
                 json!({"handle": s(r, "handle")?, "name": r["name"].as_str().unwrap_or(""), "password": s(r, "password")?,
-                       "invite": os(r, "invite"), "ticket": os(r, "ticket"), "agent": r["agent"].as_bool().unwrap_or(false)}),
+                       "invite": os(r, "invite"), "ticket": os(r, "ticket"), "agent": r["agent"].as_bool().unwrap_or(false),
+                       "setup_token": os(r, "setup_token")}),
                 true,
             )?;
             let mut out = crate::onboarding::joined(c, &sess, &v["spaces"])?;
             out["admin"] = json!(sess.admin);
+            out["session"] = v["session"].clone();
             Ok(out)
+        }
+        "reauthenticate" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/session/reauth", &json!({"password": s(r, "password")?}))
+        }
+        "session_info" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/session", std::time::Duration::from_secs(20))
         }
         "sign_out" => {
             if let Ok(sess) = c.require_session() {
@@ -3521,6 +3535,10 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             }
             c.post(&sess, "/v1/integrations", &b)
         }
+        "integration_token_rotate" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/integrations/{}/rotate", urlencoding(s(r, "id")?)), &json!({}))
+        }
         "integration_token_revoke" | "space_hook_delete" => {
             let sess = c.require_session()?;
             let id = s(r, "id")?;
@@ -3548,7 +3566,15 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "create_admin_key" => {
             let sess = c.require_session()?;
-            c.post(&sess, "/v1/admin/keys", &json!({"name": s(r, "name")?}))
+            let mut b = json!({"name": s(r, "name")?});
+            if !r["expires"].is_null() {
+                b["expires"] = r["expires"].clone();
+            }
+            c.post(&sess, "/v1/admin/keys", &b)
+        }
+        "rotate_admin_key" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/admin/keys/{}/rotate", urlencoding(s(r, "key")?)), &json!({}))
         }
         "revoke_admin_key" => {
             let sess = c.require_session()?;

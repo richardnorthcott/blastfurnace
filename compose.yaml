@@ -5,7 +5,10 @@
 #
 #   docker compose up -d --build
 #   docker compose exec -e BLASTFURNACE_PASSWORD='a long passphrase' furnace \
-#     blastfurnace-server user add --handle me --name "Me" --admin
+#     blastfurnace-server admin create --handle me --name "Me"
+#
+# Until that admin exists the server waits for setup and listens on the
+# container's loopback only, so port 8640 answers a few seconds after it.
 #
 # It listens on 127.0.0.1:8640 of this machine with plain HTTP. To open it
 # to others, put a TLS proxy (Caddy, nginx, a tunnel) in front and set

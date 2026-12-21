@@ -122,6 +122,15 @@ async function api(method, path, body, token = session?.token) {
   const text = await r.text();
   let v;
   try { v = JSON.parse(text); } catch { v = { error: text }; }
+  // Sensitive admin changes need the password typed in the last few
+  // minutes: ask for it once, then try again.
+  if (r.status === 403 && v.code === "reauth_required" && token && path !== "/v1/session/reauth") {
+    const password = window.prompt("This change needs your password again.");
+    if (password) {
+      await api("POST", "/v1/session/reauth", { password }, token);
+      return api(method, path, body, token);
+    }
+  }
   if (!r.ok) throw new HttpError(r.status, v.error || r.statusText);
   return v;
 }

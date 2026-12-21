@@ -257,3 +257,27 @@ The file is fetched without credentials over https from the forge's raw
 address: at most 16 KiB, no redirects, and only from public addresses; the
 server it names must be public and https too. A private repository answers
 "not found"; give the checkout's path instead.
+
+## Setting up a new server
+
+While `/.well-known/blastfurnace` says `"setup": {"needed": true, "message"}`,
+the server has no admin. `POST /v1/register` with `setup_token`
+(`bfsetup_…`; accepted as `invite` too) makes the admin; any other
+registration answers 403 `{"error", "code": "setup_required"}`. Ticket
+answers carry `setup_needed`. An app shows a setup-token field instead of
+the invite field, and says where the token is: the server's console and
+the file `setup-token` in its data folder.
+
+## Sessions
+
+- `GET /v1/session` → `{kind: web|app|agent|internal, created_at,
+  last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at,
+  fresh, fresh_until}`, and for agents `rotate_after` and `expires_soon`.
+  Registering, signing in and `GET /v1/me` carry the same as `session`.
+- `POST /v1/session/reauth {password}` → `{ok, session}`. Needed after a
+  403 with `code: "reauth_required"`; then send the request again.
+- `POST /v1/session/rotate` (agent sessions) → `{token, session,
+  old_ends_at}`.
+
+Limits, and which requests need a fresh password:
+[SECURITY.md](../SECURITY.md#session-lifetimes).

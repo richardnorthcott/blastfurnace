@@ -40,6 +40,7 @@ fn start() -> (String, blastfurnace_server::Shared, tempfile::TempDir) {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let addr = listener.local_addr().unwrap();
+    crate::tests::note_setup(&srv, &format!("http://{addr}"));
     let s2 = srv.clone();
     std::thread::spawn(move || {
         rt.block_on(blastfurnace_server::serve(s2, listener, None))
@@ -338,7 +339,8 @@ fn a_dashboard_link_opens_once_read_only_until_the_admin_is_gone() {
     let t = v["token"].as_str().unwrap().to_string();
     assert!(t.starts_with("bfdash_"));
     let left = v["expires_at"].as_i64().unwrap() - blastfurnace_proto::now_ms();
-    assert!(left > 0 && left <= 3_600_000);
+    // Eight hours at most, and fifteen idle minutes.
+    assert!(left > 0 && left <= 8 * 3_600_000);
     // Once.
     assert_eq!(open_link(&url, &link).status(), 401);
 
