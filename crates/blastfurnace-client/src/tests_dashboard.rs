@@ -339,7 +339,8 @@ fn a_dashboard_link_opens_once_read_only_until_the_admin_is_gone() {
     let t = v["token"].as_str().unwrap().to_string();
     assert!(t.starts_with("bfdash_"));
     let left = v["expires_at"].as_i64().unwrap() - blastfurnace_proto::now_ms();
-    assert!(left > 0 && left <= 3_600_000);
+    // Eight hours at most, and fifteen idle minutes.
+    assert!(left > 0 && left <= 8 * 3_600_000);
     // Once.
     assert_eq!(open_link(&url, &link).status(), 401);
 

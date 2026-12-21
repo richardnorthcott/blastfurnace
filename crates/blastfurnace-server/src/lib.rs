@@ -183,6 +183,7 @@ impl Server {
 
     /// The first admin exists: the setup token and its file go, and the
     /// listeners that waited start.
+    /// Takes the store's lock: never call it inside [`Self::with_store`].
     pub fn mark_setup_done(&self) {
         let _ = self.with_store(|s| setup::finish(s, self.config.data_dir.as_deref()));
         self.setup.send_replace(true);
@@ -713,7 +714,7 @@ async fn register(
     let kind = sessions::Kind::of_request(&h, req.agent);
     let s2 = srv.clone();
     let out = blocking(move || {
-        s2.with_store(|s| {
+        let out = s2.with_store(|s| {
             // Before setup only the setup token registers, and makes the
             // first admin; after it the token means nothing. Apps from
             // before setup existed send it as the invite.
@@ -805,13 +806,15 @@ async fn register(
                 db::audit(s, &a.id, "setup_done", &format!("first admin {} from {}", a.handle, addr.ip()))?;
             }
             tx.commit()?;
-            if first {
-                s2.mark_setup_done();
-            }
             let spaces = onboarding::invites::enter(&s2, s, &a.id, &invites)?;
             let session = session_json(s, &token)?;
             Ok(json!({ "token": token, "account": a, "device": device, "admin": first, "spaces": spaces, "session": session }))
-        })
+        })?;
+        if out["admin"] == true {
+            // Outside `with_store`: it takes the store's lock itself.
+            s2.mark_setup_done();
+        }
+        Ok(out)
     })
     .await?;
     srv.notify();

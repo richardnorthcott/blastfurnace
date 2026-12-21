@@ -206,12 +206,12 @@ fn sensitive_admin_changes_need_a_fresh_password() {
     // An admin key needs no password (it has none), and can't make keys.
     let key = k["key"].as_str().unwrap();
     let r = Http::new()
-        .put(format!("{url}/v1/admin/signup"))
+        .put(format!("{url}/v1/admin/settings"))
         .bearer_auth(key)
-        .json(&json!({}))
+        .json(&json!({"values": {"reauth_minutes": 10}}))
         .send()
         .unwrap();
-    assert_ne!(r.status().as_u16(), 403, "{:?}", r.text());
+    assert_eq!(r.status().as_u16(), 200, "{:?}", r.text());
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn integration_tokens_rotate_and_warn_before_they_end() {
         &aiko,
         json!({"action": "integration_token_create", "name": "ci", "spaces": [space], "scopes": ["post"]}),
     );
-    let id = t["id"].as_str().unwrap();
+    let id = t["integration"]["id"].as_str().unwrap();
     let list = ok(&aiko, json!({"action": "integration_tokens"}));
     let row = list
         .as_array()
