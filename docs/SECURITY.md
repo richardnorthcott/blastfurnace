@@ -165,11 +165,12 @@ They are: making or rotating admin keys; changing admins (`/v1/admin/maesters`)
 and server settings, sign-up, directory, firewall, anchor, AI, mail and
 channel settings; federation (settings, accepting requests, links, blocks,
 key rotation); hub settings and publishing; Weld requests and gateway;
-connecting or changing a sandbox provider, the isolation setting and the
+connecting, changing or disconnecting a sandbox provider, the isolation setting and the
 server's floor for agents' policies; downloading log segments; exporting a whole space or community
 (`scope` other than `mine`). Admin keys are exempt (a supervisor has no
-password; a key can't make keys or change how long sessions, keys and
-tokens last, and it expires); the server's own
+password; a key can't make keys, change how long sessions, keys and
+tokens last, or touch isolation, agents' policies or sandbox providers at
+all, and it expires); the server's own
 sessions (connectors, integrations) are never fresh, so an AI connector
 can't do any of these.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes;

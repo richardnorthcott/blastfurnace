@@ -79,6 +79,7 @@ fn world(usd_month: Value) -> World {
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
+    crate::tests::note_setup(&srv, &url);
     let s2 = srv.clone();
     rt.spawn(async move { blastfurnace_server::serve(s2, l, None).await });
     let (boat, fake) = rt.block_on(standin::start()).unwrap();
@@ -806,6 +807,7 @@ fn the_ai_key_is_an_explicit_choice() {
         r.clone(),
         json!({"action": "isolation_set", "minimum": "account"}),
         json!({"action": "agent_policy_set", "agent": "*", "network": "open"}),
+        json!({"action": "sandbox_disconnect", "id": id}),
     ] {
         let e = err(&w.aiko, x).to_string();
         assert!(e.contains("reauth_required"), "{e}");
@@ -1028,4 +1030,75 @@ fn a_nodes_own_isolation_is_no_sandbox() {
         .unwrap();
     assert!(r.get("sandbox").is_none_or(Value::is_null), "{r}");
     assert_eq!(r["enforced"]["isolation"]["backend"], "sandbox-exec");
+}
+
+/// An admin key can't loosen isolation or touch what costs money: not at
+/// its routes, and not if it ever got past the fence around
+/// `/v1/admin/`.
+#[test]
+fn an_admin_key_changes_neither_isolation_nor_providers() {
+    let w = world(json!(5.0));
+    let k = ok(
+        &w.aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
+    let key = k["key"].as_str().unwrap();
+    let look = || {
+        (
+            ok(&w.aiko, json!({"action": "isolation_settings"})),
+            ok(&w.aiko, json!({"action": "agent_policy", "agent": "*"})),
+            ok(
+                &w.aiko,
+                json!({"action": "sandbox_providers", "space": w.space}),
+            ),
+        )
+    };
+    let before = look();
+    let connect = json!({"provider": "boat", "api_key": standin::KEY, "base": w.boat,
+                         "limits": {"usd_month": null}});
+    let one = format!("/v1/sandboxes/providers/{}", w.provider);
+    let loose = json!({"minimum": "none", "allow_none": true, "default": "none"});
+    let policy = json!({"agent": "*", "policy": {"network": "open"}});
+    let raise = json!({"limits": {"usd_month": 5000}, "allow_ai_key": true});
+    for (method, path, body) in [
+        ("POST", "/v1/isolation", &loose),
+        ("POST", "/v1/isolation/policy", &policy),
+        ("POST", "/v1/sandboxes/providers", &connect),
+        ("POST", one.as_str(), &raise),
+        ("DELETE", one.as_str(), &json!({})),
+    ] {
+        let r = crate::tests::http()
+            .request(method.parse().unwrap(), format!("{}{path}", w.url))
+            .bearer_auth(key)
+            .json(body)
+            .send()
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 403, "{method} {path}");
+        assert!(r.text().unwrap().contains("admin key"), "{method} {path}");
+    }
+    // Behind the fence, the same.
+    use blastfurnace_server::{isolation, sandboxes};
+    let who = w.aiko.session().unwrap().unwrap().account;
+    let parse = |v: &Value| serde_json::from_value(v.clone()).unwrap();
+    let mut update: sandboxes::ConnectB = serde_json::from_value(raise.clone()).unwrap();
+    update.id = Some(w.provider.clone());
+    let tries = [
+        w.srv
+            .with_store(|s| isolation::set(s, &who, "admin-key", parse(&loose))),
+        w.srv
+            .with_store(|s| isolation::set_server(s, &who, "admin-key", "*", Default::default())),
+        sandboxes::connect(
+            &w.srv,
+            &who,
+            "admin-key",
+            serde_json::from_value(connect.clone()).unwrap(),
+        ),
+        sandboxes::update(&w.srv, &who, "admin-key", update),
+        sandboxes::disconnect(&w.srv, &who, "admin-key", &w.provider),
+    ];
+    for r in tries {
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("not with an admin key"), "{e}");
+    }
+    assert_eq!(look(), before);
 }

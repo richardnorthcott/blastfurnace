@@ -624,9 +624,11 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("PUT", "/v1/admin/mail", true),
     ("PUT", "/v1/admin/channels/*", true),
     // Sandbox providers (a paid key, and whether the AI key may go in) and
-    // how far apart agents' runs are kept.
+    // how far apart agents' runs are kept. (A space's own policy is a
+    // signed event, and can only tighten the server's floor.)
     ("POST", "/v1/sandboxes/providers", true),
     ("POST", "/v1/sandboxes/providers/*", true),
+    ("DELETE", "/v1/sandboxes/providers/*", true),
     ("POST", "/v1/isolation", true),
     ("POST", "/v1/isolation/policy", true),
     // Federation, hubs and welds: trusting other servers.
