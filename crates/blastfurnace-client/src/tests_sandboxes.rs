@@ -791,6 +791,26 @@ fn the_ai_key_is_an_explicit_choice() {
     // Only an admin allows it.
     let mut r = json!({"action": "sandbox_update", "id": id, "allow_ai_key": true});
     assert!(err(&w.ken, r.clone()).to_string().contains("forbidden"));
+    // Who has not typed their password lately is asked for it first.
+    let since = |ms: i64| {
+        w.srv
+            .with_store(|s| {
+                s.conn()
+                    .execute("UPDATE srv_tokens SET reauth_at = ?1", [ms])?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    since(0);
+    for x in [
+        r.clone(),
+        json!({"action": "isolation_set", "minimum": "account"}),
+        json!({"action": "agent_policy_set", "agent": "*", "network": "open"}),
+    ] {
+        let e = err(&w.aiko, x).to_string();
+        assert!(e.contains("reauth_required"), "{e}");
+    }
+    since(blastfurnace_proto::now_ms());
     let p = ok(&w.aiko, r.clone());
     assert_eq!(p["allow_ai_key"], true, "{p}");
     let c = check();

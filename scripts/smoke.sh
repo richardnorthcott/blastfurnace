@@ -2,10 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Enfour, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 #
-# Builds the real programs and tries them together: starts a server, makes
-# an account, a space and a post with the command line client, reads the
-# post back after restarting the server, and runs the conformance suite
-# against it. Everything stays on this machine (127.0.0.1) and in a
+# Builds the real programs and tries them together: starts a fresh server,
+# checks it waits for setup (registration refused, setup token in a 0600
+# file), sets it up with the token through the command line client, makes
+# a space and a post, reads the post back after restarting the server, and
+# runs the conformance suite against a second fresh server set up by the
+# suite itself. Everything stays on this machine (127.0.0.1) and in a
 # temporary folder that is deleted at the end.
 #
 #   scripts/smoke.sh              debug build
@@ -52,7 +54,7 @@ trap finish EXIT
 trap 'exit 130' INT TERM
 
 start() {
-    "$BIN/blastfurnace-server" --data "$DIR/server" serve --listen "127.0.0.1:$PORT" \
+    "$BIN/blastfurnace-server" --data "${DATA:-$DIR/server}" serve --listen "127.0.0.1:$PORT" \
         --open-registration --no-bonjour --tailscale off >>"$DIR/server.log" 2>&1 &
     PID=$!
     tries=0
@@ -70,7 +72,23 @@ bf() { BLASTFURNACE_HOME="$DIR/client" "$BIN/blastfurnace" "$@"; }
 "$BIN/blastfurnace-server" --version
 "$BIN/blastfurnace" --version
 start
-BLASTFURNACE_PASSWORD="smoke test only $$" bf register server="$URL" handle=smoke name=Smoke >/dev/null
+# A fresh server waits for setup: it says so, refuses registration, and
+# keeps its setup token in a file only its owner reads.
+grep -q '"needed":true' "$DIR/hello.json" || { echo "a fresh server didn't say it needs setup" >&2; exit 1; }
+if BLASTFURNACE_PASSWORD="smoke test only $$" bf register server="$URL" handle=early name=Early >"$DIR/early.json" 2>&1; then
+    echo "a fresh server let someone register without the setup token" >&2
+    exit 1
+fi
+grep -q setup_required "$DIR/early.json" || { echo "the refusal didn't say setup_required" >&2; cat "$DIR/early.json" >&2; exit 1; }
+TOKEN_FILE="$DIR/server/setup-token"
+[ "$(ls -l "$TOKEN_FILE" | cut -c1-10)" = "-rw-------" ] || { echo "setup-token isn't 0600" >&2; ls -l "$TOKEN_FILE" >&2; exit 1; }
+grep -q "setup token.*$(cat "$TOKEN_FILE")" "$DIR/server.log" || { echo "the server didn't print its setup token" >&2; exit 1; }
+rm -rf "$DIR/client"
+BLASTFURNACE_PASSWORD="smoke test only $$" bf register server="$URL" handle=smoke name=Smoke \
+    setup_token="$(cat "$TOKEN_FILE")" >"$DIR/reg.json"
+grep -q '"admin": *true' "$DIR/reg.json" || { echo "the setup token didn't make an admin" >&2; cat "$DIR/reg.json" >&2; exit 1; }
+[ ! -e "$TOKEN_FILE" ] || { echo "setup-token is still there after setup" >&2; exit 1; }
+echo "A fresh server waits for setup; its setup token made the first admin."
 bf create_space name=Smoke >"$DIR/space.json"
 SPACE="$(grep -o 's_[A-Za-z0-9_-]*' "$DIR/space.json" | head -n 1)"
 [ -n "$SPACE" ] || { echo "create_space answered no space" >&2; cat "$DIR/space.json" >&2; exit 1; }
@@ -92,4 +110,10 @@ grep -q "Smoke test" "$DIR/found.json" || {
 echo "A post written before a restart is there after it."
 
 "$BIN/blastfurnace-conformance" --server "$URL"
+
+# The suite on a fresh server, set up with its token as an operator would.
+stop
+DATA="$DIR/fresh"
+start
+"$BIN/blastfurnace-conformance" --server "$URL" --setup-token "$DATA/setup-token"
 echo "Smoke test passed."

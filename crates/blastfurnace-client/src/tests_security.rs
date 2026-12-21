@@ -6,7 +6,7 @@
 
 use crate::tests::{client, err, ok, start_server};
 use hmac::{Hmac, Mac};
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::Sha256;
 
 const PW: &str = "correct horse battery";
@@ -50,6 +50,19 @@ fn admin_keys_stay_fenced_whatever_the_spacing() {
             "{spaced:?} reached /v1/spaces/joinable: {st}"
         );
     }
+    // A key can't lengthen its own life; other settings are its job.
+    let set = |values: Value| {
+        http.put(format!("{url}/v1/admin/settings"))
+            .bearer_auth(&key)
+            .json(&json!({ "values": values }))
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!(set(json!({"automation_max_days": 365})), 403);
+    assert_eq!(set(json!({"reauth_minutes": 60})), 403);
+    assert_eq!(set(json!({"name": "Renamed"})), 200);
 }
 
 /// A space hook's delivery counts once, however its signature is written.

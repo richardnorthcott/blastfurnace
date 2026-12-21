@@ -39,6 +39,13 @@ pub struct Options {
     /// when both advertise `federation`; with admin accounts on both (fresh
     /// servers) the suite turns federation on with `.test` domains.
     pub peer: Option<String>,
+    /// A fresh server's setup token (the file `setup-token` in its data
+    /// folder): the suite's first account registers with it and becomes
+    /// the server admin. Without it, a server that needs setup skips the
+    /// account checks.
+    pub setup_token: Option<String>,
+    /// The same for `peer`.
+    pub peer_setup_token: Option<String>,
 }
 
 impl Options {
@@ -49,6 +56,8 @@ impl Options {
             timeout: Duration::from_secs(30),
             rate_limits: false,
             peer: None,
+            setup_token: None,
+            peer_setup_token: None,
         }
     }
 }

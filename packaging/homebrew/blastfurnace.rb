@@ -43,9 +43,25 @@ class Blastfurnace < Formula
         #{var}/blastfurnace
       Back up db.key somewhere separate: without it the data can't be read.
 
-      The service listens on 127.0.0.1:8640. Register the first account,
-      which becomes the server admin:
-        BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+      A new server has no admin, and nobody becomes one by registering
+      first. Until you finish setup it listens on 127.0.0.1:8640 only
+      (Tailscale and the network wait) and refuses every registration.
+      After `brew services start blastfurnace`, finish setup one of two ways:
+
+      1. With the setup token the server wrote (single use, 24 hours; a
+         restart or `blastfurnace-server --data #{var}/blastfurnace setup-token`
+         makes a new one):
+           BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register \
+             server=http://127.0.0.1:8640 handle=me name="Me" \
+             setup_token="$(cat #{var}/blastfurnace/setup-token)"
+         In Smithy, paste the token where it asks for an invite.
+
+      2. Or make the admin directly on this Mac:
+           BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace-server \
+             --data #{var}/blastfurnace admin create --handle me --name "Me"
+
+      The token is also in the log: #{var}/log/blastfurnace.log
+      Tailscale and other listeners start by themselves once setup is done.
     EOS
   end
 
@@ -67,6 +83,10 @@ class Blastfurnace < Formula
       sleep 3
       output = shell_output("curl -s http://127.0.0.1:#{port}/.well-known/blastfurnace")
       assert_match "\"protocol\":\"blastfurnace\"", output
+      # A fresh server waits for setup, with its token in an owner-only file.
+      assert_match "\"needed\":true", output
+      assert_predicate testpath/"data/setup-token", :exist?
+      assert_equal "600", format("%o", File.stat(testpath/"data/setup-token").mode & 0777)
     ensure
       Process.kill("TERM", pid)
       Process.wait(pid)

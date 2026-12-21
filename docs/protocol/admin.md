@@ -99,7 +99,7 @@ A link works once, within 60 seconds. Its code is in the URL's fragment,
 which is never sent to a server, so it reaches no log. The page takes it
 out of the address, exchanges it at `POST /v1/dashboard/session` and gets
 a token (`bfdash_…`) that can `GET /v1/admin/dashboard` and nothing else.
-The session lasts an hour at most, and ends sooner when the admin loses the
+The session lasts 8 hours at most (15 minutes idle), and ends sooner when the admin loses the
 role, signs out where the link was made, changes their password or turns
 the page off, or when the server restarts. The page then says the view has
 ended: the app asks for a new link. Only a person makes links: admin keys

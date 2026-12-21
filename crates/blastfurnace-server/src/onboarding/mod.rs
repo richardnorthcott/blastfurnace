@@ -458,7 +458,8 @@ pub fn link(s: &Store, t: &Ticket, account: &str) -> Result<()> {
 /// `email_verify` and `git_verify`.
 fn ticket_answer(srv: &crate::Server, s: &Store, ticket: &str, until: i64) -> Result<Value> {
     let t = self::ticket(s, ticket)?;
-    let first = db::account_count(s)? == 0;
+    // Before setup nobody registers without the setup token.
+    let setup = crate::setup::needed(s)?;
     let invites = match &t.email {
         Some(e) => invites::open_for(s, e)?
             .iter()
@@ -473,7 +474,8 @@ fn ticket_answer(srv: &crate::Server, s: &Store, ticket: &str, until: i64) -> Re
             .map(|(_, handle, name)| json!({"handle": handle, "name": name}))
             .collect::<Vec<_>>(),
         "invites": invites,
-        "may_register": first || srv.config.open_registration || may_register(s, &t)?,
+        "may_register": !setup && (srv.config.open_registration || may_register(s, &t)?),
+        "setup_needed": setup,
     }))
 }
 

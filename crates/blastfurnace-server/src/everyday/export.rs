@@ -508,6 +508,10 @@ async fn start_route(
     Json(b): Json<StartReq>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    // A whole space holds what others wrote: the password, freshly.
+    if b.scope != "mine" {
+        crate::sessions::require_fresh(&srv, &h).await?;
+    }
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || start(&s2, &a.account, &b.space, &b.scope)).await?,

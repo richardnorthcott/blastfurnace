@@ -50,20 +50,20 @@ address but loopback unless it is behind a TLS proxy. More options are in
 
 ## 2. The first admin
 
-Make the admin account with the server's own command, inside the
+A new server has no admin, and registering first doesn't make one. Until
+it has one it listens only on the container's own loopback, so port 8640
+doesn't answer yet (`docker compose logs furnace` says it is waiting for
+setup). Make the admin account with the server's own command, inside the
 container:
 
 ```bash
 docker compose exec -e BLASTFURNACE_PASSWORD='a long passphrase' furnace \
-  blastfurnace-server user add --handle me --name "Me" --admin
+  blastfurnace-server admin create --handle me --name "Me"
 ```
 
-Or, with the CLI installed on this machine, register: the first account
-registered on a server becomes its admin.
-
-```bash
-BLASTFURNACE_PASSWORD='a long passphrase' blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
-```
+Within a few seconds the server opens port 8640, with no restart. (The
+setup token in `docker compose logs furnace` works too, from inside the
+container.)
 
 Invite people (each code works once, for 7 days):
 

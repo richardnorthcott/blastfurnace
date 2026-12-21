@@ -42,8 +42,26 @@ cargo build --release -j2 -p blastfurnace-server
   (the client core does).
 - Behind a TLS-terminating proxy, listen on loopback, or pass
   `--insecure-http` if the proxy is on another host.
-- The first account becomes the server admin; after it, people join with
-  invite codes. `--open-registration` lets anyone make an account.
+- **Finish setup.** A new server has no admin, and registering first
+  doesn't make one. Until an admin exists the server listens on loopback
+  only: Tailscale, `--https-listen`, Bonjour and a non-loopback `--listen`
+  wait (a non-loopback `--listen` answers on `127.0.0.1` at its port
+  meanwhile), and every registration is refused with `setup_required`.
+  The log says so. Make the admin one of two ways, on the server's machine:
+  - `blastfurnace-server --data <data> admin create --handle me --name "Me"`
+    (password from `BLASTFURNACE_PASSWORD` or the first line of stdin), or
+  - register with the **setup token**: at each start without an admin the
+    server prints a single-use token (`bfsetup_…`, 24 hours) to its console
+    and writes it to `<data>/setup-token`, readable by its owner only.
+    `blastfurnace register server=http://127.0.0.1:8640 handle=me name="Me"
+    setup_token="$(cat <data>/setup-token)"`, or paste it into an app where it
+    asks for an invite. `blastfurnace-server --data <data> setup-token`
+    makes a new one without a restart.
+
+  Whichever comes first wins: the token is spent and its file deleted, and
+  the waiting listeners start within seconds, with no restart. After that,
+  people join with invite codes; `--open-registration` lets anyone make an
+  account. `blastfurnace-server admin grant --handle …` makes another admin.
 - `--memory-vault <folder>` and `--library-vault <folder>` keep the
   team's memory and the Library as plain Markdown files in that folder
   (an Obsidian vault, say) instead of in the encrypted database.

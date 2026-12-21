@@ -47,6 +47,15 @@ impl Client {
             .as_str()
             .unwrap_or("the server refused")
             .to_string();
+        // Refusals with a code the app acts on keep it at the front.
+        for code in ["reauth_required", "setup_required"] {
+            if body["code"] == code {
+                let rest = msg
+                    .trim_start_matches("forbidden: ")
+                    .trim_start_matches(code);
+                bail!("{code}: {}", rest.trim_start_matches(':').trim());
+            }
+        }
         match status.as_u16() {
             401 => {
                 bail!("signed_out: {}", msg.trim_start_matches("unauthorized: "))
@@ -391,6 +400,11 @@ impl Client {
             s.upsert_account(&account)?;
             s.meta_set("server_capabilities", &info.to_string())?;
             s.meta_set("capabilities_digest", &caps.digest)?;
+            // An agent's session is rotated before it ends (`sync`).
+            match r["session"]["rotate_after"].as_i64() {
+                Some(t) => s.meta_set("session_rotate_after", &t.to_string())?,
+                None => s.meta_delete("session_rotate_after")?,
+            }
             s.meta_set("session", &serde_json::to_string(&sess)?)
         })?;
         Ok(sess)
@@ -776,7 +790,35 @@ impl Client {
         }
     }
 
+    /// An agent's session (`blastfurnace worker`) ends after the server's
+    /// automation lifetime: renew it before then. The old token works a
+    /// few minutes more, so nothing in flight breaks.
+    fn rotate_if_due(&self) -> Result<()> {
+        let due = self
+            .with_store(|s| s.meta_get("session_rotate_after"))?
+            .and_then(|v| v.parse::<i64>().ok());
+        if due.is_none_or(|t| blastfurnace_proto::now_ms() < t) || self.is_server_side() {
+            return Ok(());
+        }
+        let mut sess = self.require_session()?;
+        let r = self.post(&sess, "/v1/session/rotate", &json!({}))?;
+        sess.token = r["token"].as_str().context("no token")?.to_string();
+        self.with_store(|s| {
+            match r["session"]["rotate_after"].as_i64() {
+                Some(t) => s.meta_set("session_rotate_after", &t.to_string())?,
+                None => s.meta_delete("session_rotate_after")?,
+            }
+            s.meta_set("session", &serde_json::to_string(&sess)?)
+        })
+    }
+
     fn sync_locked(&self, wait: u64) -> Result<Value> {
+        if let Err(e) = self.rotate_if_due() {
+            if e.to_string().starts_with("signed_out:") {
+                return Err(e);
+            }
+            eprintln!("session rotation: {e:#}");
+        }
         let sess = self.require_session()?;
         let caught_up = self.catch_up(&sess)?;
         // Scheduled messages held on this device (encrypted spaces) whose

@@ -23,6 +23,10 @@
     "schemas": {
       "admin.KeyB": {
         "properties": {
+          "expires": {
+            "description": "When it ends (ms since 1970); default: the automation lifetime.",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           }
@@ -143,10 +147,6 @@
         "properties": {
           "run": {
             "type": "string"
-          },
-          "sandbox": {
-            "description": "The worker makes sandboxes (feature `sandboxes`).",
-            "type": "boolean"
           }
         },
         "required": [
@@ -2028,9 +2028,6 @@
           "ask": {
             "type": "string"
           },
-          "branch": {
-            "type": "string"
-          },
           "commission": {
             "description": "The commission the runs join (feature `commissions`).",
             "type": "string"
@@ -2040,17 +2037,6 @@
           },
           "post": {
             "type": "string"
-          },
-          "repo": {
-            "type": "string"
-          },
-          "sandbox": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/sandboxes.SandboxIn"
-              }
-            ],
-            "description": "A sandbox of its own for each run (feature `sandboxes`), in place of `node`."
           },
           "space": {
             "type": "string"
@@ -2538,49 +2524,6 @@
         },
         "type": "object"
       },
-      "isolation.PolicyB": {
-        "properties": {
-          "agent": {
-            "type": "string"
-          },
-          "policy": {
-            "description": "Rust type `Policy`, not described here"
-          }
-        },
-        "required": [
-          "agent",
-          "policy"
-        ],
-        "type": "object"
-      },
-      "isolation.PolicyQ": {
-        "properties": {
-          "agent": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "agent"
-        ],
-        "type": "object"
-      },
-      "isolation.SetB": {
-        "properties": {
-          "allow_none": {
-            "type": "boolean"
-          },
-          "default": {
-            "description": "Rust type `Level`, not described here"
-          },
-          "minimum": {
-            "description": "Rust type `Level`, not described here"
-          }
-        },
-        "type": "object"
-      },
       "lib.AiReq": {
         "additionalProperties": true,
         "properties": {
@@ -2799,6 +2742,10 @@
             "type": "string"
           },
           "password": {
+            "type": "string"
+          },
+          "setup_token": {
+            "description": "The setup token (`setup`): makes this account the first admin.",
             "type": "string"
           },
           "ticket": {
@@ -3604,222 +3551,6 @@
         },
         "type": "object"
       },
-      "sandboxes.ChangeB": {
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "executable": {
-            "type": "boolean"
-          },
-          "old": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "was_executable": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "type": "object"
-      },
-      "sandboxes.ConnectB": {
-        "properties": {
-          "allow_ai_key": {
-            "description": "Sandboxes here may hold the server's AI key (the agent can read it). False until an admin says so.",
-            "type": "boolean"
-          },
-          "api_key": {
-            "type": "string"
-          },
-          "base": {
-            "description": "A stand-in on this machine (debug builds only).",
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "limits": {
-            "$ref": "#/components/schemas/sandboxes.LimitsB"
-          },
-          "name": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "spaces": {
-            "description": "Space ids, or null for every space.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "sandboxes.ExtendB": {
-        "properties": {
-          "minutes": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "minutes"
-        ],
-        "type": "object"
-      },
-      "sandboxes.LimitsB": {
-        "properties": {
-          "agents_may_start": {
-            "type": "boolean"
-          },
-          "minutes_per_run": {
-            "type": "integer"
-          },
-          "running": {
-            "type": "integer"
-          },
-          "usd_month": {
-            "description": "Required on connect: a number, or null for no monthly limit.",
-            "type": "number"
-          }
-        },
-        "type": "object"
-      },
-      "sandboxes.ListQ": {
-        "properties": {
-          "commissions": {
-            "type": "string"
-          },
-          "run": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "sandboxes.NodeB": {
-        "properties": {
-          "engine": {
-            "type": "string"
-          },
-          "env": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "offline": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "engine"
-        ],
-        "type": "object"
-      },
-      "sandboxes.PushB": {
-        "properties": {
-          "changes": {
-            "items": {
-              "$ref": "#/components/schemas/sandboxes.ChangeB"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "changes"
-        ],
-        "type": "object"
-      },
-      "sandboxes.RunB": {
-        "properties": {
-          "run": {
-            "type": "string"
-          },
-          "sandbox": {
-            "description": "The caller does sandbox runs (`ai_borrow_check`).",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "run"
-        ],
-        "type": "object"
-      },
-      "sandboxes.SandboxIn": {
-        "description": "`sandbox` in `agent_start`.",
-        "properties": {
-          "agent": {
-            "description": "Asked by an agent through a person's connection (MCP).",
-            "type": "boolean"
-          },
-          "minutes": {
-            "type": "integer"
-          },
-          "network": {
-            "description": "\"none\": no network at all.",
-            "type": "string"
-          },
-          "provider": {
-            "description": "A row id of `sandbox_providers`.",
-            "type": "string"
-          },
-          "size": {
-            "type": "string"
-          },
-          "skills": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "provider"
-        ],
-        "type": "object"
-      },
-      "sandboxes.StartIn": {
-        "properties": {
-          "agents": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "ask": {
-            "type": "string"
-          },
-          "branch": {
-            "type": "string"
-          },
-          "commission": {
-            "type": "string"
-          },
-          "repo": {
-            "type": "string"
-          },
-          "sandbox": {
-            "$ref": "#/components/schemas/sandboxes.SandboxIn"
-          },
-          "space": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sandbox",
-          "space"
-        ],
-        "type": "object"
-      },
       "scheduled.ScheduleReq": {
         "properties": {
           "event": {
@@ -3828,6 +3559,69 @@
         },
         "required": [
           "event"
+        ],
+        "type": "object"
+      },
+      "sessions.Policy": {
+        "description": "The limits in force, in milliseconds.",
+        "properties": {
+          "app_absolute": {
+            "type": "integer"
+          },
+          "app_idle": {
+            "type": "integer"
+          },
+          "automation": {
+            "description": "A new automation credential's lifetime, unless asked for less.",
+            "type": "integer"
+          },
+          "automation_max": {
+            "description": "The longest an automation credential may be given.",
+            "type": "integer"
+          },
+          "dashboard_absolute": {
+            "type": "integer"
+          },
+          "dashboard_idle": {
+            "type": "integer"
+          },
+          "overlap": {
+            "description": "How long a rotated automation credential keeps working.",
+            "type": "integer"
+          },
+          "reauth": {
+            "description": "How long a typed password counts as fresh.",
+            "type": "integer"
+          },
+          "web_absolute": {
+            "type": "integer"
+          },
+          "web_idle": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_absolute",
+          "app_idle",
+          "automation",
+          "automation_max",
+          "dashboard_absolute",
+          "dashboard_idle",
+          "overlap",
+          "reauth",
+          "web_absolute",
+          "web_idle"
+        ],
+        "type": "object"
+      },
+      "sessions.ReauthB": {
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -5106,7 +4900,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 630 operations on 502 paths. Of 293 request bodies, 178 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 123 query extractors, 110 are typed. Answers are built with `json!`, so 373 of 565 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 601 operations on 482 paths. Of 279 request bodies, 171 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 118 query extractors, 108 are typed. Answers are built with `json!`, so 369 of 554 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -5303,535 +5097,6 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "connect::resource_meta"
-      }
-    },
-    "/api/v1/deletion-operations/{op}": {
-      "get": {
-        "operationId": "get_api_v1_deletion_operations_op",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "op",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::deletion"
-      }
-    },
-    "/api/v1/limits": {
-      "get": {
-        "operationId": "get_api_v1_limits",
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::limits"
-      }
-    },
-    "/api/v1/repos/team/app": {
-      "get": {
-        "operationId": "get_api_v1_repos_team_app",
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "token",
-        "x-blastfurnace-handler": "sandboxes::standin::repo"
-      }
-    },
-    "/api/v1/repos/team/app/archive/{file}": {
-      "get": {
-        "operationId": "get_api_v1_repos_team_app_archive_file",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "file",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "token",
-        "x-blastfurnace-handler": "sandboxes::standin::archive"
-      }
-    },
-    "/api/v1/repos/team/app/branches/{b}": {
-      "get": {
-        "operationId": "get_api_v1_repos_team_app_branches_b",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "b",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "token",
-        "x-blastfurnace-handler": "sandboxes::standin::branch"
-      }
-    },
-    "/api/v1/repos/team/app/contents": {
-      "post": {
-        "operationId": "post_api_v1_repos_team_app_contents",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "token",
-        "x-blastfurnace-handler": "sandboxes::standin::contents"
-      }
-    },
-    "/api/v1/sandboxes": {
-      "get": {
-        "operationId": "get_api_v1_sandboxes",
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::list",
-        "x-blastfurnace-query": "free-form"
-      },
-      "post": {
-        "operationId": "post_api_v1_sandboxes",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::create"
-      }
-    },
-    "/api/v1/sandboxes/{id}": {
-      "delete": {
-        "operationId": "delete_api_v1_sandboxes_id",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::delete"
-      },
-      "get": {
-        "operationId": "get_api_v1_sandboxes_id",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::one"
-      },
-      "patch": {
-        "operationId": "patch_api_v1_sandboxes_id",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::patch"
-      }
-    },
-    "/api/v1/sandboxes/{id}/commands": {
-      "post": {
-        "operationId": "post_api_v1_sandboxes_id_commands",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::command"
-      }
-    },
-    "/api/v1/sandboxes/{id}/commands/{pid}": {
-      "delete": {
-        "operationId": "delete_api_v1_sandboxes_id_commands_pid",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "array"
-            }
-          },
-          {
-            "in": "path",
-            "name": "pid",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::command_kill"
-      },
-      "get": {
-        "operationId": "get_api_v1_sandboxes_id_commands_pid",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "array"
-            }
-          },
-          {
-            "in": "path",
-            "name": "pid",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::command_status"
-      }
-    },
-    "/api/v1/sandboxes/{id}/files": {
-      "get": {
-        "operationId": "get_api_v1_sandboxes_id_files",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::get_file",
-        "x-blastfurnace-query": "free-form"
-      },
-      "put": {
-        "operationId": "put_api_v1_sandboxes_id_files",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::put_file"
-      }
-    },
-    "/api/v1/sandboxes/{id}/usage": {
-      "get": {
-        "operationId": "get_api_v1_sandboxes_id_usage",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "public",
-        "x-blastfurnace-handler": "sandboxes::standin::usage"
       }
     },
     "/dashboard": {
@@ -7748,8 +7013,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Rust type `blastfurnace_proto::firewall::Policy`, not described here",
-                "x-blastfurnace-shape": "loose"
+                "$ref": "#/components/schemas/sessions.Policy"
               }
             }
           },
@@ -8242,15 +7506,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "account": {},
-                    "created_at": {},
-                    "id": {},
-                    "last_used": {},
-                    "name": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -8296,6 +7553,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "expires_at": {},
                     "id": {},
                     "key": {},
                     "name": {}
@@ -8377,6 +7635,58 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "admin::revoke_key_route"
+      }
+    },
+    "/v1/admin/keys/{id}/rotate": {
+      "post": {
+        "operationId": "post_v1_admin_keys_id_rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "id": {},
+                    "key": {},
+                    "name": {},
+                    "old_ends_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/admin/keys/{id}/rotate`: an admin (with a fresh password), or the key itself, rotates it.",
+        "tags": [
+          "admin"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "admin::rotate_key_route"
       }
     },
     "/v1/admin/logs": {
@@ -11193,8 +10503,10 @@
                 "schema": {
                   "properties": {
                     "app": {},
+                    "old_ends_at": {},
                     "secret": {},
-                    "token": {}
+                    "token": {},
+                    "token_expires_at": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -21527,6 +20839,46 @@
         "x-blastfurnace-handler": "integrations::whoami"
       }
     },
+    "/v1/integration/rotate": {
+      "post": {
+        "operationId": "post_v1_integration_rotate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "integration": {},
+                    "old_ends_at": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integration/rotate`: a token renews itself before it ends.",
+        "tags": [
+          "integrations"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integrations::self_rotate_route"
+      }
+    },
     "/v1/integrations": {
       "get": {
         "externalDocs": {
@@ -21670,6 +21022,56 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "integrations::revoke_route"
+      }
+    },
+    "/v1/integrations/{id}/rotate": {
+      "post": {
+        "operationId": "post_v1_integrations_id_rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "integration": {},
+                    "old_ends_at": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integrations/{id}/rotate`.",
+        "tags": [
+          "integrations"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "integrations::rotate_route"
       }
     },
     "/v1/interactions/{id}": {
@@ -22174,186 +21576,6 @@
         "x-blastfurnace-handler": "onboarding::invites::r_revoke"
       }
     },
-    "/v1/isolation": {
-      "get": {
-        "operationId": "get_v1_isolation",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "isolation"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "isolation::get_settings"
-      },
-      "post": {
-        "operationId": "post_v1_isolation",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/isolation.SetB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "isolation"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "isolation::post_settings"
-      }
-    },
-    "/v1/isolation/policy": {
-      "get": {
-        "operationId": "get_v1_isolation_policy",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "agent",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "space",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "agent": {},
-                    "effective": {},
-                    "floor": {},
-                    "floor_policy": {},
-                    "policy": {},
-                    "set_by": {},
-                    "space": {},
-                    "updated_at": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "isolation"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "isolation::get_policy"
-      },
-      "post": {
-        "operationId": "post_v1_isolation_policy",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/isolation.PolicyB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "isolation"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "isolation::post_policy"
-      }
-    },
     "/v1/keywords": {
       "get": {
         "externalDocs": {
@@ -22664,6 +21886,7 @@
                     "account": {},
                     "admin": {},
                     "device": {},
+                    "session": {},
                     "token": {}
                   },
                   "type": "object",
@@ -24209,7 +23432,8 @@
                     "account": {},
                     "admin": {},
                     "device": {},
-                    "devices": {}
+                    "devices": {},
+                    "session": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -27477,6 +26701,7 @@
                     "account": {},
                     "admin": {},
                     "device": {},
+                    "session": {},
                     "spaces": {},
                     "token": {}
                   },
@@ -27857,698 +27082,6 @@
         "x-blastfurnace-handler": "floor::review"
       }
     },
-    "/v1/sandboxes": {
-      "get": {
-        "operationId": "get_v1_sandboxes",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "commissions",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "run",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "space",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::get_list"
-      }
-    },
-    "/v1/sandboxes/check": {
-      "post": {
-        "description": "`sandbox_check`: for any agent start. With `sandbox`, what the sandbox sends and costs; always, the isolation runs would get (feature `isolation`).",
-        "operationId": "post_v1_sandboxes_check",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "x-blastfurnace-shape": "loose"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "`sandbox_check`: for any agent start.",
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_check"
-      }
-    },
-    "/v1/sandboxes/claim": {
-      "post": {
-        "operationId": "post_v1_sandboxes_claim",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.RunB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "code": {},
-                    "cpus": {},
-                    "ends_at": {},
-                    "memory_gb": {},
-                    "minutes": {},
-                    "name": {},
-                    "offline": {},
-                    "policy": {},
-                    "refused": {},
-                    "sandbox": {},
-                    "size": {},
-                    "skills": {},
-                    "space": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_claim"
-      }
-    },
-    "/v1/sandboxes/node": {
-      "post": {
-        "operationId": "post_v1_sandboxes_node",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.NodeB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "node": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_node"
-      }
-    },
-    "/v1/sandboxes/providers": {
-      "get": {
-        "operationId": "get_v1_sandboxes_providers",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::get_providers",
-        "x-blastfurnace-query": "free-form"
-      },
-      "post": {
-        "operationId": "post_v1_sandboxes_providers",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.ConnectB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_connect"
-      }
-    },
-    "/v1/sandboxes/providers/{id}": {
-      "delete": {
-        "operationId": "delete_v1_sandboxes_providers_id",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "disconnected": {
-                      "type": "boolean"
-                    },
-                    "id": {},
-                    "stopping": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::delete_provider"
-      },
-      "post": {
-        "operationId": "post_v1_sandboxes_providers_id",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.ConnectB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_update"
-      }
-    },
-    "/v1/sandboxes/reserve": {
-      "post": {
-        "externalDocs": {
-          "description": "Sandboxes (sandboxes)",
-          "url": "../protocol/agents.md#sandboxes-sandboxes"
-        },
-        "operationId": "post_v1_sandboxes_reserve",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.StartIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "node": {},
-                    "runs": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "`POST /v1/sandboxes/reserve`: the node to place the runs on and their ids, for a client that plans `agent_start` itself.",
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_reserve"
-      }
-    },
-    "/v1/sandboxes/{id}/alive": {
-      "post": {
-        "operationId": "post_v1_sandboxes_id_alive",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "ends_at": {},
-                    "stop": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_alive"
-      }
-    },
-    "/v1/sandboxes/{id}/code": {
-      "get": {
-        "operationId": "get_v1_sandboxes_id_code",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "`GET /v1/sandboxes/{id}/code`: the run's code, for the node it's on.",
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::get_code"
-      }
-    },
-    "/v1/sandboxes/{id}/extend": {
-      "post": {
-        "operationId": "post_v1_sandboxes_id_extend",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.ExtendB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "x-blastfurnace-shape": "loose"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_extend"
-      }
-    },
-    "/v1/sandboxes/{id}/push": {
-      "post": {
-        "operationId": "post_v1_sandboxes_id_push",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/sandboxes.PushB"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "branch": {}
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "`POST /v1/sandboxes/{id}/push`: a node's work, to a new branch.",
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_push"
-      }
-    },
-    "/v1/sandboxes/{id}/stop": {
-      "post": {
-        "operationId": "post_v1_sandboxes_id_stop",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "id": {},
-                    "stopping": {
-                      "type": "boolean"
-                    }
-                  },
-                  "type": "object",
-                  "x-blastfurnace-shape": "keys"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "tags": [
-          "sandboxes"
-        ],
-        "x-blastfurnace-auth": "bearer",
-        "x-blastfurnace-handler": "sandboxes::post_stop"
-      }
-    },
     "/v1/saved": {
       "get": {
         "externalDocs": {
@@ -28848,6 +27381,144 @@
         "x-blastfurnace-handler": "lib::team_search"
       }
     },
+    "/v1/session": {
+      "get": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "get_v1_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/session`: this session's kind and limits.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::get_session"
+      }
+    },
+    "/v1/session/reauth": {
+      "post": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "post_v1_session_reauth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/sessions.ReauthB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "session": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/session/reauth {password}`: the password typed again, for sensitive admin requests in the next few minutes.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::reauth"
+      }
+    },
+    "/v1/session/rotate": {
+      "post": {
+        "externalDocs": {
+          "description": "8.4 Accounts, sessions and devices",
+          "url": "../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices"
+        },
+        "operationId": "post_v1_session_rotate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "old_ends_at": {},
+                    "session": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/session/rotate`: an agent's session, renewed.",
+        "tags": [
+          "sessions"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sessions::rotate"
+      }
+    },
     "/v1/signin/email": {
       "post": {
         "externalDocs": {
@@ -28968,6 +27639,7 @@
                     "expires_at": {},
                     "invites": {},
                     "may_register": {},
+                    "setup_needed": {},
                     "ticket": {}
                   },
                   "type": "object",
@@ -32739,13 +31411,11 @@
                     "amount": {},
                     "at": {},
                     "currency": {},
-                    "estimated": {},
                     "id": {},
                     "item": {},
                     "kind": {},
                     "note": {},
                     "person": {},
-                    "run": {},
                     "source": {},
                     "space": {},
                     "tokens_in": {},
@@ -37441,9 +36111,6 @@
       "name": "integrations"
     },
     {
-      "name": "isolation"
-    },
-    {
       "name": "mail"
     },
     {
@@ -37468,10 +36135,10 @@
       "name": "roles"
     },
     {
-      "name": "sandboxes"
+      "name": "scheduled"
     },
     {
-      "name": "scheduled"
+      "name": "sessions"
     },
     {
       "name": "skills"

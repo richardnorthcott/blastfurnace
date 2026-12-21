@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! A light live check of a server against the OpenAPI description: it
-//! signs up (on a fresh test server the first account is the admin),
+//! signs up (with a fresh test server's setup token, as its admin),
 //! then calls a sample of the described `GET` routes that need no path
 //! or required query parameter, the core routes first, and checks that
 //!
@@ -113,7 +113,8 @@ fn type_ok(t: &str, v: &Value) -> bool {
 }
 
 /// Checks up to `limit` routes of `spec` on the server at `base`.
-pub fn check(base: &str, spec: &Value, limit: usize) -> Result<Outcome> {
+/// `setup_token`: a fresh server's (see `Options::setup_token`).
+pub fn check(base: &str, spec: &Value, limit: usize, setup_token: Option<&str>) -> Result<Outcome> {
     let base = base.trim_end_matches('/');
     let http = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -135,6 +136,7 @@ pub fn check(base: &str, spec: &Value, limit: usize) -> Result<Outcome> {
             "name": "OpenAPI check",
             "password": format!("oa-{}", &n[2..]),
             "device": {"public": key.public().to_b64(), "name": "blastfurnace-conformance"},
+            "setup_token": setup_token,
         }))
         .send()?;
     let status = reg.status();

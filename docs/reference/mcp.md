@@ -43,6 +43,7 @@ don't edit by hand.
 | `status` |  | Who is signed in, sync state, items that need a newer version, device fingerprint | read-only | yes | yes |
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features | read-only | yes | yes |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | no | yes |
+| `session_info` |  | This device's session: {kind: web\|app\|agent\|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?} |  | no | yes |
 | `sync` | `{wait?}` | send queued changes and fetch new ones |  | yes | yes |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused | read-only | no | yes |
 | `retry` |  | Try refused changes again |  | no | yes |
@@ -458,8 +459,7 @@ don't edit by hand.
 | `admin_audit` |  | The audit log, {verified_entries, entries} (server admins) |  | no | yes |
 | `admin_anchor` |  | Where important threads are anchored: {chain, command, every_minutes, explorer} (server admins) |  | no | yes |
 | `set_admin_anchor` | `{chain?, every_minutes?, explorer?}` | change anchoring (server admins; the command is set on the server's machine) |  | no | yes |
-| `admin_keys` |  | Admin keys held by supervisors: [{id, name, account, created_at, last_used}] (server admins) |  | no | yes |
-| `create_admin_key` | `{name}` | an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only, shown once: {id, name, key} |  | no | yes |
+| `admin_keys` |  | Admin keys held by supervisors: [{id, name, account, created_at, last_used, expires_at, expires_soon, rotate_by}] (server admins) |  | no | yes |
 | `revoke_admin_key` | `{key}` | revoke an admin key by id |  | no | yes |
 | `connect_meetings` | `{space, provider: granola\|fireflies, api_key, name?}` | bring a meeting-notes tool's minutes into a space (space admins). Each meeting becomes a post with a meeting card (When, Attendees, Source, Link, Action items) and a Make to-dos button |  | yes | yes |
 | `meeting_sources` | `{space?}` | meeting-notes connections: [{id, space, provider, name, last_sync, error}] |  | yes | yes |
@@ -598,16 +598,18 @@ A `tools/call` for one answers "no tool called …".
 `agent_transcripts`, `ai_borrow_answer`, `ai_offer_set`, `app_create`,
 `app_rotate`, `change_password`, `code_workspace_read`, `commission`,
 `commission_control`, `commission_review`, `commission_run`,
-`community_join`, `dashboard_link`, `devices`, `discard`, `email_start`,
-`email_verify`, `files_browse`, `files_choose`, `forge_hook_secret`,
-`git_people`, `git_verify`, `help`, `identity`, `identity_link`,
-`identity_unlink`, `integration_token_create`, `invite`,
+`community_join`, `create_admin_key`, `dashboard_link`, `devices`,
+`discard`, `email_start`, `email_verify`, `files_browse`,
+`files_choose`, `forge_hook_secret`, `git_people`, `git_verify`, `help`,
+`identity`, `identity_link`, `identity_unlink`,
+`integration_token_create`, `integration_token_rotate`, `invite`,
 `invite_accept`, `invite_link`, `invite_revoke`, `invites`,
 `invites_send`, `isolation_set`, `memory_folder`, `noise_apply`,
 `noise_undo`, `pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
-`pair_status`, `register`, `revoke_device`, `run_permission`,
-`sandbox_connect`, `sandbox_disconnect`, `sandbox_update`,
-`set_firewall`, `set_maester`, `sign_in`, `sign_out`, `signup_settings`,
-`skill_pull`, `skills_sync`, `space_hook_create`, `teams_confirm`,
-`teams_connect` and `teams_link_me`.
+`pair_status`, `reauthenticate`, `register`, `revoke_device`,
+`rotate_admin_key`, `run_permission`, `sandbox_connect`,
+`sandbox_disconnect`, `sandbox_update`, `set_firewall`, `set_maester`,
+`sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
+`space_hook_create`, `teams_confirm`, `teams_connect` and
+`teams_link_me`.
 <!-- generated:mcp-person-only end -->

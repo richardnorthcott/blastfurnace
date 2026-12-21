@@ -69,6 +69,8 @@ pub mod roles;
 pub mod sandboxes;
 pub mod scheduled;
 pub mod search;
+pub mod sessions;
+pub mod setup;
 pub mod signpost;
 pub mod skills;
 pub mod slack;
@@ -145,6 +147,8 @@ pub struct Server {
     pub(crate) voice: voice::Live,
     /// The dashboard's links, sessions and remembered measurements.
     pub(crate) dash: dashboard::Live,
+    /// Whether the server has its first admin (`setup`).
+    setup: watch::Sender<bool>,
 }
 
 pub type Shared = Arc<Server>;
@@ -155,6 +159,8 @@ impl Server {
         let bot = db::bot(&store)?;
         admin::mark_start();
         admin::load_limits(&store);
+        sessions::load(&store);
+        let (setup, _) = watch::channel(!setup::needed(&store)?);
         let last = store.last_seq()?;
         let _ = &mut store;
         let (seq, _) = watch::channel(last);
@@ -170,7 +176,41 @@ impl Server {
             self_url: Mutex::new(None),
             voice: voice::Live::default(),
             dash: dashboard::Live::default(),
+            setup,
         }))
+    }
+
+    /// Whether the server still waits for its first admin (`setup`).
+    pub fn setup_needed(&self) -> bool {
+        !*self.setup.borrow()
+    }
+
+    /// The first admin exists: the setup token and its file go, and the
+    /// listeners that waited start.
+    /// Takes the store's lock: never call it inside [`Self::with_store`].
+    pub fn mark_setup_done(&self) {
+        let _ = self.with_store(|s| setup::finish(s, self.config.data_dir.as_deref()));
+        self.setup.send_replace(true);
+    }
+
+    /// Returns once the server has its first admin, made here or by
+    /// `blastfurnace-server admin create` beside it (looked for every
+    /// two seconds).
+    pub async fn setup_finished(&self) {
+        let mut rx = self.setup.subscribe();
+        loop {
+            if *rx.borrow_and_update() {
+                return;
+            }
+            if self.with_store(|s| setup::needed(s)).ok() == Some(false) {
+                self.mark_setup_done();
+                return;
+            }
+            tokio::select! {
+                _ = rx.changed() => {}
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            }
+        }
     }
 
     pub fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
@@ -220,6 +260,14 @@ impl IntoResponse for ApiError {
             )
                 .into_response();
         }
+        // Refusals a client acts on carry a code: sign in again with the
+        // password (`reauth_required`), or finish setup (`setup_required`).
+        let msg = self.1.trim_start_matches("forbidden: ");
+        for code in ["reauth_required", "setup_required"] {
+            if msg.starts_with(code) {
+                return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
+            }
+        }
         (self.0, Json(json!({ "error": self.1 }))).into_response()
     }
 }
@@ -227,7 +275,7 @@ impl IntoResponse for ApiError {
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         let msg = e.to_string();
-        let code = if msg.starts_with("forbidden") {
+        let code = if msg.starts_with("forbidden") || msg.starts_with("reauth_required") {
             StatusCode::FORBIDDEN
         } else if msg.starts_with("not found") || msg.starts_with("no such") {
             StatusCode::NOT_FOUND
@@ -399,6 +447,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(community::routes())
         .merge(directory::routes())
         .merge(admin::routes())
+        .merge(sessions::routes())
         .merge(dashboard::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
@@ -418,6 +467,10 @@ pub fn router(srv: Shared) -> Router {
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(DefaultBodyLimit::max(upload_limit))
+        .layer(axum::middleware::from_fn_with_state(
+            srv.clone(),
+            sessions::fresh_for_sensitive,
+        ))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
         .layer(axum::middleware::from_fn(
             dashboard::sessions_only_for_dashboard,
@@ -615,6 +668,7 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     } else {
         "invite"
     });
+    v["setup"] = setup::well_known(srv.setup_needed());
     v["bot"] = json!(srv.bot.account);
     v["signatures"] = json!("ed25519+ml-dsa-65");
     if let Ok(l) = srv.with_store(|s| Ok(integrations::link_schemes(s))) {
@@ -649,12 +703,16 @@ struct RegisterReq {
     ticket: Option<String>,
     #[serde(default)]
     agent: bool,
+    /// The setup token (`setup`): makes this account the first admin.
+    #[serde(default)]
+    setup_token: Option<String>,
     device: DeviceReg,
 }
 
 async fn register(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
     Json(req): Json<RegisterReq>,
 ) -> ApiResult {
     if !srv.rate_ok(addr.ip()) {
@@ -663,15 +721,33 @@ async fn register(
             "too many attempts; try again in a few minutes".into(),
         ));
     }
+    let kind = sessions::Kind::of_request(&h, req.agent);
     let s2 = srv.clone();
     let out = blocking(move || {
-        s2.with_store(|s| {
-            let first = db::account_count(s)? == 0;
-            let invite = match &req.invite {
+        let out = s2.with_store(|s| {
+            // Before setup only the setup token registers, and makes the
+            // first admin; after it the token means nothing. Apps from
+            // before setup existed send it as the invite.
+            let is_setup = |t: &String| t.trim().starts_with(setup::TOKEN_PREFIX);
+            let setup_token = req
+                .setup_token
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| req.invite.clone().filter(is_setup));
+            let invite_code = req.invite.clone().filter(|t| !is_setup(t));
+            let first = setup::needed(s)?;
+            if first {
+                anyhow::ensure!(setup_token.is_some(), "forbidden: {}", setup::REFUSED);
+                anyhow::ensure!(
+                    !req.agent,
+                    "forbidden: setup_required: the first admin is a person, not an agent"
+                );
+            }
+            let invite = match &invite_code {
                 Some(code) => onboarding::invites::by_code(s, code)?,
                 None => None,
             };
-            let link = match &req.invite {
+            let link = match &invite_code {
                 Some(code) if invite.is_none() => community::link_valid(s, code)?,
                 _ => false,
             };
@@ -703,6 +779,10 @@ async fn register(
                 }
             }
             let tx = s.conn().unchecked_transaction()?;
+            if first {
+                // Used up with the account, or not at all.
+                setup::take_at(s, setup_token.as_deref().unwrap_or(""), blastfurnace_proto::now_ms())?;
+            }
             let a = db::create_account(
                 s,
                 &req.handle,
@@ -718,24 +798,33 @@ async fn register(
                 onboarding::use_ticket(s, t)?;
                 onboarding::link(s, t, &a.id)?;
             }
-            if let (true, Some(code)) = (link, &req.invite) {
+            if let (true, Some(code)) = (link, &invite_code) {
                 // A community's join link: a lightweight account.
                 community::note_registered(s, &a.id, code)?;
             } else if !(first || s2.config.open_registration || by_rule) {
                 onboarding::invites::note_registered(s, &invites, &a.id)?;
             }
             let device = db::register_device(s, &a.id, &req.device.public, &req.device.name)?;
-            let token = db::issue_token(s, &a.id, &device)?;
+            let token = sessions::issue(s, &a.id, &device, kind, true)?;
             db::audit(
                 s,
                 &a.id,
                 "register",
                 &format!("{} from {}", a.handle, addr.ip()),
             )?;
+            if first {
+                db::audit(s, &a.id, "setup_done", &format!("first admin {} from {}", a.handle, addr.ip()))?;
+            }
             tx.commit()?;
             let spaces = onboarding::invites::enter(&s2, s, &a.id, &invites)?;
-            Ok(json!({ "token": token, "account": a, "device": device, "admin": first, "spaces": spaces }))
-        })
+            let session = session_json(s, &token)?;
+            Ok(json!({ "token": token, "account": a, "device": device, "admin": first, "spaces": spaces, "session": session }))
+        })?;
+        if out["admin"] == true {
+            // Outside `with_store`: it takes the store's lock itself.
+            s2.mark_setup_done();
+        }
+        Ok(out)
     })
     .await?;
     srv.notify();
@@ -761,6 +850,7 @@ struct LoginReq {
 async fn login(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
     Json(req): Json<LoginReq>,
 ) -> ApiResult {
     if !srv.rate_ok(addr.ip()) {
@@ -795,15 +885,25 @@ async fn login(
                 }
             }
             let device = db::register_device(s, &account, &req.device.public, &req.device.name)?;
-            let token = db::issue_token(s, &account, &device)?;
-            db::audit(s, &account, "login", &format!("device {device} from {}", addr.ip()))?;
-            tx.commit()?;
             let a = s.account(&account)?.context("account vanished")?;
-            Ok(json!({ "token": token, "account": a, "device": device, "admin": db::is_admin(s, &account)? }))
+            let kind = sessions::Kind::of_request(&h, a.agent);
+            let token = sessions::issue(s, &account, &device, kind, true)?;
+            db::audit(s, &account, "login", &format!("device {device} ({}) from {}", kind.as_str(), addr.ip()))?;
+            tx.commit()?;
+            let session = session_json(s, &token)?;
+            Ok(json!({ "token": token, "account": a, "device": device, "admin": db::is_admin(s, &account)?, "session": session }))
         })
     })
     .await?;
     Ok(Json(out))
+}
+
+/// A new session's kind and limits, for the sign-in answer.
+pub(crate) fn session_json(s: &Store, token: &str) -> Result<Value> {
+    let now = blastfurnace_proto::now_ms();
+    Ok(sessions::live_at(s, token, now)?
+        .map(|r| sessions::info(&sessions::policy(), &r, now))
+        .unwrap_or(Value::Null))
 }
 
 async fn logout(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
@@ -815,6 +915,7 @@ async fn logout(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 async fn me(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
+    let token = bearer(&h).unwrap_or_default();
     let out = blocking(move || {
         s2.with_store(|s| {
             Ok(json!({
@@ -822,6 +923,7 @@ async fn me(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
                 "device": a.device,
                 "admin": db::is_admin(s, &a.account)?,
                 "devices": s.devices_of(&a.account)?,
+                "session": session_json(s, &token)?,
             }))
         })
     })
@@ -1896,9 +1998,32 @@ pub async fn serve(
 /// One address the server answers on, with TLS or without.
 pub type Listener = (tokio::net::TcpListener, Option<Arc<rustls::ServerConfig>>);
 
+/// Listeners that wait for setup, made once it's done (see `setup`).
+pub type Later = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Listener>> + Send>>;
+
+type Stop = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+fn on_ctrl_c() -> Stop {
+    Box::pin(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+
 /// Serves on several listeners at once (say, plain HTTP on loopback and
 /// HTTPS on the tailnet); returns when any of them stops.
 pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
+    serve_staged(srv, listeners, vec![], None).await
+}
+
+/// Serves `now` at once; `stand_in` (loopback, while setup waits) until
+/// setup is done; then the listeners `later` makes. Returns when one of
+/// the lasting listeners stops.
+pub async fn serve_staged(
+    srv: Shared,
+    now: Vec<Listener>,
+    stand_in: Vec<Listener>,
+    later: Option<Later>,
+) -> Result<()> {
     calendar::spawn(srv.clone());
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
@@ -1929,7 +2054,7 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
     mail::spawn(srv.clone());
     desk::sla::spawn(srv.clone());
     dashboard::spawn(srv.clone());
-    for (l, tls) in &listeners {
+    for (l, tls) in now.iter().chain(&stand_in) {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {
                 "127.0.0.1".to_string()
@@ -1945,29 +2070,77 @@ pub async fn serve_all(srv: Shared, listeners: Vec<Listener>) -> Result<()> {
             }
         }
     }
-    let app = router(srv);
-    let mut set = tokio::task::JoinSet::new();
-    for (listener, tls) in listeners {
-        let app = app.clone();
-        set.spawn(async move {
-            match tls {
-                None => {
-                    axum::serve(
-                        listener,
-                        app.into_make_service_with_connect_info::<SocketAddr>(),
-                    )
-                    .with_graceful_shutdown(async {
-                        let _ = tokio::signal::ctrl_c().await;
-                    })
-                    .await?;
-                    Ok::<(), anyhow::Error>(())
+    let app = router(srv.clone());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<()>>();
+    let run =
+        |app: &Router, (l, tls): Listener, tx: &tokio::sync::mpsc::UnboundedSender<Result<()>>| {
+            let (app, tx) = (app.clone(), tx.clone());
+            tokio::spawn(async move {
+                let _ = tx.send(serve_one(app, l, tls, on_ctrl_c()).await);
+            });
+        };
+    for l in now {
+        run(&app, l, &tx);
+    }
+    for (l, tls) in stand_in {
+        let (app, s) = (app.clone(), srv.clone());
+        tokio::spawn(async move {
+            let stop: Stop = Box::pin(async move {
+                tokio::select! {
+                    _ = s.setup_finished() => {}
+                    _ = tokio::signal::ctrl_c() => {}
                 }
-                Some(cfg) => tls::serve_tls(listener, app, cfg).await,
+            });
+            if let Err(e) = serve_one(app, l, tls, stop).await {
+                crate::report!("setup: the loopback listener stopped: {e:#}");
             }
         });
     }
-    if let Some(r) = set.join_next().await {
-        r??;
+    if let Some(later) = later {
+        let (app, s, tx) = (app.clone(), srv.clone(), tx.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = s.setup_finished() => {}
+                _ = tokio::signal::ctrl_c() => {
+                    let _ = tx.send(Ok(()));
+                    return;
+                }
+            }
+            for l in later.await {
+                // A loopback stand-in has stopped: point the server's own
+                // clients at a plain listener that took its place.
+                if let (None, Ok(a)) = (&l.1, l.0.local_addr()) {
+                    if !a.ip().is_unspecified() && !a.ip().is_loopback() {
+                        if let Ok(mut u) = s.self_url.lock() {
+                            *u = Some(format!("http://{a}"));
+                        }
+                    }
+                }
+                run(&app, l, &tx);
+            }
+        });
     }
-    Ok(())
+    drop(tx);
+    rx.recv().await.unwrap_or(Ok(()))
+}
+
+/// Serves one listener until `stop`.
+async fn serve_one(
+    app: Router,
+    listener: tokio::net::TcpListener,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    stop: Stop,
+) -> Result<()> {
+    match tls {
+        None => {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop)
+            .await?;
+            Ok(())
+        }
+        Some(cfg) => tls::serve_tls_until(listener, app, cfg, stop).await,
+    }
 }

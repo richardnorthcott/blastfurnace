@@ -13,7 +13,7 @@ const USAGE: &str = "\
 blastfurnace-conformance: check a Blastfurnace server against the protocol spec
 
 Usage:
-  blastfurnace-conformance --server <url> [--invite <code>]... [--peer <url>] [--json] [--timeout <seconds>] [--rate-limits]
+  blastfurnace-conformance --server <url> [--setup-token <t>] [--invite <code>]... [--peer <url>] [--json] [--timeout <seconds>] [--rate-limits]
   blastfurnace-conformance --vectors
   blastfurnace-conformance --check-vectors <file>
   blastfurnace-conformance --openapi [--root <dir>]
@@ -24,6 +24,10 @@ Usage:
                         It makes accounts, spaces and posts: use a test server.
                         As the admin of a server with no mail set up, it
                         sets a test mail domain and email channel.
+  --setup-token <t>     A fresh server's setup token, or the path of its
+                        setup-token file: the suite's first account
+                        registers with it and becomes the server admin.
+  --peer-setup-token <t>  The same for --peer.
   --invite <code>       An invite code, for a server without open registration.
                         Give two for the checks that need a second account,
                         three for the skills check's agent account.
@@ -64,6 +68,8 @@ fn main() -> ExitCode {
     let mut root = String::from(".");
     let mut want_openapi = false;
     let mut live = None;
+    let mut setup_token = None;
+    let mut peer_setup_token = None;
     let mut i = 0;
     let value = |i: usize| args.get(i + 1).cloned();
     while i < args.len() {
@@ -91,6 +97,8 @@ fn main() -> ExitCode {
                 None => return usage("--invite needs a code"),
             },
             "--peer" => peer = take(),
+            "--setup-token" => setup_token = take().map(|t| read_token(&t)),
+            "--peer-setup-token" => peer_setup_token = take().map(|t| read_token(&t)),
             "--json" => json = true,
             "--rate-limits" => rate_limits = true,
             "--timeout" => match take().and_then(|v| v.parse().ok()) {
@@ -174,7 +182,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        return match openapi_live::check(&server, &spec, 80) {
+        return match openapi_live::check(&server, &spec, 80, setup_token.as_deref()) {
             Ok(o) => {
                 for c in &o.checked {
                     println!("ok    {c}");
@@ -201,6 +209,8 @@ fn main() -> ExitCode {
     opts.invites = invites;
     opts.rate_limits = rate_limits;
     opts.peer = peer.filter(|p| !p.is_empty());
+    opts.setup_token = setup_token;
+    opts.peer_setup_token = peer_setup_token;
     opts.timeout = Duration::from_secs(timeout.max(1));
     let report = run(&opts);
     if json {
@@ -215,6 +225,14 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+/// A setup token as given, or read from the file it names.
+fn read_token(v: &str) -> String {
+    match std::fs::read_to_string(v) {
+        Ok(t) if !v.starts_with("bfsetup_") => t.trim().to_string(),
+        _ => v.trim().to_string(),
     }
 }
 

@@ -393,6 +393,18 @@ impl Ctx {
         if let Some(i) = invite {
             body["invite"] = json!(i);
         }
+        // A fresh server registers only with its setup token; once it has
+        // an admin the token is ignored.
+        if self.wk["setup"]["needed"] == true {
+            match &self.opts.setup_token {
+                Some(t) => body["setup_token"] = json!(t),
+                None => {
+                    return Err(skip(
+                        "the server needs setup: give --setup-token (the file setup-token in its data folder)",
+                    ))
+                }
+            }
+        }
         let r = self.http.post("/v1/register", None, &body)?.ok()?;
         let token = r["token"].as_str().context("token")?.to_string();
         ensure!(!token.is_empty(), "the token is empty");
@@ -756,6 +768,29 @@ fn well_known(c: &mut Ctx) {
 }
 
 fn accounts(c: &mut Ctx) {
+    c.check(
+        "auth.setup-required",
+        "8.4",
+        "A server waiting for setup refuses registration without its setup token",
+        None,
+        |c| {
+            if c.wk["setup"]["needed"] != true {
+                return Err(skip("the server is set up"));
+            }
+            let k = DeviceKey::generate();
+            let r = c.http.post(
+                "/v1/register",
+                None,
+                &json!({"handle": format!("cf-{}", &new_id("x")[2..14]), "name": "Too soon",
+                        "password": "a long enough passphrase", "setup_token": "bfsetup_not-the-token",
+                        "device": {"public": k.public().to_b64(), "name": "x"}}),
+            )?;
+            r.error(&[403])?;
+            ensure!(r.body.get("token").is_none(), "no token before setup");
+            ensure!(r.body["code"] == "setup_required", "code setup_required, got {}", r.body["code"]);
+            pass()
+        },
+    );
     c.check(
         "auth.register",
         "8.4",

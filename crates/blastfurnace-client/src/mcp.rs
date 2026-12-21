@@ -29,6 +29,8 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "register",
     "sign_out",
     "change_password",
+    // The password typed again: a person's own act, never an agent's.
+    "reauthenticate",
     "revoke_device",
     "devices",
     "discard",
@@ -69,6 +71,9 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     "ai_borrow_answer",
     // They hand out ways to write as the person that outlive the agent.
     "integration_token_create",
+    "integration_token_rotate",
+    "create_admin_key",
+    "rotate_admin_key",
     "space_hook_create",
     "app_create",
     "app_rotate",
