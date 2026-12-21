@@ -277,6 +277,13 @@ fn admin_keys_rotate_with_an_overlap_and_stop_at_the_maximum() {
     assert_ne!(new, old);
     assert_eq!(get(&old), 200);
     assert_eq!(get(&new), 200);
+    // A replaced key can't mint itself a new life.
+    let again = Http::new()
+        .post(format!("{url}/v1/admin/keys/{id}/rotate"))
+        .bearer_auth(&old)
+        .send()
+        .unwrap();
+    assert_eq!(again.status().as_u16(), 403);
     // After the overlap only the new one works.
     let later = r["old_ends_at"].as_i64().unwrap() + 1;
     srv.with_store(|s| {
@@ -324,6 +331,64 @@ fn integration_tokens_rotate_and_warn_before_they_end() {
     assert!(new.starts_with("bfit_"), "{r}");
     assert_ne!(new, t["token"].as_str().unwrap());
     assert!(r["old_ends_at"].as_i64().is_some(), "{r}");
+    let old = t["token"].as_str().unwrap();
+    let whoami = |tok: &str| {
+        Http::new()
+            .get(format!("{url}/v1/integration"))
+            .bearer_auth(tok)
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!((whoami(old), whoami(new)), (200, 200), "both, for now");
+    let rotate = |tok: &str| {
+        Http::new()
+            .post(format!("{url}/v1/integration/rotate"))
+            .bearer_auth(tok)
+            .send()
+            .unwrap()
+    };
+    assert_eq!(rotate(old).status().as_u16(), 401, "replaced");
+    // The overlap ends (as if an hour passed): the old one is refused.
+    srv.with_store(|s| {
+        s.conn()
+            .execute("UPDATE srv_integrations SET prev_until = 1", [])?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!((whoami(old), whoami(new)), (401, 200));
+    // The current one rotates itself.
+    let r: Value = rotate(new).json().unwrap();
+    assert_eq!(whoami(r["token"].as_str().unwrap()), 200, "{r}");
+    // Ended: refused.
+    srv.with_store(|s| {
+        s.conn().execute(
+            "UPDATE srv_integrations SET expires_at = 1, prev_until = 1",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(whoami(r["token"].as_str().unwrap()), 401);
+}
+
+/// A worker's client renews its session as it syncs, before it ends.
+#[test]
+fn an_agents_client_rotates_when_due() {
+    let (url, srv, dir) = start();
+    let aiko = client(&dir, "aiko");
+    register(&aiko, &url, "aiko", json!({"setup_token": token_of(&srv)}));
+    let bot = client(&dir, "bot");
+    register(&bot, &url, "bot", json!({"agent": true}));
+    let old = token(&bot);
+    ok(&bot, json!({"action": "sync"}));
+    assert_eq!(token(&bot), old, "not due yet");
+    bot.with_store(|s| s.meta_set("session_rotate_after", "1"))
+        .unwrap();
+    ok(&bot, json!({"action": "sync"}));
+    assert_ne!(token(&bot), old);
+    ok(&bot, json!({"action": "session_info"}));
 }
 
 #[test]
@@ -370,4 +435,44 @@ fn an_agent_session_rotates_itself_once_with_an_overlap() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn bot_app_tokens_rotate_with_an_overlap_and_end() {
+    let (url, srv, dir) = start();
+    let aiko = client(&dir, "aiko");
+    register(&aiko, &url, "aiko", json!({"setup_token": token_of(&srv)}));
+    let app = ok(
+        &aiko,
+        json!({"action": "app_create", "manifest": {
+            "name": "Kiln", "delivery": {"mode": "poll"}, "scopes": ["commands"],
+            "commands": [{"name": "fire"}]}}),
+    );
+    let old = app["token"].as_str().unwrap().to_string();
+    let r = ok(
+        &aiko,
+        json!({"action": "app_rotate", "id": app["app"]["id"], "app": app["app"]["id"]}),
+    );
+    let new = r["token"].as_str().unwrap().to_string();
+    let me = |tok: &str| {
+        Http::new()
+            .get(format!("{url}/v1/app"))
+            .bearer_auth(tok)
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    let set = |sql: &str| {
+        srv.with_store(|s| {
+            s.conn().execute(sql, [])?;
+            Ok(())
+        })
+        .unwrap()
+    };
+    assert_eq!((me(&old), me(&new)), (200, 200));
+    set("UPDATE srv_apps SET prev_until = 1");
+    assert_eq!((me(&old), me(&new)), (401, 200));
+    set("UPDATE srv_apps SET token_expires_at = 1");
+    assert_eq!(me(&new), 401);
 }

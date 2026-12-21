@@ -148,7 +148,9 @@ itself, `/v1/apps/{id}/rotate`, `/v1/session/rotate` for an agent's
 session) gives a new secret with a full lifetime; the old one keeps
 working for `automation_overlap_minutes` (default 60, 1–1440; 5 minutes
 for agent sessions), so running automation can switch without a gap.
-Rotating twice ends the first overlap. Connector (MCP) tokens: access 1 h,
+A replaced secret can't rotate again. Rotating twice ends the first
+overlap: do that, or revoke, when a secret leaked. Agents aren't offered
+making or rotating credentials over MCP. Connector (MCP) tokens: access 1 h,
 refresh within the app limits. Old credentials made before this change
 end 90 days after they were made.
 

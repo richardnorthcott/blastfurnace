@@ -1374,6 +1374,16 @@ async fn rotate_key_route(
                 if let Some(k) = own {
                     let mine = key_at(s, &k, now)?.is_some_and(|(kid, _)| kid == id);
                     ensure!(mine, "forbidden: an admin key rotates only itself");
+                    // Not the old key during its overlap: it would live on.
+                    let current: bool = s.conn().query_row(
+                        "SELECT hash = ?2 FROM srv_admin_keys WHERE id = ?1",
+                        params![id, sha(&k)],
+                        |r| r.get(0),
+                    )?;
+                    ensure!(
+                        current,
+                        "forbidden: this key was rotated already; use its new one"
+                    );
                 }
                 rotate_key_at(s, &a, &id, now)
             })

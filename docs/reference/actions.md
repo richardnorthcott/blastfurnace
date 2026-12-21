@@ -485,8 +485,8 @@ don't edit it by hand.
 | `admin_anchor` |  | Where important threads are anchored: {chain, command, every_minutes, explorer} (server admins) |  |
 | `set_admin_anchor` | `{chain?, every_minutes?, explorer?}` | change anchoring (server admins; the command is set on the server's machine) |  |
 | `admin_keys` |  | Admin keys held by supervisors: [{id, name, account, created_at, last_used, expires_at, expires_soon, rotate_by}] (server admins) |  |
-| `create_admin_key` | `{name, expires?}` | an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only; ends at expires (ms since 1970) or after the server's automation lifetime, never past its maximum; shown once: {id, name, key, expires_at} |  |
-| `rotate_admin_key` | `{key}` | a new admin key in place of the one with this id, for a full lifetime; the old one works for the overlap (an hour unless changed); shown once: {id, name, key, expires_at, old_ends_at} |  |
+| `create_admin_key` | `{name, expires?}` | an admin key for a supervisor such as Syrup's agent; reaches /v1/admin/ only; ends at expires (ms since 1970) or after the server's automation lifetime, never past its maximum; shown once: {id, name, key, expires_at} | PERSON_ONLY |
+| `rotate_admin_key` | `{key}` | a new admin key in place of the one with this id, for a full lifetime; the old one works for the overlap (an hour unless changed); shown once: {id, name, key, expires_at, old_ends_at} | PERSON_ONLY |
 | `revoke_admin_key` | `{key}` | revoke an admin key by id |  |
 | `connect_meetings` | `{space, provider: granola\|fireflies, api_key, name?}` | bring a meeting-notes tool's minutes into a space (space admins). Each meeting becomes a post with a meeting card (When, Attendees, Source, Link, Action items) and a Make to-dos button |  |
 | `meeting_sources` | `{space?}` | meeting-notes connections: [{id, space, provider, name, last_sync, error}] |  |

@@ -1953,6 +1953,10 @@ fn mine(s: &Store, actor: &str, space: Option<&str>) -> Result<Value> {
 
 /// The app an app token belongs to.
 fn app_by_token(s: &Store, tok: &str) -> Result<Option<App>> {
+    app_by_token_at(s, tok, now_ms())
+}
+
+fn app_by_token_at(s: &Store, tok: &str, now: i64) -> Result<Option<App>> {
     if !tok.starts_with(APP_TOKEN_PREFIX) {
         return Ok(None);
     }
@@ -1963,7 +1967,7 @@ fn app_by_token(s: &Store, tok: &str) -> Result<Option<App>> {
             "SELECT id FROM srv_apps
              WHERE (token_hash = ?1 AND (token_expires_at IS NULL OR token_expires_at > ?2))
                 OR (prev_token_hash = ?1 AND prev_until > ?2)",
-            params![sha(tok), now_ms()],
+            params![sha(tok), now],
             |r| r.get(0),
         )
         .optional()?;

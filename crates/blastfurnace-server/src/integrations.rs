@@ -833,17 +833,22 @@ fn usable(s: &Store, r: &Row) -> Result<bool> {
     Ok(s.device(&r.device)?.is_some_and(|d| !d.revoked))
 }
 
+/// The integration a token names at `now`: its own, or the one it
+/// replaced during the overlap. The caller checks it's [`usable`].
+fn token_id_at(s: &Store, tok: &str, now: i64) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT id FROM srv_integrations WHERE kind = 'token'
+               AND (hash = ?1 OR (prev_hash = ?1 AND prev_until > ?2))",
+            params![sha(tok), now],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Writer>> {
     if tok.starts_with(TOKEN_PREFIX) {
-        let id: Option<String> = s
-            .conn()
-            .query_row(
-                "SELECT id FROM srv_integrations WHERE kind = 'token'
-                   AND (hash = ?1 OR (prev_hash = ?1 AND prev_until > ?2))",
-                params![sha(tok), now_ms()],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let id = token_id_at(s, tok, now_ms())?;
         let Some(r) = id.map(|id| get_row(s, &id)).transpose()?.flatten() else {
             return Ok(None);
         };

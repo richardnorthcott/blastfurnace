@@ -446,14 +446,13 @@ fn refresh_until(s: &Store, connector: &str, now: i64) -> Result<i64> {
     Ok((now + p.app_idle).min(made + p.app_absolute))
 }
 
-fn issue(s: &Store, connector: &str) -> Result<Value> {
+fn issue_at(s: &Store, connector: &str, now: i64) -> Result<Value> {
     let access = db::random_token();
     let refresh = db::random_token();
-    let now = now_ms();
     let until = refresh_until(s, connector, now)?;
     s.conn().execute(
         "INSERT INTO srv_connector_tokens(hash, connector, kind, expires_at) VALUES (?1, ?2, 'access', ?3), (?4, ?2, 'refresh', ?5)",
-        params![sha(&access), connector, now + ACCESS_TTL_MS, sha(&refresh), until],
+        params![sha(&access), connector, (now + ACCESS_TTL_MS).min(until), sha(&refresh), until],
     )?;
     s.conn().execute(
         "DELETE FROM srv_connector_tokens WHERE expires_at < ?1",
@@ -558,7 +557,7 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
                         return Ok(Err(("invalid_grant", "PKCE check failed")));
                     }
                     let id = create_connector(&srv, s, &account, space.as_deref(), &client)?;
-                    Ok(Ok(issue(s, &id)?))
+                    Ok(Ok(issue_at(s, &id, now_ms())?))
                 }
                 "refresh_token" => {
                     let rt = t.refresh_token.clone().unwrap_or_default();
@@ -578,7 +577,7 @@ async fn token(State(srv): State<Shared>, Form(t): Form<TokenReq>) -> Response {
                     }
                     // Refresh tokens turn over each time.
                     s.conn().execute("DELETE FROM srv_connector_tokens WHERE hash = ?1", [sha(&rt)])?;
-                    Ok(Ok(issue(s, &id)?))
+                    Ok(Ok(issue_at(s, &id, now_ms())?))
                 }
                 _ => Ok(Err(("unsupported_grant_type", "authorization_code or refresh_token"))),
             }
@@ -613,15 +612,19 @@ fn live(s: &Store, id: &str) -> Result<bool> {
 /// token as `/mcp` (see `integrations`).
 pub(crate) type Found = (String, String, String, Arc<Client>, Option<String>);
 
-pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Found>> {
-    let id: Option<String> = s
-        .conn()
+/// The connector of an access token live at `now`.
+fn access_at(s: &Store, tok: &str, now: i64) -> Result<Option<String>> {
+    Ok(s.conn()
         .query_row(
             "SELECT connector FROM srv_connector_tokens WHERE hash = ?1 AND kind = 'access' AND expires_at > ?2",
-            params![sha(tok), now_ms()],
+            params![sha(tok), now],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()?)
+}
+
+pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Found>> {
+    let id = access_at(s, tok, now_ms())?;
     let Some(id) = id.filter(|id| live(s, id).unwrap_or(false)) else {
         return Ok(None);
     };
@@ -853,4 +856,40 @@ pub fn routes() -> Router<Shared> {
         .route("/mcp", post(mcp_post).get(mcp_get))
         .route("/v1/connectors", get(list_route))
         .route("/v1/connectors/{id}", delete(remove_route))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::{DAY, HOUR};
+
+    #[test]
+    fn access_lasts_an_hour_and_the_chain_ninety_days() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(&d.path().join("t.db"), &[1u8; 32]).unwrap();
+        db::migrate(&s).unwrap();
+        let t0 = 1_000_000;
+        s.conn()
+            .execute(
+                "INSERT INTO srv_connectors(id, account, client, name, device, library_key, created_at)
+                 VALUES ('cn_1', 'a_1', 'c', 'n', 'd_1', '', ?1)",
+                [t0],
+            )
+            .unwrap();
+        let live = |t: &Value, now| {
+            access_at(&s, t["access_token"].as_str().unwrap(), now)
+                .unwrap()
+                .is_some()
+        };
+        let t = issue_at(&s, "cn_1", t0).unwrap();
+        assert!(live(&t, t0 + HOUR - 1));
+        assert!(!live(&t, t0 + HOUR));
+        // Refreshing: 30 days unused, never past 90 from the start.
+        assert_eq!(refresh_until(&s, "cn_1", t0).unwrap(), t0 + 30 * DAY);
+        let end = t0 + 90 * DAY;
+        assert_eq!(refresh_until(&s, "cn_1", end - DAY).unwrap(), end);
+        let last = issue_at(&s, "cn_1", end - 60_000).unwrap();
+        assert!(live(&last, end - 1));
+        assert!(!live(&last, end), "not past the chain's end");
+    }
 }

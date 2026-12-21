@@ -72,6 +72,8 @@ pub(crate) const PERSON_ONLY: &[&str] = &[
     // They hand out ways to write as the person that outlive the agent.
     "integration_token_create",
     "integration_token_rotate",
+    "create_admin_key",
+    "rotate_admin_key",
     "space_hook_create",
     "app_create",
     "app_rotate",
