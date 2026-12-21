@@ -251,7 +251,7 @@ pub fn work_lent(
             (w, true)
         }
     };
-    let _left = private.then(|| crate::logs::Leftovers(root.clone()));
+    let _left = private.then(|| crate::logs::Leftovers(checkout.clone()));
     let set = |state: &str, summary: &str| {
         c.call(
             &json!({"action": "run", "run": run_id, "post": post, "agent": run["agent"]["id"],
