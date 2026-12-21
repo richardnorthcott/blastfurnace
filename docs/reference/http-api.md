@@ -106,7 +106,7 @@ doc comment, if it has one.
 | `/v1/admin/weld/requests` | GET: `requests` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
 | `/v1/admin/weld/requests/{id}/accept` | POST: `accept` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
 | `/v1/admin/weld/requests/{id}/decline` | POST: `decline` | [Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
-| `/v1/agents/start` | POST: `start` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/agents/start` | POST: `start` | [What a run changed (run.diff)](../protocol/agents.md#what-a-run-changed-rundiff)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
 | `/v1/ai/borrow` | GET: `get_requests`<br>POST: `post_borrow` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
 | `/v1/ai/borrow/{id}/answer` | POST: `post_answer` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
 | `/v1/ai/check` | POST: `post_check` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
@@ -386,11 +386,11 @@ doc comment, if it has one.
 | `/v1/receipts` | GET: `readers_route` | [More everyday chat (mute, folders, categories, receipts, translate, space_export, saved 2, scheduled 2, search 2)](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) | [everyday/receipts.rs](../../crates/blastfurnace-server/src/everyday/receipts.rs) |
 | `/v1/register` | POST: `register` | [8.3 Rate limits](../spec/blastfurnace-protocol-1.0.md#83-rate-limits)<br>[HTTP API](../protocol/basics.md#http-api)<br>[Tickets](../protocol/onboarding.md#tickets) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/resolve` | GET: `resolve_company` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
-| `/v1/reviews/inbox` | GET: `inbox` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
-| `/v1/runs` | GET: `list` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/reviews/inbox` | GET: `inbox` | [What a run changed (run.diff)](../protocol/agents.md#what-a-run-changed-rundiff)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/runs` | GET: `list` | [What a run changed (run.diff)](../protocol/agents.md#what-a-run-changed-rundiff)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
 | `/v1/runs/{id}/checks` | GET: `checks`<br>POST: `record_check` | [Run checks (run.checks)](../protocol/agents.md#run-checks-runchecks) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
-| `/v1/runs/{id}/control` | POST: `control` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
-| `/v1/runs/{id}/review` | POST: `review` | [Forge Floor (floor)](../protocol/agents.md#forge-floor-floor)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/runs/{id}/control` | POST: `control` | [What a run changed (run.diff)](../protocol/agents.md#what-a-run-changed-rundiff)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
+| `/v1/runs/{id}/review` | POST: `review` | [What a run changed (run.diff)](../protocol/agents.md#what-a-run-changed-rundiff)<br>[HTTP API](../protocol/basics.md#http-api) | [floor.rs](../../crates/blastfurnace-server/src/floor.rs) |
 | `/v1/sandboxes` | GET: `get_list` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
 | `/v1/sandboxes/check` | POST: `post_check` | `sandbox_check`: for any agent start. | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |
 | `/v1/sandboxes/claim` | POST: `post_claim` |  | [sandboxes/mod.rs](../../crates/blastfurnace-server/src/sandboxes/mod.rs) |

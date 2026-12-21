@@ -2028,6 +2028,12 @@
           "note": {
             "type": "string"
           },
+          "notes": {
+            "items": {
+              "description": "Rust type `blastfurnace_proto::ReviewNote`, not described here"
+            },
+            "type": "array"
+          },
           "verdict": {
             "type": "string"
           }
@@ -5221,7 +5227,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "Blastfurnace reference server",
-    "version": "0.9.1"
+    "version": "0.9.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9572,8 +9578,8 @@
     "/v1/agents/start": {
       "post": {
         "externalDocs": {
-          "description": "Forge Floor (floor)",
-          "url": "../protocol/agents.md#forge-floor-floor"
+          "description": "What a run changed (run.diff)",
+          "url": "../protocol/agents.md#what-a-run-changed-rundiff"
         },
         "operationId": "post_v1_agents_start",
         "requestBody": {
@@ -27907,8 +27913,8 @@
     "/v1/reviews/inbox": {
       "get": {
         "externalDocs": {
-          "description": "Forge Floor (floor)",
-          "url": "../protocol/agents.md#forge-floor-floor"
+          "description": "What a run changed (run.diff)",
+          "url": "../protocol/agents.md#what-a-run-changed-rundiff"
         },
         "operationId": "get_v1_reviews_inbox",
         "responses": {
@@ -27948,8 +27954,8 @@
     "/v1/runs": {
       "get": {
         "externalDocs": {
-          "description": "Forge Floor (floor)",
-          "url": "../protocol/agents.md#forge-floor-floor"
+          "description": "What a run changed (run.diff)",
+          "url": "../protocol/agents.md#what-a-run-changed-rundiff"
         },
         "operationId": "get_v1_runs",
         "responses": {
@@ -28098,8 +28104,8 @@
     "/v1/runs/{id}/control": {
       "post": {
         "externalDocs": {
-          "description": "Forge Floor (floor)",
-          "url": "../protocol/agents.md#forge-floor-floor"
+          "description": "What a run changed (run.diff)",
+          "url": "../protocol/agents.md#what-a-run-changed-rundiff"
         },
         "operationId": "post_v1_runs_id_control",
         "parameters": [
@@ -28156,8 +28162,8 @@
     "/v1/runs/{id}/review": {
       "post": {
         "externalDocs": {
-          "description": "Forge Floor (floor)",
-          "url": "../protocol/agents.md#forge-floor-floor"
+          "description": "What a run changed (run.diff)",
+          "url": "../protocol/agents.md#what-a-run-changed-rundiff"
         },
         "operationId": "post_v1_runs_id_review",
         "parameters": [

@@ -7,12 +7,39 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-22
+
 ### Security
 
 - **A file meant for an encrypted space never leaves the device.** Clients
   uploaded it first and were refused after, so the server held it readable
   for up to a day. Posts, comments, uploads and check evidence are now
   refused before anything is sent.
+
+### Added
+
+- **Releases say what they're made of and where they came from**: a
+  CycloneDX SBOM for each archive and SLSA provenance, signed with the
+  release key and checked with `scripts/verify-release.sh`.
+- **See what an agent changed** (feature `run.diff`): when a run ends, its
+  node attaches everything it changed in its own copy to the answer as one
+  patch, named with its SHA-256 in a signed `diff` artifact. `run_diff`
+  reads it file by file; `run_review` takes `notes`, remarks on lines, when
+  sending a run back.
+- **The web client does everyday work** (`/web`, feature `view` 2): what
+  needs you, direct messages, making and joining spaces, members, threads
+  with replies, editing and deleting, Markdown, mentions as you type, files
+  and pictures, reactions, tasks, search, news as it happens, notifications
+  while it's open, and agents (start, watch, answer, pause, stop, accept,
+  send back). `GET /v1/view/lanes`, `GET /v1/view/search` and
+  `GET /v1/view/space/{space}/members` are new, and `GET /v1/view/spaces`
+  says where to wait for news from (`seq`) and who a direct message is with
+  (`people`).
+
+## [0.9.1] - 2026-12-22
+
+### Security
+
 - **The database key can be kept away from the database**: the macOS
   Keychain, a systemd credential, a Docker secret or another file, or
   wrapped by AWS, Google or Azure (`--db-key`, `key move`). The dashboard
@@ -75,24 +102,6 @@ All notable changes are recorded here. The format follows
   session before it ends.
 
 ### Added
-
-- **Releases say what they're made of and where they came from**: a
-  CycloneDX SBOM for each archive and SLSA provenance, signed with the
-  release key and checked with `scripts/verify-release.sh`.
-- **See what an agent changed** (feature `run.diff`): when a run ends, its
-  node attaches everything it changed in its own copy to the answer as one
-  patch, named with its SHA-256 in a signed `diff` artifact. `run_diff`
-  reads it file by file; `run_review` takes `notes`, remarks on lines, when
-  sending a run back.
-- **The web client does everyday work** (`/web`, feature `view` 2): what
-  needs you, direct messages, making and joining spaces, members, threads
-  with replies, editing and deleting, Markdown, mentions as you type, files
-  and pictures, reactions, tasks, search, news as it happens, notifications
-  while it's open, and agents (start, watch, answer, pause, stop, accept,
-  send back). `GET /v1/view/lanes`, `GET /v1/view/search` and
-  `GET /v1/view/space/{space}/members` are new, and `GET /v1/view/spaces`
-  says where to wait for news from (`seq`) and who a direct message is with
-  (`people`).
 
 #### The protocol and the server
 
@@ -1361,5 +1370,7 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...v0.9.1
 [0.5.0]: https://github.com/richardnorthcott/blastfurnace/releases/tag/v0.5.0

@@ -426,11 +426,12 @@ function heading(title, sub, { back } = {}) {
 // News came: the side and this page, unless someone is writing in it.
 async function refresh() {
   await loadSpaces();
-  const busy = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker")
-    // Remarks being written, and a patch being read, would be lost.
+  const on = document.activeElement?.closest?.("#view textarea, #view select, #view input, #view .picker");
+  // Anything half written, the menu in use, and a patch being read.
+  const busy = on?.value || on?.matches(".picker, select")
     || document.querySelector("#view .remarks li, #view .changes[open]")
     || [...document.querySelectorAll("#view textarea")].some((x) => x.value.trim());
-  if (busy && busy.value) { state.stale = true; return; }
+  if (busy) { state.stale = true; return; }
   state.stale = false;
   const v = $("view"), top = v.scrollTop, end = v.scrollHeight - v.clientHeight - top < 60;
   const open = new Set([...v.querySelectorAll("[data-run] details[open]")].map((d) => d.closest("[data-run]").dataset.run));

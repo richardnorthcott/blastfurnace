@@ -47,9 +47,9 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Message forwarding, share message | **new** | `forward {target, space | post, note?}`: quoted, with a `forwarded` card saying who wrote it and where |
 | Message links | yes | Every post and comment has an id; `blastfurnace://` links open it (cards.links) |
 | Translation | **new** | `translate {target, to?}`: the server's AI, kept per post and language; `personal_prefs {translate_to, auto_translate}`; a space admin turns it off (`translate_set`). Never in encrypted spaces (apps translate on the device). Feature `translate` |
-| Polls | in progress | Being built with roles and events |
-| Custom emoji, stickers | in progress | Being built with roles |
-| Slash commands | in progress | Bot apps with their own slash commands are being built |
+| Polls | yes | One or several choices, a closing time, results |
+| Custom emoji, stickers | yes | For a space or the whole server (`emoji`) |
+| Slash commands | yes | Bot apps bring their own, with typed options (`apps.commands`) |
 
 ## Attention and presence
 
@@ -80,8 +80,8 @@ progress** (being built now) or **missing**. Actions are the client actions
 
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
-| Huddles, voice and video channels | in progress | Being built. Meeting notes from other tools come in today (`meetings`) |
-| Screen sharing | in progress | With voice |
+| Huddles, voice and video channels | yes | `huddle_start` and voice rooms; more than 6 people need a LiveKit server you run. Not in the web client. Meeting notes from other tools come in today (`meetings`) |
+| Screen sharing | yes | In huddles and voice rooms, in clients that support it |
 
 ## Where it runs
 
@@ -102,18 +102,18 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Forms | yes | `form_create` (internal or public) |
 | Tasks | yes | `task`, `tasks`, goals, Gantt charts |
 | Incoming webhooks | yes | Integration tokens (`integration_token_create`), space hooks (`space_hook_create`), forge webhooks |
-| Outgoing webhooks, bots | yes | Integrations and agents (`agent_start`, MCP); bot apps with commands are in progress |
-| Apps directory | in progress | Being built |
+| Outgoing webhooks, bots | yes | Integrations and agents (`agent_start`, MCP); bot apps with commands |
+| Apps directory | yes | Apps and communities opt in (`community.directory`) |
 
 ## Communities (Discord)
 
 | Feature | Status | Blastfurnace |
 | --- | --- | --- |
-| Roles and permissions | yes, more in progress | Owner, admin, reviewer, member, guest, agent per space; custom roles are being built |
-| AutoMod | in progress | The secret firewall checks every post today; moderation rules are being built |
-| Events | in progress | The calendar (`calendar_add`) today; community events are being built |
+| Roles and permissions | yes | Owner, admin, reviewer, member, guest, agent per space, and custom roles |
+| AutoMod | yes | Moderation rules (`automod`), and the secret firewall on every post |
+| Events | yes | Community events with replies (`events.rsvp`), and the calendar (`calendar_add`) |
 | Server templates | **new** | `templates`, `create_from_template {template, name}`, `space_template {space}` (topic, kind, pinned posts and lists, no conversation) |
-| Community discovery | in progress | Open spaces are listed on the server (`joinable`), servers by name (`find_server`) and in the Hub (`hub_publish`); community spaces and guest links are being built |
+| Community discovery | yes | Open spaces are listed on the server (`joinable`), servers by name (`find_server`) and in the Hub (`hub_publish`); communities opt in to a directory (`community.directory`) and guests join by link |
 | Onboarding, rules screening | partial | The `community` template pins a Rules post; asking people to accept rules before posting is being built with community spaces |
 | Forum channels | yes | Spaces of topic posts; public: The Forecourt (`forecourt`), with votes |
 | Announcement channels | yes | Announcement posts (`type: announcement`) and space hooks; following another server's channel is federation |
