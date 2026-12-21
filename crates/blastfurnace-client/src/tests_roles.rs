@@ -228,16 +228,22 @@ fn timeouts_bans_and_the_moderation_log() {
     let p = post(ken, &space, "First").unwrap();
     ok(&aiko, json!({"action": "sync"}));
 
-    // A timeout of a couple of seconds blocks Ken until it ends.
+    // A timeout blocks Ken (long enough that a busy machine can't outlast it).
     ok(
         &aiko,
-        json!({"action": "timeout", "space": space, "handle": "ken", "minutes": 0.04, "reason": "cool off"}),
+        json!({"action": "timeout", "space": space, "handle": "ken", "minutes": 30, "reason": "cool off"}),
     );
     ok(ken, json!({"action": "sync"}));
     let e = comment(ken, &p, "hello?").unwrap_err();
     assert!(e.contains("timed out"), "{e}");
     assert!(!can(ken, &space, "comment.create", "ken"));
     assert!(can(ken, &space, "voice.connect", "ken"));
+    // One of a couple of seconds takes its place, and ends by itself.
+    ok(
+        &aiko,
+        json!({"action": "timeout", "space": space, "handle": "ken", "minutes": 0.04, "reason": "cool off"}),
+    );
+    ok(ken, json!({"action": "sync"}));
     std::thread::sleep(std::time::Duration::from_millis(2600));
     comment(ken, &p, "back again").unwrap();
 
@@ -264,7 +270,7 @@ fn timeouts_bans_and_the_moderation_log() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["ban", "warn", "timeout"], "{log}");
+    assert_eq!(actions, ["ban", "warn", "timeout", "timeout"], "{log}");
     assert_eq!(log["entries"][0]["reason"], "spam");
     assert_eq!(log["state"]["bans"].as_array().unwrap().len(), 1);
     ok(

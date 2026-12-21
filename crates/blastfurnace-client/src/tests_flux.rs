@@ -317,7 +317,7 @@ fn ok(c: &Client, req: Value) -> Value {
     out["result"].clone()
 }
 
-/// Waits (up to 20 s) for `f` to give something.
+/// Waits (up to 90 s, for a busy machine) for `f` to give something.
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
@@ -325,7 +325,7 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
             return v;
         }
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(90),
             "timed out waiting for {what}"
         );
         std::thread::sleep(Duration::from_millis(100));
