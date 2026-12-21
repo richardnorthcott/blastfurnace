@@ -118,6 +118,7 @@ git init -q "$REPO"
 gitr commit -q --allow-empty -m First
 BLASTFURNACE_PASSWORD="smoke test only $$" BLASTFURNACE_HOME="$DIR/agent" "$BIN/blastfurnace" \
     register server="$URL" handle=smith name=Smith agent=true >/dev/null
+bf sync >/dev/null
 bf add_member space="$SPACE" handle=smith role=agent >/dev/null
 # Where nothing better is installed (Linux without bubblewrap), none will do.
 bf isolation_set allow_none=true minimum=none >/dev/null
