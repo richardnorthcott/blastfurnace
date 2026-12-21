@@ -28,7 +28,7 @@ fn setup() -> Setup {
         &blastfurnace_proto::new_id("s"),
         &a.id,
         &dev,
-        serde_json::from_value(json!({"type": "space_create", "name": "Studio"})).unwrap(),
+        serde_json::from_value(json!({"kind": "space_create", "name": "Studio"})).unwrap(),
     );
     s.host_apply(&ev.sign(&dk)).unwrap();
     // A blob the database knows, and one library with its own key.

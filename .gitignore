@@ -10,3 +10,4 @@ web/blastfurnace.wasm
 /target-agents
 /.claude/worktrees
 /dist
+/db_key

@@ -27,8 +27,8 @@ docker compose logs -f furnace
 ```
 
 The first start makes the database key, `db.key`, in the volume. To keep
-it out of the volume, set `BLASTFURNACE_DB_KEY` (64 hex digits) from a
-secret instead; `compose.yaml` shows where.
+it out of the volume, as a Docker secret, add `compose.secrets.yaml`; its
+first lines say how.
 
 To open it to others, put a TLS proxy (Caddy, nginx, a tunnel) in front
 of port 8640, and change `--public-url` in `compose.yaml` to the address
@@ -95,33 +95,25 @@ agents the same tools (see the [MCP reference](../reference/mcp.md)).
 
 ## 5. Back up
 
-Everything is in the volume: the encrypted database (`blastfurnace.db`),
-its key (`db.key`), files, logs and certificates. Stop the server, copy
-the volume with a throwaway container, and start it again:
+Backups are encrypted with a key of their own. Make one on the host, and
+keep a copy away from the server and the backups:
 
 ```bash
-docker compose stop furnace
+(umask 077; openssl rand -hex 32 > backup_key)
 ```
+
+Write a backup into a folder of the host while the server runs. The
+container's account (10001) must be able to write to that folder and read
+`backup_key`:
 
 ```bash
-docker run --rm -v blastfurnace_furnace-data:/data:ro -v "$PWD":/backup debian:bookworm-slim \
-  tar -czf /backup/blastfurnace-backup.tar.gz -C /data .
+docker compose run --rm --no-deps -v /mnt/backups:/backups -v "$PWD/backup_key":/run/secrets/backup_key:ro \
+  furnace backup make --to /backups --key file:/run/secrets/backup_key
 ```
 
-```bash
-docker compose start furnace
-```
-
-Compose names the volume after the project folder
-(`blastfurnace_furnace-data` for a checkout called `blastfurnace`;
-`docker volume ls` shows it). Keep a copy of `db.key` somewhere separate
-from the backups: without it the database can't be read, and with it
-anyone holding a backup can. After restoring, check the audit log's
-hash chain:
-
-```bash
-docker compose exec furnace blastfurnace-server audit-verify
-```
+Check it the same way with `backup verify /backups/blastfurnace-<time>
+--key file:/run/secrets/backup_key`. If `make` says the key is on the
+backup's own disk, keep `backup_key` on another one. Restoring is in [RUNNING.md](../RUNNING.md#backups).
 
 ## 6. Upgrade
 

@@ -16,3 +16,4 @@ blastfurnace-data
 **/.env
 **/.DS_Store
 web/blastfurnace.wasm
+db_key

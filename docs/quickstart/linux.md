@@ -82,9 +82,9 @@ journalctl -u blastfurnace -f
 ```
 
 The first start makes the database key, `db.key`, in
-`/var/lib/blastfurnace`. To keep it out of the data folder, put
-`BLASTFURNACE_DB_KEY=<64 hex digits>` in a file only root can read and add
-`EnvironmentFile=` for it to the unit.
+`/var/lib/blastfurnace`. Before real use, move it out
+of the data folder into a systemd credential:
+[The database key](../RUNNING.md#the-database-key).
 
 The server speaks plain HTTP on loopback; put a TLS proxy in front that
 forwards your public name to `127.0.0.1:8640` (with Caddy,
@@ -144,26 +144,28 @@ agents the same tools (see the [MCP reference](../reference/mcp.md)).
 
 ## 6. Back up
 
-Everything is in `/var/lib/blastfurnace`: the encrypted database
-(`blastfurnace.db`), its key (`db.key`), files, logs and certificates.
-Stop the server, copy the folder, and start it again:
+Backups are encrypted with a key of their own. Make it once, and keep a
+copy somewhere away from the server and the backups:
 
 ```bash
-sudo systemctl stop blastfurnace
+sudo -u blastfurnace blastfurnace-server backup new-key --key file:/mnt/keys/backup.key
 ```
+
+Then, while the server runs, write a backup to another disk:
 
 ```bash
-sudo tar -czf /root/blastfurnace-backup-$(date +%Y%m%d).tar.gz -C /var/lib blastfurnace
+sudo -u blastfurnace blastfurnace-server --data /var/lib/blastfurnace backup make --to /mnt/backups --key file:/mnt/keys/backup.key
 ```
+
+Check it can be restored, with the folder the last command printed:
 
 ```bash
-sudo systemctl start blastfurnace
+sudo -u blastfurnace blastfurnace-server --data /var/lib/blastfurnace backup verify /mnt/backups/blastfurnace-<time> --key file:/mnt/keys/backup.key
 ```
 
-Keep a copy of `db.key` somewhere separate from the backups: without it
-the database can't be read, and with it anyone holding a backup can.
-After restoring, check the audit log's hash chain with
-`sudo -u blastfurnace blastfurnace-server --data /var/lib/blastfurnace audit-verify`.
+Restoring, and the places a key can be kept, are in
+[RUNNING.md](../RUNNING.md#backups). Memory and Library vaults kept as
+plain files, and TLS certificates, aren't in it.
 
 ## 7. Upgrade
 

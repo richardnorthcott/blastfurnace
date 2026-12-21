@@ -9,6 +9,13 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **The database key can be kept away from the database**: the macOS
+  Keychain, a systemd credential, a Docker secret or another file, or
+  wrapped by AWS, Google or Azure (`--db-key`, `key move`). The dashboard
+  warns while the key is in the data folder.
+- **Backups with a key of their own** (`backup make`, `verify`,
+  `restore`), made while the server runs and checked down to every event's
+  signature.
 - **Fixes from the review of 2026-12-21**
   (`docs/security/REVIEW-2026-12-21.md`): the client, the permission
   engine, the integrations and standing up to overload. What may need a

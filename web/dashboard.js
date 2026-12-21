@@ -89,6 +89,11 @@ function setState(e, key, words) {
 }
 const state = (key, words) => setState(el("span"), key, words);
 
+const KEY_PLACES = {
+  data: "In the data folder", env: "Given at start", file: "In a file elsewhere", keychain: "Keychain",
+  systemd: "systemd credential", "aws-kms": "AWS key service", "gcp-kms": "Google key service", "azure-kms": "Azure key service",
+};
+
 function facts(id, rows) {
   $(id).replaceChildren(...rows.filter(Boolean).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 }
@@ -332,6 +337,9 @@ function draw(d, withHistory) {
     ["Database", bytes(d.storage.database_bytes)],
     ["Encrypted logs", bytes(d.storage.log_bytes)],
     ["Free disk", bytes(d.storage.disk_free_bytes)],
+    d.storage.key ? ["Database key", KEY_PLACES[d.storage.key.place] || d.storage.key.place] : null,
+    d.storage.backup ? ["Last backup", d.storage.backup.made_at ? ago(d.storage.backup.made_at) : "None made here"] : null,
+    d.storage.backup?.made_at ? ["Last checked backup", d.storage.backup.checked_at ? ago(d.storage.backup.checked_at) : "Never"] : null,
   ]);
   const states = Object.entries(d.runs.by_state);
   facts("run-facts", states.length

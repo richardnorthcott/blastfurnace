@@ -46,9 +46,19 @@ Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 - The server's database and every client library are **SQLCipher**
   (AES-256) with a random 256-bit key. The engine refuses to open an
   unencrypted database.
-- The server's key is `BLASTFURNACE_DB_KEY` (hex) or `<data>/db.key`, which
-  must be mode 0600 or the server won't start. Back it up: without it
-  the data can't be read.
+- The server's key can be kept in the macOS Keychain, a systemd
+  credential, a Docker secret or another file, wrapped by a cloud key
+  service, or in `BLASTFURNACE_DB_KEY`
+  ([RUNNING.md](RUNNING.md#the-database-key)). The default for trying it out
+  is `<data>/db.key`, and the dashboard warns while the key is in the same
+  folder as the database, since any backup of that folder holds both. The
+  server can't see what a backup program copies, so it can't warn about a
+  key elsewhere on the same destination. A key file others can read is
+  refused. Without the key the data can't be read.
+- `blastfurnace-server backup` writes backups under a key of their own,
+  which it won't put in the backup's folder or, unless told to, on its
+  disk. `backup verify` checks the files, every event's signature and the
+  audit log's chain on a copy.
 - Apps keep the library key in the platform's secure store (on Apple
   platforms a Keychain item, this device only, not synchronised).
 - `secure_delete` is on, so deleted pages are overwritten.

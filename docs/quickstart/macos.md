@@ -97,31 +97,28 @@ address. To give Claude Code, Codex or another agent the same tools, run
 
 ## 5. Back up
 
-Everything is in the data folder: the encrypted database
-(`blastfurnace.db`), its key (`db.key`), files, logs and certificates.
-Stop the server, copy the folder, and start it again:
+Backups are encrypted with a key of their own. Make it once, and keep a
+copy somewhere away from the server and the backups:
 
 ```bash
-brew services stop blastfurnace
+blastfurnace-server backup new-key --key keychain
 ```
+
+Then, while the server runs, write a backup to another disk:
 
 ```bash
-tar -czf ~/blastfurnace-backup-$(date +%Y%m%d).tar.gz -C "$(brew --prefix)/var" blastfurnace
+blastfurnace-server --data "$(brew --prefix)/var/blastfurnace" backup make --to /Volumes/Backups --key keychain
 ```
+
+Check it can be restored, with the folder the last command printed:
 
 ```bash
-brew services start blastfurnace
+blastfurnace-server --data "$(brew --prefix)/var/blastfurnace" backup verify /Volumes/Backups/blastfurnace-<time> --key keychain
 ```
 
-Keep a copy of `db.key` somewhere separate from the backups (a password
-manager, say): without it the database can't be read, and with it anyone
-holding a backup can. Or keep the key out of the folder entirely by
-passing it as `BLASTFURNACE_DB_KEY` (64 hex digits). After restoring,
-check the audit log's hash chain:
-
-```bash
-blastfurnace-server --data "$(brew --prefix)/var/blastfurnace" audit-verify
-```
+Restoring, and the places a key can be kept, are in
+[RUNNING.md](../RUNNING.md#backups). Memory and Library vaults kept as
+plain files, and TLS certificates, aren't in it.
 
 ## 6. Upgrade
 

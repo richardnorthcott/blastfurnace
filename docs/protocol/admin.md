@@ -52,7 +52,7 @@ it, never zero. Times are Unix milliseconds.
 | `state` | `ok`, `warn` or `critical`: the level of the worst alert |
 | `alerts` | `[{level: ok\|warn\|critical, code, message, link}]`, worst first; one `ok` entry (`all_well`) when there is nothing to say. `link` is a section of the page, such as `#queues`, or null |
 | `server` | `{name, version, protocol, public_url, uptime_seconds, memory_peak_bytes, cpu_seconds}` |
-| `storage` | `{data_bytes, database_bytes, log_bytes, disk_free_bytes}`, at most a minute old |
+| `storage` | `{data_bytes, database_bytes, log_bytes, disk_free_bytes, key, backup}`, the sizes at most a minute old. `key` is `{place: data\|env\|file\|keychain\|systemd\|aws-kms\|gcp-kms\|azure-kms, beside_database}` (null when it can't be told), or null; `backup` is `{made_at, checked_at}`, from `blastfurnace-server backup` |
 | `network` | `{listeners: [url] or null, certificates: [{name, expires_at, days_left}], tailscale: {on, wanted} or null, bonjour: {on, wanted} or null, discovery_peers}` |
 | `counts` | `{people, agents, devices: {total, active_24h}, spaces: {total}}` |
 | `events` | `{last_hour, last_24h}` |
@@ -73,7 +73,9 @@ of `sign_in`, `unreachable`, `rate_limited`, `not_found`, `their_error` and
 (`actor` is null when it isn't an account here). Readers ignore members
 they don't know; new ones may be added.
 
-Alert codes: `disk_low`, `certificate_expiring`, `certificate_expired`,
+Alert codes: `disk_low`, `key_beside_database` (the database key is in the
+data folder), `backup_unchecked` (backups are made, and none was checked
+in 30 days), `certificate_expiring`, `certificate_expired`,
 `certificate_unreadable`, `tailscale_down`, `audit_broken`, `runs_failed`,
 `queue_stuck` (something due has waited 15 minutes; critical after 2
 hours), `queue_failed`, `connector_failing`, `connector_signed_out`,
