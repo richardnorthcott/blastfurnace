@@ -1552,7 +1552,7 @@ fn decide(srv: &Server, s: &Store, st: &Settings, m: &InMail) -> Result<Decision
                 if !crate::perms::can(s, &account, &t.space, "comment.create")? {
                     return Ok(refuse(
                         "not_allowed",
-                        "You can't write in that space at the moment.".into(),
+                        "You can't write in that space at the moment.",
                     ));
                 }
                 who = Some(Who::Member { account });
