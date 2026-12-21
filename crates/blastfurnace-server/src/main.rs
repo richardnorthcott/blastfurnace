@@ -8,7 +8,7 @@ use blastfurnace_engine::Store;
 use blastfurnace_server::{backup, db, keys, Config, Server};
 use clap::{Parser, Subcommand};
 use std::io::BufRead;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(

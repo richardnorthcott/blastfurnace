@@ -512,6 +512,8 @@ pub struct Ready {
     policy: Policy,
     /// Variables the policy names and this node's owner doesn't give.
     withheld: Vec<String>,
+    /// The agent needs localhost for a helper of its own.
+    pub loopback: bool,
 }
 
 /// Picks a run's isolation on this node: the server's setting and the
@@ -576,6 +578,7 @@ pub fn ready(
         backend: all.swap_remove(i.context("no backend")?),
         policy,
         withheld,
+        loopback: false,
     }))
 }
 
@@ -586,14 +589,12 @@ impl Ready {
 
     /// Sets it up around `checkout`, the run's folder, for `program` (the
     /// agent's command). `name` names its home folder, deleted after.
-    /// `loopback`: the agent needs localhost for a helper of its own.
     pub fn wrap(
         self,
         c: &crate::Client,
         name: &str,
         checkout: &Path,
         program: &str,
-        loopback: bool,
     ) -> Result<Wrapper> {
         let home = c.dir().join("work").join(format!(".{name}.home"));
         let ai_hosts = std::env::var("BLASTFURNACE_AI_HOSTS")
@@ -623,7 +624,7 @@ impl Ready {
                 .collect(),
             policy: self.policy,
             ai_hosts,
-            loopback,
+            loopback: self.loopback,
         };
         let mut w = Wrapper::new(self.backend.as_ref(), &plan, &|k| std::env::var(k).ok())?;
         if self.backend.level() > Level::None {
@@ -651,10 +652,9 @@ impl Ready {
         checkout: &Path,
         program: &str,
         copy: Option<&crate::worktree::Copy>,
-        loopback: bool,
     ) -> Result<Wrapper> {
         let run_id = run["id"].as_str().context("run without id")?;
-        let w = self.wrap(c, run_id, checkout, program, loopback)?;
+        let w = self.wrap(c, run_id, checkout, program)?;
         w.announce(c, run, space, "running", copy.map(|t| t.row()));
         Ok(w)
     }
@@ -672,9 +672,10 @@ pub fn for_run(
     loopback: bool,
 ) -> Result<std::result::Result<Wrapper, String>> {
     match ready(c, run, space, own_env)? {
-        Ok(r) => r
-            .start(c, run, space, checkout, program, None, loopback)
-            .map(Ok),
+        Ok(mut r) => {
+            r.loopback = loopback;
+            r.start(c, run, space, checkout, program, None).map(Ok)
+        }
         Err(why) => Ok(Err(why)),
     }
 }

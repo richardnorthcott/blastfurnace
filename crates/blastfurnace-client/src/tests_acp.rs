@@ -978,6 +978,7 @@ fn a_run_in_a_copy(e2ee: bool) {
         &node,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "runs", "arguments": {"space": space}}}),
+        &Default::default(),
     )
     .unwrap()
     .to_string();

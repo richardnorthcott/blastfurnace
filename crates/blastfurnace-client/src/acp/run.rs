@@ -268,10 +268,11 @@ pub fn work_lent(
     let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
         // Kept apart as the server's setting and the agent's policy say,
         // or refused (feature `isolation`).
-        let ready = match crate::isolation::ready(c, run, &space, &agent.env)? {
+        let mut ready = match crate::isolation::ready(c, run, &space, &agent.env)? {
             Ok(w) => w,
             Err(why) => anyhow::bail!("refused: {why}"),
         };
+        ready.loopback = agent.loopback;
         let copy = match private {
             true => None,
             false => crate::worktree::prepare(
@@ -300,7 +301,6 @@ pub fn work_lent(
             &sb.root,
             agent.command.as_deref().unwrap_or(""),
             copy.as_ref(),
-            agent.loopback,
         )?;
         let isolated = iso.enforced.isolation.level != "none";
         let mut env: Vec<(String, String)> = BASE_ENV

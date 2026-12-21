@@ -743,7 +743,7 @@ fn an_agent_and_another_account_cant_remove_a_copy() {
     })
     .unwrap();
     assert_eq!(n.rm("r_1", true)["code"], "forbidden");
-    assert!(crate::mcp::PERSON_ONLY.contains(&"worktree_remove"));
+    assert!(crate::capability::never("worktree_remove"));
 }
 
 #[test]

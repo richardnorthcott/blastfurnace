@@ -401,7 +401,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
             return refuse(&short(&format!("{e:#}")));
         }
     };
-    let mut iso = ready.start(c, r, &space, &workdir, "/bin/sh", copy.as_ref(), false)?;
+    let mut iso = ready.start(c, r, &space, &workdir, "/bin/sh", copy.as_ref())?;
     iso.with_env(&[
         ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
         (

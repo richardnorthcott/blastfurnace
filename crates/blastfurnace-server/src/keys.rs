@@ -713,7 +713,8 @@ pub fn move_key(data: &Path, asked: Option<&str>, to: &Place, change: bool) -> R
         store.rekey(&key)?;
     }
     drop(store);
-    let s = Store::open(&data.join(DB), &read(For::Server(data), to)?)?;
+    let now = read(For::Server(data), to)?;
+    let s = Store::open(&data.join(DB), &now)?;
     crate::db::migrate(&s)?;
     set_note(data, NOTE, to)?;
     let _ = std::fs::remove_file(data.join(NEXT));

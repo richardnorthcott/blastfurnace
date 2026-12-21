@@ -63,13 +63,13 @@ do what the connection may not do itself.
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 12 |
 | `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 106 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 9 |
-| `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 9 |
+| `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 1 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 55 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 67 |
 | `account` | Sign in or out, change devices and invite people | denied | 27 |
-| `person` | Answer in a person's place | denied | 20 |
+| `person` | Answer in a person's place | denied | 21 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -591,5 +591,5 @@ A `tools/call` for one answers "no tool called …".
 `teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
 `teams_manifest`, `teams_people`, `tool_projects`, `tool_update`,
 `unlock`, `voice_settings`, `weld_accept`, `weld_decline`,
-`weld_gateway` and `weld_requests`.
+`weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->
