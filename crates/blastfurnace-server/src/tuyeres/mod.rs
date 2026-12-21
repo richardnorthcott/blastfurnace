@@ -2000,6 +2000,12 @@ fn one(srv: &Server, s: &mut Store, kind: Kind, m: &InMsg) -> Result<Option<Stri
             "That post is gone, or you're no longer in its space.".into(),
         ));
     }
+    // @furnace signs the comment, so what holds the person holds it.
+    if !crate::perms::can(s, &account, &space, "comment.create")? {
+        return Ok(Some(
+            "You can't comment in that space at the moment.".into(),
+        ));
+    }
     if s.role(&space, &srv.bot.account)?.is_none() {
         return Ok(Some(
             "I can't post in that space (@furnace isn't in it); reply in the app.".into(),

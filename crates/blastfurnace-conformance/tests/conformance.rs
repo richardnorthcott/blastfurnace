@@ -52,6 +52,8 @@ fn reference_server_passes_the_suite() {
     let (peer, _dir2, peer_token) = start_server();
     let mut opts = Options::new(&url);
     opts.rate_limits = true;
+    // A busy machine can take longer than a real server should.
+    opts.timeout = std::time::Duration::from_secs(120);
     opts.peer = Some(peer);
     opts.setup_token = Some(token);
     opts.peer_setup_token = Some(peer_token);

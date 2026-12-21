@@ -146,7 +146,9 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::teams::SCHEMA)?;
     s.conn().execute_batch(crate::flux::SCHEMA)?;
     s.conn().execute_batch(crate::connect::SCHEMA)?;
+    crate::connect::upgrade(s)?;
     s.conn().execute_batch(crate::integrations::SCHEMA)?;
+    s.conn().execute_batch(crate::hook_dash0::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
     s.conn().execute_batch(crate::meetings::SCHEMA)?;
     s.conn().execute_batch(crate::portfolios::SCHEMA)?;
@@ -323,7 +325,70 @@ pub fn set_password(s: &Store, account: &str, password: &str) -> Result<()> {
 
 /// The account for a handle and password, or None. Takes the same time
 /// whether or not the handle exists.
+/// A password checked before the store is locked for the rest of the
+/// request: hashing takes tens of milliseconds, on purpose, and nothing
+/// else can use the store meanwhile. Two at a time, so sign-ins can't take
+/// every core.
+pub struct Ahead(Option<(String, bool)>);
+
+impl Ahead {
+    /// `handle` says whose password it is, as the request will work it out.
+    pub fn of(
+        srv: &crate::Server,
+        password: &str,
+        handle: impl FnOnce(&Store) -> Result<String>,
+    ) -> Ahead {
+        static TWO: (std::sync::Mutex<u32>, std::sync::Condvar) =
+            (std::sync::Mutex::new(0), std::sync::Condvar::new());
+        let Ok((_, hash, _)) = srv.with_store(|s| {
+            let h = handle(s)?;
+            password_row(s, &h)
+        }) else {
+            return Ahead(None);
+        };
+        let poisoned = std::sync::PoisonError::into_inner;
+        let mut n = TWO.0.lock().unwrap_or_else(poisoned);
+        while *n >= 2 {
+            n = TWO.1.wait(n).unwrap_or_else(poisoned);
+        }
+        *n += 1;
+        drop(n);
+        let ok = verify_password(&hash, password);
+        *TWO.0.lock().unwrap_or_else(poisoned) -= 1;
+        TWO.1.notify_one();
+        Ahead(Some((hash, ok)))
+    }
+}
+
+/// [`check_password`], with the slow part done before when the stored hash
+/// is still the one it was done for.
+pub fn check_password_ahead(
+    s: &Store,
+    handle: &str,
+    password: &str,
+    ahead: &Ahead,
+) -> Result<Option<String>> {
+    let (id, hash, disabled) = password_row(s, handle)?;
+    let ok = match &ahead.0 {
+        Some((h, ok)) if *h == hash => *ok,
+        _ => verify_password(&hash, password),
+    };
+    Ok(if ok && !disabled { id } else { None })
+}
+
+fn verify_password(hash: &str, password: &str) -> bool {
+    PasswordHash::new(hash)
+        .map(|h| hasher().verify_password(password.as_bytes(), &h).is_ok())
+        .unwrap_or(false)
+}
+
 pub fn check_password(s: &Store, handle: &str, password: &str) -> Result<Option<String>> {
+    check_password_ahead(s, handle, password, &Ahead(None))
+}
+
+/// The account, its password's hash and whether it is disabled; for an
+/// unknown handle, a stand-in that is refused after the same work.
+fn password_row(s: &Store, handle: &str) -> Result<(Option<String>, String, bool)> {
     let row: Option<(String, Option<String>, bool)> = s
         .conn()
         .query_row(
@@ -335,14 +400,10 @@ pub fn check_password(s: &Store, handle: &str, password: &str) -> Result<Option<
     // A real hash of a throwaway password, so unknown handles cost the same.
     static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let dummy = DUMMY.get_or_init(|| hash_password("not-a-real-password").unwrap_or_default());
-    let (id, hash, disabled) = match row {
+    Ok(match row {
         Some((id, Some(h), d)) => (Some(id), h, d),
         _ => (None, dummy.clone(), true),
-    };
-    let ok = PasswordHash::new(&hash)
-        .map(|h| hasher().verify_password(password.as_bytes(), &h).is_ok())
-        .unwrap_or(false);
-    Ok(if ok && !disabled { id } else { None })
+    })
 }
 
 pub fn is_admin(s: &Store, account: &str) -> Result<bool> {

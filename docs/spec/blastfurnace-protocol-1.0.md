@@ -1206,24 +1206,32 @@ starts `forbidden:`.
 | Op | Who may |
 | --- | --- |
 | `space_update` | managers |
-| `member_set` | managers; or an account naming itself with role `member` in an `open` space it isn't in. Making someone `owner`, or changing the role of an `owner`, needs the author to be an `owner`. |
+| `member_set` | managers; or an account naming itself with role `member` in an `open` space it isn't in, unless the last role someone else gave it there was `guest`. Making someone `owner`, or changing the role of an `owner`, needs the author to be an `owner`; the last `owner` can't become less. |
 | `member_remove` | managers, or an account removing itself. Removing an `owner` needs the author to be an `owner`, and another `owner` to remain. |
 | `post_create`, `branch`, `task_set`, `goal_set`, `goal_link`, `list_set`, `list_item_set` | writers |
-| `post_edit` | the post's author, or managers |
-| `post_set_state` | the post's author, or checkers |
+| `post_edit` | the post's author while a member, or managers |
+| `post_set_state` | the post's author while a member, or checkers |
 | `comment_create` | members. Kind `system` and `run_result`: only `agent`, `admin` and `owner`. Kind `moved` is refused for everyone (checked by both host and replica). |
-| `comment_edit` | the comment's author only |
+| `comment_edit` | the comment's author only, while a member |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
-| `delete` | the author of the post or comment, or managers |
+| `delete` | the author of the post or comment while a member, or managers |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
-| `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space |
+| `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space; into another space, only a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
+
+A `guest` can't start a run, queue one again or place one on a node.
 
 With feature `roles`, these rules are stated in permissions, which a
 space's roles can change: see [§6.12](#612-permissions-from-roles).
+
+A host also refuses, with an error that starts `invalid:` or `forbidden:`,
+what every replica would pay for: more than 100 different mentions in one
+post or comment, replies nested 100 deep, and a `branch` that copies more
+than 500 replies or 2 MB of their words. A replica applies such an event
+when the log has one.
 
 Every other refusal (a missing post, a bad reference, a broken shape) is
 checked by host and replica alike.
@@ -1338,7 +1346,7 @@ Both remove the item's reactions and earlier versions, and the host
 redacts the log entries that carried the words and cards, and the
 `attach` entries of the files on them ([§4.6](#46-log-entries-and-redaction)),
 which takes those files off. A host deletes a file's bytes once nothing
-holds it.
+holds it. A delete reaches the entries of its own space only.
 Ids and paths stay, so the structure of the thread holds.
 
 ### 6.10 Runs on nodes
@@ -1647,6 +1655,7 @@ the core ops whether or not it does.
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
 | `space_hooks` | Incoming hooks that post into a space | [§9.3](#93-space-hooks) |
+| `space_hooks.dash0` | Alerts from Dash0 as posts | [§9.3](#93-space-hooks) |
 | `mail` | Project mail addresses and the email-reply mapping; version 2 adds unsubscribing and delivery status | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
@@ -2179,6 +2188,13 @@ outside, never as instructions. The hook writes as the space admin who
 made it, through a device of theirs named after the hook; once that
 person is no longer an admin of the space, deliveries are refused (403).
 Answer: `{post, comment?, task?, event, link}`.
+
+*Feature: `space_hooks.dash0`.* `kind` may also be `dash0`, for a sender
+that can't sign: the secret comes as `Authorization: Bearer <secret>`,
+compared in constant time, and nothing is refused as a replay. The body
+is a Dash0 alert, kept as one post per issue
+([protocol/integrations.md](../protocol/integrations.md#dash0-alerts-space_hooksdash0)).
+A hook of another kind MUST NOT take a bearer secret.
 
 ### 9.4 Project mail and email replies
 

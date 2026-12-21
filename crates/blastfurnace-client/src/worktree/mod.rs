@@ -1321,6 +1321,7 @@ pub fn enter(c: &Client, run: &str, program: &str) -> Result<std::result::Result
         &format!("{}.beside", hex::encode(rand::random::<[u8; 6]>())),
         &dir,
         program,
+        false,
     )?;
     Ok(Ok(Place {
         dir: dir.clone(),

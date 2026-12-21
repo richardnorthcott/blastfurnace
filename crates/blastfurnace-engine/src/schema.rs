@@ -676,7 +676,23 @@ CREATE TABLE fts_rows(target TEXT PRIMARY KEY, space TEXT NOT NULL, row INTEGER 
 INSERT OR REPLACE INTO fts_rows(target, space, row) SELECT target, space, rowid FROM fts;
 CREATE INDEX fts_rows_space ON fts_rows(space);
 "#,
-    // 21: a run's own working copy on its node (`worktrees`), but for where
+    // 21: finding log entries by what they name, so deleting, reading
+    // files and slow mode don't read the whole log. A query uses one only
+    // when it repeats the index's own `kind` condition and expression.
+    r#"
+CREATE INDEX events_post ON events(json_extract(json, '$.event.op.post'))
+    WHERE kind IN ('post_create', 'post_edit');
+CREATE INDEX events_comment ON events(json_extract(json, '$.event.op.comment'))
+    WHERE kind IN ('comment_create', 'comment_edit');
+CREATE INDEX events_attach_target ON events(json_extract(json, '$.event.op.target'))
+    WHERE kind = 'attach';
+CREATE INDEX events_attach_file ON events(json_extract(json, '$.event.op.file.id'))
+    WHERE kind = 'attach';
+CREATE INDEX events_member ON events(json_extract(json, '$.event.op.account'), seq)
+    WHERE kind IN ('member_set', 'member_remove');
+CREATE INDEX events_author ON events(space, author, received);
+"#,
+    // 22: a run's own working copy on its node (`worktrees`), but for where
     // it is: the node's client adds that for its owner.
     r#"
 ALTER TABLE run_sandboxes ADD COLUMN worktree TEXT;

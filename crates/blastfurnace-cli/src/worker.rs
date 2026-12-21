@@ -21,6 +21,13 @@
 //! the run is queued again, and when it's stopped or handed on the command
 //! is killed and nothing is reported.
 //!
+//! Whose runs it takes: the ones its own account asks for, in any space,
+//! and everyone's in the spaces named with `space=s_1,s_2`. Its owner also
+//! says which of the machine's variables an agent's policy may ask for
+//! (`credentials=ANTHROPIC_API_KEY,…`; none otherwise) and the weakest
+//! isolation it accepts (`min_isolation=none|account|process|container|vm`,
+//! `account` otherwise). No server or space setting goes past these.
+//!
 //! With `acp=goose,claude` (or `acp=all`) the node runs ACP agents instead
 //! (or as well): coding agents that speak the Agent Client Protocol, listed
 //! in `acp.json` in the Blastfurnace folder (or `acp_config=path`). They are
@@ -96,17 +103,52 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     if let Some(s) = &sandbox {
         runners.push(s.runner());
     }
-    let mut offer =
+    let list = |k: &str| -> Vec<String> {
+        get(k)
+            .unwrap_or_default()
+            .split([',', ' '])
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    // What this machine's owner allows, whatever a server or a space asks.
+    let rules = blastfurnace_client::isolation::NodeRules {
+        minimum: match get("min_isolation") {
+            Some(l) => blastfurnace_proto::policy::Level::parse(&l)?,
+            None => blastfurnace_client::isolation::NodeRules::default().minimum,
+        },
+        credentials: list("credentials"),
+    };
+    rules.save(c)?;
+    // Anyone can add this account to a space of theirs, so without
+    // `space=` it takes its own account's runs only (and approved
+    // borrowed ones).
+    let spaces = list("space");
+    let account = c.session()?.context("sign in first")?.account;
+    let offer =
         json!({"action": "offer_node", "name": name, "runners": runners, "accepting": true});
-    if let Some(sp) = get("space") {
-        offer["space"] = json!(sp);
+    let offers: Vec<Value> = if spaces.is_empty() {
+        vec![offer]
+    } else {
+        spaces
+            .iter()
+            .map(|s| {
+                let mut o = offer.clone();
+                o["space"] = json!(s);
+                o
+            })
+            .collect()
+    };
+    let (mut node, mut count) = (String::from("?"), 0);
+    for o in offers {
+        let me = call(c, o)?;
+        node = me["node"].as_str().unwrap_or("?").to_string();
+        count += me["spaces"].as_array().map_or(0, |a| a.len());
     }
-    let me = call(c, offer)?;
-    eprintln!(
-        "blastfurnace worker: node {} is taking work in {} space(s)",
-        me["node"].as_str().unwrap_or("?"),
-        me["spaces"].as_array().map_or(0, |a| a.len())
-    );
+    eprintln!("blastfurnace worker: node {node} is taking work in {count} space(s)");
+    if spaces.is_empty() {
+        eprintln!("blastfurnace worker: only runs you ask for yourself; name spaces (space=s_…,s_…) to take everyone's there");
+    }
     let sandbox = match sandbox {
         Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
         None => None,
@@ -172,6 +214,15 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
                 continue;
             }
             waiting.remove(&id);
+            if gate["borrowed"] != true
+                && r["requested_by"]["id"] != account.as_str()
+                && !open_to(c, &r, &spaces)
+            {
+                let why = "this node takes only its owner's runs here; its owner adds the space to the worker (space=…) to take others'";
+                eprintln!("blastfurnace worker: run {id} refused: {why}");
+                let _ = set(c, &r, "failed", Some(&format!("Refused: {why}")), None);
+                continue;
+            }
             if let Some(node) = &sandbox {
                 match blastfurnace_client::sandbox::local::work(c, &r, node) {
                     Ok(true) => continue,
@@ -212,6 +263,17 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// Whether the run is in one of the spaces whose runs this node takes from
+/// everyone.
+fn open_to(c: &Client, r: &Value, spaces: &[String]) -> bool {
+    !spaces.is_empty()
+        && call(
+            c,
+            json!({"action": "tree", "post": r["post"], "max_depth": 1}),
+        )
+        .is_ok_and(|t| spaces.iter().any(|s| t["card"]["space"] == s.as_str()))
 }
 
 fn set(
@@ -288,15 +350,7 @@ fn folder(
 )> {
     use blastfurnace_client::worktree::{prepare, Config};
     let cfg = Config::load(c)?;
-    let names = call(c, json!({"action": "spaces"}))?;
-    let name = names
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|s| s["id"] == space)
-        .and_then(|s| s["name"].as_str())
-        .unwrap_or("");
-    if let Some(repo) = cfg.repo_for(space, name) {
+    if let Some(repo) = cfg.repo_for(space) {
         return Ok(match prepare(c, r, space, title, &repo, level)? {
             Some(t) => (t.dir.clone(), Some(t), false),
             None => (repo, None, false),
@@ -347,7 +401,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
             return refuse(&short(&format!("{e:#}")));
         }
     };
-    let mut iso = ready.start(c, r, &space, &workdir, "/bin/sh", copy.as_ref())?;
+    let mut iso = ready.start(c, r, &space, &workdir, "/bin/sh", copy.as_ref(), false)?;
     iso.with_env(&[
         ("BLASTFURNACE_WORKDIR".into(), workdir.display().to_string()),
         (

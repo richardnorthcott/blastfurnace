@@ -35,9 +35,10 @@ cargo build --release -j2 -p blastfurnace-server
   --public-url https://blastfurnace.example.com --name "Example"
 ```
 
-- The first start creates `<data>/db.key`. Back it up somewhere safe and
-  separate from the database. Or pass the key as `BLASTFURNACE_DB_KEY` (64 hex
-  characters) from a secrets manager.
+- The first start creates the database key at `<data>/db.key`. That is fine
+  for trying it out; for real use keep it somewhere else
+  ([The database key](#the-database-key)) and make
+  [backups](#backups) with a key of their own.
 - Add `--pq-only` once every client supports post-quantum key exchange
   (the client core does).
 - Behind a TLS-terminating proxy, listen on loopback, or pass
@@ -89,11 +90,12 @@ cargo build --release -j2 -p blastfurnace-server
 
 ### Webhooks to your own network
 
-App webhooks, community and Counter `notify_url`s and workflow
+Forges (Gitea, GitLab and others), calendars, Radicle seeds, T3 Code and
+remote MCP servers that people connect to a space, app webhooks, community and Counter `notify_url`s and workflow
 `call_url` steps reach only public internet addresses over `https://`:
 anyone can make a space, an app or a community, so the server never sends
 into its own network for them. To let them reach a service on your
-network (an automation server, a mailer), list it in the admin setting
+network (a Gitea, an automation server, a mailer), list it in the admin setting
 `outbound_lan_allow` (Settings ▸ Network ▸ "Private hosts webhooks may
 reach", or `PUT /v1/admin/settings {"values": {"outbound_lan_allow":
 "10.20.0.0/16, n8n.lan:5678, 192.168.1.20"}}`): host names, addresses,
@@ -232,6 +234,19 @@ blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 ```
 
+The worker takes the runs your own account asks for, in any space. To take
+everyone's in a space, name it: `space=s_…` (several, separated by
+commas). Anyone can add your account to a space of theirs, so it never
+does so by itself. Two more things are yours alone to say, whatever a
+server or a space's admin asks:
+
+- `credentials=ANTHROPIC_API_KEY,GITHUB_TOKEN`: the variables of this
+  machine an agent's policy may name. None otherwise, except those an ACP
+  agent's own `env` lists.
+- `min_isolation=none|account|process|container|vm`: the weakest isolation
+  it accepts (`account` otherwise). A machine that can't keep runs apart
+  needs `min_isolation=none` here as well as the server's `allow_none`.
+
 #### Coding agents over ACP
 
 Agents that speak the [Agent Client Protocol](https://agentclientprotocol.com)
@@ -251,9 +266,9 @@ or give `acp_config=path`:
     {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"]},
     {"name": "goose", "command": "goose", "args": ["acp"], "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"]},
     {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
-    {"name": "opencode", "command": "opencode", "args": ["acp"]}
+    {"name": "opencode", "command": "opencode", "args": ["acp"], "loopback": true}
   ],
-  "repos": {"Osaka app": "/Users/aiko/src/osaka"}
+  "repos": {"s_…": "/Users/aiko/src/osaka"}
 }
 ```
 
@@ -263,6 +278,13 @@ blastfurnace worker name="Build Mac" acp=all
 
 Notes:
 
+- OpenCode starts a server of its own on localhost, so it needs
+  `"loopback": true` to run with isolation on (macOS). Choose its model
+  with `"model"`. It doesn't see your own OpenCode sign-in or settings
+  inside a run: pass them by name in `env` (your provider's key, or
+  `OPENCODE_CONFIG_CONTENT`), and list your provider's host in
+  `BLASTFURNACE_AI_HOSTS` if a run is refused the network. OpenCode's own
+  permission settings are its own; Blastfurnace enforces the run's policy.
 - Claude Code and Codex don't speak ACP themselves; their adapters do.
   The ACP registry lists them as `claude-acp`
   (`@agentclientprotocol/claude-agent-acp`, which uses the Claude Agent
@@ -281,7 +303,7 @@ Notes:
 - Only the variables named in `env` (and `vars`, set to fixed values)
   reach the agent, besides `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
   `TMPDIR`, `TERM`, `LANG` and `LC_ALL`.
-- `repos` maps a space (id or name) to the checkout its runs work from; an
+- `repos` maps a space (its id, not its name) to the checkout its runs work from; an
   agent's own `cwd` wins. In a Git repository each run gets
   [a copy of its own](#a-working-copy-for-each-run). Without one, each run gets a private folder
   that is sealed into the encrypted log and shredded afterwards.
@@ -334,7 +356,7 @@ is optional:
 
 ```json
 {
-  "repos": {"Osaka app": "/Users/aiko/src/osaka"},
+  "repos": {"s_…": "/Users/aiko/src/osaka"},
   "tidy_after_days": 14,
   "by_repo": {
     "/Users/aiko/src/osaka": {
@@ -566,7 +588,11 @@ project's connectors), add `<public URL>/mcp?space=<id>` (or `/mcp` for
 all your workspaces) and sign in on the page that opens. The server needs
 `--public-url` set to an address those services can reach over HTTPS,
 such as a Tailscale Funnel or a public host name. For Claude Code or
-Codex on your own machine, use `blastfurnace mcp space=<id>` instead. The
+Codex on your own machine, use `blastfurnace mcp space=<id>` instead.
+
+Either may read and post at once. To let it do more, tick the boxes on the
+sign-in page (or `connector_grants connector=… grants=tasks,read_code`
+later); on your own machine add `grant=tasks,read_code`, or `grant=all`. The
 [MCP reference](reference/mcp.md) lists the tools both offer.
 
 ### Connecting Basecamp
@@ -1283,7 +1309,8 @@ anything starts. Per platform:
   folder (a gap on the run says which folder); a runtime it needs there
   too (Node under `~/.nvm`, say) goes in `BLASTFURNACE_ISOLATION_READ`
   (folders separated by `:`), readable, never writable. Give it its AI key through
-  the policy's `credentials` or the ACP agent's `env`. For `ai_only` the
+  the ACP agent's `env`, or the policy's `credentials` together with the
+  worker's `credentials=`. For `ai_only` the
   worker runs a host filter on 127.0.0.1; set `BLASTFURNACE_AI_HOSTS` to
   change the hosts (default: the Anthropic, OpenAI, Google and Mistral
   APIs).
@@ -1370,6 +1397,116 @@ cargo run -p blastfurnace-server --example boat_standin -- 9200
 It prints the `sandbox_connect` line to use, and plays a Gitea repository
 too. `scripts/fake-container.sh` plays `docker` for a worker
 (`sandbox_bin=scripts/fake-container.sh`, debug builds only).
+
+### The database key
+
+The database is encrypted, and whoever has it together with its key can
+read everything the server can. So keep the key where a copy of the data
+folder doesn't take it along. `--db-key` (or `BLASTFURNACE_DB_KEY_PLACE`)
+says where:
+
+| Place | Where the key is |
+|---|---|
+| `data` | `db.key` in the data folder: the default, and the dashboard warns about it |
+| `file:/path` | A file, readable by its owner only: 32 bytes, 64 hex digits or base64. A Docker or Kubernetes secret is `file:/run/secrets/<name>` |
+| `keychain` | The macOS Keychain of the account the server runs as. For a server started at boot, `keychain:/Library/Keychains/System.keychain`, run as root |
+| `systemd`, `systemd:<name>` | A credential systemd hands the service (`blastfurnace-db-key`) |
+| `aws-kms:<key id>@/path`, `gcp-kms:<key>@/path`, `azure-kms:<key url>@/path` | A file with the key wrapped by a cloud key service, unwrapped at each start with that cloud's own command (`aws`, `gcloud`, `az`), signed in as the server's account |
+
+`BLASTFURNACE_DB_KEY` may hold the key itself, for a secrets manager that
+sets variables. The other subcommands (`user`, `backup`, `audit-verify`)
+find the key the same way.
+
+Move the key of a server that has data already:
+
+```bash
+blastfurnace-server --data <data> key move --to keychain
+```
+
+It writes the key to the new place, reads it back, opens the database with
+it, notes the place in `<data>/key-place` and only then removes `db.key`.
+Backups made earlier may still hold the old copy; `--new-key` gives the
+database a new key too (stop the server first). `key where` says where the
+key is and which it is, never the key itself. The server never makes up a
+new key for a database that exists.
+
+**systemd** hands over a key that only this machine can decrypt:
+
+```bash
+sudo systemd-creds encrypt --name=blastfurnace-db-key /var/lib/blastfurnace/db.key /etc/blastfurnace/db.key.cred
+```
+
+Then in the unit's `[Service]` section, and after a start that worked,
+remove `db.key` (keep a copy of it elsewhere first: the credential can't be
+read on another machine):
+
+```ini
+LoadCredentialEncrypted=blastfurnace-db-key:/etc/blastfurnace/db.key.cred
+Environment=BLASTFURNACE_DB_KEY_PLACE=systemd
+```
+
+Other commands need the credential as well: run them with
+`systemd-run --pipe --wait -p User=blastfurnace` and the same two settings.
+
+**Docker**: `compose.secrets.yaml` beside `compose.yaml` keeps the key as a
+secret; its first lines say how.
+
+**Cloud key services**: `key move --to` wraps the key for AWS and Google.
+Azure's tool takes a key to wrap only on its command line, where other
+programs can read it, so wrap it another way (RSA-OAEP-256, base64) and
+start with `--db-key`. These three follow each cloud's documentation and
+haven't been tried against a real account yet.
+
+What this protects: a stolen or copied data folder, disk or backup. A
+program running as the server's own account, or the machine's
+administrator, can still get at the key: the server itself has to.
+
+### Backups
+
+A backup is encrypted with a key of its own, so the server's key is never
+in it and never needed to read it. Make that key once and keep a copy of it
+away from both the server and the backups:
+
+```bash
+blastfurnace-server backup new-key --key keychain
+```
+
+Then, as often as you like, while the server runs:
+
+```bash
+blastfurnace-server --data <data> backup make --to /Volumes/Backups --key keychain
+```
+
+`--key` takes the same places as `--db-key`, except `data`; with `env` the
+key is in `BLASTFURNACE_BACKUP_KEY`. `BLASTFURNACE_BACKUP_KEY_PLACE` saves
+repeating it. A key kept in a file is refused inside the backup's folder or
+the data folder, and on the backup's own disk unless you add `--same-disk`.
+
+Each backup is a new folder, `blastfurnace-<time>`, with the database,
+attachments, encrypted logs and the small databases of connectors, apps and
+integrations. It leaves out memory and Library vaults kept as plain
+Markdown, TLS certificates, and unfinished uploads. Every backup is
+complete, so remove old ones as you see fit.
+
+A backup nobody has tried isn't one yet:
+
+```bash
+blastfurnace-server --data <data> backup verify /Volumes/Backups/blastfurnace-<time> --key keychain
+```
+
+It checks every file against the backup's signed list, opens a copy of the
+database, and checks its pages, every event's signature, the audit log's
+chain and that no attachment is missing. The dashboard shows when that last
+happened and warns after 30 days.
+
+Restore into a new, empty folder, with a server key at a place you choose:
+
+```bash
+blastfurnace-server --data <new folder> --db-key keychain backup restore /Volumes/Backups/blastfurnace-<time> --key keychain
+```
+
+Then start the server with that folder. Don't run the restored copy and the
+old server at once: both would answer for the same people.
 
 ## CLI
 

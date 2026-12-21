@@ -73,11 +73,22 @@ CREATE INDEX IF NOT EXISTS srv_mcp_calls_run ON srv_mcp_calls(run, at);
 CREATE INDEX IF NOT EXISTS srv_mcp_calls_mcp ON srv_mcp_calls(mcp, at);
 "#;
 
-fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .build()?)
+/// The largest answer taken from a remote server: a tool call's, and the
+/// documents it is discovered and signed in to with.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
+const MAX_DOCUMENT: usize = 256 * 1024;
+
+/// A client for one address. Any space admin names these servers, and the
+/// servers name more addresses, so each is checked ([`crate::outbound`]):
+/// never into the server's own network, and no redirects.
+async fn http(srv: &Shared, url: &str) -> Result<reqwest::Client> {
+    crate::outbound::client_to(srv, url, Duration::from_secs(60)).await
+}
+
+async fn document(r: reqwest::Response) -> Result<Value> {
+    Ok(serde_json::from_slice(
+        &crate::outbound::read_capped(r, MAX_DOCUMENT).await?,
+    )?)
 }
 
 fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
@@ -154,8 +165,10 @@ fn well_known(issuer: &str, name: &str) -> Vec<String> {
     v
 }
 
-async fn get_json(h: &reqwest::Client, url: &str) -> Option<Value> {
-    let r = h
+async fn get_json(srv: &Shared, url: &str) -> Option<Value> {
+    let r = http(srv, url)
+        .await
+        .ok()?
         .get(url)
         .header("accept", "application/json")
         .send()
@@ -164,14 +177,14 @@ async fn get_json(h: &reqwest::Client, url: &str) -> Option<Value> {
     if !r.status().is_success() {
         return None;
     }
-    r.json().await.ok()
+    document(r).await.ok()
 }
 
 /// How a server wants to be signed in to: None when it needs no sign-in.
-async fn discover(url: &str) -> Result<Option<Value>> {
-    let h = http()?;
+async fn discover(srv: &Shared, url: &str) -> Result<Option<Value>> {
     // Ask without a token: 401 means it wants one, and may say where to look.
-    let probe = h
+    let probe = http(srv, url)
+        .await?
         .post(url)
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream")
@@ -212,7 +225,7 @@ async fn discover(url: &str) -> Result<Option<Value>> {
     ));
     let mut prm = None;
     for u in prm_urls {
-        if let Some(v) = get_json(&h, &u).await {
+        if let Some(v) = get_json(srv, &u).await {
             prm = Some(v);
             break;
         }
@@ -225,7 +238,7 @@ async fn discover(url: &str) -> Result<Option<Value>> {
     let mut asm = None;
     for name in ["oauth-authorization-server", "openid-configuration"] {
         for u in well_known(&issuer, name) {
-            if let Some(v) = get_json(&h, &u).await {
+            if let Some(v) = get_json(srv, &u).await {
                 asm = Some(v);
                 break;
             }
@@ -249,8 +262,13 @@ async fn discover(url: &str) -> Result<Option<Value>> {
 }
 
 /// Registers Blastfurnace as a client (RFC 7591).
-async fn register(endpoint: &str, redirect: &str) -> Result<(String, Option<String>)> {
-    let r = http()?
+async fn register(
+    srv: &Shared,
+    endpoint: &str,
+    redirect: &str,
+) -> Result<(String, Option<String>)> {
+    let r = http(srv, endpoint)
+        .await?
         .post(endpoint)
         .json(&json!({
             "client_name": "Blastfurnace",
@@ -266,7 +284,7 @@ async fn register(endpoint: &str, redirect: &str) -> Result<(String, Option<Stri
         "the MCP server refused to register Blastfurnace ({})",
         r.status()
     );
-    let v: Value = r.json().await?;
+    let v: Value = document(r).await?;
     Ok((
         v["client_id"].as_str().context("no client_id")?.to_string(),
         v["client_secret"].as_str().map(str::to_string),
@@ -340,13 +358,13 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
         secret["access_token"] = json!(t);
         ("connected", json!({}))
     } else {
-        match discover(&req.url).await? {
+        match discover(srv, &req.url).await? {
             None => ("connected", json!({})),
             Some(o) => {
                 let red = redirect(srv)?;
                 let (cid, csec) = match (&req.client_id, o["register"].as_str()) {
                     (Some(c), _) => (c.clone(), req.client_secret.clone()),
-                    (None, Some(reg)) => register(reg, &red).await?,
+                    (None, Some(reg)) => register(srv, reg, &red).await?,
                     (None, None) => bail!(
                         "this MCP server's sign-in needs a client_id (and client_secret) registered with it"
                     ),
@@ -496,15 +514,18 @@ fn allowed(
             .is_some())
     };
     if let Some(run) = run {
-        let r: Option<(String, String, String)> = s
+        type RunRow = (String, String, String, Option<String>);
+        let r: Option<RunRow> = s
             .conn()
             .query_row(
-                "SELECT space, agent, state FROM runs WHERE id = ?1",
+                "SELECT r.space, r.agent, r.state, n.account FROM runs r
+                 LEFT JOIN nodes n ON n.space = r.space AND n.device = r.node
+                 WHERE r.id = ?1",
                 [run],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let (rspace, agent, state) = r.context("forbidden: no such run")?;
+        let (rspace, agent, state, worker) = r.context("forbidden: no such run")?;
         ensure!(
             rspace == space && s.role(&space, account)?.is_some(),
             "forbidden: that run isn't in this MCP server's space"
@@ -516,6 +537,14 @@ fn allowed(
         ensure!(
             granted(&agent)?,
             "forbidden: this MCP server isn't granted to that Apprentice"
+        );
+        // The tools are for the run's agent: whoever only sees the run
+        // can't use them in its name.
+        ensure!(
+            account == agent
+                || worker.as_deref() == Some(account)
+                || can_manage(s, &space, account)?,
+            "forbidden: only the run's agent, or the machine it works on, uses its tools"
         );
         return Ok((Some(agent), Some(run.to_string())));
     }
@@ -561,7 +590,8 @@ async fn refresh(srv: &Shared, id: &str) -> Result<Option<String>> {
     if let Some(cs) = sec["client_secret"].as_str() {
         form.push(("client_secret", cs.to_string()));
     }
-    let r = http()?
+    let r = http(srv, tok)
+        .await?
         .post(tok)
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form_body(&form))
@@ -570,7 +600,7 @@ async fn refresh(srv: &Shared, id: &str) -> Result<Option<String>> {
     if !r.status().is_success() {
         return Ok(None);
     }
-    let v: Value = r.json().await?;
+    let v: Value = document(r).await?;
     let Some(at) = v["access_token"].as_str() else {
         return Ok(None);
     };
@@ -686,9 +716,11 @@ async fn rpc(
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let tool = tool_of(&parsed);
     let started = std::time::Instant::now();
+    let client = http(&srv, &url)
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
     let send = |token: Option<String>| {
-        let mut r = http()
-            .expect("http client")
+        let mut r = client
             .post(&url)
             .header(
                 "content-type",
@@ -735,8 +767,7 @@ async fn rpc(
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let bytes = resp
-        .bytes()
+    let bytes = crate::outbound::read_capped(resp, MAX_ANSWER)
         .await
         .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
     if code == reqwest::StatusCode::UNAUTHORIZED {
@@ -908,8 +939,10 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     if let Some(cs) = sec["client_secret"].as_str() {
         form.push(("client_secret", cs.to_string()));
     }
-    let r = http()?
-        .post(o["token"].as_str().context("no token endpoint")?)
+    let token_url = o["token"].as_str().context("no token endpoint")?;
+    let r = http(srv, token_url)
+        .await?
+        .post(token_url)
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form_body(&form))
         .send()
@@ -919,7 +952,7 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
         "the server answered {}",
         r.status()
     );
-    let v: Value = r.json().await?;
+    let v: Value = document(r).await?;
     sec["access_token"] = json!(v["access_token"].as_str().context("no access token")?);
     if let Some(rt) = v["refresh_token"].as_str() {
         sec["refresh_token"] = json!(rt);

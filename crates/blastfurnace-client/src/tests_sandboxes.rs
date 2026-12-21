@@ -515,6 +515,10 @@ fn starts_that_must_be_refused_are() {
         &w.aiko,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_start", "arguments":
             {"space": w.space, "ask": "x", "agents": ["builder"], "sandbox": {"provider": w.provider}}}}),
+        &crate::mcp::Access {
+            grants: crate::capability::Grants::all(true),
+            ..Default::default()
+        },
     );
     let mcp = format!("{mcp:?}");
     assert!(mcp.contains("An agent starts a sandbox only"), "{mcp}");
@@ -660,6 +664,10 @@ fn isolation_floors_policies_and_refusals() {
         &w.aiko,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "agent_policy_set",
             "arguments": {"agent": "@builder", "space": w.space, "network": "open"}}}),
+        &crate::mcp::Access {
+            grants: crate::capability::Grants::all(true),
+            ..Default::default()
+        },
     );
     let mcp = format!("{mcp:?}");
     // Not even offered as a tool over MCP.
@@ -980,7 +988,7 @@ fn a_policy_that_cant_be_read_refuses_the_run() {
     let co = w.dir.path().join("checkout");
     std::fs::create_dir_all(&co).unwrap();
     let run = json!({"id": "r_x", "agent": {"id": "a_nobody"}});
-    let r = crate::isolation::for_run(&w.ken, &run, &w.space, &co, "true", &[]).unwrap();
+    let r = crate::isolation::for_run(&w.ken, &run, &w.space, &co, "true", &[], false).unwrap();
     let why = r.err().expect("refused");
     assert!(
         why.contains("couldn't read this agent's isolation policy"),

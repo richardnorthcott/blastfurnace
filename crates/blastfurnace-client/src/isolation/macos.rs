@@ -50,7 +50,14 @@ impl Backend for SandboxExec {
         true
     }
     fn prepare(&self, plan: &Plan, scratch: &Path, proxy: Option<u16>) -> Result<Prepared> {
-        let text = profile(plan, proxy)?;
+        // Only a run held to the host filter needs localhost opened: with
+        // the network open it is already, and with none it stays shut.
+        let open_loopback = plan.loopback && proxy.is_some();
+        let taken = match open_loopback {
+            true => listening()?,
+            false => vec![],
+        };
+        let text = profile(plan, proxy, &taken)?;
         let file = scratch.join("profile.sb");
         std::fs::write(&file, text)?;
         let network = plan.policy.network_or_default();
@@ -58,6 +65,12 @@ impl Backend for SandboxExec {
         // Without the host filter nothing connects.
         if proxy.is_none() && network != Network::Named(NetworkKind::Open) {
             enforced.network = "none".into();
+        }
+        if open_loopback {
+            enforced.gaps.push(Gap::because(
+                "network: this Mac's own services started during the run are reachable",
+                "the agent talks to a helper of its own on localhost (loopback in acp.json)",
+            ));
         }
         if !plan.extra_read.is_empty() {
             let l: Vec<String> = plan.extra_read.iter().map(|d| tilde(d)).collect();
@@ -80,12 +93,59 @@ fn q(p: &Path) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// A path inside a profile's `#"…"` regular expression.
+fn regex_quote(p: &Path) -> String {
+    let mut o = String::new();
+    for c in p.display().to_string().chars() {
+        match c {
+            // A quote would end the literal: any one character instead.
+            '"' => o.push('.'),
+            c if c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | ' ') || !c.is_ascii() => {
+                o.push(c)
+            }
+            c => {
+                o.push('\\');
+                o.push(c);
+            }
+        }
+    }
+    o
+}
+
 fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// The run's profile.
-pub fn profile(plan: &Plan, proxy: Option<u16>) -> Result<String> {
+/// The TCP ports something on this Mac listens on, whoever runs it.
+fn listening() -> Result<Vec<u16>> {
+    let out = Command::new("/usr/sbin/netstat")
+        .args(["-an", "-p", "tcp"])
+        .env_clear()
+        .output()
+        .context("couldn't list this Mac's listening ports")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "couldn't list this Mac's listening ports"
+    );
+    Ok(listening_in(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// From `netstat -an -p tcp`: `tcp4 0 0 127.0.0.1.8640 *.* LISTEN`.
+pub(crate) fn listening_in(text: &str) -> Vec<u16> {
+    let mut l: Vec<u16> = text
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|w| w.first().is_some_and(|p| p.starts_with("tcp")) && w.contains(&"LISTEN"))
+        .filter_map(|w| w.get(3)?.rsplit_once('.')?.1.parse().ok())
+        .collect();
+    l.sort_unstable();
+    l.dedup();
+    l
+}
+
+/// The run's profile. `taken` are the ports of localhost it may not reach
+/// when its agent has loopback opened.
+pub fn profile(plan: &Plan, proxy: Option<u16>, taken: &[u16]) -> Result<String> {
     let checkout = real(&plan.checkout);
     let home = real(&plan.home);
     let user_home = std::env::var_os("HOME").map(|h| real(Path::new(&h)));
@@ -137,6 +197,18 @@ pub fn profile(plan: &Plan, proxy: Option<u16>) -> Result<String> {
     s.push_str(
         "; No keychain, no pasteboard, no signals outside.\n(deny mach-lookup\n  (global-name \"com.apple.SecurityServer\")\n  (global-name \"com.apple.securityd.xpc\")\n  (global-name \"com.apple.security.agent\")\n  (global-name \"com.apple.pasteboard.1\"))\n(deny signal (target others))\n",
     );
+    s.push_str(
+        "; Nothing that asks a program outside to do it: opening files and apps, Apple events, jobs.\n(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n",
+    );
+    if let Some(git) = super::git_own(&checkout) {
+        // Submodules' and worktrees' own hooks and configuration too.
+        let base = regex_quote(&git);
+        write!(
+            s,
+            "; Not git's hooks and configuration, which run programs for whoever uses git here next.\n(deny file-write*\n  (literal {})\n  (regex #\"^{base}/(.*/)?(hooks|hooks/.*|config|config\\.worktree|commondir|gitdir)$\"))\n",
+            q(&git)
+        )?;
+    }
     let network = plan.policy.network_or_default();
     match (&network, proxy) {
         (Network::Named(NetworkKind::Open), _) => s.push_str(
@@ -145,7 +217,18 @@ pub fn profile(plan: &Plan, proxy: Option<u16>) -> Result<String> {
         (n, Some(port)) if !n.is_none() => {
             write!(
                 s,
-                "; Network: only the host filter.\n(deny network*)\n(allow network-outbound (remote tcp \"localhost:{port}\"))\n"
+                "; Network: only the host filter.\n(deny network*)\n"
+            )?;
+            if plan.loopback {
+                s.push_str("; ...and the agent's own helper on localhost, not what listened before.\n(allow network-bind (local tcp \"localhost:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n(allow network-outbound (remote tcp \"localhost:*\"))\n");
+                for p in taken {
+                    writeln!(s, "(deny network-outbound (remote tcp \"localhost:{p}\"))")?;
+                }
+            }
+            // Last, so nothing above closes it.
+            writeln!(
+                s,
+                "(allow network-outbound (remote tcp \"localhost:{port}\"))"
             )?;
         }
         _ => s.push_str("; No network.\n(deny network*)\n"),

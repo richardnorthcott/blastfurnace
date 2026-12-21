@@ -131,18 +131,16 @@ pub(crate) async fn fetch(t: &Target, r: &mut Repo) -> Result<Vec<u8>> {
         "github" | "gitlab" => format!("Bearer {}", t.token),
         _ => format!("token {}", t.token),
     };
-    // GitHub sends us on to another host; the token doesn't go there (the
-    // client drops it when the host changes).
-    let mut resp = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(240))
-        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
-        .build()?
-        .get(url)
-        .header("authorization", auth)
-        .send()
-        .await
-        .map_err(|_| anyhow!("the forge didn't send the code"))?;
+    // GitHub sends us on to another host; the token doesn't go there.
+    let mut resp = crate::outbound::get_following(
+        &url,
+        Some(("authorization", &auth)),
+        &t.lan,
+        Duration::from_secs(240),
+        3,
+    )
+    .await
+    .map_err(|_| anyhow!("the forge didn't send the code"))?;
     ensure!(
         resp.status().is_success(),
         "the forge refused to send the code ({})",

@@ -165,6 +165,12 @@ impl Lan {
             .unwrap_or_default()
     }
 
+    /// This list and another's together.
+    pub fn and(mut self, other: Lan) -> Lan {
+        self.rules.extend(other.rules);
+        self
+    }
+
     /// Hosts listed by name or address only (federation's `hosts`: each
     /// partner's domain and the host and port of its address).
     pub fn from_urls<'a>(
@@ -360,6 +366,79 @@ pub async fn client(
         b = b.resolve(url.host_str().unwrap_or(""), addr);
     }
     Ok(b.build()?)
+}
+
+/// [`client`] for an address someone gave the server, with the admin's
+/// list of private hosts: for modules that build their own requests. It
+/// is pinned to that address, so use it for that host only.
+pub async fn client_to(
+    srv: &crate::Shared,
+    url: &str,
+    timeout: Duration,
+) -> Result<reqwest::Client> {
+    let s2 = srv.clone();
+    let lan = tokio::task::spawn_blocking(move || s2.with_store(|s| Ok(Lan::of(s)))).await??;
+    client_for(url, &lan, timeout).await
+}
+
+/// [`client_to`] with a list read before.
+pub async fn client_for(url: &str, lan: &Lan, timeout: Duration) -> Result<reqwest::Client> {
+    let dev = cfg!(debug_assertions);
+    client(&check_url(url, dev, lan)?, dev, lan, timeout)
+        .await
+        .map_err(private_hint)
+}
+
+/// Says what a server admin can do about a private address.
+fn private_hint(e: anyhow::Error) -> anyhow::Error {
+    let m = e.to_string();
+    if m.starts_with("forbidden:") || m.starts_with("invalid:") {
+        anyhow::anyhow!("{m}; for a server on your own network, a server admin lists it in the outbound_lan_allow setting")
+    } else {
+        e
+    }
+}
+
+/// GETs an address, following at most `hops` redirects, each checked like
+/// the first. `auth` (a name and value) goes only to the first address's
+/// own origin.
+pub async fn get_following(
+    url: &str,
+    auth: Option<(&str, &str)>,
+    lan: &Lan,
+    timeout: Duration,
+    hops: usize,
+) -> Result<reqwest::Response> {
+    let mut at = reqwest::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid: {url:?}"))?;
+    let home = at.origin();
+    for _ in 0..=hops {
+        let mut req = client_for(at.as_str(), lan, timeout)
+            .await?
+            .get(at.clone())
+            .header(
+                "user-agent",
+                concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")),
+            );
+        if let Some((k, v)) = auth.filter(|_| at.origin() == home) {
+            req = req.header(k, v);
+        }
+        let r = req.send().await?;
+        if !r.status().is_redirection() {
+            return Ok(r);
+        }
+        let to = r
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .context("the server sent a redirect to nowhere")?;
+        let next = at.join(to).context("the server sent a bad redirect")?;
+        ensure!(
+            next.scheme() == "https" || at.scheme() == "http",
+            "forbidden: the server redirects to an address without encryption"
+        );
+        at = next;
+    }
+    bail!("the server redirects too many times")
 }
 
 /// POSTs `body` to an address someone gave the server, with these

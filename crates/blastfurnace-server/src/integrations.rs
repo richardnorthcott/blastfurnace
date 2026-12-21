@@ -16,7 +16,8 @@
 //!   access token. Each is a client action run by the token's device, so
 //!   it becomes a signed event checked like any other (membership, roles,
 //!   the prompt firewall, attached files).
-//! - **Space hooks** (feature `space_hooks`): a space admin makes a URL
+//! - **Space hooks** (feature `space_hooks`; Dash0's alerts are in
+//!   `hook_dash0`): a space admin makes a URL
 //!   with a secret; an outside system posts JSON to it, signed with
 //!   HMAC-SHA256 over a timestamp and the body. The hook posts as the admin
 //!   who made it, through a device named after the hook, with a
@@ -33,6 +34,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use blastfurnace_client::capability::Cap;
 use blastfurnace_client::{Client, Session};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{links, new_id, now_ms, DeviceKey};
@@ -83,7 +85,7 @@ pub const TOKEN_PREFIX: &str = "bfit_";
 pub const SCOPES: &[&str] = &["comment", "post", "read", "task", "upload"];
 
 /// What a space hook makes.
-pub const HOOK_KINDS: &[&str] = &["card", "comment", "post"];
+pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "post"];
 
 /// Writes per minute for one token, connector or hook.
 const WRITES_PER_MINUTE: u32 = 60;
@@ -313,13 +315,13 @@ fn via_devices(s: &Store) -> Result<HashMap<String, Value>> {
 // MARK: records
 
 #[derive(Clone)]
-struct Row {
-    id: String,
+pub(crate) struct Row {
+    pub(crate) id: String,
     kind: String,
     secret: Option<String>,
     account: String,
-    name: String,
-    spaces: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) spaces: Vec<String>,
     scopes: Vec<String>,
     device: String,
     library_key: String,
@@ -664,6 +666,8 @@ pub fn revoke(
             .execute("DELETE FROM srv_integrations WHERE id = ?1", [id])?;
         s.conn()
             .execute("DELETE FROM srv_hook_seen WHERE hook = ?1", [id])?;
+        s.conn()
+            .execute("DELETE FROM srv_hook_issues WHERE hook = ?1", [id])?;
         db::audit(s, actor, "space_hook_deleted", &format!("{id} {}", r.name))?;
     } else {
         s.conn().execute(
@@ -706,7 +710,7 @@ pub fn create_hook(
     let kind = req["kind"].as_str().unwrap_or("post");
     ensure!(
         HOOK_KINDS.contains(&kind),
-        "invalid: kind is post, comment or card"
+        "invalid: kind is post, comment, card or dash0"
     );
     let n: i64 = s.conn().query_row(
         "SELECT count(*) FROM srv_integrations WHERE kind = 'hook' AND spaces = ?1",
@@ -788,7 +792,7 @@ impl Held {
         Held(Some(c))
     }
 
-    fn get(&self) -> Arc<Client> {
+    pub(crate) fn get(&self) -> Arc<Client> {
         self.0.clone().expect("held client")
     }
 }
@@ -871,13 +875,17 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
         }));
     }
     Ok(crate::connect::by_access_token(srv, s, tok)?.map(
-        |(id, account, _device, client, space)| Writer {
+        |(id, account, _device, client, access)| Writer {
             id,
             kind: "connector",
             account,
             name: "connector".into(),
-            spaces: space.map(|sp| vec![sp]),
-            scopes: SCOPES.iter().map(|s| s.to_string()).collect(),
+            scopes: SCOPES
+                .iter()
+                .filter(|sc| **sc != "task" || access.grants.allow(Cap::ModifyTasks))
+                .map(|s| s.to_string())
+                .collect(),
+            spaces: access.space.map(|sp| vec![sp]),
             client: Held::new(client),
         },
     ))
@@ -1025,7 +1033,7 @@ fn space_of_post(s: &Store, post: &str) -> Result<String> {
 }
 
 /// Runs a client action as the writer's device: catches up, acts, sends.
-async fn run(client: Arc<Client>, req: Value) -> Result<Value, ApiError> {
+pub(crate) async fn run(client: Arc<Client>, req: Value) -> Result<Value, ApiError> {
     blocking(move || {
         let _ = client.call(&json!({"action": "sync"}));
         let out = client.call(&req);
@@ -1035,7 +1043,7 @@ async fn run(client: Arc<Client>, req: Value) -> Result<Value, ApiError> {
     .await
 }
 
-fn link(post: &str) -> String {
+pub(crate) fn link(post: &str) -> String {
     format!("blastfurnace://post/{post}")
 }
 
@@ -1292,24 +1300,34 @@ fn hook_card(hook: &str, title: &str, b: &HookBody, schemes: &[String]) -> Resul
     );
     let title: String = title.chars().take(200).collect();
     let card = json!({"kind": "space_hook", "title": title, "fields": fields});
-    let c: blastfurnace_proto::Card =
-        serde_json::from_value(card.clone()).map_err(|e| anyhow!("invalid: card: {e}"))?;
-    c.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+    check_card(&card)?;
     Ok(card)
 }
 
-fn verify_hook(
+pub(crate) fn check_card(card: &Value) -> Result<()> {
+    let c: blastfurnace_proto::Card =
+        serde_json::from_value(card.clone()).map_err(|e| anyhow!("invalid: card: {e}"))?;
+    c.validate().map_err(|e| anyhow!("invalid: {e}"))
+}
+
+/// The client a hook writes with.
+pub(crate) async fn held(srv: &Shared, row: Row) -> Result<Held, ApiError> {
+    let s2 = srv.clone();
+    Ok(Held::new(
+        blocking(move || s2.with_store(|s| client_of(&s2, s, &row))).await?,
+    ))
+}
+
+/// Checks a delivery's signature and time, and that it wasn't taken before.
+fn signed_once(
     s: &Store,
     id: &str,
+    secret: &str,
     ts: &str,
     sig: &str,
     body: &[u8],
-) -> Result<std::result::Result<Row, ApiError>> {
+) -> Result<std::result::Result<(), ApiError>> {
     use hmac::{Hmac, Mac};
-    let Some(r) = get_row(s, id)?.filter(|r| r.kind == "hook") else {
-        return Ok(Err(ApiError(StatusCode::NOT_FOUND, "not found".into())));
-    };
-    let secret = r.secret.clone().unwrap_or_default();
     let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
     m.update(ts.as_bytes());
     m.update(b".");
@@ -1344,6 +1362,33 @@ fn verify_hook(
             StatusCode::CONFLICT,
             "replayed: that delivery was taken already".into(),
         )));
+    }
+    Ok(Ok(()))
+}
+
+fn verify_hook(
+    s: &Store,
+    id: &str,
+    ts: &str,
+    sig: &str,
+    bearer: &str,
+    body: &[u8],
+) -> Result<std::result::Result<Row, ApiError>> {
+    let Some(r) = get_row(s, id)?.filter(|r| r.kind == "hook") else {
+        return Ok(Err(ApiError(StatusCode::NOT_FOUND, "not found".into())));
+    };
+    let secret = r.secret.clone().unwrap_or_default();
+    if r.scopes.iter().any(|k| k == "dash0") {
+        // Dash0 can't sign, only send a header it was given. Digests are
+        // compared, so how long that takes says nothing about the secret.
+        if bearer.is_empty() || sha(bearer) != sha(&secret) {
+            return Ok(Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized: this hook wants its secret as Authorization: Bearer <secret>".into(),
+            )));
+        }
+    } else if let Err(e) = signed_once(s, id, &secret, ts, sig, body)? {
+        return Ok(Err(e));
     }
     if !usable(s, &r)? {
         return Ok(Err(ApiError(StatusCode::NOT_FOUND, "not found".into())));
@@ -1385,15 +1430,26 @@ async fn deliver(
         hv("x-blastfurnace-timestamp"),
         hv("x-blastfurnace-signature"),
     );
+    let bearer = hv("authorization");
+    let bearer = bearer
+        .split_once(' ')
+        .filter(|(k, _)| k.eq_ignore_ascii_case("bearer"))
+        .map(|(_, t)| t.trim().to_string())
+        .unwrap_or_default();
     let (s2, id2, b2) = (srv.clone(), id.clone(), body.clone());
     let checked = blocking(move || {
-        s2.with_store(|s| Ok((verify_hook(s, &id2, &ts, &sig, &b2)?, link_schemes(s))))
+        s2.with_store(|s| {
+            Ok((
+                verify_hook(s, &id2, &ts, &sig, &bearer, &b2)?,
+                link_schemes(s),
+            ))
+        })
     })
     .await?;
     let (row, schemes) = match checked {
         (Ok(r), sc) => (r, sc),
         (Err(e), _) => {
-            if e.0 == StatusCode::UNAUTHORIZED && !srv.rate_ok(addr.ip()) {
+            if e.0 == StatusCode::UNAUTHORIZED && !srv.rate_ok("space-hook", &addr, &h) {
                 return Err(ApiError(
                     StatusCode::TOO_MANY_REQUESTS,
                     "slow down: too many bad deliveries".into(),
@@ -1405,6 +1461,9 @@ async fn deliver(
     rate_ok(&row.id)?;
     let raw: Value = serde_json::from_slice(&body)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("invalid: JSON: {e}")))?;
+    if row.scopes.iter().any(|k| k == "dash0") {
+        return Ok(Json(crate::hook_dash0::take(&srv, row, raw).await?));
+    }
     if raw.get("actions").is_some() || raw.get("card").is_some() {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
@@ -1423,8 +1482,7 @@ async fn deliver(
         &b,
         &schemes,
     )?;
-    let s2 = srv.clone();
-    let client = Held::new(blocking(move || s2.with_store(|s| client_of(&s2, s, &row))).await?);
+    let client = held(&srv, row).await?;
     let mut out = json!({});
     let post = match kind.as_str() {
         "comment" => {

@@ -775,7 +775,7 @@ async fn reauth(
 ) -> ApiResult {
     let token = session_of(&h)?;
     // Checking a password is a sign-in attempt: the same limit.
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("password", &addr, &h) {
         return Err(ApiError(
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts; try again in a few minutes".into(),

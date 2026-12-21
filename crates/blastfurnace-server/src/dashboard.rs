@@ -517,6 +517,27 @@ fn alerts(d: &Value) -> Vec<Value> {
             );
         }
     }
+    if d["storage"]["key"]["beside_database"] == true {
+        add(
+            "warn",
+            "key_beside_database",
+            "The database key is in the same folder as the database, so any backup of that folder can be read by whoever has it. Move the key with blastfurnace-server key move.".into(),
+            "#storage",
+        );
+    }
+    let backup = &d["storage"]["backup"];
+    if backup["made_at"].is_i64() {
+        // Never checked counts as long ago.
+        if now - backup["checked_at"].as_i64().unwrap_or(0) > 30 * DAY {
+            add(
+                "warn",
+                "backup_unchecked",
+                "No backup has been checked in the last 30 days. Run blastfurnace-server backup verify."
+                    .into(),
+                "#storage",
+            );
+        }
+    }
     for c in d["network"]["certificates"]
         .as_array()
         .into_iter()
@@ -729,6 +750,8 @@ fn document(srv: &crate::Server, s: &Store, sizes: Sizes, with_history: bool) ->
             "database_bytes": f.sizes.database,
             "log_bytes": f.sizes.logs,
             "disk_free_bytes": f.sizes.free,
+            "key": admin::status_of("db_key"),
+            "backup": crate::backup::status(s)?,
         },
         "network": {
             "listeners": f.listeners,
@@ -1052,13 +1075,15 @@ mod tests {
             [("all_well".to_string(), "ok".to_string())]
         );
         // Nothing measured isn't a problem, and a short wait isn't either.
-        let calm = json!({"at": now, "storage": {"disk_free_bytes": null}, "audit": {"intact": true},
+        let calm = json!({"at": now, "storage": {"disk_free_bytes": null, "key": {"place": "env", "beside_database": null},
+                "backup": {"made_at": now, "checked_at": now - DAY}}, "audit": {"intact": true},
             "network": {"tailscale": {"on": false, "wanted": false}},
             "queues": [{"label": "Email", "failed_24h": null, "oldest_at": now - 60_000}]});
         assert_eq!(codes(&calm)[0].0, "all_well");
         let d = json!({
             "at": now,
-            "storage": {"disk_free_bytes": 3u64 << 30},
+            "storage": {"disk_free_bytes": 3u64 << 30, "key": {"place": "data", "beside_database": true},
+                "backup": {"made_at": now - DAY, "checked_at": now - 31 * DAY}},
             "audit": {"intact": false},
             "runs": {"failed_24h": 2},
             "network": {"certificates": [
@@ -1084,6 +1109,8 @@ mod tests {
             ("queue_stuck", "warn"),
             ("queue_failed", "warn"),
             ("disk_low", "warn"),
+            ("key_beside_database", "warn"),
+            ("backup_unchecked", "warn"),
             ("certificate_expiring", "warn"),
             ("certificate_unreadable", "warn"),
             ("runs_failed", "warn"),
@@ -1094,7 +1121,7 @@ mod tests {
         ] {
             assert!(want(c, l), "{c} {l} not in {got:?}");
         }
-        assert_eq!(got.len(), 13, "{got:?}");
+        assert_eq!(got.len(), 15, "{got:?}");
         let first_warn = got.iter().position(|(_, l)| l == "warn").unwrap();
         assert!(got[first_warn..].iter().all(|(_, l)| l == "warn"));
         let text = json!(alerts(&d)).to_string();

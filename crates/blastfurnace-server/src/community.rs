@@ -1566,7 +1566,24 @@ pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
         }
         return Ok(());
     }
-    let Some(c) = load(s, &e.space)? else {
+    let community = load(s, &e.space)?;
+    if let Op::MemberSet { account, .. } = &e.op {
+        // Adding yourself to an open space. A community is joined by its
+        // own way in, which has its rules; and an account made from a join
+        // link stays in the space the link was for.
+        if account == author && s.role(&e.space, author)?.is_none() {
+            ensure!(
+                community.is_none(),
+                "forbidden: join this community from its page or a join link"
+            );
+            ensure!(
+                !is_link_guest(s, author)?,
+                "forbidden: an account made from a join link can't join other spaces by itself"
+            );
+        }
+        return Ok(());
+    }
+    let Some(c) = community else {
         return Ok(());
     };
     let writes = matches!(

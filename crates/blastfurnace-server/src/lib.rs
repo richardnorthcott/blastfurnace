@@ -17,8 +17,10 @@ pub mod apps;
 pub mod attachments;
 pub mod automod;
 pub mod avatars;
+pub mod backup;
 pub mod basecamp;
 pub mod bellows;
+mod body;
 pub mod bonjour;
 mod bridge;
 pub mod budgets;
@@ -51,9 +53,11 @@ pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
+mod hook_dash0;
 pub mod hub;
 pub mod integrations;
 pub mod isolation;
+pub mod keys;
 pub mod library;
 pub mod logs;
 pub mod mail;
@@ -93,7 +97,7 @@ pub mod workload;
 
 use anyhow::{Context, Result};
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -136,7 +140,7 @@ pub struct Server {
     pub(crate) bot: db::Bot,
     seq: watch::Sender<i64>,
     pub config: Config,
-    limiter: Mutex<HashMap<IpAddr, (Instant, u32)>>,
+    limiter: Mutex<HashMap<(&'static str, IpAddr), (Instant, u32)>>,
     pub(crate) dht: Mutex<Option<dht::State>>,
     /// What this server speaks, sent at `/.well-known/blastfurnace`.
     pub capabilities: Capabilities,
@@ -227,19 +231,27 @@ impl Server {
 
     fn notify(&self) {
         if let Ok(last) = self.with_store(|s| s.last_seq()) {
-            self.seq.send_replace(last);
+            // Only news wakes the waiting clients; each wake makes all of
+            // them read the log.
+            self.seq
+                .send_if_modified(|v| std::mem::replace(v, last) != last);
         }
     }
 
-    /// Sign-in attempts per address per 5 minutes (20 unless an admin changed it).
-    fn rate_ok(&self, ip: IpAddr) -> bool {
+    /// Sign-in attempts per network per 5 minutes (20 unless an admin
+    /// changed it), counted apart for each kind of request, so using up
+    /// one leaves the others. Behind a proxy on this machine the network
+    /// is the one the proxy saw ([`onboarding::network`]).
+    pub(crate) fn rate_ok(&self, what: &'static str, addr: &SocketAddr, h: &HeaderMap) -> bool {
         let mut m = self
             .limiter
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
         m.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(300));
-        let e = m.entry(ip).or_insert((now, 0));
+        let e = m
+            .entry((what, onboarding::network(addr, h)))
+            .or_insert((now, 0));
         e.1 += 1;
         e.1 <= admin::sign_in_attempts()
     }
@@ -466,7 +478,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(voice::routes(srv.clone()))
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
-        .layer(DefaultBodyLimit::max(upload_limit))
+        .layer(axum::middleware::from_fn(move |req, next| {
+            body::limits(upload_limit, req, next)
+        }))
         .layer(axum::middleware::from_fn_with_state(
             srv.clone(),
             sessions::fresh_for_sensitive,
@@ -597,6 +611,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("smelter", 2),
     ("space_export", 1),
     ("space_hooks", 1),
+    ("space_hooks.dash0", 1),
     ("spend", 1),
     ("sprints", 1),
     ("status", 1),
@@ -716,7 +731,7 @@ async fn register(
     h: HeaderMap,
     Json(req): Json<RegisterReq>,
 ) -> ApiResult {
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("register", &addr, &h) {
         return Err(ApiError(
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts; try again in a few minutes".into(),
@@ -854,7 +869,7 @@ async fn login(
     h: HeaderMap,
     Json(req): Json<LoginReq>,
 ) -> ApiResult {
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("login", &addr, &h) {
         return Err(ApiError(
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts; try again in a few minutes".into(),
@@ -862,6 +877,15 @@ async fn login(
     }
     let s2 = srv.clone();
     let out = blocking(move || {
+        let ahead = db::Ahead::of(&s2, &req.password, |s| {
+            Ok(match &req.ticket {
+                Some(t) => {
+                    let t = onboarding::ticket(s, t)?;
+                    onboarding::sign_in_handle(s, &t, &req.handle)?
+                }
+                None => req.handle.clone(),
+            })
+        });
         s2.with_store(|s| {
             let ticket = match &req.ticket {
                 Some(t) => Some(onboarding::ticket(s, t)?),
@@ -871,7 +895,7 @@ async fn login(
                 Some(t) => onboarding::sign_in_handle(s, t, &req.handle)?,
                 None => req.handle.clone(),
             };
-            let Some(account) = db::check_password(s, &handle, &req.password)? else {
+            let Some(account) = db::check_password_ahead(s, &handle, &req.password, &ahead)? else {
                 if let Some(t) = &ticket {
                     onboarding::ticket_failed(s, t)?;
                 }
@@ -946,16 +970,19 @@ async fn change_password(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     // Checking the old password is a sign-in attempt: same limit.
-    if !srv.rate_ok(addr.ip()) {
+    if !srv.rate_ok("password", &addr, &h) {
         return Err(ApiError(
             StatusCode::TOO_MANY_REQUESTS,
             "too many attempts; try again in a few minutes".into(),
         ));
     }
     blocking(move || {
+        let ahead = db::Ahead::of(&srv, &req.old, |s| {
+            Ok(s.account(&a.account)?.context("no such account")?.handle)
+        });
         srv.with_store(|s| {
             let handle = s.account(&a.account)?.context("no such account")?.handle;
-            if db::check_password(s, &handle, &req.old)?.is_none() {
+            if db::check_password_ahead(s, &handle, &req.old, &ahead)?.is_none() {
                 anyhow::bail!("unauthorized: the current password is wrong");
             }
             db::set_password(s, &a.account, &req.new)?;
@@ -1016,6 +1043,7 @@ async fn get_events(
     let mut rx = srv.seq.subscribe();
     let limit = q.limit.unwrap_or(500).clamp(1, 2000);
     let deadline = Instant::now() + Duration::from_secs(q.wait.min(55));
+    let _poll = Poll::take(&a.account)?;
     loop {
         let s2 = srv.clone();
         let account = a.account.clone();
@@ -1043,6 +1071,49 @@ async fn get_events(
         rx.borrow_and_update();
         let left = deadline.saturating_duration_since(Instant::now());
         let _ = tokio::time::timeout(left, rx.changed()).await;
+    }
+}
+
+/// One request waiting for news. Each piece of news makes every one of
+/// them read the log, so an account has only so many (one per device in
+/// ordinary use).
+struct Poll(String);
+
+const MAX_POLLS: u32 = 64;
+
+static POLLS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+
+impl Poll {
+    fn take(account: &str) -> anyhow::Result<Poll> {
+        let mut g = POLLS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let n = g
+            .get_or_insert_default()
+            .entry(account.to_string())
+            .or_default();
+        anyhow::ensure!(
+            *n < MAX_POLLS,
+            "slow down: this account has {MAX_POLLS} requests waiting for news already"
+        );
+        *n += 1;
+        Ok(Poll(account.to_string()))
+    }
+}
+
+impl Drop for Poll {
+    fn drop(&mut self) {
+        let mut g = POLLS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(m) = g.as_mut() {
+            if let Some(n) = m.get_mut(&self.0) {
+                *n -= 1;
+                if *n == 0 {
+                    m.remove(&self.0);
+                }
+            }
+        }
     }
 }
 
@@ -1277,8 +1348,7 @@ async fn create_hook(
             );
             let repo_url = match req.repo_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
                 Some(u) => {
-                    anyhow::ensure!(u.starts_with("https://") || u.starts_with("http://"), "invalid: the repository address must start with https://");
-                    Some(u.trim_end_matches('/').trim_end_matches(".git").to_string())
+                    Some(forge_write::clean_repo_url(u)?)
                 }
                 None => None,
             };
@@ -1378,6 +1448,12 @@ async fn webhook(
             let applied = handled.applied;
             if let Ok(p) = serde_json::from_slice::<serde_json::Value>(&body) {
                 let (repo, url) = forge::repo_of(&p);
+                let known: Option<String> = s.conn().query_row(
+                    "SELECT repo_url FROM srv_hooks WHERE id = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )?;
+                let url = forge_write::delivered_url(known.as_deref(), url);
                 s.conn().execute(
                     "UPDATE srv_hooks SET repo = coalesce(?2, repo), repo_url = coalesce(?3, repo_url), last_delivery_at = ?4 WHERE id = ?1",
                     rusqlite::params![id, repo, url, blastfurnace_proto::now_ms()],
@@ -1461,6 +1537,10 @@ async fn memory_write(State(srv): State<Shared>, h: HeaderMap, Json(w): Json<Not
     let out = blocking(move || {
         s2.with_store(|s| {
             let body = guard::clean(s, &w.body)?;
+            anyhow::ensure!(
+                !community::is_link_guest(s, &a.account)?,
+                "forbidden: guests don't write the team's memory"
+            );
             notebook(&s2, s).write(&w.path, &body, &a.account)?;
             db::audit(s, &a.account, "memory_written", &w.path)?;
             Ok(json!({ "ok": true }))

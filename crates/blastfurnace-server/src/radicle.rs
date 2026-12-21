@@ -70,11 +70,9 @@ const PER_PAGE: usize = 50;
 const PAGES: usize = 4;
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent(concat!("blastfurnace-server/", env!("CARGO_PKG_VERSION")))
-        .build()?)
+/// For the seed at `httpd`, an address a space admin gave.
+async fn http(srv: &Shared, httpd: &str) -> Result<reqwest::Client> {
+    crate::outbound::client_to(srv, httpd, Duration::from_secs(30)).await
 }
 
 /// https, or a loopback stand-in in debug builds (tests).
@@ -794,7 +792,7 @@ async fn get_json(h: &reqwest::Client, url: &str) -> Result<Value> {
         .await
         .map_err(|e| anyhow!("radicle-httpd didn't answer: {e}"))?;
     let status = r.status();
-    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let v: Value = crate::outbound::json_capped(r, 16 << 20).await;
     ensure!(
         status.is_success(),
         "radicle-httpd answered {status}: {}",
@@ -825,7 +823,7 @@ async fn read_all(h: &reqwest::Client, base: &str) -> Result<Vec<Value>> {
 /// Reads the repository's patches and issues and posts what's new.
 pub async fn sync(srv: &Shared, hook: &str) -> Result<usize> {
     let c = srv.with_store(|s| load(s, hook))?;
-    let h = http()?;
+    let h = http(srv, &c.httpd).await?;
     let api = format!("{}/api/v1/repos/{}", c.httpd, c.rid);
     let result = async {
         let info = get_json(&h, &api).await?;
@@ -1087,7 +1085,7 @@ pub async fn act(
     let mut rev = String::new();
     if kind == Kind::Patch && (action == "comment" || review) {
         let v = get_json(
-            &http()?,
+            &http(srv, &c.httpd).await?,
             &format!("{}/api/v1/repos/{}/patches/{id}", c.httpd, c.rid),
         )
         .await?;

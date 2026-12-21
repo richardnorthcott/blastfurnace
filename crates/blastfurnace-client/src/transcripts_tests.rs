@@ -384,6 +384,10 @@ fn never_offered_to_agents_over_local_mcp() {
         let out = crate::mcp::handle(
             &c,
             &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+            &crate::mcp::Access {
+            grants: crate::capability::Grants::all(true),
+            ..Default::default()
+        },
         )
         .unwrap();
         assert_eq!(out["result"]["isError"], true, "{out}");

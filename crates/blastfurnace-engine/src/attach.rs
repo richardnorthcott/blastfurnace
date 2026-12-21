@@ -27,24 +27,38 @@ pub struct Attached {
     pub seq: i64,
 }
 
-/// The live attach events, newest state per (target, file). `?1` is a
-/// space or NULL, `?2` a post or NULL, `?3` a file id or NULL.
-const LIVE: &str = "
-SELECT e.seq, e.json, e.space,
+/// The live attach events, newest state per (target, file), of a space, of
+/// a post and its comments, or of a file. Each is its own condition, so
+/// each finds its entries by an index (schema 21).
+pub(crate) fn live(space: bool, post: bool, file: bool) -> String {
+    let mut only = String::new();
+    if space {
+        only += " AND e.space = ?1";
+    }
+    if post {
+        only += " AND json_extract(e.json, '$.event.op.target') IN
+            (SELECT ?2 UNION ALL SELECT id FROM comments WHERE post = ?2)";
+    }
+    if file {
+        only += " AND json_extract(e.json, '$.event.op.file.id') = ?3";
+    }
+    format!(
+        "SELECT e.seq, e.json, e.space,
        coalesce((SELECT c.post FROM comments c
                  WHERE c.id = json_extract(e.json, '$.event.op.target')),
                 json_extract(e.json, '$.event.op.target')) AS post
 FROM events e
 WHERE e.kind = 'attach' AND e.redacted = 0
   AND json_extract(e.json, '$.event.op.on') = 1
-  AND (?1 IS NULL OR e.space = ?1)
-  AND (?3 IS NULL OR json_extract(e.json, '$.event.op.file.id') = ?3)
+  AND (?1 IS NULL OR 1) AND (?2 IS NULL OR 1) AND (?3 IS NULL OR 1){only}
   AND NOT EXISTS (
       SELECT 1 FROM events l
-      WHERE l.kind = 'attach' AND l.space = e.space AND l.seq > e.seq
+      WHERE l.kind = 'attach' AND +l.space = e.space AND +l.seq > e.seq
         AND json_extract(l.json, '$.event.op.file.id') = json_extract(e.json, '$.event.op.file.id')
         AND json_extract(l.json, '$.event.op.target') = json_extract(e.json, '$.event.op.target'))
-ORDER BY e.seq";
+ORDER BY e.seq"
+    )
+}
 
 impl Store {
     /// Files on a space's posts and comments, oldest first; only those on
@@ -55,8 +69,10 @@ impl Store {
         post: Option<&str>,
         file: Option<&str>,
     ) -> Result<Vec<Attached>> {
-        let mut st = self.conn.prepare(LIVE)?;
-        let rows = st.query_map(params![space, Option::<&str>::None, file], |r| {
+        let mut st = self
+            .conn
+            .prepare(&live(space.is_some(), post.is_some(), file.is_some()))?;
+        let rows = st.query_map(params![space, post, file], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,

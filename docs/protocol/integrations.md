@@ -216,7 +216,7 @@ in the server's encrypted database and never answered.
 | `POST /v1/slack {bot_token, signing_secret?, app_token?}` | server admins; checks the token with `auth.test`. One connection per workspace (connecting again replaces its tokens). `{id, team, team_name, bot_user, status, socket_mode, events_url}` |
 | `GET /v1/slack` | `{connected, connections: [{id, team, team_name, bot_user, status, socket_mode, socket, last_event, links}]}`; server admins also see `error` and `events_url` |
 | `DELETE /v1/slack?connection` | server admins; unlinks its channels too (posts stay) |
-| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
+| `POST /v1/slack/links {space, channel, connection?, outbound?}` | space admins, with @furnace in the space, who are server admins or whose confirmed Slack identity (`link_me`) is in the channel; `channel` is an id (`C…`) or name (`#general`). The app joins a public channel it isn't in. `{id, connection, space, channel, channel_name, outbound, note?}` |
 | `GET /v1/slack/links?space` | `[{id, connection, space, channel, channel_name, outbound, team_name, created_at}]` |
 | `DELETE /v1/slack/links/{id}` | space admins |
 | `POST /v1/slack/links/{id}/backfill {limit?, replies?}` | space admins; reads up to `limit` (100; at most 1,000) recent messages and, unless `replies` is false, the replies of up to 50 threads, oldest first. `{posts, comments, read, threads}`; what's already here is skipped |
@@ -632,6 +632,36 @@ Client actions: `integration_tokens {all?}`, `integration_token_create
 `space_hook_create {space, name, kind}`, `space_hook_delete {id}`.
 `integration_token_create` and `space_hook_create` are person-only: never
 offered over MCP.
+
+### Dash0 alerts (`space_hooks.dash0`)
+
+A hook of kind `dash0` takes what a
+[Dash0 alerting webhook](https://www.dash0.com/docs/integrations/int_alerting_webhook/overview)
+sends. In Dash0, set the webhook's URL to the hook's `url` and add the
+HTTP header `Authorization` with the value `Bearer <secret>`. Dash0 can't
+sign its requests, so whoever learns the secret can post alerts until the
+hook is deleted: use `https`, and make a new hook if it leaks.
+
+One post per `data.issue.id`:
+
+| `type` | What happens |
+|---|---|
+| `alert.ongoing` | A post the first time; later its card changes when something in it did, and reopens when it was done |
+| `alert.resolved`, `alert.closed` | The card changes and the post is resolved |
+| `alert.superseded`, any other | The card changes; the post stays as it is |
+
+The title is the issue's `summary` and the body its `description`. The
+card, of kind `space_hook` (so agents read it as text from outside), has
+`Source`, `State`, `Status`, `Dataset`, `Started`, `Check rule`, the
+labels, and links to the issue and the check rule when they are web
+addresses. `checkrule` and `checkrules` both work, as Dash0's page uses
+both. A repeat that changes nothing writes nothing. An issue that ended
+before it was ever posted makes no post, and one whose post someone
+deleted doesn't come back.
+
+The answer is `{post, link, did: posted|updated|nothing, why?}`. Not
+tried against a live Dash0 account yet; its page doesn't say what it does
+with an error or whether an issue's id stays the same between reminders.
 
 ## File stores: OneDrive and SharePoint (`files.browse`)
 

@@ -552,7 +552,8 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   a request post of its own (`task {space, title}`). Card fields may link
   to apps (`butter:`, `mailto:`; the admin's list), never to
   `javascript:`, `data:` or `file:`. Features `integrations`,
-  `rest.writes`, `space_hooks`, `cards.links`; guide in
+  `rest.writes`, `space_hooks`, `space_hooks.dash0` (Dash0 alerts, one
+  post per issue), `cards.links`; guide in
   [INTEGRATIONS.md](INTEGRATIONS.md).
 - **The server's AI, any way you pay.** Your Claude or ChatGPT plan
   through Claude Code or Codex signed in on the server's machine, or

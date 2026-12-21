@@ -285,6 +285,30 @@ struct UpState {
     limit: u64,
 }
 
+/// Uploaded by one account and not attached to anything yet, at most.
+const MAX_WAITING: i64 = 2 * 1024 * 1024 * 1024;
+/// No new uploads with less free than this: a full disk stops the database.
+const MIN_FREE: u64 = 1024 * 1024 * 1024;
+
+/// Free space where `dir` is.
+fn room(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let p = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a valid C string, and a struct the call fills in.
+        unsafe {
+            let mut s: libc::statvfs = std::mem::zeroed();
+            (libc::statvfs(p.as_ptr(), &mut s) == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 /// Starts an upload with nothing in it yet; answers its id.
 fn upload_open(srv: &Shared, account: &str) -> Result<String> {
     let id = new_id("fu");
@@ -300,9 +324,26 @@ fn upload_open(srv: &Shared, account: &str) -> Result<String> {
             n < MAX_UPLOADS,
             "slow down: you have {n} uploads open; finish or cancel one"
         );
+        let waiting: i64 = s.conn().query_row(
+            "SELECT coalesce((SELECT sum(size) FROM srv_att_uploads WHERE account = ?1), 0)
+                  + coalesce((SELECT sum(f.size) FROM srv_att_files f WHERE f.uploader = ?1 AND f.held = 0
+                      AND f.created_at > ?2
+                      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'attach'
+                          AND json_extract(e.json, '$.event.op.file.id') = f.id)), 0)",
+            params![account, now_ms() - TTL],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            waiting < MAX_WAITING,
+            "slow down: you have over 2 GB of files uploaded but not attached to anything; attach them, or wait a day"
+        );
         wrap(s, &id, &key)
     })?;
     make_dir(&dir(srv).join("uploads"))?;
+    ensure!(
+        room(&dir(srv)).is_none_or(|b| b > MIN_FREE),
+        "busy: the server's disk is almost full; tell its admin"
+    );
     new_file(&path)?;
     srv.with_store(|s| {
         s.conn().execute(
@@ -1297,43 +1338,19 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
             Ok(())
         })?;
     }
-    let gone = srv.with_store(|s| {
-        let files: Vec<(String, i64)> = s
+    let files: Vec<(String, i64)> = srv.with_store(|s| {
+        let v = s
             .conn()
             .prepare("SELECT id, created_at FROM srv_att_files")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
-        let mut gone = 0;
-        for (id, created) in files {
-            let live = !s.attachments(None, None, Some(&id))?.is_empty();
-            let lib = library_paths(srv, s, &id)?;
-            s.conn().execute(
-                "DELETE FROM srv_att_library WHERE file = ?1 AND path NOT IN (SELECT value FROM json_each(?2))",
-                params![id, serde_json::to_string(&lib)?],
-            )?;
-            // Files kept with mail held for moderation wait for its answer.
-            if live
-                || !lib.is_empty()
-                || s.check_holds_file(&id)?
-                || crate::mail::holds_file(s, &id)?
-                || crate::roles::emoji_holds_file(s, &id)?
-                || crate::avatars::holds_file(s, &id)?
-            {
-                continue;
-            }
-            let held_before: bool = s.conn().query_row(
-                "SELECT held FROM srv_att_files WHERE id = ?1",
-                [&id],
-                |r| r.get(0),
-            )? || s.file_ever_attached(&id)?;
-            if held_before || created < now - TTL {
-                s.conn()
-                    .execute("DELETE FROM srv_att_files WHERE id = ?1", [&id])?;
-                gone += 1;
-            }
-        }
-        Ok(gone)
+        Ok(v)
     })?;
+    // A few at a time, so everyone else gets the store in between.
+    let mut gone = 0;
+    for some in files.chunks(50) {
+        gone += sweep_files(srv, some, now)?;
+    }
     let blobs: Vec<String> = srv.with_store(|s| {
         let v = s
             .conn()
@@ -1356,6 +1373,42 @@ pub fn sweep(srv: &crate::Server, now: i64) -> Result<usize> {
         })?;
     }
     Ok(gone)
+}
+
+/// [`sweep`] for these files (id, when it was made).
+fn sweep_files(srv: &crate::Server, files: &[(String, i64)], now: i64) -> Result<usize> {
+    srv.with_store(|s| {
+        let mut gone = 0;
+        for (id, created) in files {
+            let live = !s.attachments(None, None, Some(id))?.is_empty();
+            let lib = library_paths(srv, s, id)?;
+            s.conn().execute(
+                "DELETE FROM srv_att_library WHERE file = ?1 AND path NOT IN (SELECT value FROM json_each(?2))",
+                params![id, serde_json::to_string(&lib)?],
+            )?;
+            // Files kept with mail held for moderation wait for its answer.
+            if live
+                || !lib.is_empty()
+                || s.check_holds_file(id)?
+                || crate::mail::holds_file(s, id)?
+                || crate::roles::emoji_holds_file(s, id)?
+                || crate::avatars::holds_file(s, id)?
+            {
+                continue;
+            }
+            let held_before: bool = s.conn().query_row(
+                "SELECT held FROM srv_att_files WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )? || s.file_ever_attached(id)?;
+            if held_before || *created < now - TTL {
+                s.conn()
+                    .execute("DELETE FROM srv_att_files WHERE id = ?1", [id])?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    })
 }
 
 /// Forgets a finished file that was never attached (its blob goes at the

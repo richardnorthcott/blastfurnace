@@ -82,6 +82,23 @@ pub struct AgentConfig {
     /// in command, args, vars and title from the registry file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// It talks to a helper of its own over this machine's loopback
+    /// (OpenCode does). Kept apart, a run that may use some hosts may then
+    /// also listen and connect on localhost, but not to ports something
+    /// was listening on before it started. Shown as a gap on the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loopback: bool,
+    /// The model to choose at the start of each session, by its value or
+    /// name in the agent's own list (ACP's `model` option).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Other session options to set, by id (`effort`, `mode`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
+    /// Add the cost the agent reports to the team's Spend. Off unless
+    /// asked for: on a flat plan that cost isn't what anyone pays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spend: bool,
 }
 
 impl AgentConfig {
@@ -113,7 +130,7 @@ fn mib() -> u64 {
 ///     {"name": "claude", "registry": "claude-acp", "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]}
 ///   ],
 ///   "registry": "/Users/aiko/.config/acp/registry.json",
-///   "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+///   "repos": {"s_…": "/Users/aiko/src/app"},
 ///   "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
 ///   "permission_timeout_secs": 600
 /// }
@@ -126,7 +143,7 @@ pub struct AcpConfig {
     /// cdn.agentclientprotocol.com); never fetched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<PathBuf>,
-    /// The checkout runs in a space work from, by space id or name.
+    /// The checkout to work in for runs in a space, by space id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, PathBuf>,
     /// By ACP tool kind (`read`, `edit`, `delete`, `move`, `search`,
@@ -269,13 +286,10 @@ impl AcpConfig {
             .unwrap_or(Decision::Ask)
     }
 
-    /// The checkout for a run of `agent` in a space (by id or name).
-    pub fn repo_for(&self, agent: &AgentConfig, space: &str, space_name: &str) -> Option<PathBuf> {
-        agent
-            .cwd
-            .clone()
-            .or_else(|| self.repos.get(space).cloned())
-            .or_else(|| self.repos.get(space_name).cloned())
+    /// The checkout for a run of `agent` in a space, by its id: anyone can
+    /// give a space of theirs the name of one listed here.
+    pub fn repo_for(&self, agent: &AgentConfig, space: &str) -> Option<PathBuf> {
+        agent.cwd.clone().or_else(|| self.repos.get(space).cloned())
     }
 
     /// The runners a node offers for these agents: `acp:<name>` each.
@@ -376,7 +390,9 @@ pub(crate) fn agents_action(c: &Client, r: &Value) -> Result<Value> {
             .iter()
             .map(|a| {
                 json!({"name": a.name, "title": a.display(), "runner": a.runner(), "command": a.command,
-                       "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry})
+                       "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry,
+                       "loopback": a.loopback, "model": a.model, "options": a.options, "spend": a.spend,
+                       "choices": run::choices(c, &a.name)})
             })
             .collect();
         let kinds = [

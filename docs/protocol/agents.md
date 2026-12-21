@@ -647,7 +647,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
      "cwd": "/Users/aiko/src/app"}
   ],
   "registry": "/Users/aiko/.config/acp/registry.json",
-  "repos": {"s_…": "/Users/aiko/src/app", "Osaka app": "/Users/aiko/src/osaka"},
+  "repos": {"s_…": "/Users/aiko/src/app"},
   "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
   "permission_timeout_secs": 600,
   "fs": true, "terminal": true, "max_file_bytes": 1048576, "max_output_bytes": 1048576
@@ -662,11 +662,26 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `vars` | Variables set to fixed values |
 | `cwd` | The checkout this agent always works from; in a Git repository each run gets [a copy of its own](#working-copies-worktrees) |
 | `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
+| `loopback` | `true` for an agent that talks to a helper of its own on localhost (OpenCode). See below |
+| `model` | The model to choose at the start of each session: a value or name from the agent's own `model` option. A run fails, saying what is offered, when the agent has no such model |
+| `options` | Other session options to set, by id or category: `{"effort": "high"}` |
+| `spend` | `true` adds the cost the agent reports (ACP `usage_update`) to Spend when a run ends. Off by default: on a flat plan that cost isn't what anyone pays. Never for a lent AI's run |
 | `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
 | `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
-| `repos` | The checkout runs in a space work from, by space id or name (each run gets a copy of its own, like `cwd`); else a private folder per run, sealed into the encrypted log and shredded afterwards |
+| `repos` | The checkout runs in a space work from, by space id (not its name, which anyone can give a space of theirs); each run gets a copy of its own, like `cwd`. Else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
 | `permission_timeout_secs` | How long a question waits before it's denied (600) |
+
+`choices` in `acp_agents {local: true}` is what the agent offered the last
+time it ran on this device, empty until then.
+
+**An agent with a helper on localhost.** A run held to some hosts
+(`ai_only` or named hosts) can normally reach only the node's host filter.
+With `loopback: true`, on macOS, it may also listen and connect on
+localhost, except to every port something was already listening on when
+the run started. A service started on this Mac while the run goes on is
+reachable, and the run says so in `enforced.gaps`. With `network: "none"`
+localhost stays shut, so such an agent won't start.
 
 A run goes to the agent whose `handles` name its Apprentice (or that has
 its name), else to the worker's `command` if it has one, else to the
@@ -786,7 +801,7 @@ Client actions:
 | Action | Answer |
 | --- | --- |
 | `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
-| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry, loopback, model, options, spend, choices: [{id, name, category, current, values: [{value, name}]}]}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
 | `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
 
 ```json
@@ -1324,7 +1339,7 @@ on the server can make them:
 
 | Member | Meaning |
 | --- | --- |
-| `repos` | Checkouts for a worker with `command=`, by space id or name; without one, such runs get a private folder as before |
+| `repos` | Checkouts for a worker with `command=`, by space id; without one, such runs get a private folder as before |
 | `base` | `HEAD` (default), `default` (the repository's default branch), or a branch or tag |
 | `include` | `true` turns `.worktreeinclude` on (default off) |
 | `setup` | A command for `/bin/sh -c`, run once in a new copy before the agent, inside the run's isolation and with its variables only; past `timeout_secs` (600) or with an exit code other than 0 the run fails. Its output goes into the node's encrypted log |

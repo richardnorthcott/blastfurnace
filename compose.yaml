@@ -34,10 +34,9 @@ services:
       - "127.0.0.1:8640:8640"
     volumes:
       - furnace-data:/data
-    # Or keep the database key out of the volume: set BLASTFURNACE_DB_KEY
-    # (64 hex digits) from a secret instead of letting the server make db.key.
-    # environment:
-    #   BLASTFURNACE_DB_KEY: ${BLASTFURNACE_DB_KEY}
+    # The server makes its database key, db.key, in the volume: fine for
+    # trying it out. For real use add compose.secrets.yaml, which keeps the
+    # key out of it.
     restart: unless-stopped
 
 volumes:

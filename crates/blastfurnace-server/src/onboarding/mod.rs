@@ -238,7 +238,7 @@ pub(crate) async fn in_person(srv: &Shared, h: &HeaderMap) -> Result<Authed, Api
 
 /// One network: an IPv4 address, or an IPv6 /64 (one line has a whole /64
 /// to pick addresses from).
-fn network(addr: &SocketAddr, h: &HeaderMap) -> IpAddr {
+pub(crate) fn network(addr: &SocketAddr, h: &HeaderMap) -> IpAddr {
     match crate::desk::ip_key(addr, h) {
         IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => {
             let mut o = v6.octets();

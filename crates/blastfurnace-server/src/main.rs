@@ -5,9 +5,8 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
-use blastfurnace_server::{db, Config, Server};
+use blastfurnace_server::{backup, db, keys, Config, Server};
 use clap::{Parser, Subcommand};
-use rand::RngCore;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
@@ -21,8 +20,20 @@ struct Cli {
     /// Data folder (database and its key file).
     #[arg(long, env = "BLASTFURNACE_DATA", default_value = "blastfurnace-data")]
     data: PathBuf,
+    /// Where the database key is kept: data (db.key in the data folder, the
+    /// default), file:/path, keychain, systemd[:name], aws-kms:, gcp-kms: or
+    /// azure-kms:<key id>@/path/to/wrapped-key. BLASTFURNACE_DB_KEY may hold
+    /// the key itself (64 hex digits).
+    #[arg(long, env = "BLASTFURNACE_DB_KEY_PLACE", global = true)]
+    db_key: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// Which server: its data folder and where its key is.
+struct At {
+    data: PathBuf,
+    db_key: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -148,6 +159,16 @@ enum Cmd {
     Invite,
     /// Check the audit log's hash chain.
     AuditVerify,
+    /// Where the database key is kept, and moving it out of the data folder.
+    Key {
+        #[command(subcommand)]
+        cmd: KeyCmd,
+    },
+    /// Make, check and restore backups, encrypted with a key of their own.
+    Backup {
+        #[command(subcommand)]
+        cmd: BackupCmd,
+    },
     /// Make an admin key for a supervisor on this machine (Syrup's agent,
     /// say). It reaches /v1/admin/ only, acting as the admin you name, and
     /// is printed once.
@@ -181,6 +202,54 @@ enum Cmd {
         /// Read a new API key from BLASTFURNACE_AI_KEY or the first line of stdin.
         #[arg(long)]
         key: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeyCmd {
+    /// Say where the key is, and which key it is (never the key itself).
+    Where,
+    /// Put the key somewhere else, open the database with it from there,
+    /// then remove db.key.
+    Move {
+        /// The new place, written as for --db-key.
+        #[arg(long)]
+        to: String,
+        /// Give the database a new key too. Stop the server first.
+        #[arg(long)]
+        new_key: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// Make a backup key and keep it at a place, written as for --db-key.
+    NewKey {
+        #[arg(long, env = "BLASTFURNACE_BACKUP_KEY_PLACE")]
+        key: String,
+    },
+    /// Write a backup into a new folder. The server can go on running.
+    Make {
+        #[arg(long)]
+        to: PathBuf,
+        /// Where the backup key is.
+        #[arg(long, env = "BLASTFURNACE_BACKUP_KEY_PLACE")]
+        key: String,
+        /// Allow a backup key kept in a file on the same disk.
+        #[arg(long)]
+        same_disk: bool,
+    },
+    /// Check that a backup can be restored: every file, event and signature.
+    Verify {
+        folder: PathBuf,
+        #[arg(long, env = "BLASTFURNACE_BACKUP_KEY_PLACE")]
+        key: String,
+    },
+    /// Restore a backup into --data, which must be empty.
+    Restore {
+        folder: PathBuf,
+        #[arg(long, env = "BLASTFURNACE_BACKUP_KEY_PLACE")]
+        key: String,
     },
 }
 
@@ -231,63 +300,100 @@ enum UserCmd {
     },
 }
 
-/// The database key: BLASTFURNACE_DB_KEY (64 hex digits) or `db.key` in the data
-/// folder, created with owner-only permissions on first run.
-fn db_key(data: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
-    let mut key = zeroize::Zeroizing::new([0u8; 32]);
-    if let Ok(hexkey) = std::env::var("BLASTFURNACE_DB_KEY") {
-        let v = hex::decode(hexkey.trim()).context("BLASTFURNACE_DB_KEY is not hex")?;
-        ensure!(
-            v.len() == 32,
-            "BLASTFURNACE_DB_KEY must be 32 bytes (64 hex digits)"
-        );
-        key.copy_from_slice(&v);
-        return Ok(key);
-    }
-    let path = data.join("db.key");
-    if path.exists() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path)?.permissions().mode();
-            ensure!(
-                mode & 0o077 == 0,
-                "{} must be readable only by its owner (chmod 600)",
-                path.display()
-            );
-        }
-        let v = std::fs::read(&path)?;
-        ensure!(v.len() == 32, "{} is damaged", path.display());
-        key.copy_from_slice(&v);
-    } else {
-        std::fs::create_dir_all(data)?;
-        rand::rngs::OsRng.fill_bytes(&mut key[..]);
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            f.write_all(&key[..])?;
-        }
-        #[cfg(not(unix))]
-        std::fs::write(&path, &key[..])?;
-        eprintln!(
-            "Created a new database key at {}. Back it up: without it the data can't be read.",
-            path.display()
-        );
-    }
-    Ok(key)
-}
-
-fn open(data: &Path) -> Result<Store> {
-    let key = db_key(data)?;
-    let s = Store::open(&data.join("blastfurnace.db"), &key)?;
+fn open(at: &At) -> Result<Store> {
+    let s = keys::open(&at.data, at.db_key.as_deref())?;
     db::migrate(&s)?;
     Ok(s)
+}
+
+/// Runs `blastfurnace-server key …`.
+fn key(at: &At, cmd: KeyCmd) -> Result<()> {
+    match cmd {
+        KeyCmd::Where => {
+            let p = keys::place(&at.data, at.db_key.as_deref())?;
+            let k = keys::read(keys::For::Server(&at.data), &p)?;
+            println!("{p} (key {})", keys::fingerprint(&k));
+            if p.inside(&at.data, &at.data) {
+                eprintln!("The key is in the data folder: whoever copies the folder can read the database. Move it with `key move --to …`.");
+            }
+        }
+        KeyCmd::Move { to, new_key } => {
+            let to = keys::Place::parse(&to)?;
+            let m = keys::move_key(&at.data, at.db_key.as_deref(), &to, new_key)?;
+            println!(
+                "The key is at {} now, and the database opens with it.",
+                m.to
+            );
+            if m.from != keys::Place::Data {
+                eprintln!("The old one is still at {}: remove it yourself.", m.from);
+            }
+            if !m.new_key {
+                eprintln!("It is the same key as before, so a copy of the old one still opens the database. --new-key changes it.");
+            }
+            if at.db_key.is_some() {
+                eprintln!("Start the server with --db-key {} from now on, or without --db-key: the data folder notes the place.", m.to);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs `blastfurnace-server backup …`.
+fn backup_cmd(at: &At, cmd: BackupCmd) -> Result<()> {
+    let day = |ms: i64| blastfurnace_proto::time::minute_utc(ms).unwrap_or_default();
+    let told = |c: &backup::Checked| {
+        format!(
+            "made {} UTC: {} files, {} events, {} attachments, {} audit entries",
+            day(c.made_at),
+            c.files,
+            c.events,
+            c.attachments,
+            c.audit_entries
+        )
+    };
+    match cmd {
+        BackupCmd::NewKey { key } => {
+            let p = keys::Place::parse(&key)?;
+            ensure!(
+                keys::read(keys::For::Backup, &p).is_err(),
+                "there is a backup key at {p} already"
+            );
+            let k = keys::new_key();
+            keys::write(keys::For::Backup, &p, &k)?;
+            println!("New backup key {} at {p}.", keys::fingerprint(&k));
+            eprintln!("Keep a copy somewhere safe: without it no backup can be read.");
+        }
+        BackupCmd::Make { to, key, same_disk } => {
+            let p = keys::Place::parse(&key)?;
+            let m = backup::make(&at.data, at.db_key.as_deref(), &to, &p, same_disk)?;
+            println!("{}", m.folder.display());
+            eprintln!(
+                "{} files, {}. Check it with `backup verify`.",
+                m.files,
+                blastfurnace_server::admin::human(m.bytes)
+            );
+        }
+        BackupCmd::Verify { folder, key } => {
+            let k = keys::read(keys::For::Backup, &keys::Place::parse(&key)?)?;
+            let c = backup::verify(&folder, &k)?;
+            println!("The backup can be restored: {}.", told(&c));
+            // On the server's own machine, so its dashboard knows.
+            if at.data.join(keys::DB).exists() {
+                match open(at).and_then(|s| backup::note_checked(&s, &c)) {
+                    Ok(()) => {}
+                    Err(e) => eprintln!("Couldn't note that on the server: {e:#}"),
+                }
+            }
+        }
+        BackupCmd::Restore { folder, key } => {
+            let k = keys::read(keys::For::Backup, &keys::Place::parse(&key)?)?;
+            let p = keys::place(&at.data, at.db_key.as_deref())?;
+            let c = backup::restore(&folder, &k, &at.data, &p)?;
+            println!("Restored into {}: {}.", at.data.display(), told(&c));
+            eprintln!("The server's key is at {p}. Don't run this copy and the old server at the same time.");
+        }
+    }
+    Ok(())
 }
 
 fn read_password() -> Result<String> {
@@ -311,7 +417,13 @@ type Tailnet = (
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let at = At {
+        data: cli.data.clone(),
+        db_key: cli.db_key.clone(),
+    };
     match cli.cmd {
+        Cmd::Key { cmd } => key(&at, cmd),
+        Cmd::Backup { cmd } => backup_cmd(&at, cmd),
         Cmd::Serve {
             listen,
             tls_cert,
@@ -335,7 +447,7 @@ fn main() -> Result<()> {
         } => {
             // Settings an admin saved from an app; a flag given here wins.
             let saved = {
-                let store = open(&cli.data)?;
+                let store = open(&at)?;
                 blastfurnace_server::admin::saved(&store)
             };
             let text = |k: &str| {
@@ -501,7 +613,7 @@ fn main() -> Result<()> {
                 (None, Some((_, dns, ..))) => format!("https://{dns}:{ts_port}"),
                 _ => format!("{scheme}://{addr}"),
             });
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             let srv = Server::new(
                 store,
                 Config {
@@ -522,8 +634,9 @@ fn main() -> Result<()> {
                     blastfurnace_server::report!("Flux node beside {n}");
                 }
             }
+            more_files();
             let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(4)
                 .enable_all()
                 .build()?;
             let pq = if pq_only {
@@ -671,7 +784,7 @@ fn main() -> Result<()> {
             })
         }
         Cmd::User { cmd } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             match cmd {
                 UserCmd::Add {
                     handle,
@@ -735,7 +848,7 @@ fn main() -> Result<()> {
             escrow,
             retention,
         } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             if let Some(f) = escrow {
                 let r =
                     blastfurnace_server::logs::add_escrow(&store, &std::fs::read_to_string(f)?)?;
@@ -776,7 +889,7 @@ fn main() -> Result<()> {
             explorer,
             now,
         } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             let mut c = blastfurnace_server::anchor::config(&store)?;
             if let Some(x) = chain {
                 c.chain = x;
@@ -826,7 +939,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Admin { cmd } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             let a = match cmd {
                 AdminCmd::Create { handle, name } => {
                     let pw = read_password()?;
@@ -854,7 +967,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::SetupToken => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             ensure!(
                 blastfurnace_server::setup::needed(&store)?,
                 "this server has an admin already; setup is done"
@@ -867,7 +980,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Invite => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             let code = db::create_invite(&store, "cli", 7)?;
             db::audit(&store, "cli", "invite_created", "")?;
             println!("{code}");
@@ -879,7 +992,7 @@ fn main() -> Result<()> {
             endpoint,
             key,
         } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             if provider.is_some() || model.is_some() || endpoint.is_some() || key {
                 let mut cfg = blastfurnace_server::ai::get(&store)?;
                 if let Some(p) = provider {
@@ -912,12 +1025,12 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::AuditVerify => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             println!("Audit log intact: {} entries.", db::verify_audit(&store)?);
             Ok(())
         }
         Cmd::AdminKey { name, admin, days } => {
-            let store = open(&cli.data)?;
+            let store = open(&at)?;
             blastfurnace_server::db::migrate(&store)?;
             let account: String = match admin {
                 Some(h) => store
@@ -945,6 +1058,21 @@ fn main() -> Result<()> {
             );
             println!("{}", k["key"].as_str().unwrap_or(""));
             Ok(())
+        }
+    }
+}
+
+/// Each connection is an open file, and the usual limit (256 on macOS,
+/// 1,024 on Linux) is soon reached: asks for as many as the listener takes
+/// ([`blastfurnace_server::tls`]) and room for the database and files.
+fn more_files() {
+    #[cfg(unix)]
+    // SAFETY: both calls only read and write the struct they're given.
+    unsafe {
+        let mut l: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 8192 {
+            l.rlim_cur = l.rlim_max.min(8192);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
     }
 }

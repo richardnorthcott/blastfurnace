@@ -29,7 +29,7 @@ fn ten_minutes() -> u64 {
 ///
 /// ```json
 /// {
-///   "repos": {"Osaka app": "/Users/aiko/src/osaka"},
+///   "repos": {"s_…": "/Users/aiko/src/osaka"},
 ///   "base": "HEAD",
 ///   "include": false,
 ///   "tidy_after_days": 14,
@@ -44,7 +44,8 @@ fn ten_minutes() -> u64 {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// The checkout runs in a space work from, by space id or name, for a
+    /// The checkout runs in a space work from, by space id (not its
+    /// name, which anyone can give a space of theirs), for a
     /// worker with `command=` (an ACP agent's is in `acp.json`, and wins).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, PathBuf>,
@@ -114,12 +115,9 @@ impl Config {
         Ok(cfg)
     }
 
-    /// The checkout for a run in a space (by id or name).
-    pub fn repo_for(&self, space: &str, space_name: &str) -> Option<PathBuf> {
-        self.repos
-            .get(space)
-            .or_else(|| self.repos.get(space_name))
-            .cloned()
+    /// The checkout for a run in a space, by the space's id.
+    pub fn repo_for(&self, space: &str) -> Option<PathBuf> {
+        self.repos.get(space).cloned()
     }
 
     /// What holds for the checkout at `top`.

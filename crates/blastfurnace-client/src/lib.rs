@@ -18,6 +18,7 @@ pub mod actions;
 mod ai_lend;
 mod attach;
 mod avatars;
+pub mod capability;
 mod cards;
 mod chat;
 mod checks;
@@ -184,6 +185,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("smelter", 2),
     ("space_export", 1),
     ("space_hooks", 1),
+    ("space_hooks.dash0", 1),
     ("spend", 1),
     ("sprints", 1),
     ("status", 1),
@@ -236,7 +238,7 @@ pub struct Client {
     pub(crate) mls: Mutex<Option<e2ee::Mls>>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
-    /// [`actions::LOCAL_ONLY`]).
+    /// [`capability::local_only`]).
     server_side: std::sync::atomic::AtomicBool,
     /// Makes this client an older one, in tests: for an op it isn't to know,
     /// answers whether it knows the kind (and not some member of it).
@@ -288,6 +290,18 @@ impl Client {
             .connect_timeout(net::patient(std::time::Duration::from_secs(10)))
             .timeout(net::patient(std::time::Duration::from_secs(80)))
             .https_only(false)
+            // A server doesn't send this device's requests elsewhere, say
+            // to a program on this computer.
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                let same = a
+                    .previous()
+                    .last()
+                    .is_some_and(|p| p.origin() == a.url().origin());
+                match same && a.previous().len() < 5 {
+                    true => a.follow(),
+                    false => a.error("the server redirects to another address"),
+                }
+            }))
             .build()?;
         Ok(Self {
             dir: dir.to_path_buf(),
@@ -666,6 +680,8 @@ mod tests_avatars;
 mod tests_checks;
 #[cfg(test)]
 mod tests_commissions;
+#[cfg(test)]
+mod tests_connectors;
 #[cfg(test)]
 mod tests_counter;
 #[cfg(test)]

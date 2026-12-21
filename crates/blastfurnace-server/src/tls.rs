@@ -127,6 +127,50 @@ pub async fn serve_tls(
     .await
 }
 
+/// Connections open at once: in all, and from one network (an IPv4
+/// address or an IPv6 /64; a proxy on this machine carries everyone's).
+const MAX_OPEN: usize = 4_000;
+const MAX_OPEN_EACH: usize = 256;
+
+#[derive(Default, Clone)]
+struct Connections(Arc<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, usize>>>);
+
+/// One open connection; dropping it makes room.
+struct Held(Connections, std::net::IpAddr);
+
+impl Connections {
+    fn take(&self, ip: std::net::IpAddr) -> Option<Held> {
+        let net = crate::onboarding::network(&SocketAddr::new(ip, 0), &Default::default());
+        let mut m = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let all: usize = m.values().sum();
+        let mine = m.get(&net).copied().unwrap_or(0);
+        if all >= MAX_OPEN || (mine >= MAX_OPEN_EACH && !ip.is_loopback()) {
+            return None;
+        }
+        m.insert(net, mine + 1);
+        Some(Held(self.clone(), net))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut m = self
+            .0
+             .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = m.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.1);
+            }
+        }
+    }
+}
+
 /// [`serve_tls`] until `stop`; the listener closes then, and connections
 /// already open finish on their own.
 pub async fn serve_tls_until(
@@ -137,14 +181,29 @@ pub async fn serve_tls_until(
 ) -> Result<()> {
     let acceptor = TlsAcceptor::from(cfg);
     let mut stop = std::pin::pin!(stop);
+    let open = Connections::default();
     loop {
         let (tcp, addr): (_, SocketAddr) = tokio::select! {
-            r = listener.accept() => r?,
+            r = listener.accept() => match r {
+                Ok(c) => c,
+                // One connection that failed, or no file descriptors left
+                // for now: neither ends the server.
+                Err(e) => {
+                    eprintln!("couldn't take a connection: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    continue;
+                }
+            },
             _ = &mut stop => return Ok(()),
+        };
+        // Past the limits it is closed at once.
+        let Some(held) = open.take(addr.ip()) else {
+            continue;
         };
         let acceptor = acceptor.clone();
         let app = app.clone();
         tokio::spawn(async move {
+            let _held = held;
             let Ok(Ok(stream)) =
                 tokio::time::timeout(std::time::Duration::from_secs(15), acceptor.accept(tcp))
                     .await

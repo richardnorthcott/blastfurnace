@@ -65,6 +65,39 @@ fn mentions_everyone(text: &str) -> bool {
         .any(|h| h == "everyone" || h == "here")
 }
 
+/// The most different people one post or comment may mention.
+pub const MAX_MENTIONS: usize = 100;
+/// How deep replies go.
+const MAX_DEPTH: i64 = 100;
+/// The most a branch copies: replies, and bytes of their words.
+const MAX_BRANCH_REPLIES: usize = 500;
+const MAX_BRANCH_BYTES: usize = 2 * 1024 * 1024;
+
+/// Whether a post or a comment has this id. The two share one set of ids
+/// (spec §2.4): `delete`, reactions and files name either.
+fn id_taken(c: &Connection, id: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM posts WHERE id = ?1) OR EXISTS(SELECT 1 FROM comments WHERE id = ?1)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// The role someone else last gave the account in this space, from the log:
+/// what they had before they left.
+fn last_role_given(c: &Connection, space: &str, account: &str) -> Result<Option<String>> {
+    Ok(c.query_row(
+        "SELECT json_extract(json, '$.event.op.role') FROM events
+         WHERE kind IN ('member_set', 'member_remove') AND kind = 'member_set'
+           AND json_extract(json, '$.event.op.account') = ?1
+           AND space = ?2 AND author != ?1
+         ORDER BY seq DESC LIMIT 1",
+        [account, space],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
 fn enum_str<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
@@ -731,6 +764,14 @@ fn apply(
         }
         Ok(())
     };
+    // Mentions are looked up and stored one by one, on every replica.
+    let few_mentions = |text: &str| -> Result<()> {
+        ensure!(
+            !host || text::mentions(text).len() <= MAX_MENTIONS,
+            "invalid: one post or comment can mention at most {MAX_MENTIONS} people"
+        );
+        Ok(())
+    };
     let (e2ee, epoch): (bool, i64) = if space_exists {
         c.query_row(
             "SELECT e2ee, mls_epoch FROM spaces WHERE id = ?1",
@@ -849,6 +890,13 @@ fn apply(
             )?;
             let manager = may("manage.members");
             chk(manager || self_join, "only space admins can add people")?;
+            // Leaving and coming back doesn't make a guest a member.
+            if host && self_join && !manager {
+                need(
+                    last_role_given(c, space, account)?.as_deref() != Some("guest"),
+                    "you were a guest here; ask a space admin to add you",
+                )?;
+            }
             // Someone who manages members through a custom role works
             // below their own highest role.
             if manager && !can_manage && !self_join {
@@ -863,6 +911,14 @@ fn apply(
                     || my_role == Some(Role::Owner),
                 "only an owner can make or change an owner",
             )?;
+            if current == Some(Role::Owner) && *role != Role::Owner {
+                let owners: i64 = c.query_row(
+                    "SELECT count(*) FROM members WHERE space = ?1 AND role = 'owner'",
+                    [space],
+                    |r| r.get(0),
+                )?;
+                need(owners > 1, "a space needs an owner")?;
+            }
             c.execute(
                 "INSERT INTO members(space, account, role, seq) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(space, account) DO UPDATE SET role = excluded.role",
@@ -914,7 +970,9 @@ fn apply(
             if mentions_everyone(&format!("{title}\n{body}")) {
                 chk(may("mention.everyone"), "you can't mention @everyone here")?;
             }
+            few_mentions(&format!("{title}\n{body}"))?;
             ensure!(post_row(c, post)?.is_none(), "post already exists");
+            need(!id_taken(c, post)?, "that id is already used")?;
             let card_json = card.as_ref().map(serde_json::to_string).transpose()?;
             c.execute(
                 "INSERT INTO posts(id, space, author, title, body, post_type, no_bump, created_at, seq,
@@ -935,10 +993,12 @@ fn apply(
         } => {
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
+            need(member, "you're not a member of this space")?;
             chk(
                 p.author == me || may("manage.posts"),
                 "only the author can edit a post",
             )?;
+            muted("post.create")?;
             if let Some(card) = card {
                 c.execute(
                     "UPDATE posts SET card = ?2 WHERE id = ?1",
@@ -955,8 +1015,15 @@ fn apply(
                     "INSERT OR IGNORE INTO versions(target, seq, title, body, at) VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![post, seq, old_title, old_body, ts],
                 )?;
+                let had = mentions_everyone(&format!("{old_title}\n{old_body}"));
                 let t = title.clone().unwrap_or(old_title);
                 let b = body.clone().unwrap_or(old_body);
+                let words = format!("{t}\n{b}");
+                few_mentions(&words)?;
+                need(
+                    had || may("mention.everyone") || !mentions_everyone(&words),
+                    "you can't mention @everyone here",
+                )?;
                 c.execute(
                     "UPDATE posts SET title = ?2, body = ?3, edited_at = ?4 WHERE id = ?1",
                     params![post, t, b, ts],
@@ -973,6 +1040,7 @@ fn apply(
         } => {
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
+            need(member, "you're not a member of this space")?;
             need(
                 p.author == me || can_check,
                 "only the author or a reviewer can resolve a post",
@@ -1022,7 +1090,9 @@ fn apply(
                     && (host_or_system_ok(comment_kind, my_role) || !host),
                 "forbidden: this kind of comment is for agents and integrations"
             );
+            few_mentions(body)?;
             ensure!(comment_row(c, comment)?.is_none(), "comment already exists");
+            need(!id_taken(c, comment)?, "that id is already used")?;
             let p = post_row(c, post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && !p.deleted, "no such post");
             let (path, depth, parent_author) = match parent {
@@ -1039,6 +1109,10 @@ fn apply(
                         comment_row(c, pid)?.ok_or_else(|| anyhow!("no such parent comment"))?;
                     ensure!(pr.post == *post, "parent is on another post");
                     ensure!(pr.deleted != 2, "that branch was moved to another post");
+                    need(
+                        pr.depth + 1 < MAX_DEPTH,
+                        "these replies are nested too deep; reply further up or branch",
+                    )?;
                     let n: i64 = c.query_row(
                         "UPDATE comments SET next_child = next_child + 1 WHERE id = ?1 RETURNING next_child",
                         [pid],
@@ -1077,7 +1151,14 @@ fn apply(
             let cr = comment_row(c, comment)?.ok_or_else(|| anyhow!("no such comment"))?;
             let p = post_row(c, &cr.post)?.ok_or_else(|| anyhow!("no such post"))?;
             ensure!(p.space == space && cr.deleted == 0, "no such comment");
+            need(member, "you're not a member of this space")?;
             need(cr.author == me, "only the author can edit a comment")?;
+            muted("comment.create")?;
+            few_mentions(body)?;
+            need(
+                may("mention.everyone") || !mentions_everyone(body) || mentions_everyone(&cr.body),
+                "you can't mention @everyone here",
+            )?;
             c.execute(
                 "INSERT OR IGNORE INTO versions(target, seq, body, at) VALUES (?1, ?2, ?3, ?4)",
                 params![comment, seq, cr.body, ts],
@@ -1101,6 +1182,7 @@ fn apply(
             muted("post.create")?;
             slowed()?;
             ensure!(post_row(c, new_post)?.is_none(), "post already exists");
+            need(!id_taken(c, new_post)?, "that id is already used")?;
             let src = post_row(c, from_post)?;
             let from = comment_row(c, from_comment)?;
             if host {
@@ -1117,6 +1199,16 @@ fn apply(
                             || from.as_ref().is_some_and(|f| f.author == me),
                         "only the comment's author, the post's author or an admin can move a branch",
                     )?;
+                    // Moving to another space takes other people's replies
+                    // out of this one, whose members aren't told.
+                    if src.space != space {
+                        need(
+                            perms_of(c, &src.space, me)?
+                                .unwrap_or_default()
+                                .contains("manage.posts"),
+                            "only someone who manages posts there can move a branch to another space; copy it instead",
+                        )?;
+                    }
                 }
                 let f = from.as_ref().ok_or_else(|| anyhow!("no such comment"))?;
                 ensure!(f.post == *from_post && f.deleted == 0, "no such comment");
@@ -1158,6 +1250,12 @@ fn apply(
                         ))
                     })?
                     .collect::<Result<_, _>>()?;
+                // Every replica copies these too.
+                need(
+                    rows.len() <= MAX_BRANCH_REPLIES
+                        && rows.iter().map(|r| r.5.len()).sum::<usize>() <= MAX_BRANCH_BYTES,
+                    "that branch has too many replies to copy (500, or 2 MB)",
+                )?;
                 let mut top = 0i64;
                 for (
                     id,
@@ -1174,6 +1272,7 @@ fn apply(
                 ) in &rows
                 {
                     let new_id = derived_id("c", &[new_post, id]);
+                    need(!id_taken(c, &new_id)?, "that id is already used")?;
                     let new_parent = parent
                         .as_ref()
                         .filter(|p| *p != from_comment)
@@ -1864,6 +1963,12 @@ fn apply(
                 let cr = comment_row(c, rc)?.ok_or_else(|| anyhow!("no such comment"))?;
                 ensure!(cr.post == *post, "the comment is on another post");
             }
+            if let (true, Some(_), Some(rc)) = (host, result_comment, request_comment) {
+                need(
+                    comment_row(c, rc)?.is_some_and(|cr| cr.post == *post),
+                    "the comment is on another post",
+                )?;
+            }
             let existing: Option<(String, String, String, String, Option<String>)> = c
                 .query_row(
                     "SELECT space, agent, requested_by, state, node FROM runs WHERE id = ?1",
@@ -1872,6 +1977,14 @@ fn apply(
                 )
                 .optional()?;
             let new_state = enum_str(state);
+            // Agents work on members' own machines and accounts, so a guest
+            // doesn't start one, try one again or say where it works.
+            if my_role == Some(Role::Guest) {
+                need(
+                    existing.is_some() && *state != RunState::Queued && node.is_none(),
+                    "guests can't start agents here",
+                )?;
+            }
             let dev = ev.device.as_str();
             let old_node = existing.as_ref().and_then(|e| e.4.clone());
             let moving = node.is_some() && *node != old_node;
@@ -2240,6 +2353,7 @@ fn apply(
         Op::Delete { target } => {
             if let Some(p) = post_row(c, target)? {
                 ensure!(p.space == space, "no such post");
+                need(member, "you're not a member of this space")?;
                 let allowed = p.author == me
                     || may("manage.posts")
                     || (may("moderate.ban") && banned(c, space, &p.author)?);
@@ -2254,8 +2368,9 @@ fn apply(
                     .query_map([target], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
                 for id in ids.iter().chain(std::iter::once(target)) {
-                    erase(c, id, &s.id)?;
+                    erase(c, space, id, &s.id)?;
                 }
+                erased(c)?;
                 c.execute(
                     "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE post = ?1",
                     [target],
@@ -2268,6 +2383,7 @@ fn apply(
             } else if let Some(cr) = comment_row(c, target)? {
                 let p = post_row(c, &cr.post)?.ok_or_else(|| anyhow!("no such post"))?;
                 ensure!(p.space == space, "no such comment");
+                need(member, "you're not a member of this space")?;
                 let allowed = cr.author == me
                     || may("manage.posts")
                     || (may("moderate.ban") && banned(c, space, &cr.author)?);
@@ -2277,7 +2393,8 @@ fn apply(
                     "UPDATE comments SET deleted = 1, body = '', card = NULL WHERE id = ?1",
                     [target],
                 )?;
-                erase(c, target, &s.id)?;
+                erase(c, space, target, &s.id)?;
+                erased(c)?;
                 out.post = Some(cr.post);
             } else {
                 bail!("nothing to delete");
@@ -2509,6 +2626,12 @@ fn apply(
                         )?;
                     }
                     ModAction::Ban if target_in => all(
+                        outranks(c, space, me, a)?,
+                        "you can only moderate people below your highest role",
+                    )?,
+                    // The host only: logs from before have people lifting
+                    // their own.
+                    ModAction::Untimeout => need(
                         outranks(c, space, me, a)?,
                         "you can only moderate people below your highest role",
                     )?,
@@ -2940,33 +3063,47 @@ fn backs_redactions(c: &Connection, delete: &str, allowed: bool) -> Result<()> {
     Ok(())
 }
 
+/// After [`erase`]: what was opened of redacted entries goes too. A delete
+/// may have redacted them just now, or before (a post's delete after one of
+/// its comment's).
+fn erased(c: &Connection) -> Result<()> {
+    c.execute(
+        "DELETE FROM opened WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = opened.id AND e.redacted = 1)",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Remove every trace of a deleted item's content: search, mentions,
-/// earlier versions and reactions. `by` is the delete's event id.
-fn erase(c: &Connection, id: &str, by: &str) -> Result<()> {
+/// earlier versions and reactions. `by` is the delete's event id. Only
+/// entries of the delete's own space: an id is the author's choice, so
+/// another space could have named one of its things the same. Each part
+/// looks its entries up in an index (schema 21).
+fn erase(c: &Connection, space: &str, id: &str, by: &str) -> Result<()> {
     // The log keeps the event's structure but not its words (spec §4.6),
     // and notes which delete redacted it, so replicas can check that.
-    c.execute(
-        "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
-             json = json_remove(
-                 json_replace(json, '$.event.op.body', ?3, '$.event.op.title', ?3),
-                 '$.event.op.card', '$.event.e2ee')
-         WHERE (kind IN ('post_create', 'post_edit') AND json_extract(json, '$.event.op.post') = ?1)
-            OR (kind IN ('comment_create', 'comment_edit') AND json_extract(json, '$.event.op.comment') = ?1)",
-        params![id, by, REDACTED],
-    )?;
+    for entries in [
+        "kind IN ('post_create', 'post_edit') AND json_extract(json, '$.event.op.post') = ?1",
+        "kind IN ('comment_create', 'comment_edit') AND json_extract(json, '$.event.op.comment') = ?1",
+    ] {
+        c.execute(
+            &format!(
+                "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
+                     json = json_remove(
+                         json_replace(json, '$.event.op.body', ?3, '$.event.op.title', ?3),
+                         '$.event.op.card', '$.event.e2ee')
+                 WHERE {entries} AND space = ?4"
+            ),
+            params![id, by, REDACTED, space],
+        )?;
+    }
     // A file's name is words too; the file itself goes from the host when
     // nothing else holds it.
     c.execute(
         "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
              json = json_replace(json, '$.event.op.file.name', ?3)
-         WHERE kind = 'attach' AND json_extract(json, '$.event.op.target') = ?1",
-        params![id, by, REDACTED],
-    )?;
-    // The delete may have redacted it just now, or before (a post's delete
-    // after one of its comment's).
-    c.execute(
-        "DELETE FROM opened WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = opened.id AND e.redacted = 1)",
-        [],
+         WHERE kind = 'attach' AND json_extract(json, '$.event.op.target') = ?1 AND space = ?4",
+        params![id, by, REDACTED, space],
     )?;
     fts_drop(c, id)?;
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;

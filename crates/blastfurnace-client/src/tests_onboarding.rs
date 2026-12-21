@@ -1280,8 +1280,11 @@ fn agents_and_connectors_let_nobody_in() {
         "register",
         "invite",
     ] {
-        assert!(crate::mcp::PERSON_ONLY.contains(&a), "{a}");
-        assert!(crate::actions::ACTIONS.iter().any(|(n, _)| *n == a), "{a}");
+        assert!(crate::capability::never(a), "{a}");
+        assert!(
+            crate::actions::ACTIONS.iter().any(|(n, _, _)| *n == a),
+            "{a}"
+        );
     }
     // The server refuses them too, whatever their client does.
     let sv = server();

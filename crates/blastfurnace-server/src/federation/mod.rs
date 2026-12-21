@@ -1105,7 +1105,11 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
     let agent = s.meta_get("fed_agent")?;
     let company_of_target = |t: &str| home_of(s, t);
     match &ev.event.op {
-        Op::MemberSet { account, .. } => {
+        Op::MemberSet { account, role } => {
+            ensure!(
+                mine.is_none() || *role <= blastfurnace_proto::Role::Member,
+                "forbidden: only the host's admins make reviewers and admins in a shared space"
+            );
             ensure!(
                 account != "a_furnace",
                 "forbidden: the server's bot can't join a space shared with other companies"
@@ -1143,28 +1147,110 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
                 );
             }
         }
-        Op::SpaceUpdate { .. } if mine.is_some() => {
-            bail!("forbidden: only the host's admins change a shared space")
+        Op::Branch { from_post, .. } => {
+            // Partners make the copy from their own store, so the thread
+            // has to be one they all have; else the replies to it can't
+            // be placed there, and nothing after them either.
+            let from: Option<String> = s
+                .conn()
+                .query_row("SELECT space FROM posts WHERE id = ?1", [from_post], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            ensure!(
+                from.as_deref() == Some(space.as_str()),
+                "forbidden: in a space shared with other companies, branch only from its own threads"
+            );
+            for l in links_where(
+                s,
+                "space = ?1 AND role = 'host' AND state = 'active'",
+                &[space],
+            )? {
+                ensure!(
+                    post_visible(s, from_post, l.backfill_from, 0)?,
+                    "forbidden: that thread is from before the space was shared, so a partner doesn't have it"
+                );
+            }
+        }
+        Op::Attach {
+            target, on: false, ..
+        } if mine.is_some() => {
+            let owner = author_of(s, target)?;
+            ensure!(
+                owner.map(|o| home_of(s, &o)).transpose()?.flatten() == mine,
+                "forbidden: moderating another company's words is the host's"
+            );
+        }
+        // A partner's admin runs their own people and agents, not the
+        // host's: a run is theirs when they asked for it or it is their agent's.
+        Op::RunSet { run, agent, .. } if mine.is_some() => {
+            let by: Option<String> = s
+                .conn()
+                .query_row("SELECT requested_by FROM runs WHERE id = ?1", [run], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let ours = |a: &str| -> Result<bool> { Ok(home_of(s, a)? == mine) };
+            ensure!(
+                by.is_none_or(|b| ours(&b).unwrap_or(false)) || ours(agent)?,
+                "forbidden: another company's runs are theirs to change"
+            );
         }
         Op::Delete { target } | Op::PostEdit { post: target, .. } if mine.is_some() => {
-            let owner: Option<String> = s
-                .conn()
-                .query_row(
-                    "SELECT author FROM posts WHERE id = ?1 UNION ALL SELECT author FROM comments WHERE id = ?1",
-                    [target],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(o) = owner {
+            if let Some(o) = author_of(s, target)? {
                 ensure!(
                     home_of(s, &o)? == mine,
                     "forbidden: moderating another company's words is the host's"
                 );
             }
         }
+        // The rest of what a partner's people do every day. Whatever isn't
+        // named (roles, moderation, the space's fields and policies, and
+        // operations added later) is the host's.
+        Op::PostCreate { .. }
+        | Op::PostSetState { .. }
+        | Op::CommentCreate { .. }
+        | Op::CommentEdit { .. }
+        | Op::TaskSet { .. }
+        | Op::React { .. }
+        | Op::Attach { .. }
+        | Op::NodeSet { .. }
+        | Op::RunSet { .. }
+        | Op::RunReview { .. }
+        | Op::RunArtifacts { .. }
+        | Op::RunCheck { .. }
+        | Op::RunSandbox { .. }
+        | Op::GoalSet { .. }
+        | Op::GoalLink { .. }
+        | Op::ListSet { .. }
+        | Op::ListItemSet { .. }
+        | Op::PollSet { .. }
+        | Op::PollVote { .. }
+        | Op::TimeSet { .. }
+        | Op::TimeDelete { .. }
+        | Op::CommissionSet { .. }
+        | Op::CommissionRun { .. }
+        | Op::CommissionReview { .. }
+        | Op::MlsCommit { .. }
+        | Op::Delete { .. }
+        | Op::PostEdit { .. } => {}
+        _ if mine.is_some() => {
+            bail!("forbidden: only the host's admins change a shared space")
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// Who wrote a post or comment.
+fn author_of(s: &Store, id: &str) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT author FROM posts WHERE id = ?1 UNION ALL SELECT author FROM comments WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 // MARK: what a partner may read

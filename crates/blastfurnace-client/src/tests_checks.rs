@@ -180,6 +180,7 @@ fn agents_record_checks_with_video_evidence_and_people_review_them() {
                 "params": {"name": "record_check", "arguments": {"run": run, "name": "cargo test",
                     "kind": "test", "status": "pass", "command": "cargo test -j2",
                     "counts": {"passed": 41, "failed": 0, "skipped": 2}}}}),
+        &Default::default(),
     )
     .unwrap();
     assert_ne!(called["result"]["isError"], true, "{called}");

@@ -9,6 +9,38 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **The database key can be kept away from the database**: the macOS
+  Keychain, a systemd credential, a Docker secret or another file, or
+  wrapped by AWS, Google or Azure (`--db-key`, `key move`). The dashboard
+  warns while the key is in the data folder.
+- **Backups with a key of their own** (`backup make`, `verify`,
+  `restore`), made while the server runs and checked down to every event's
+  signature.
+- **Fixes from the review of 2026-12-21**
+  (`docs/security/REVIEW-2026-12-21.md`): the client, the permission
+  engine, the integrations and standing up to overload. What may need a
+  change where you run it:
+  - Forges, calendars, Radicle seeds, T3 Code and remote MCP servers on
+    your own network must be listed in `outbound_lan_allow`; repository
+    addresses can't carry a user name.
+  - A worker takes other people's runs only in the spaces named with
+    `space=` (now a list), gives a policy's variables only when named with
+    `credentials=`, and has its own `min_isolation` (`account`). `repos` in
+    `acp.json` match a space's id only.
+  - Linking a Slack channel needs a server admin, or a confirmed Slack
+    identity that is in the channel; a Teams channel a server admin.
+  - Engine migration 21 adds indexes to the log.
+- **What an MCP connection may do is a permission.** Every client action
+  declares its capabilities; one that declares none doesn't compile. Over
+  MCP a connection may read and post in its spaces; changing tasks, reading
+  or changing code, starting agents, acting in other tools and managing a
+  space need a person's grant (boxes on the sign-in page,
+  `connector_grants`, or `blastfurnace mcp grant=…`); local files,
+  commands, credentials, administrators and accounts are never given to a
+  connector. **Connectors that exist now start with reading and posting
+  only**, and a local `blastfurnace mcp` needs `grant=` for the rest. New
+  actions `connector_permissions` and `connector_grants`; routes
+  `PUT /v1/connectors/{id}/grants` and `GET /v1/connectors/permissions`.
 - **No first-come admin.** The first account registered no longer becomes
   the server admin. A new server waits for setup: it listens on loopback
   only (Tailscale, `--https-listen`, Bonjour and a non-loopback `--listen`
@@ -46,11 +78,18 @@ All notable changes are recorded here. The format follows
   and its branch is fetched back into the checkout's repository as data; a
   run with no isolation gets a `git worktree`. `run_sandbox` gains
   `worktree: {kind, branch, base, dirty, ahead, removed?}` (engine
-  migration 21), shown on runs; the node's owner also sees `path`. New
+  migration 22), shown on runs; the node's owner also sees `path`. New
   action `worktree_remove {run, discard?}`, on the node only, refuses to
   lose work. `worktrees.json` on the node sets checkouts for `command=`
   workers, the base, a setup command, tidying, and whether
   `.worktreeinclude` is followed (off by default).
+- **OpenCode with isolation on**: `loopback` in `acp.json` lets an agent
+  reach a helper of its own on localhost (macOS). `model` and `options`
+  choose an ACP agent's session options, and `spend` records what it says
+  a run cost.
+- **Alerts from Dash0** (`space_hooks.dash0`): `space_hook_create` with
+  `kind: dash0` makes a hook a Dash0 webhook sends to, with one post per
+  issue that follows it until it ends.
 - **Sandboxes for agent runs** (`sandboxes`): `agent_start` with `sandbox`
   runs each agent in a machine of its own, a container on a node or a
   cloud machine on Boat, deleted at the end; limits are checked before

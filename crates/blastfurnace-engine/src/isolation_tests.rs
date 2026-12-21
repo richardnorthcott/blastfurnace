@@ -336,7 +336,7 @@ fn a_run_from_before_working_copies_is_still_there_after_the_upgrade() {
     s.conn
         .execute_batch(
             "ALTER TABLE run_sandboxes DROP COLUMN worktree;
-             UPDATE meta SET v = '20' WHERE k = 'schema';",
+             UPDATE meta SET v = '21' WHERE k = 'schema';",
         )
         .unwrap();
     crate::schema::migrate(&s.conn).unwrap();

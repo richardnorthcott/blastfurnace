@@ -348,21 +348,35 @@ pub fn remove_feed(s: &Store, account: &str, id: &str) -> Result<()> {
     db::audit(s, account, "calendar_removed", id)
 }
 
+/// The largest calendar read.
+const MAX_CALENDAR: usize = 32 * 1024 * 1024;
+
 async fn fetch(
-    http: &reqwest::Client,
+    lan: &crate::outbound::Lan,
     kind: &str,
     url: &str,
     user: &str,
     pass: &str,
 ) -> Result<Vec<Occurrence>> {
     let (from, to) = (today() - PAST_DAYS, today() + AHEAD_DAYS);
-    let auth = |rb: reqwest::RequestBuilder| {
-        if user.is_empty() {
-            rb
-        } else {
-            rb.basic_auth(user, Some(pass))
+    // An address on this network was a server admin's (see `add_feed`);
+    // that host is let through, whatever else it leads to isn't.
+    let own;
+    let lan = match reqwest::Url::parse(url) {
+        Ok(u) if local_host(&u) => {
+            own = crate::outbound::Lan::from_urls([], [url]);
+            &own
         }
+        _ => lan,
     };
+    let limit = Duration::from_secs(60);
+    let auth = (!user.is_empty()).then(|| {
+        use base64::Engine;
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+        )
+    });
     let texts: Vec<String> = if kind == "caldav" {
         let z = |d: i64| {
             format!(
@@ -381,23 +395,30 @@ async fn fetch(
             z(from),
             z(to)
         );
-        let rb = http
+        let mut rb = crate::outbound::client_for(url, lan, limit)
+            .await?
             .request(reqwest::Method::from_bytes(b"REPORT")?, url)
             .header("Depth", "1")
             .header("Content-Type", "application/xml; charset=utf-8")
             .body(body);
-        let r = auth(rb).send().await?;
+        if let Some(a) = &auth {
+            rb = rb.header("authorization", a);
+        }
+        let r = rb.send().await?;
         let status = r.status();
-        let text = r.text().await?;
+        let text = crate::outbound::read_capped(r, MAX_CALENDAR).await?;
+        let text = String::from_utf8_lossy(&text).into_owned();
         if !status.is_success() {
             bail!("the calendar server said {status}");
         }
         ical::caldav_bodies(&text)
     } else {
-        let r = auth(http.get(url)).send().await?;
+        let auth = auth.as_deref().map(|a| ("authorization", a));
+        let r = crate::outbound::get_following(url, auth, lan, limit, 5).await?;
         let status = r.status();
         ensure!(status.is_success(), "the calendar link said {status}");
-        let text = r.text().await?;
+        let text = crate::outbound::read_capped(r, MAX_CALENDAR).await?;
+        let text = String::from_utf8_lossy(&text).into_owned();
         ensure!(
             text.contains("BEGIN:VCALENDAR"),
             "that link isn't an iCalendar file"
@@ -427,19 +448,14 @@ pub async fn refresh(srv: &Shared, only: Option<String>) {
             Ok(v)
         })
         .unwrap_or_default();
-    let Ok(http) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("Blastfurnace calendar")
-        .build()
-    else {
-        return;
-    };
+    let lan = srv
+        .with_store(|s| Ok(crate::outbound::Lan::of(s)))
+        .unwrap_or_default();
     for (id, kind, url, user, pass) in list {
         if only.as_ref().is_some_and(|o| *o != id) {
             continue;
         }
-        let got = fetch(&http, &kind, &url, &user, &pass).await;
+        let got = fetch(&lan, &kind, &url, &user, &pass).await;
         let _ = srv.with_store(|s| {
             let tx = s.conn().unchecked_transaction()?;
             match &got {
