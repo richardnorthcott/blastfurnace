@@ -2149,7 +2149,7 @@ mod newer_tests {
     fn a_partner_stops_at_an_entry_it_cant_read() {
         let dir = tempfile::tempdir().unwrap();
         let srv = discovery_tests::server(dir.path(), "beta");
-        srv.with_store(|s| check(s)).unwrap();
+        srv.with_store(check).unwrap();
     }
 
     fn check(s: &mut Store) -> Result<()> {

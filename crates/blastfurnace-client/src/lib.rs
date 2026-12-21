@@ -234,8 +234,12 @@ pub struct Client {
     /// Makes this client an older one, in tests: for an op it isn't to know,
     /// answers whether it knows the kind (and not some member of it).
     #[cfg(test)]
-    pub(crate) older: Mutex<Option<fn(&Value) -> Option<bool>>>,
+    pub(crate) older: Mutex<Option<Older>>,
 }
+
+/// See [`Client::older`].
+#[cfg(test)]
+pub(crate) type Older = fn(&Value) -> Option<bool>;
 
 const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS outbox(
     id TEXT PRIMARY KEY,
