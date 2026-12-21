@@ -90,7 +90,20 @@ impl Store {
         )?;
         let s = Self { conn };
         schema::migrate(&s.conn)?;
+        s.conn
+            .execute_batch("CREATE TEMP TABLE IF NOT EXISTS lent_runs(run TEXT PRIMARY KEY);")?;
         Ok(s)
+    }
+
+    /// Lets a guest ask for this one new run: the server has checked that
+    /// someone lends them their own AI for it, naming them. Kept only while
+    /// this store is open, and used up by the run.
+    pub fn lend_run(&self, run: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO temp.lent_runs(run) VALUES (?1)",
+            [run],
+        )?;
+        Ok(())
     }
 
     /// Re-encrypt the database under a new key.

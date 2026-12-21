@@ -678,8 +678,9 @@ time it ran on this device, empty until then.
 **An agent with a helper on localhost.** A run held to some hosts
 (`ai_only` or named hosts) can normally reach only the node's host filter.
 With `loopback: true`, on macOS, it may also listen and connect on
-localhost, except to every port something was already listening on when
-the run started. A service started on this Mac while the run goes on is
+localhost: on the ports macOS gives a program that asks for any (49152 and
+up), but for those something was already listening on when the run started.
+Such a run takes about five seconds longer to start. A service started on this Mac while the run goes on is
 reachable, and the run says so in `enforced.gaps`. With `network: "none"`
 localhost stays shut, so such an agent won't start.
 

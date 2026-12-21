@@ -54,7 +54,7 @@ impl Backend for SandboxExec {
         // the network open it is already, and with none it stays shut.
         let open_loopback = plan.loopback && proxy.is_some();
         let taken = match open_loopback {
-            true => listening()?,
+            true => taken()?,
             false => vec![],
         };
         let text = profile(plan, proxy, &taken)?;
@@ -116,35 +116,35 @@ fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// The TCP ports something on this Mac listens on, whoever runs it.
-fn listening() -> Result<Vec<u16>> {
-    let out = Command::new("/usr/sbin/netstat")
-        .args(["-an", "-p", "tcp"])
-        .env_clear()
-        .output()
-        .context("couldn't list this Mac's listening ports")?;
-    anyhow::ensure!(
-        out.status.success(),
-        "couldn't list this Mac's listening ports"
-    );
-    Ok(listening_in(&String::from_utf8_lossy(&out.stdout)))
-}
+/// Where the ports start that macOS gives a listener that asks for any.
+const EPHEMERAL: u16 = 49152;
 
-/// From `netstat -an -p tcp`: `tcp4 0 0 127.0.0.1.8640 *.* LISTEN`.
-pub(crate) fn listening_in(text: &str) -> Vec<u16> {
-    let mut l: Vec<u16> = text
-        .lines()
-        .map(|l| l.split_whitespace().collect::<Vec<_>>())
-        .filter(|w| w.first().is_some_and(|p| p.starts_with("tcp")) && w.contains(&"LISTEN"))
-        .filter_map(|w| w.get(3)?.rsplit_once('.')?.1.parse().ok())
+/// The ports from [`EPHEMERAL`] up that something on this Mac has, whoever
+/// runs it, at any of its addresses, in order: the ones that can't be bound.
+/// `netstat` says nothing, and no error, when a program Apple hasn't signed
+/// starts it (macOS 27), and `lsof` leaves out other accounts'.
+pub(crate) fn taken() -> Result<Vec<u16>> {
+    use socket2::{Domain, Socket, Type};
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    let free = |p: u16| -> std::io::Result<()> {
+        let s = Socket::new(Domain::IPV4, Type::STREAM, None)?;
+        s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, p)).into())?;
+        let s = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+        s.set_only_v6(true)?;
+        s.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, p)).into())
+    };
+    let l: Vec<u16> = (EPHEMERAL..=u16::MAX)
+        .filter(|p| free(*p).is_err())
         .collect();
-    l.sort_unstable();
-    l.dedup();
-    l
+    anyhow::ensure!(
+        l.len() < usize::from(u16::MAX - EPHEMERAL),
+        "couldn't find a free port on localhost for the agent's helper"
+    );
+    Ok(l)
 }
 
 /// The run's profile. `taken` are the ports of localhost it may not reach
-/// when its agent has loopback opened.
+/// when its agent has loopback opened, in order.
 pub fn profile(plan: &Plan, proxy: Option<u16>, taken: &[u16]) -> Result<String> {
     let checkout = real(&plan.checkout);
     let home = real(&plan.home);
@@ -220,9 +220,21 @@ pub fn profile(plan: &Plan, proxy: Option<u16>, taken: &[u16]) -> Result<String>
                 "; Network: only the host filter.\n(deny network*)\n"
             )?;
             if plan.loopback {
-                s.push_str("; ...and the agent's own helper on localhost, not what listened before.\n(allow network-bind (local tcp \"localhost:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n(allow network-outbound (remote tcp \"localhost:*\"))\n");
-                for p in taken {
-                    writeln!(s, "(deny network-outbound (remote tcp \"localhost:{p}\"))")?;
+                s.push_str("; ...and the agent's own helper on localhost, not what listened before.\n(allow network-bind (local tcp \"localhost:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n");
+                // Each port by itself: next to a rule for "localhost:*",
+                // sandbox-exec misses about half of the rules for single
+                // ports, so "all but these" can't be said that way. A port
+                // the system picks for a listener is one of these.
+                let free: Vec<u16> = (EPHEMERAL..=u16::MAX)
+                    .filter(|p| taken.binary_search(p).is_err())
+                    .collect();
+                // It takes no more than a few thousand in one rule.
+                for some in free.chunks(200) {
+                    s.push_str("(allow network-outbound");
+                    for p in some {
+                        write!(s, " (remote tcp \"localhost:{p}\")")?;
+                    }
+                    s.push_str(")\n");
                 }
             }
             // Last, so nothing above closes it.

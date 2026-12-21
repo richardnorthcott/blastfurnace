@@ -32,12 +32,15 @@ pub struct Attached {
 /// each finds its entries by an index (schema 21).
 pub(crate) fn live(space: bool, post: bool, file: bool) -> String {
     let mut only = String::new();
+    let mut from = "events e";
     if space {
         only += " AND e.space = ?1";
     }
     if post {
-        only += " AND json_extract(e.json, '$.event.op.target') IN
-            (SELECT ?2 UNION ALL SELECT id FROM comments WHERE post = ?2)";
+        // The post and its comments first, then their entries by the index.
+        from = "(SELECT ?2 AS id UNION ALL SELECT id FROM comments WHERE post = ?2) t
+     CROSS JOIN events e";
+        only += " AND json_extract(e.json, '$.event.op.target') = t.id";
     }
     if file {
         only += " AND json_extract(e.json, '$.event.op.file.id') = ?3";
@@ -47,7 +50,7 @@ pub(crate) fn live(space: bool, post: bool, file: bool) -> String {
        coalesce((SELECT c.post FROM comments c
                  WHERE c.id = json_extract(e.json, '$.event.op.target')),
                 json_extract(e.json, '$.event.op.target')) AS post
-FROM events e
+FROM {from}
 WHERE e.kind = 'attach' AND e.redacted = 0
   AND json_extract(e.json, '$.event.op.on') = 1
   AND (?1 IS NULL OR 1) AND (?2 IS NULL OR 1) AND (?3 IS NULL OR 1){only}

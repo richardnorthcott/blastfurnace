@@ -351,33 +351,44 @@ fn sandbox_exec_profile_text() {
 /// connects, not even to 127.0.0.1; with `ai_only`, only the host filter.
 #[test]
 fn a_helper_on_localhost_only_when_asked_and_never_what_listened_before() {
-    assert_eq!(
-        macos::listening_in(
-            "Active Internet connections (including servers)\n\
-             tcp4  0  0  127.0.0.1.8640   *.*              LISTEN\n\
-             tcp6  0  0  *.5000           *.*              LISTEN\n\
-             tcp6  0  0  ::1.8640         *.*              LISTEN\n\
-             tcp4  0  0  10.0.0.2.52011   1.2.3.4.443      ESTABLISHED\n"
-        ),
-        [5000, 8640]
-    );
+    // Whatever address something listens at, and however it asked for it.
+    let held = [
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        std::net::TcpListener::bind("0.0.0.0:0").unwrap(),
+        std::net::TcpListener::bind("[::1]:0").unwrap(),
+        std::net::TcpListener::bind("[::]:0").unwrap(),
+    ];
+    let found = macos::taken().unwrap();
+    for l in &held {
+        assert!(found.contains(&l.local_addr().unwrap().port()), "{l:?}");
+    }
+    assert!(found.is_sorted());
     let d = tempfile::tempdir().unwrap();
     let mut pl = plan(d.path(), &d.path().join("home"), Policy::default());
     pl.policy.network = Some(Network::Named(NetworkKind::AiOnly));
     let shut = macos::profile(&pl, Some(4242), &[8640]).unwrap();
     assert!(!shut.contains("localhost:*"), "{shut}");
     pl.loopback = true;
-    let p = macos::profile(&pl, Some(4242), &[4242, 8640]).unwrap();
-    let at = |t: &str| p.find(t).unwrap_or_else(|| panic!("no {t} in {p}"));
-    // The last rule that matches counts.
-    assert!(
-        at("(allow network-outbound (remote tcp \"localhost:*\"))")
-            < at("(deny network-outbound (remote tcp \"localhost:8640\"))")
-    );
-    assert!(
-        at("(deny network-outbound (remote tcp \"localhost:4242\"))")
-            < at("(allow network-outbound (remote tcp \"localhost:4242\"))")
-    );
+    let p = macos::profile(&pl, Some(4242), &[8640, 50000, 65535]).unwrap();
+    // Only single ports: with "localhost:*" beside them they aren't exact.
+    assert!(!p.contains("(remote tcp \"localhost:*\")"));
+    for (port, open) in [
+        (4242, true),
+        (49152, true),
+        (49999, true),
+        (65534, true),
+        (8640, false),
+        (4096, false),
+        (49151, false),
+        (50000, false),
+        (65535, false),
+    ] {
+        assert_eq!(
+            p.contains(&format!("(remote tcp \"localhost:{port}\")")),
+            open,
+            "{port}"
+        );
+    }
     // No network is no network.
     pl.policy.network = Some(Network::Named(NetworkKind::None));
     assert!(!macos::profile(&pl, None, &[])
@@ -396,9 +407,15 @@ fn a_helper_on_localhost_really_works() {
     let root_path = root.path().canonicalize().unwrap();
     let co = root_path.join("checkout");
     std::fs::create_dir_all(&co).unwrap();
-    let before = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let taken = before.local_addr().unwrap().port();
-    std::thread::spawn(move || for _ in before.incoming() {});
+    // Many: sandbox-exec has been seen to hold some ports and not others.
+    let before: Vec<_> = (0..40)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let taken = before
+        .iter()
+        .map(|l| l.local_addr().unwrap().port().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
     // A port that's free now, for the helper.
     let own = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -409,7 +426,7 @@ fn a_helper_on_localhost_really_works() {
         "/usr/bin/nc -l 127.0.0.1 {own} >/dev/null 2>&1 & h=$!; r=helper-blocked; \
          for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/nc -z -w 2 127.0.0.1 {own} 2>/dev/null && r=helper-works && break; sleep 0.5; done; echo $r; \
          kill $h 2>/dev/null; \
-         (/usr/bin/nc -z -w 2 127.0.0.1 {taken}) 2>/dev/null && echo reached-another || echo others-blocked"
+         for p in {taken}; do /usr/bin/nc -z -w 2 127.0.0.1 $p 2>/dev/null && echo reached-another; done; echo others-tried"
     );
     for (loopback, helper) in [(true, "helper-works"), (false, "helper-blocked")] {
         let mut pl = plan(
@@ -429,7 +446,9 @@ fn a_helper_on_localhost_really_works() {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stdout).to_string();
         assert!(
-            said.contains(helper) && said.contains("others-blocked"),
+            said.contains(helper)
+                && said.contains("others-tried")
+                && !said.contains("reached-another"),
             "loopback {loopback}: {said} {}",
             String::from_utf8_lossy(&out.stderr)
         );

@@ -990,6 +990,8 @@ pub fn borrow(srv: &Server, s: &mut Store, borrower: &str, b: BorrowB) -> Result
         card: Some(card),
     });
     let run = new_id("r");
+    // A guest the lender names may borrow; guests start no other runs.
+    s.lend_run(&run)?;
     ops.push(Op::RunSet {
         run: run.clone(),
         post: post.clone(),

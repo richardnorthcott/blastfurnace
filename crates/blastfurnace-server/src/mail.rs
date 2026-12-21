@@ -3453,7 +3453,7 @@ pub fn outbox(s: &Store, actor: &str, space: &str, limit: i64) -> Result<Value> 
 /// after new events, and when woken.
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut rx = srv.seq.subscribe();
+        let mut rx = srv.stir.subscribe();
         loop {
             let seen = WAKES.load(std::sync::atomic::Ordering::SeqCst);
             let s2 = srv.clone();

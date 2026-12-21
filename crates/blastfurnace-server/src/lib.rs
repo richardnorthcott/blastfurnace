@@ -141,7 +141,11 @@ type Buckets = HashMap<(&'static str, IpAddr), (Instant, u32)>;
 pub struct Server {
     store: Mutex<Store>,
     pub(crate) bot: db::Bot,
+    /// The log's newest entry, for clients waiting for news.
     seq: watch::Sender<i64>,
+    /// Something was done, in the log or beside it (a queued workflow
+    /// trigger, a sandbox to start): wakes this server's own work.
+    pub(crate) stir: watch::Sender<()>,
     pub config: Config,
     limiter: Mutex<Buckets>,
     pub(crate) dht: Mutex<Option<dht::State>>,
@@ -176,6 +180,7 @@ impl Server {
             store: Mutex::new(store),
             bot,
             seq,
+            stir: watch::channel(()).0,
             config,
             limiter: Mutex::new(HashMap::new()),
             dht: Mutex::new(None),
@@ -233,6 +238,7 @@ impl Server {
     }
 
     fn notify(&self) {
+        self.stir.send_replace(());
         if let Ok(last) = self.with_store(|s| s.last_seq()) {
             // Only news wakes the waiting clients; each wake makes all of
             // them read the log.

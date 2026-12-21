@@ -1429,7 +1429,7 @@ pub fn forget_unattached(s: &Store, id: &str) -> Result<bool> {
 /// don't outlive it.
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut rx = srv.seq.subscribe();
+        let mut rx = srv.stir.subscribe();
         let mut last_delete = -1i64;
         let mut last_sweep = 0i64;
         loop {

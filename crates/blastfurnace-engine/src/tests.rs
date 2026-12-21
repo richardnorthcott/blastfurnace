@@ -185,17 +185,16 @@ fn branch_copy_and_move() {
     s.host_apply(&ken.ev("s_a", comment("c_3", "p_1", Some("c_2"), "follow-up")))
         .unwrap();
 
-    s.host_apply(&ken.ev(
-        "s_b",
-        Op::Branch {
-            new_post: "p_2".into(),
-            from_post: "p_1".into(),
-            from_comment: "c_1".into(),
-            title: "Pricing".into(),
-            mode: BranchMode::Move,
-        },
-    ))
-    .unwrap();
+    // Out of the space takes someone who manages posts there.
+    let away = Op::Branch {
+        new_post: "p_2".into(),
+        from_post: "p_1".into(),
+        from_comment: "c_1".into(),
+        title: "Pricing".into(),
+        mode: BranchMode::Move,
+    };
+    assert!(s.host_apply(&ken.ev("s_b", away.clone())).is_err());
+    s.host_apply(&aiko.ev("s_b", away)).unwrap();
     let new = s.tree(&ken.id, "p_2", None, None).unwrap();
     assert_eq!(new.body, "pricing question");
     assert_eq!(new.comments.len(), 2);
@@ -1506,6 +1505,8 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP INDEX events_post; DROP INDEX events_comment; DROP INDEX events_attach_target;
+             DROP INDEX events_attach_file; DROP INDEX events_member; DROP INDEX events_author;
              DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE spaces DROP COLUMN slow_mode;
              DROP TABLE mls_roster;
@@ -1558,6 +1559,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP INDEX events_post; DROP INDEX events_comment; DROP INDEX events_attach_target;
+             DROP INDEX events_attach_file; DROP INDEX events_member; DROP INDEX events_author;
              DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
@@ -1591,6 +1594,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
              DROP TABLE run_checks; DROP TABLE run_check_files; ALTER TABLE runs DROP COLUMN review_point;
              DROP TABLE commissions; DROP TABLE commission_runs; ALTER TABLE runs DROP COLUMN state_seq;
              DROP TABLE kept; DROP TABLE opened; DROP TABLE kept_marks; DROP TABLE kept_words;
+             DROP INDEX events_post; DROP INDEX events_comment; DROP INDEX events_attach_target;
+             DROP INDEX events_attach_file; DROP INDEX events_member; DROP INDEX events_author;
              DROP TABLE run_sandboxes; DROP TABLE fts_rows; DROP TABLE agent_policies; ALTER TABLE nodes DROP COLUMN isolation;",
         )
         .unwrap();

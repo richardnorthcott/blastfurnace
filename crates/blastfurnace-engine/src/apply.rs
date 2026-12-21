@@ -1980,8 +1980,12 @@ fn apply(
             // Agents work on members' own machines and accounts, so a guest
             // doesn't start one, try one again or say where it works.
             if my_role == Some(Role::Guest) {
+                // But for one a member lends them their own AI for.
+                let lent = host
+                    && existing.is_none()
+                    && c.execute("DELETE FROM temp.lent_runs WHERE run = ?1", [run])? == 1;
                 need(
-                    existing.is_some() && *state != RunState::Queued && node.is_none(),
+                    lent || existing.is_some() && *state != RunState::Queued && node.is_none(),
                     "guests can't start agents here",
                 )?;
             }

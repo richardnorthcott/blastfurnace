@@ -138,19 +138,33 @@ pub(super) fn run_to(
             let _ = to.write_all(&b);
         });
     }
+    // What it says, as it says it: another program this one starts at the
+    // same moment can inherit the pipe and hold it open for as long as it
+    // runs, so its end isn't waited for without limit.
     let drain = |r: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut v = vec![];
-            if let Some(mut r) = r {
-                let _ = (&mut r).take(MAX_OUT + 1).read_to_end(&mut v);
+        let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let to = said.clone();
+        let t = std::thread::spawn(move || {
+            let Some(mut r) = r else { return };
+            let mut part = vec![0; 64 * 1024];
+            while let Ok(n) = r.read(&mut part) {
+                if n == 0 {
+                    break;
+                }
+                let mut v = to.lock().unwrap_or_else(|e| e.into_inner());
                 // The rest is read and dropped, so the command can end.
-                let _ = std::io::copy(&mut r, &mut std::io::sink());
+                if v.len() as u64 <= MAX_OUT {
+                    v.extend_from_slice(&part[..n]);
+                }
             }
-            v
-        })
+        });
+        (t, said)
     };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let take = |said: &std::sync::Mutex<Vec<u8>>| {
+        std::mem::take(&mut *said.lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let (out, out_said) = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let (err, err_said) = drain(child.stderr.take().map(|p| Box::new(p) as _));
     let began = Instant::now();
     let mut nap = Duration::from_millis(2);
     let status = loop {
@@ -174,12 +188,12 @@ pub(super) fn run_to(
         }
         out.is_finished() && err.is_finished()
     };
-    let ended = wait(Duration::from_millis(500)) || {
+    if !wait(Duration::from_millis(500)) {
         end_group(child.id());
-        wait(Duration::from_secs(2))
-    };
-    ensure!(ended, "{program} left something running");
-    let stdout = out.join().unwrap_or_default();
+        // It and all it started have ended, so what it said is read.
+        wait(Duration::from_secs(2));
+    }
+    let stdout = take(&out_said);
     ensure!(
         stdout.len() as u64 <= MAX_OUT,
         "{program} said more than can be read"
@@ -188,7 +202,7 @@ pub(super) fn run_to(
         Out {
             ok: status.success(),
             stdout,
-            stderr: String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned(),
+            stderr: String::from_utf8_lossy(&take(&err_said)).into_owned(),
         },
         status.code(),
     )))

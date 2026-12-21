@@ -812,7 +812,7 @@ impl crate::Server {
 /// Keep the server's node offer current and answer runs placed on it.
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut seq = srv.seq.subscribe();
+        let mut seq = srv.stir.subscribe();
         loop {
             let cfg = srv.with_store(|s| get(s)).unwrap_or_default();
             let name = format!("{} (server)", srv.config.name);

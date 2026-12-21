@@ -1886,7 +1886,7 @@ pub async fn round(srv: &Shared, all: bool) -> Value {
 /// seconds for retries and pulls.
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut rx = srv.seq.subscribe();
+        let mut rx = srv.stir.subscribe();
         loop {
             let on = srv.with_store(|s| Ok(settings(s).enabled)).unwrap_or(false);
             if on {

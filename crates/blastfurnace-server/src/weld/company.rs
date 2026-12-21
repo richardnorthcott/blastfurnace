@@ -1258,7 +1258,7 @@ async fn outbound(srv: &Shared, from: i64) -> Result<i64> {
 
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut seq = srv.seq.subscribe();
+        let mut seq = srv.stir.subscribe();
         let start = srv.with_store(|s| s.last_seq()).unwrap_or(0);
         let mut from = srv
             .with_store(|s| {

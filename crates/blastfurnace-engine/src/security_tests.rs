@@ -243,6 +243,20 @@ fn guests_stay_guests_and_start_no_agents() {
         gina.ev("s_team", run("r_g", &bot, RunState::Queued)),
         "guests can't start agents",
     );
+    // But for the one run a member lends them their own AI for.
+    s.lend_run("r_lent").unwrap();
+    s.host_apply(&gina.ev("s_team", run("r_lent", &bot, RunState::Queued)))
+        .unwrap();
+    refused(
+        &mut s,
+        gina.ev("s_team", run("r_lent", &bot, RunState::Queued)),
+        "guests can't start agents",
+    );
+    refused(
+        &mut s,
+        gina.ev("s_team", run("r_h", &bot, RunState::Queued)),
+        "guests can't start agents",
+    );
     s.host_apply(&ken.ev("s_team", run("r_k", &bot, RunState::Queued)))
         .unwrap();
     // Leaving and joining again isn't a way up...

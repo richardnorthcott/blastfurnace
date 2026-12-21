@@ -258,7 +258,10 @@ fn remote_mcp_servers_stay_off_the_private_network() {
             &aiko,
             json!({"action": "mcp_add", "space": space, "name": "Inside", "url": private}),
         );
-        assert!(e.to_string().contains("private"), "{private}: {e}");
+        assert!(
+            e.to_string().contains("address on the internet"),
+            "{private}: {e}"
+        );
     }
     let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let h2 = hits.clone();

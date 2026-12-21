@@ -183,7 +183,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 /// Keeps every sandbox moving.
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        let mut seq = srv.seq.subscribe();
+        let mut seq = srv.stir.subscribe();
         let mut last_reconcile: Option<std::time::Instant> = None;
         loop {
             if is_manual(&srv) {

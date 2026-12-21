@@ -84,8 +84,8 @@ pub struct AgentConfig {
     pub registry: Option<String>,
     /// It talks to a helper of its own over this machine's loopback
     /// (OpenCode does). Kept apart, a run that may use some hosts may then
-    /// also listen and connect on localhost, but not to ports something
-    /// was listening on before it started. Shown as a gap on the run.
+    /// also listen on localhost and connect to ports macOS picks (49152 and
+    /// up), but not ones something was listening on before it started. Shown as a gap on the run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loopback: bool,
     /// The model to choose at the start of each session, by its value or
