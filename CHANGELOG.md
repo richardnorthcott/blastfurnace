@@ -53,6 +53,9 @@ All notable changes are recorded here. The format follows
 
 #### The protocol and the server
 
+- **Alerts from Dash0** (`space_hooks.dash0`): `space_hook_create` with
+  `kind: dash0` makes a hook a Dash0 webhook sends to, with one post per
+  issue that follows it until it ends.
 - **Sandboxes for agent runs** (`sandboxes`): `agent_start` with `sandbox`
   runs each agent in a machine of its own, a container on a node or a
   cloud machine on Boat, deleted at the end; limits are checked before

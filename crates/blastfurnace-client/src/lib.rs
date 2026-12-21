@@ -183,6 +183,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("smelter", 2),
     ("space_export", 1),
     ("space_hooks", 1),
+    ("space_hooks.dash0", 1),
     ("spend", 1),
     ("sprints", 1),
     ("status", 1),

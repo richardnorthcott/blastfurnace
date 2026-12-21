@@ -641,6 +641,125 @@ fn space_hooks_check_signatures_and_replays() {
     assert_eq!(st, 404);
 }
 
+/// Dash0 sends its alerts with the secret in a header, the same one again
+/// every few minutes while it lasts.
+#[test]
+fn a_dash0_hook_keeps_one_post_per_issue() {
+    let (url, _sd) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let studio = space(&aiko, "Studio");
+    let make = |kind: &str| -> (String, String, String) {
+        let h = ok(
+            &aiko,
+            json!({"action": "space_hook_create", "space": studio, "name": "Dash0", "kind": kind}),
+        );
+        let u = h["hook"]["url"].as_str().unwrap();
+        (
+            format!("/v1/{}", u.split("/v1/").nth(1).unwrap()),
+            h["secret"].as_str().unwrap().to_string(),
+            h["hook"]["id"].as_str().unwrap().to_string(),
+        )
+    };
+    let send = |path: &str, secret: &str, body: &Value| -> (u16, Value) {
+        let r = http()
+            .post(format!("{url}{path}"))
+            .bearer_auth(secret)
+            .json(body)
+            .send()
+            .unwrap();
+        (r.status().as_u16(), r.json().unwrap_or(Value::Null))
+    };
+    let alert = |kind: &str, issue: &str, status: &str| {
+        json!({"type": kind, "data": {"issue": {
+            "id": issue, "issueIdentifier": "742", "dataset": "production",
+            "start": "2026-12-20T11:23:05.123456789Z", "status": status,
+            "summary": "High CPU usage", "description": "CPU is over 90 %.",
+            "labels": [{"key": "team", "value": {"stringValue": "SRE"}}], "annotations": [],
+            "checkrules": [{"id": "r", "version": 5, "name": "CPU", "url": "https://app.example/rule"}],
+            "url": "https://app.example/issue"}}})
+    };
+    let (path, secret, id) = make("dash0");
+    let ongoing = alert("alert.ongoing", "one", "degraded");
+
+    // Only with its own secret, and only a hook of this kind.
+    assert_eq!(send(&path, "not the secret", &ongoing).0, 401);
+    assert_eq!(send(&path, "", &ongoing).0, 401);
+    let (plain, plain_secret, _) = make("post");
+    assert_eq!(
+        send(&plain, &plain_secret, &json!({"title": "x"})).0,
+        401,
+        "a signed hook takes no bare secret"
+    );
+    assert_eq!(send(&path, &secret, &json!({"title": "x"})).0, 400);
+
+    // One post, whatever is sent again.
+    let (st, out) = send(&path, &secret, &ongoing);
+    assert_eq!(st, 200, "{out}");
+    assert_eq!(out["did"], "posted", "{out}");
+    let post = out["post"].as_str().unwrap().to_string();
+    let (_, out) = send(&path, &secret, &ongoing);
+    assert_eq!(
+        (&out["did"], &out["post"]),
+        (&json!("nothing"), &json!(post))
+    );
+    let tree = |c: &Client| {
+        ok(c, json!({"action": "sync"}));
+        ok(c, json!({"action": "tree", "post": post}))
+    };
+    let t = tree(&aiko);
+    let card = &t["card"]["card"];
+    assert_eq!(
+        card["kind"], "space_hook",
+        "agents read it as from outside: {t}"
+    );
+    assert_eq!(
+        card["fields"][0],
+        json!({"label": "Source", "value": "Dash0"})
+    );
+    let field = |t: &Value, label: &str| -> String {
+        t["card"]["card"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == label)
+            .map(|f| f["value"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    assert_eq!(field(&t, "Status"), "degraded");
+    assert_eq!(field(&t, "Open in Dash0"), "https://app.example/issue");
+
+    // Worse: the card changes. Over: the post is done. Back: open again.
+    let (_, out) = send(&path, &secret, &alert("alert.ongoing", "one", "critical"));
+    assert_eq!(
+        (&out["did"], &out["post"]),
+        (&json!("updated"), &json!(post))
+    );
+    assert_eq!(field(&tree(&aiko), "Status"), "critical");
+    send(&path, &secret, &alert("alert.resolved", "one", "ok"));
+    let t = tree(&aiko);
+    assert_eq!(t["card"]["state"], "resolved", "{t}");
+    assert_eq!(field(&t, "State"), "Resolved");
+    send(&path, &secret, &ongoing);
+    assert_eq!(tree(&aiko)["card"]["state"], "open");
+
+    // Another issue is another post; one over before it was seen is none.
+    let (_, out) = send(&path, &secret, &alert("alert.ongoing", "two", "critical"));
+    assert_eq!(out["did"], "posted");
+    assert_ne!(out["post"], json!(post));
+    let (st, out) = send(&path, &secret, &alert("alert.closed", "three", "ok"));
+    assert_eq!((st, &out["did"]), (200, &json!("nothing")), "{out}");
+
+    // Deleted, it doesn't come back with the next reminder.
+    ok(&aiko, json!({"action": "delete", "target": post}));
+    ok(&aiko, json!({"action": "sync"}));
+    let (st, out) = send(&path, &secret, &alert("alert.ongoing", "one", "critical"));
+    assert_eq!((st, &out["did"]), (200, &json!("nothing")), "{out}");
+
+    ok(&aiko, json!({"action": "space_hook_delete", "id": id}));
+    assert_eq!(send(&path, &secret, &ongoing).0, 404);
+}
+
 #[test]
 fn card_links_and_standalone_tasks() {
     let (url, _sd) = start();

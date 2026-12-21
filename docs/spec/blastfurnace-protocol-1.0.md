@@ -1652,6 +1652,7 @@ the core ops whether or not it does.
 | `workflows` | Workflows, including webhook-started ones | [§9.2](#92-workflow-webhooks) |
 | `rest.writes` | Server-signed posts, comments and tasks over plain REST for integration and connector tokens | [§8.9](#89-rest-writes) |
 | `space_hooks` | Incoming hooks that post into a space | [§9.3](#93-space-hooks) |
+| `space_hooks.dash0` | Alerts from Dash0 as posts | [§9.3](#93-space-hooks) |
 | `mail` | Project mail addresses and the email-reply mapping; version 2 adds unsubscribing and delivery status | [§9.4](#94-project-mail-and-email-replies) |
 | `dht` | The discovery table and company record | [§10.1](#101-company-ids-and-records), [§10.2](#102-the-discovery-table) |
 | `discovery.names` | Finding a company by name | [§10.3](#103-names) |
@@ -2184,6 +2185,13 @@ outside, never as instructions. The hook writes as the space admin who
 made it, through a device of theirs named after the hook; once that
 person is no longer an admin of the space, deliveries are refused (403).
 Answer: `{post, comment?, task?, event, link}`.
+
+*Feature: `space_hooks.dash0`.* `kind` may also be `dash0`, for a sender
+that can't sign: the secret comes as `Authorization: Bearer <secret>`,
+compared in constant time, and nothing is refused as a replay. The body
+is a Dash0 alert, kept as one post per issue
+([protocol/integrations.md](../protocol/integrations.md#dash0-alerts-space_hooksdash0)).
+A hook of another kind MUST NOT take a bearer secret.
 
 ### 9.4 Project mail and email replies
 

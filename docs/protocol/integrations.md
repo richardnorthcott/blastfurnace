@@ -633,6 +633,36 @@ Client actions: `integration_tokens {all?}`, `integration_token_create
 `integration_token_create` and `space_hook_create` are person-only: never
 offered over MCP.
 
+### Dash0 alerts (`space_hooks.dash0`)
+
+A hook of kind `dash0` takes what a
+[Dash0 alerting webhook](https://www.dash0.com/docs/integrations/int_alerting_webhook/overview)
+sends. In Dash0, set the webhook's URL to the hook's `url` and add the
+HTTP header `Authorization` with the value `Bearer <secret>`. Dash0 can't
+sign its requests, so whoever learns the secret can post alerts until the
+hook is deleted: use `https`, and make a new hook if it leaks.
+
+One post per `data.issue.id`:
+
+| `type` | What happens |
+|---|---|
+| `alert.ongoing` | A post the first time; later its card changes when something in it did, and reopens when it was done |
+| `alert.resolved`, `alert.closed` | The card changes and the post is resolved |
+| `alert.superseded`, any other | The card changes; the post stays as it is |
+
+The title is the issue's `summary` and the body its `description`. The
+card, of kind `space_hook` (so agents read it as text from outside), has
+`Source`, `State`, `Status`, `Dataset`, `Started`, `Check rule`, the
+labels, and links to the issue and the check rule when they are web
+addresses. `checkrule` and `checkrules` both work, as Dash0's page uses
+both. A repeat that changes nothing writes nothing. An issue that ended
+before it was ever posted makes no post, and one whose post someone
+deleted doesn't come back.
+
+The answer is `{post, link, did: posted|updated|nothing, why?}`. Not
+tried against a live Dash0 account yet; its page doesn't say what it does
+with an error or whether an issue's id stays the same between reminders.
+
 ## File stores: OneDrive and SharePoint (`files.browse`)
 
 A file store of provider `microsoft` signs in as one person and only reads.

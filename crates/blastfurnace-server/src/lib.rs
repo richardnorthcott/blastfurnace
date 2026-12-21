@@ -52,6 +52,7 @@ pub mod forge_stacks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
+mod hook_dash0;
 pub mod hub;
 pub mod integrations;
 pub mod isolation;
@@ -608,6 +609,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("smelter", 2),
     ("space_export", 1),
     ("space_hooks", 1),
+    ("space_hooks.dash0", 1),
     ("spend", 1),
     ("sprints", 1),
     ("status", 1),

@@ -28,6 +28,7 @@ GET /.well-known/blastfurnace
 | `rest.writes` | the REST writes below |
 | `files.attachments` ≥ 1 | uploads in pieces; ≥ 2: also in one request, and with integration and connector tokens |
 | `space_hooks` | incoming hooks per space |
+| `space_hooks.dash0` | a hook that takes Dash0 alerts |
 | `cards.links` | app links in card fields; `link_schemes` lists the allowed schemes |
 
 ## 2. Sign in
@@ -140,6 +141,10 @@ so is the same delivery twice. A `comment` hook needs `thread` (a post id
 in the space). Hooks can't add buttons, and their links must be `http(s)`
 or an allowed scheme. What a hook posts carries a `space_hook` card naming
 it, and agents read it as text from outside.
+
+For alerts from Dash0, make the hook with `kind: dash0` and give Dash0 its
+URL and an `Authorization: Bearer <secret>` header
+([details](protocol/integrations.md#dash0-alerts-space_hooksdash0)).
 
 ## Shown as "via" your app
 
