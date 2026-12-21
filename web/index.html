@@ -14,41 +14,54 @@
     <form id="signin-form" class="card">
       <h1>Blastfurnace</h1>
       <p class="muted" id="server-name"></p>
-      <label>Handle <input name="handle" autocomplete="username" required></label>
+      <label>Handle <input name="handle" autocomplete="username" autocapitalize="none" required></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-      <button>Sign in</button>
-      <p class="error" id="signin-error"></p>
+      <button class="main">Sign in</button>
+      <p class="error" id="signin-error" role="alert"></p>
       <p class="muted small">This browser makes its own signing key and keeps it here. Everything you post is signed with it, so the server can't post as you.</p>
     </form>
   </main>
   <div id="app" hidden>
-    <nav id="spaces">
-      <div class="me"><span id="me"></span> <button id="signout" class="link">Sign out</button></div>
-      <h2>Spaces</h2>
-      <ul id="space-list"></ul>
+    <a class="skip" href="#main">Skip to the conversation</a>
+    <nav id="side" aria-label="Spaces">
+      <div class="row me"><span id="me"></span></div>
+      <form id="search" role="search"><input name="q" type="search" placeholder="Search" aria-label="Search" autocomplete="off"></form>
+      <ul id="places" class="nav"></ul>
+      <div class="row head"><h2>Spaces</h2> <button id="add-space" class="link small">Add</button></div>
+      <ul id="space-list" class="nav"></ul>
+      <div class="row head"><h2>Direct messages</h2> <button id="add-dm" class="link small">New</button></div>
+      <ul id="dm-list" class="nav"></ul>
+      <div class="foot">
+        <button id="notify" class="link small" hidden>Turn on notifications</button>
+        <button id="signout" class="link small">Sign out</button>
+      </div>
     </nav>
-    <section id="feed">
-      <header><h2 id="feed-title">All spaces</h2> <button id="new-post" hidden>New post</button></header>
-      <form id="compose" class="card" hidden>
-        <input name="title" placeholder="Title" maxlength="290" required>
-        <textarea name="body" placeholder="Write in Markdown" rows="6"></textarea>
-        <div class="row"><button>Post</button> <button type="button" id="cancel-post" class="link">Cancel</button></div>
+    <main id="main" tabindex="-1">
+      <header id="top">
+        <button id="menu" class="quiet small" aria-label="Show spaces" aria-expanded="false" aria-controls="side">☰</button>
+        <button id="back" class="link" hidden>← Back</button>
+        <div id="heading"><h1 id="title"></h1><p id="subtitle" class="muted small"></p></div>
+        <div id="tools" class="row"></div>
+      </header>
+      <p id="offline" class="notice" role="status" hidden></p>
+      <section id="view"></section>
+      <form id="composer" hidden>
+        <div id="context" class="row small" hidden><span id="context-text" class="muted"></span> <button type="button" id="context-stop" class="link">Cancel</button></div>
+        <input id="post-title" name="title" placeholder="Title (optional)" aria-label="Title" maxlength="290" hidden>
+        <div class="field">
+          <textarea id="words" name="body" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="suggest"></textarea>
+          <ul id="suggest" role="listbox" aria-label="People" hidden></ul>
+        </div>
+        <ul id="files" class="chips"></ul>
+        <div class="row">
+          <button type="button" id="attach" class="quiet small">Attach</button><input id="file" type="file" multiple hidden>
+          <span id="hint" class="muted small"></span>
+          <button id="send" class="main">Send</button>
+        </div>
       </form>
-      <ul id="post-list"></ul>
-    </section>
-    <article id="post" hidden>
-      <button id="back" class="link">← Back</button>
-      <h1 id="post-title"></h1>
-      <p class="muted" id="post-meta"></p>
-      <div id="post-card"></div>
-      <div id="post-body" class="body"></div>
-      <ol id="comments"></ol>
-      <form id="reply" class="card">
-        <textarea name="body" placeholder="Comment" rows="3" required></textarea>
-        <button>Comment</button>
-      </form>
-    </article>
-    <p id="status" class="muted small"></p>
+    </main>
+    <dialog id="dialog"></dialog>
+    <p id="status" role="status"></p>
   </div>
 </body>
 </html>

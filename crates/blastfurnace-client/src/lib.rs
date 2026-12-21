@@ -200,7 +200,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("translate", 1),
     ("unfurl", 1),
     ("usergroups", 1),
-    ("view", 1),
+    ("view", 2),
     ("voice", 2),
     ("voice.sfu", 1),
     ("voice.stage", 1),

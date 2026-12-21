@@ -10,8 +10,8 @@
 //! the secret half.
 //!
 //! A browser keeps no replica, so this also offers the views an app builds
-//! from its own: spaces, a feed and a post with its comments
-//! (`/v1/view/...`, feature `view`). They show what the server holds for
+//! from its own: spaces and who is in them, a feed, a post with its
+//! comments, and what needs you (`/v1/view/...`, feature `view`). They show what the server holds for
 //! you, with the same access rules as the event log.
 //!
 //! The dashboard page (`/dashboard`, see `dashboard.rs`) is served here
@@ -23,18 +23,19 @@
 //! program (release archives and Homebrew), or `web/` in the working folder.
 
 use crate::{auth, blocking, ApiError, ApiResult, Shared};
+use anyhow::Result;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use blastfurnace_engine::FeedQuery;
+use blastfurnace_engine::{FeedQuery, Store};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
 
 const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
-                   img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'; \
+                   img-src 'self' blob: data:; connect-src 'self'; form-action 'none'; base-uri 'none'; \
                    frame-ancestors 'none'";
 
 /// The dashboard's: the same, and the browser refuses any script that would
@@ -75,6 +76,18 @@ async fn bf_js() -> Response {
     file(
         "text/javascript; charset=utf-8",
         include_str!("../../../web/bf.js"),
+    )
+}
+async fn text_js() -> Response {
+    file(
+        "text/javascript; charset=utf-8",
+        include_str!("../../../web/text.js"),
+    )
+}
+async fn agents_js() -> Response {
+    file(
+        "text/javascript; charset=utf-8",
+        include_str!("../../../web/agents.js"),
     )
 }
 async fn style() -> Response {
@@ -157,6 +170,64 @@ async fn wasm(State(srv): State<Shared>) -> Response {
         .into_response()
 }
 
+/// Reads with `account`'s own mutes, noise settings, keywords and user
+/// groups in place. An app keeps these in its replica, where the engine
+/// looks for them; the host has everyone's, so they are put there for this
+/// one read and taken back.
+fn as_viewer<T>(s: &Store, account: &str, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+    let mine = crate::chat::mine(s, account)?;
+    let mutes = crate::everyday::personal::mutes(s, account)?;
+    let noise = serde_json::to_value(crate::noise::settings(s, account)?)?;
+    s.conn().execute_batch("SAVEPOINT as_viewer")?;
+    let out = (|| {
+        s.meta_set("mention_groups", &mine["mention_groups"].to_string())?;
+        s.meta_set("keywords", &mine["keywords"].to_string())?;
+        s.meta_set("mutes", &mutes.to_string())?;
+        s.meta_set(blastfurnace_engine::NOISE_KEY, &noise.to_string())?;
+        f(s)
+    })();
+    s.conn()
+        .execute_batch("ROLLBACK TO as_viewer; RELEASE as_viewer")?;
+    out
+}
+
+/// `GET /v1/view/lanes`: what needs you, agents' reports, what you follow
+/// and your tasks, as an app's home shows them.
+async fn lanes(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                crate::integrations::sync_via(s)?;
+                as_viewer(s, &a.account, |s| {
+                    Ok(serde_json::to_value(s.lanes(&a.account)?)?)
+                })
+            })
+        })
+        .await?,
+    ))
+}
+
+/// `GET /v1/view/space/{space}/members`: who is in a space, and their role.
+async fn members(State(srv): State<Shared>, h: HeaderMap, Path(space): Path<String>) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let out = blocking(move || {
+        srv.with_store(|s| Ok(json!({ "members": s.members(&a.account, &space)? })))
+    })
+    .await
+    .map_err(hidden)?;
+    Ok(Json(out))
+}
+
+/// Something you can't see isn't there.
+fn hidden(e: ApiError) -> ApiError {
+    if e.1.contains("not found") || e.1.contains("not a member") {
+        ApiError(StatusCode::NOT_FOUND, "not found".into())
+    } else {
+        e
+    }
+}
+
 async fn spaces(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
@@ -164,7 +235,26 @@ async fn spaces(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
             srv.with_store(|s| {
                 // Who is in which voice room (`voice`), for the sidebar.
                 let voice = crate::voice::presence(&srv, s, &a.account, None)?;
-                Ok(json!({ "spaces": s.spaces(&a.account)?, "me": s.person(&a.account)?, "voice": voice }))
+                let mut spaces = as_viewer(s, &a.account, |s| {
+                    Ok(serde_json::to_value(s.spaces(&a.account)?)?)
+                })?;
+                // Who a direct message is with, so a page can find the one
+                // it has before it makes another.
+                for sp in spaces.as_array_mut().into_iter().flatten() {
+                    if sp["kind"] == "dm" {
+                        let id = sp["id"].as_str().unwrap_or("").to_string();
+                        sp["people"] = json!(s
+                            .members(&a.account, &id)?
+                            .into_iter()
+                            .map(|m| m.person)
+                            .collect::<Vec<_>>());
+                    }
+                }
+                Ok(json!({
+                    "spaces": spaces, "me": s.person(&a.account)?, "voice": voice,
+                    // Where to wait for news from (`GET /v1/events?since=`).
+                    "seq": s.last_seq()?,
+                }))
             })
         })
         .await?,
@@ -214,13 +304,7 @@ async fn tree(State(srv): State<Shared>, h: HeaderMap, Path(post): Path<String>)
         })
     })
     .await
-    .map_err(|e| {
-        if e.1.contains("not found") || e.1.contains("not a member") {
-            ApiError(StatusCode::NOT_FOUND, "not found".into())
-        } else {
-            e
-        }
-    })?;
+    .map_err(hidden)?;
     Ok(Json(out))
 }
 
@@ -234,8 +318,12 @@ pub fn routes() -> Router<Shared> {
         .route("/web/dashboard.css", get(dashboard_css))
         .route("/web/app.js", get(app_js))
         .route("/web/bf.js", get(bf_js))
+        .route("/web/text.js", get(text_js))
+        .route("/web/agents.js", get(agents_js))
         .route("/web/style.css", get(style))
         .route("/web/blastfurnace.wasm", get(wasm))
+        .route("/v1/view/lanes", get(lanes))
+        .route("/v1/view/space/{space}/members", get(members))
         .route("/v1/view/spaces", get(spaces))
         .route("/v1/view/feed", get(feed))
         .route("/v1/view/post/{post}", get(tree))
