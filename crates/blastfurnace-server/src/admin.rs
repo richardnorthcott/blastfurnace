@@ -1277,6 +1277,18 @@ async fn set_settings_route(
     Json(b): Json<SetB>,
 ) -> ApiResult {
     let a = admin(&srv, &h).await?;
+    // A key can't lengthen its own life, or anyone's sign-in: a stolen one
+    // would, and nobody types a password for a key.
+    if bearer_is_key(&h)
+        && b.values
+            .keys()
+            .any(|k| crate::sessions::setting(k).is_some())
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "forbidden: an admin key can't change how long sessions, keys and tokens last".into(),
+        ));
+    }
     let s2 = srv.clone();
     Ok(Json(
         blocking(move || s2.with_store(|s| set_settings(&s2, s, &a, &b.values))).await?,

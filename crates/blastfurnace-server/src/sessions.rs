@@ -38,7 +38,7 @@
 //! by side, so whoever took one has usually taken both, but nobody keeps
 //! the password on the device. Admin keys, held by a supervisor on the
 //! server's machine that can't type a password, are exempt; they can't
-//! make other admin keys, and they expire.
+//! make other admin keys or change these limits, and they expire.
 
 use crate::{blocking, db, ApiError, ApiResult, Shared};
 use anyhow::{ensure, Context, Result};

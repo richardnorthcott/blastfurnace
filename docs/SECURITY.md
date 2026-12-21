@@ -167,7 +167,8 @@ channel settings; federation (settings, accepting requests, links, blocks,
 key rotation); hub settings and publishing; Weld requests and gateway;
 downloading log segments; exporting a whole space or community
 (`scope` other than `mine`). Admin keys are exempt (a supervisor has no
-password; a key can't make keys, and it expires); the server's own
+password; a key can't make keys or change how long sessions, keys and
+tokens last, and it expires); the server's own
 sessions (connectors, integrations) are never fresh, so an AI connector
 can't do any of these.
 - Sign-in is rate limited to 20 attempts per address per 5 minutes;
