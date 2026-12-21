@@ -316,8 +316,9 @@ fn limits_hold_under_concurrent_starts_and_roll_over_with_the_month() {
     assert!(e.to_string().contains("limit"), "{e}");
     let rows = ok(&w.aiko, json!({"action": "sandbox_providers", "space": w.space}));
     let p = rows.as_array().unwrap().iter().find(|r| r["id"] == w.provider).unwrap().clone();
-    assert_eq!(p["can_start"], false, "{p}");
-    assert_eq!(p["limit"]["kind"], "usd_month", "{p}");
+    // A short start still fits, so the provider can start; what's used or
+    // reserved shows.
+    assert!(p["used"]["usd_month"].as_f64().unwrap() >= 0.036, "{p}");
     // Last month's sandbox doesn't count this month.
     let month_ago = blastfurnace_proto::now_ms() - 40 * 86_400_000;
     w.srv
@@ -452,7 +453,7 @@ fn starts_that_must_be_refused_are() {
             {"space": w.space, "ask": "x", "agents": ["builder"], "sandbox": {"provider": w.provider}}}}),
     );
     let mcp = format!("{mcp:?}");
-    assert!(mcp.contains("gents may not"), "{mcp}");
+    assert!(mcp.contains("An agent starts a sandbox only"), "{mcp}");
     // When the admin allows agents, the person's run they work on is who asked.
     ok(
         &w.aiko,

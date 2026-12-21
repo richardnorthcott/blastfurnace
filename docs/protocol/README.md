@@ -24,6 +24,8 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [ACP Apprentices (`acp`)](agents.md#acp-apprentices-acp)
   - [Works with T3 Code (`t3code`)](agents.md#works-with-t3-code-t3code)
   - [Team skills (`skills`)](agents.md#team-skills-skills)
+  - [Isolation (`isolation`)](agents.md#isolation-isolation)
+  - [Sandboxes (`sandboxes`)](agents.md#sandboxes-sandboxes)
 - [The server's AI and MCP](ai-mcp.md)
   - [The server's AI (`ai.providers`, `ai.complete`)](ai-mcp.md#the-servers-ai-aiproviders-aicomplete)
   - [Connectors: the server as an MCP server (`mcp.remote`)](ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote)
