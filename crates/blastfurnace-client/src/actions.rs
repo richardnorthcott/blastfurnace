@@ -515,6 +515,8 @@ pub const ACTIONS: &[Action] = &[
     ("voice_settings", "{mesh_max?, signal_rate?, sfu_url?, sfu_api_key?, sfu_api_secret?, stun?, turn?, turn_secret?, turn_ttl?, token_ttl?}: server admins: the SFU, STUN and TURN; no fields reads them", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
     ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day", &[Cap::PublishMessages, Cap::ReadLocalFiles]),
     ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}", &[Cap::PublishMessages]),
+    ("imessage_chats", "{db?}: macOS only: the conversations in this Mac's Messages, newest first -> [{chat, name, service}]. Needs Full Disk Access for the app", &[Cap::ReadLocalFiles, Cap::ReadMessages]),
+    ("imessage_sync", "{chats?: [chat or address], since_days?, send?, db?}: macOS only: one pass of your own iMessage bridge: copies new messages into your secret \"iMessage\" space and sends what you wrote there from Messages (only to chats that exist; at most 20 a minute) -> {copied, sent, skipped, space}. Call it every few seconds while it should run. Needs Full Disk Access and permission to control Messages", &[Cap::ReadLocalFiles, Cap::PublishMessages, Cap::ActOutside]),
     ("file_download", "{file, to, range?, text?, allow_code?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified, runs_code}. A program, script, installer, shortcut, document with macros or web page (runs_code) is refused unless allow_code: true, and is then saved not executable and marked as downloaded; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}", &[Cap::ReadMessages, Cap::WriteLocalFiles]),
     ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}", &[Cap::ReadMessages]),
     ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}", &[Cap::ReadMessages]),
@@ -1389,6 +1391,13 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             Ok(v)
         }
         "run_check" | "record_check" | "attach_evidence" | "run_checks" | "file_url" | "evidence_fetch" => crate::checks::action(c, action, r),
+        "imessage_chats" => {
+            let db = crate::imessage::open_db(
+                &r["db"].as_str().map(std::path::PathBuf::from).unwrap_or_else(crate::imessage::default_db),
+            )?;
+            crate::imessage::chats(&db)
+        }
+        "imessage_sync" => crate::imessage::sync_action(c, r),
         "file_upload" | "attach" | "file_download" | "attachments" | "file_info" | "library_file" | "files_attach" => {
             crate::attach::action(c, action, r)
         }

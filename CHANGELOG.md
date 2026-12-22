@@ -27,6 +27,9 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Your own iMessage in Blastfurnace** (`blastfurnace imessage`): a
+  Mac copies your conversations into a space only you are in, and sends
+  what you write there from Messages. See docs/INTEGRATIONS.md.
 - **A post can be just a file**, such as a PDF: `post` and
   `POST /v1/spaces/{id}/posts` take `files` without a title and name the
   post after the first file.

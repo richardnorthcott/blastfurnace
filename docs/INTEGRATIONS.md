@@ -170,6 +170,31 @@ to open a filled-in new post for the person to finish; nothing is posted
 from the URL alone. Percent-encode the values; add `server=` when the
 person may use several servers.
 
+## Your own iMessage, through your Mac
+
+`blastfurnace imessage` brings one person's own iMessage conversations
+into Blastfurnace, both ways. It runs on the Mac where Messages is signed
+in, as that person:
+
+    blastfurnace imessage list=true                 # the chats Messages has
+    blastfurnace imessage chats=+819012345678,kim@example.com since_days=7
+    blastfurnace imessage once=true send=false      # one pass, copy only
+
+It reads `~/Library/Messages/chat.db` (give Full Disk Access to the app
+that runs it) and keeps a secret space, "iMessage", that only its owner
+is in. Each conversation is a post and each message a comment, its words
+quoted so nothing in them calls anyone; pictures and files come along.
+What the owner writes on one of those posts, in any app, is sent from
+Messages to that conversation, with its files (not programs or scripts).
+
+It never starts a conversation, never sends to a chat Messages doesn't
+already have, sends at most 20 a minute, and never shares the space. It
+is for your own conversations: messaging customers is Apple Messages for
+Business, which needs an Apple-approved provider. It runs outside the
+Mac App Store (it needs Full Disk Access and AppleScript), so App Store
+apps can't include it. Its state is `imessage.json` in the Blastfurnace
+folder, readable only by you.
+
 ## For Butter: what changed from the proposal in SMITHY.md
 
 | Butter proposed | Blastfurnace has | What Butter should do |
