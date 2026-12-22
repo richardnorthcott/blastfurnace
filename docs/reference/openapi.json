@@ -915,8 +915,20 @@
           "password": {
             "type": "string"
           },
+          "private": {
+            "description": "Only the person who adds it sees it (feature `calendar.personal`): a teammate's or an outside person's published iCal link.",
+            "type": "boolean"
+          },
           "space": {
             "type": "string"
+          },
+          "subject": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/calendar.Subject"
+              }
+            ],
+            "description": "Whose or what calendar it is (feature `calendar.subjects`)."
           },
           "url": {
             "type": "string"
@@ -951,6 +963,27 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "calendar.Subject": {
+        "description": "What a calendar is of: a person, or a room, vehicle or other thing.",
+        "properties": {
+          "account": {
+            "description": "The teammate it belongs to, when it is a person on this server.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person`, `room`, `vehicle` or `other`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
         ],
         "type": "object"
       },
@@ -13430,7 +13463,6 @@
                 "schema": {
                   "properties": {
                     "all_day": {},
-                    "calendar": {},
                     "created_by": {},
                     "end": {},
                     "id": {},

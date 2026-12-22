@@ -144,7 +144,7 @@ fn build(srv: &Server, s: &Store) -> Result<SearchIndex> {
     // Brought-in calendars: one document per event, not per occurrence.
     let mut q = s.conn().prepare(
         "SELECT c.feed, c.uid, f.space, f.name, c.title, c.location, min(c.start) FROM srv_cal_cache c
-         JOIN srv_cal_feeds f ON f.id = c.feed GROUP BY c.feed, c.uid",
+         JOIN srv_cal_feeds f ON f.id = c.feed WHERE f.private = 0 GROUP BY c.feed, c.uid",
     )?;
     let rows: Vec<(String, String, String, String, String, String, String)> = q
         .query_map([], |r| {

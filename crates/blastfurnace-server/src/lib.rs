@@ -596,6 +596,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("budgets", 1),
     ("calendar", 1),
+    ("calendar.subjects", 1),
     ("cards", 1),
     ("cards.links", 1),
     ("categories", 1),

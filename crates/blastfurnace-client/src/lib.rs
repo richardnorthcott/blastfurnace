@@ -106,6 +106,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("budgets", 1),
     ("calendar", 1),
+    ("calendar.subjects", 1),
     ("cards", 1),
     ("cards.links", 1),
     ("categories", 1),
@@ -717,6 +718,8 @@ mod tests_acp;
 mod tests_ai_lend;
 #[cfg(test)]
 mod tests_avatars;
+#[cfg(test)]
+mod tests_calendar_personal;
 #[cfg(test)]
 mod tests_checks;
 #[cfg(test)]

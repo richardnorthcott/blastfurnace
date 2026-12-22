@@ -210,6 +210,9 @@ pub fn migrate(s: &Store) -> Result<()> {
         ("srv_apps", "token_expires_at", "INTEGER"),
         ("srv_apps", "prev_token_hash", "TEXT"),
         ("srv_apps", "prev_until", "INTEGER"),
+        // A person's own calendar link (calendar.personal): only they see it.
+        ("srv_cal_feeds", "private", "INTEGER NOT NULL DEFAULT 0"),
+        ("srv_cal_feeds", "person", "TEXT"),
     ]
     .iter()
     .chain(crate::onboarding::invites::COLUMNS)

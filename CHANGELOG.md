@@ -8,6 +8,10 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Whose or what calendar (`calendar.subjects`)**: `calendar_connect`
+  takes `subject: {kind: person|room|vehicle|other, name, account?}` and
+  `private: true`, a calendar link only whoever added it sees (anyone may
+  add one); calendars and events carry both. See `docs/protocol/bellows.md`.
 - **High-security spaces (`e2ee.high_security`)**: an encrypted space that
   admits a device only when its owner's device log approves it and a space
   admin vouched for that member (`member_verify` event, after verifying

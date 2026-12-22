@@ -211,7 +211,7 @@ pub const ACTIONS: &[Action] = &[
     ("calendar_add", "{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering|guildhall|council|huddle|event|deadline, space?, location?, notes?}", &[Cap::PublishMessages]),
     ("calendar_delete", "{id}", &[Cap::PublishMessages]),
     ("calendars", "Calendars brought in from Google, Outlook, iCloud or a CalDAV server", &[Cap::ReadMessages]),
-    ("calendar_connect", "{name, kind: ics|caldav, url, username?, password?, space?}: Master Smiths", &[Cap::ManageCredentials]),
+    ("calendar_connect", "{name, kind: ics|caldav, url, username?, password?, space?, private?, subject?: {kind: person|room|vehicle|other, name, account?}} (feature calendar.subjects): private: true is a calendar link only you see, such as a teammate's or an outside person's published iCal (webcal://, https://) link; anyone may add one, with no space. subject says whose or what calendar it is; account links a person's to a teammate. Otherwise: Master Smiths", &[Cap::ManageCredentials]),
     ("calendar_disconnect", "{id}", &[Cap::ManageSpace]),
     ("calendar_link", "Your private link to subscribe to the team's calendar from Apple, Google or Outlook Calendar", &[Cap::ManageCredentials]),
     ("firewall", "The team's prompt firewall policy (mode: block|redact|warn|off; exempt_dms)", &[Cap::ReadMessages]),

@@ -286,7 +286,7 @@ const CONNECTORS: &[(&str, &str, &str)] = &[
     ("mcp", "MCP server", "SELECT name, CASE status WHEN 'connected' THEN 'ok' ELSE 'sign_in' END, (SELECT max(c.at) FROM srv_mcp_calls c WHERE c.mcp = m.id AND c.ok = 1), NULL FROM srv_mcp m"),
     ("files", "Files", "SELECT name, CASE status WHEN 'needs sign-in' THEN 'sign_in' ELSE 'ok' END, last_sync, CASE WHEN status LIKE 'error%' THEN status END FROM srv_file_sources"),
     ("meetings", "Meeting notes", "SELECT name, 'ok', last_sync, error FROM srv_meetings"),
-    ("calendar", "Calendar", "SELECT name, 'ok', last_fetch, error FROM srv_cal_feeds"),
+    ("calendar", "Calendar", "SELECT name, 'ok', last_fetch, error FROM srv_cal_feeds WHERE private = 0"),
     ("channel", "Messaging channel", "SELECT kind, CASE enabled WHEN 1 THEN 'ok' ELSE 'off' END, NULL, error FROM srv_tuyere_adapters"),
 ];
 

@@ -181,17 +181,26 @@ pub fn list(s: &Store, account: &str, from: i64, days: i64, space: Option<&str>)
         .collect::<Result<_, _>>()?;
     out.extend(rows);
     let mut q = s.conn().prepare(
-        "SELECT c.uid, f.space, f.name, c.title, c.start, c.end, c.tz, c.all_day, c.location, f.id
-         FROM srv_cal_cache c JOIN srv_cal_feeds f ON f.id = c.feed WHERE c.start < ?2 AND c.end >= ?1 ORDER BY c.start",
+        "SELECT c.uid, f.space, f.name, c.title, c.start, c.end, c.tz, c.all_day, c.location, f.id, f.private, f.person
+         FROM srv_cal_cache c JOIN srv_cal_feeds f ON f.id = c.feed
+         WHERE c.start < ?2 AND c.end >= ?1 AND (f.private = 0 OR f.created_by = ?3) ORDER BY c.start",
     )?;
     let rows: Vec<Value> = q
-        .query_map(params![lo, hi], |r| {
-            Ok(json!({
+        .query_map(params![lo, hi, account], |r| {
+            let mut v = json!({
                 "id": format!("{}:{}:{}", r.get::<_, String>(9)?, r.get::<_, String>(0)?, r.get::<_, String>(4)?), "space": r.get::<_, String>(1)?,
                 "kind": "event", "calendar": r.get::<_, String>(2)?, "title": r.get::<_, String>(3)?,
                 "start": r.get::<_, String>(4)?, "end": r.get::<_, String>(5)?, "tz": r.get::<_, String>(6)?,
                 "all_day": r.get::<_, bool>(7)?, "location": r.get::<_, String>(8)?, "source": "feed",
-            }))
+            });
+            if r.get::<_, bool>(10)? {
+                v["private"] = json!(true);
+            }
+            let subject = person_of(r.get(11)?);
+            if !subject.is_null() {
+                v["subject"] = subject;
+            }
+            Ok(v)
         })?
         .collect::<Result<_, _>>()?;
     out.extend(rows);
@@ -221,6 +230,31 @@ pub struct NewFeed {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    /// Only the person who adds it sees it (feature `calendar.personal`):
+    /// a teammate's or an outside person's published iCal link.
+    #[serde(default)]
+    pub private: bool,
+    /// Whose or what calendar it is (feature `calendar.subjects`).
+    #[serde(default)]
+    pub subject: Option<Subject>,
+}
+
+/// What a calendar is of: a person, or a room, vehicle or other thing.
+#[derive(Deserialize, serde::Serialize, Clone)]
+pub struct Subject {
+    /// `person`, `room`, `vehicle` or `other`.
+    pub kind: String,
+    pub name: String,
+    /// The teammate it belongs to, when it is a person on this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+pub const SUBJECT_KINDS: [&str; 4] = ["person", "room", "vehicle", "other"];
+
+fn person_of(j: Option<String>) -> Value {
+    j.and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// A server on this machine or the local network.
@@ -246,9 +280,37 @@ fn local_host(url: &reqwest::Url) -> bool {
     }
 }
 
-pub fn add_feed(s: &Store, account: &str, f: NewFeed) -> Result<String> {
+pub fn add_feed(s: &Store, account: &str, mut f: NewFeed) -> Result<String> {
     let admin = db::is_admin(s, account)?;
-    if f.space.is_empty() {
+    let person = match &mut f.subject {
+        Some(p) => {
+            p.name = p.name.trim().to_string();
+            ensure!(
+                SUBJECT_KINDS.contains(&p.kind.as_str()),
+                "invalid: subject.kind is person, room, vehicle or other"
+            );
+            ensure!(
+                !p.name.is_empty() && p.name.len() <= 100,
+                "invalid: subject.name of up to 100 characters"
+            );
+            if let Some(a) = &p.account {
+                ensure!(
+                    p.kind == "person",
+                    "invalid: only a person's calendar names an account"
+                );
+                ensure!(s.account(a)?.is_some(), "not found: no account {a}");
+            }
+            Some(serde_json::to_string(p)?)
+        }
+        None => None,
+    };
+    if f.private {
+        // Yours alone: no space, anyone may add one.
+        ensure!(
+            f.space.is_empty(),
+            "invalid: a private calendar belongs to no space"
+        );
+    } else if f.space.is_empty() {
         ensure!(
             admin,
             "forbidden: only a server admin can add a calendar for everyone; pick a space"
@@ -288,8 +350,8 @@ pub fn add_feed(s: &Store, account: &str, f: NewFeed) -> Result<String> {
     }
     let id = new_id("cal");
     s.conn().execute(
-        "INSERT INTO srv_cal_feeds(id, space, name, kind, url, username, secret, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![id, f.space, name, f.kind, url.as_str(), f.username, f.password, account],
+        "INSERT INTO srv_cal_feeds(id, space, name, kind, url, username, secret, created_by, private, person) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![id, f.space, name, f.kind, url.as_str(), f.username, f.password, account, f.private, person],
     )?;
     db::audit(
         s,
@@ -301,9 +363,12 @@ pub fn add_feed(s: &Store, account: &str, f: NewFeed) -> Result<String> {
 }
 
 pub fn feeds(s: &Store, account: &str) -> Result<Value> {
-    let mut q = s.conn().prepare("SELECT id, space, name, kind, url, username, last_fetch, error, created_by FROM srv_cal_feeds ORDER BY name")?;
+    let mut q = s.conn().prepare(
+        "SELECT id, space, name, kind, url, username, last_fetch, error, created_by, private, person FROM srv_cal_feeds
+         WHERE private = 0 OR created_by = ?1 ORDER BY name",
+    )?;
     let rows: Vec<(Value, String)> = q
-        .query_map([], |r| {
+        .query_map([account], |r| {
             let url: String = r.get(4)?;
             // Never hand back a secret link in full.
             let shown = reqwest::Url::parse(&url).map(|u| format!("{}://{}/…", u.scheme(), u.host_str().unwrap_or(""))).unwrap_or_default();
@@ -311,7 +376,8 @@ pub fn feeds(s: &Store, account: &str) -> Result<Value> {
             Ok((
                 json!({"id": r.get::<_, String>(0)?, "space": space, "name": r.get::<_, String>(2)?, "kind": r.get::<_, String>(3)?,
                        "url": shown, "username": r.get::<_, String>(5)?, "last_fetch": r.get::<_, Option<i64>>(6)?,
-                       "error": r.get::<_, Option<String>>(7)?, "created_by": r.get::<_, String>(8)?}),
+                       "error": r.get::<_, Option<String>>(7)?, "created_by": r.get::<_, String>(8)?,
+                       "private": r.get::<_, bool>(9)?, "subject": person_of(r.get(10)?)}),
                 space,
             ))
         })?
@@ -326,14 +392,15 @@ pub fn feeds(s: &Store, account: &str) -> Result<Value> {
 }
 
 pub fn remove_feed(s: &Store, account: &str, id: &str) -> Result<()> {
-    let (space, by): (String, String) = s
+    let (space, by, _): (String, String, bool) = s
         .conn()
         .query_row(
-            "SELECT space, created_by FROM srv_cal_feeds WHERE id = ?1",
+            "SELECT space, created_by, private FROM srv_cal_feeds WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
+        .filter(|(_, by, private)| !private || by == account)
         .ok_or_else(|| anyhow!("not found: no calendar {id}"))?;
     let manager =
         !space.is_empty() && matches!(s.role(&space, account)?.as_deref(), Some("owner" | "admin"));

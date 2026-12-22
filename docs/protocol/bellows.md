@@ -68,13 +68,22 @@ link or a CalDAV collection), and a private iCalendar feed to subscribe
 to from Apple, Google or Outlook Calendar. Community events with RSVPs
 build on it ([roles.md](roles.md#community-events-and-rsvp-eventsrsvp)).
 
+**Whose or what calendar (`calendar.subjects`).** A brought-in calendar
+can say what it is of: `subject: {kind: person|room|vehicle|other, name,
+account?}` (`account` names a teammate, for a person's). Rows of
+`/v1/calendar/feeds` and events of `/v1/calendar` carry `subject` and
+`private`. A **private** calendar (`private: true`) belongs to no space:
+anyone may add one, such as a teammate's or an outside person's published
+iCal link, and only whoever added it sees its events, finds them in
+search or can remove it; the server's dashboard leaves it out.
+
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/calendar?from=2026-12-14&days=14&space=` | `days` 1 to 366 | The events in the window, the team's and the brought-in calendars' (`calendar`) |
 | `POST /v1/calendar/events` | `{title, start: "2026-12-14T09:00", end?, tz?: "Asia/Tokyo", all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` | The event (`calendar_add`); it may not end before it starts |
 | `DELETE /v1/calendar/events?id=` | | `{ok: true}` (`calendar_delete`) |
 | `GET /v1/calendar/feeds` | | The brought-in calendars, without passwords (`calendars`) |
-| `POST /v1/calendar/feeds` | `{name, kind: ics\|caldav, url, username?, password?, space?}` | Fetches it at once and answers it with `last_fetch` and `error`. Server admins (Master Smiths); for a space, also its owners and admins. `https://` (or `webcal://`); only a server admin may add an `http://` address or one on this machine or the local network (`calendar_connect`) |
+| `POST /v1/calendar/feeds` | `{name, kind: ics\|caldav, url, username?, password?, space?, private?, subject?: {kind: person\|room\|vehicle\|other, name, account?}}` | Fetches it at once and answers it with `last_fetch` and `error`. Server admins (Master Smiths); for a space, also its owners and admins; anyone for a `private` one. `https://` (or `webcal://`); only a server admin may add an `http://` address or one on this machine or the local network (`calendar_connect`) |
 | `DELETE /v1/calendar/feeds?id=` | | `{ok: true}` (`calendar_disconnect`) |
 | `GET /v1/calendar/link` | | `{url, webcal}`: the caller's private feed link (`calendar_link`) |
 | `GET /v1/calendar.ics?key=` | | `text/calendar`. The key in the link is the only credential, as calendar apps can't send a bearer token; a wrong key is 404 |
