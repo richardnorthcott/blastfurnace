@@ -31,7 +31,7 @@ fn a_private_calendar_link_is_seen_only_by_who_added_it() {
     let ken = client(&dir, "ken");
     for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
         ok(
-            &c,
+            c,
             json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
         );
     }
