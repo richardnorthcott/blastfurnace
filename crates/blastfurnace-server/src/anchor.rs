@@ -456,6 +456,22 @@ fn check_chain(c: &Chain) -> Result<()> {
         "name the chain"
     );
     ensure!(c.network.len() <= 32, "invalid: network");
+    // A chain proofs are checked on: only networks a checker knows, so a
+    // .bfproof never names one it can't place (bch "testnet" could be
+    // testnet3, testnet4 or chipnet).
+    let known: Vec<&str> = anchor::NETWORKS
+        .iter()
+        .filter_map(|(n, _)| n.strip_prefix(&format!("{}:", c.chain)))
+        .collect();
+    if !known.is_empty() {
+        ensure!(
+            known.contains(&c.network.as_str()),
+            "invalid: {} has no network {:?} here; use one of {}",
+            c.chain,
+            c.network,
+            known.join(", ")
+        );
+    }
     ensure!(c.every_minutes >= 1, "at least a minute between anchors");
     Ok(())
 }
@@ -548,7 +564,14 @@ pub enum Submitted {
     Failed(String),
     /// No clear answer (a timeout): it may have been sent.
     Ambiguous(String),
+    /// Not sent, and no point trying until someone acts (an unfunded
+    /// wallet): waits without using up attempts. `code` is a stable
+    /// error code (`wallet_unfunded`), `detail` says what to do.
+    Paused { code: String, detail: String },
 }
+
+/// How long a paused destination waits before looking again.
+pub const PAUSED_RETRY_MS: i64 = 10 * 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
@@ -984,6 +1007,14 @@ pub fn submit_due(srv: &impl Db, c: &Chain, p: &dyn AnchorProvider) -> Result<()
                         params![request, n, e.chars().take(500).collect::<String>(), now + wait, MAX_ATTEMPTS],
                     )?;
                 }
+                Submitted::Paused { code, detail } => {
+                    let e = format!("{code}: {detail}");
+                    attempt(s, &request, "submit", "paused", None, &e)?;
+                    s.conn().execute(
+                        "UPDATE srv_anchor_publications SET error = ?2, next_try = ?3 WHERE request_id = ?1 AND state = 'pending'",
+                        params![request, e.chars().take(500).collect::<String>(), now + PAUSED_RETRY_MS],
+                    )?;
+                }
                 Submitted::Ambiguous(e) => {
                     attempt(s, &request, "submit", "ambiguous", None, e)?;
                     s.conn().execute(
@@ -998,6 +1029,16 @@ pub fn submit_due(srv: &impl Db, c: &Chain, p: &dyn AnchorProvider) -> Result<()
         })?;
     }
     Ok(())
+}
+
+/// The stable code at the front of a publication's error, if it has one.
+pub fn error_code(e: Option<&str>) -> Option<&'static str> {
+    const CODES: &[&str] = &["wallet_unfunded"];
+    let e = e?;
+    CODES
+        .iter()
+        .copied()
+        .find(|c| e.starts_with(&format!("{c}:")))
 }
 
 /// How long a submitted or orphaned transaction may go unseen in a block
@@ -1272,7 +1313,9 @@ fn receipts_of(s: &Store, cfg: &Config, batch: &str) -> Result<Vec<Value>> {
                 "evidence": r.get::<_, Option<String>>(13)?.and_then(|e| serde_json::from_str::<Value>(&e).ok()),
                 "proof_checked": r.get::<_, bool>(14)?, "confirmation": r.get::<_, String>(15)?,
                 "finality_policy": r.get::<_, Option<String>>(16)?, "review": r.get::<_, Option<String>>(17)?,
-                "error": r.get::<_, Option<String>>(18)?, "attempts": r.get::<_, i64>(19)?,
+                "error": r.get::<_, Option<String>>(18)?,
+                "error_code": error_code(r.get::<_, Option<String>>(18)?.as_deref()),
+                "attempts": r.get::<_, i64>(19)?,
                 "created_at": r.get::<_, i64>(20)?, "submitted_at": r.get::<_, Option<i64>>(21)?,
                 "confirmed_at": r.get::<_, Option<i64>>(22)?, "finalized_at": r.get::<_, Option<i64>>(23)?,
                 "orphaned_at": r.get::<_, Option<i64>>(24)?,
@@ -1779,6 +1822,123 @@ pub(crate) mod tests {
 
     /// Acceptance test 02: one provider up, one down; messaging goes on,
     /// and after a restart only the failed submission is sent again.
+    /// An unfunded wallet waits: no attempts used, a stable error code,
+    /// a look again in 10 minutes, and sent once it's funded.
+    #[test]
+    fn an_unfunded_wallet_pauses_without_using_up_attempts() {
+        struct Broke(Arc<Mutex<bool>>, Mock);
+        impl AnchorProvider for Broke {
+            fn provider_id(&self) -> &str {
+                "test"
+            }
+            fn network_id(&self) -> String {
+                self.1.network_id()
+            }
+            fn capabilities(&self) -> Capabilities {
+                self.1.capabilities()
+            }
+            fn submit(&self, req: &Request) -> Submitted {
+                if *self.0.lock().unwrap() {
+                    return Submitted::Paused {
+                        code: "wallet_unfunded".into(),
+                        detail: "fund it".into(),
+                    };
+                }
+                self.1.submit(req)
+            }
+            fn status(&self, req: &Request, txid: Option<&str>) -> Status {
+                self.1.status(req, txid)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let srv = server(dir.path());
+        two_chains(&srv);
+        let (broke, algo) = (Arc::new(Mutex::new(true)), Mock::new("algorand", "testnet"));
+        let (b2, a2, m2) = (broke.clone(), algo.share(), Mock::new("bch", "mainnet"));
+        let providers = move |c: &Chain| -> Option<Box<dyn AnchorProvider>> {
+            Some(if c.chain == "bch" {
+                Box::new(m2.share())
+            } else {
+                Box::new(Broke(b2.clone(), a2.share()))
+            })
+        };
+        srv.with_store(|s| {
+            snapshot(s, "p_1");
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..3 {
+            tick_with(&srv, &providers, false).unwrap();
+            srv.with_store(|s| {
+                s.conn().execute(
+                    "UPDATE srv_anchor_publications SET next_try = 0 WHERE chain = 'algorand'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        srv.with_store(|s| {
+            let (state, attempts, error, next): (String, i64, String, i64) = s.conn().query_row(
+                "SELECT state, attempts, error, next_try FROM srv_anchor_publications WHERE chain = 'algorand'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!((state.as_str(), attempts), ("pending", 0));
+            assert_eq!(error_code(Some(&error)), Some("wallet_unfunded"));
+            assert_eq!(next, 0, "reset by the test; paused ones wait PAUSED_RETRY_MS");
+            Ok(())
+        })
+        .unwrap();
+        // Waits 10 minutes.
+        tick_with(&srv, &providers, false).unwrap();
+        let next: i64 = srv
+            .with_store(|s| {
+                Ok(s.conn().query_row(
+                    "SELECT next_try FROM srv_anchor_publications WHERE chain = 'algorand'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(next >= now_ms() + PAUSED_RETRY_MS - 5_000);
+        // Funded: sent on the next look.
+        *broke.lock().unwrap() = false;
+        srv.with_store(|s| {
+            s.conn().execute(
+                "UPDATE srv_anchor_publications SET next_try = 0 WHERE chain = 'algorand'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        tick_with(&srv, &providers, false).unwrap();
+        srv.with_store(|s| {
+            assert_eq!(states(s, "algorand"), vec!["finalized"]);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A chain proofs are checked on takes only networks a checker knows.
+    #[test]
+    fn only_networks_a_checker_knows() {
+        let c = |chain: &str, network: &str| Chain {
+            chain: chain.into(),
+            network: network.into(),
+            ..algorand()
+        };
+        assert!(check_chain(&c("bch", "testnet"))
+            .unwrap_err()
+            .to_string()
+            .contains("testnet4"));
+        assert!(check_chain(&c("bch", "chipnet")).is_ok());
+        assert!(check_chain(&c("algorand", "testnet")).is_ok());
+        assert!(check_chain(&c("algorand", "betanet")).is_err());
+        // A chain of the host's own: any network.
+        assert!(check_chain(&c("acme-ledger", "anything")).is_ok());
+    }
+
     #[test]
     fn a_partial_outage_recovers_only_what_failed() {
         let dir = tempfile::tempdir().unwrap();

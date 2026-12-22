@@ -2581,8 +2581,8 @@ destination did with one batch's root, apart from the proof and apart
 from every other receipt: `{id, receipt_version: 1, request_id,
 provider, chain, network, network_id, root, payload, levels, state,
 confirmation, txid, explorer, block_height, block_hash, confirmations,
-evidence, proof_checked, finality_policy, review, error, attempts,
-created_at, submitted_at, confirmed_at, finalized_at, orphaned_at}`.
+evidence, proof_checked, finality_policy, review, error, error_code,
+attempts, created_at, submitted_at, confirmed_at, finalized_at, orphaned_at}`.
 
 | State | Meaning |
 | --- | --- |
@@ -2603,6 +2603,19 @@ submit and status attempt apart from the receipt. The `request_id` is
 stable for the batch and destination; when the provider's answer was
 unclear (a timeout), the host flags the receipt for `review` and looks
 it up by request id rather than sending it twice.
+
+A destination that can't send until someone acts stays `pending`
+without using up attempts and looks again every ten minutes; its
+`error` then starts with a stable `error_code`: `wallet_unfunded` when the
+publishing account holds less than its minimum balance plus a fee. Other
+errors have no code.
+
+`network` names a network a verifier knows, so a package can always be
+placed: for Bitcoin Cash `mainnet`, `testnet3`, `testnet4`, `chipnet` or
+`regtest`; for Bitcoin `mainnet`, `testnet4`, `signet` or `regtest`; for
+Algorand `mainnet` or `testnet` (each with its genesis hash). A host MUST
+refuse any other network for these chains. A chain of the host's own may
+name any network; verifiers then say they can't place it.
 
 For Bitcoin's family the evidence is `{raw_tx, header, branch, pos,
 height, confirmations}`: valid when the raw transaction hashes (double

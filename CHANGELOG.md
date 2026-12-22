@@ -53,6 +53,12 @@ release candidate, and the outside security review is in progress).
   changes, restores and key rotations), and `blastfurnace anchor-check
   FILE` checks it without the server. Older batches get a receipt each
   when the server upgrades, from a copy of the database made first.
+  Networks are only those a verifier knows (`bch:testnet` is refused:
+  name `testnet3`, `testnet4` or `chipnet`). A destination that can't
+  send until someone acts waits without using up attempts, with an
+  `error_code` (`wallet_unfunded` for an Algorand account below its
+  minimum balance). Checked receipts carry `chain` and `network` as
+  well as `network_id`.
 - **Algorand without a program**: `anchor --algod URL --algorand-key-file
   FILE` publishes through an algod node, signing in the server; `anchor
   --algorand-new-key FILE` makes the account. `GET /v1/admin/anchor`

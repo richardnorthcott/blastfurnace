@@ -343,6 +343,19 @@ impl Algod {
     }
 }
 
+/// Algorand's minimum fee, in microAlgos.
+pub const FEE: u64 = 1_000;
+
+fn unfunded(addr: &str, have: u64, min: u64) -> Submitted {
+    Submitted::Paused {
+        code: "wallet_unfunded".into(),
+        detail: format!(
+            "the Algorand account {addr} holds {have} microAlgos and needs at least {} (its minimum balance plus a fee); fund it and publishing resumes by itself",
+            min + FEE
+        ),
+    }
+}
+
 impl AnchorProvider for Algod {
     fn provider_id(&self) -> &str {
         "algod"
@@ -357,8 +370,26 @@ impl AnchorProvider for Algod {
         }
     }
     fn submit(&self, req: &Request) -> Submitted {
+        // Below its minimum balance plus a fee the node refuses the
+        // payment ("overspend"): wait, without using up attempts.
+        let w = self.wallet();
+        if let (Some(have), Some(min)) =
+            (w["balance_micro"].as_u64(), w["min_balance_micro"].as_u64())
+        {
+            if have < min + FEE {
+                return unfunded(&self.address(), have, min);
+            }
+        }
         match self.send(req) {
             Ok(t) => Submitted::Sent(t),
+            Err(e) if format!("{e:#}").contains("overspend") => {
+                let have = w["balance_micro"].as_u64().unwrap_or(0);
+                unfunded(
+                    &self.address(),
+                    have,
+                    w["min_balance_micro"].as_u64().unwrap_or(100_000),
+                )
+            }
             // A timeout may still have reached the node; the lease stops a
             // second copy, and the request is looked up before any resend.
             Err(e)
@@ -495,6 +526,67 @@ mod tests {
         }
         let k = load_key(p.to_str().unwrap()).unwrap();
         assert_eq!(address(&k.verifying_key().to_bytes()), addr);
+    }
+
+    /// A node that says the account holds less than its minimum: paused
+    /// with `wallet_unfunded`, and nothing sent.
+    #[test]
+    fn an_unfunded_account_is_paused_before_sending() {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let posts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let p2 = posts.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_err() {
+                    continue;
+                }
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).is_err() || h == "\r\n" || h.is_empty() {
+                        break;
+                    }
+                }
+                if line.starts_with("POST") {
+                    p2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let body = if line.contains("/v2/accounts/") {
+                    r#"{"amount": 0, "min-balance": 100000}"#
+                } else {
+                    r#"{"message": "overspend"}"#
+                };
+                let mut c = c;
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("algo.key");
+        let addr = new_key(&p).unwrap();
+        let a = Algod::new(&url, "testnet", load_key(p.to_str().unwrap()).unwrap());
+        let req = Request {
+            request_id: "rq_test".into(),
+            chain: "algorand".into(),
+            network: "testnet".into(),
+            root: [7u8; 32],
+        };
+        match a.submit(&req) {
+            Submitted::Paused { code, detail } => {
+                assert_eq!(code, "wallet_unfunded");
+                assert!(
+                    detail.contains(&addr) && detail.contains("101000"),
+                    "{detail}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            posts.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "nothing sent"
+        );
     }
 
     /// Against a real TestNet node, by hand only: BLASTFURNACE_ALGOD and

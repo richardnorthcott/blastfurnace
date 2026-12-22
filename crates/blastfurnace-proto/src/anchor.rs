@@ -296,6 +296,7 @@ pub fn check_evidence(
 /// hash an Algorand node reports for each.
 pub const NETWORKS: &[(&str, Option<&str>)] = &[
     ("bch:mainnet", None),
+    ("bch:testnet3", None),
     ("bch:testnet4", None),
     ("bch:chipnet", None),
     ("bch:regtest", None),
@@ -418,7 +419,11 @@ pub fn check_receipt(batch_root: Option<[u8; 32]>, r: &serde_json::Value) -> ser
     };
     let good = reaches && payload_ok && known && matches!(evidence, Some(Ok(_)));
     json!({
-        "network_id": network_id, "state_claimed": r["state"], "txid": r["txid"],
+        "network_id": network_id,
+        // As in `GET /v1/anchor`'s receipts.
+        "chain": network_id.split_once(':').map_or(network_id.as_str(), |(c, _)| c),
+        "network": network_id.split_once(':').map_or("", |(_, n)| n),
+        "state_claimed": r["state"], "txid": r["txid"],
         "reaches_root": reaches, "payload_ok": payload_ok, "evidence": checked,
         "verified": good, "cannot_check": cannot,
     })
@@ -818,6 +823,10 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["verified_receipts"], 2);
         assert_eq!(r["receipts"][0]["evidence"]["proof_checked"], true);
+        assert_eq!(
+            (&r["receipts"][1]["chain"], &r["receipts"][1]["network"]),
+            (&json!("algorand"), &json!("testnet"))
+        );
         assert_eq!(r["receipts"][1]["evidence"]["proof_checked"], false);
         assert_eq!(r["events"]["signed_ok"], 2);
         assert_eq!(r["events"]["authors_by_signature"], json!(["a_1"]));
