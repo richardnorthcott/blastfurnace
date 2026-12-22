@@ -526,6 +526,8 @@ mod tests {
             ("files_attach", "file"),
             // Incoming or outgoing.
             ("ai_borrow_requests", "dir"),
+            // A task's key, such as ENG-12.
+            ("task_find", "key"),
             // A folder in SharePoint, Google Drive and the like.
             ("files_connect", "folder"),
             ("files_choose", "folder"),
