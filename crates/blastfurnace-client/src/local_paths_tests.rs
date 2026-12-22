@@ -243,6 +243,7 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ("skill_pull", json!({"name": "leak", "dir": p(&landing)})),
         ("skills_sync", json!({"dir": p(&landing)})),
         ("spend_import", json!({"file": p(&csv)})),
+        ("bfproof_check", json!({"file": p(&secret)})),
         ("tool_install", json!({"id": "t_x", "dest": p(&landing)})),
         ("tool_submit", json!({"id": "t_x", "dir": p(&disk)})),
         // Without files it would read the server's working folder.

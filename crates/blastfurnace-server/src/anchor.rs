@@ -1728,11 +1728,16 @@ pub(crate) mod tests {
             )?;
             assert_eq!(p, "bitcoin-confirmations/6/v1");
             // An orphaned one unseen for a day: failed, and its batch goes
-            // into a new publication.
+            // into a new publication (once BCH's hour has passed: request
+            // ids aren't in time order, so every publication moves back).
             s.conn().execute(
-                "UPDATE srv_anchor_publications SET state = 'orphaned', orphaned_at = ?1, created_at = created_at - 7200000
+                "UPDATE srv_anchor_publications SET state = 'orphaned', orphaned_at = ?1
                  WHERE chain = 'bch' AND request_id = (SELECT MAX(request_id) FROM srv_anchor_publications WHERE chain = 'bch')",
                 [now_ms() - DROPPED_AFTER_MS - 1],
+            )?;
+            s.conn().execute(
+                "UPDATE srv_anchor_publications SET created_at = created_at - 7200000 WHERE chain = 'bch'",
+                [],
             )?;
             Ok(())
         })

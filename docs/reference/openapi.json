@@ -9386,8 +9386,8 @@
     "/v1/admin/maesters": {
       "get": {
         "externalDocs": {
-          "description": "HTTP API",
-          "url": "../protocol/basics.md#http-api"
+          "description": "The Library (library)",
+          "url": "../protocol/library.md#the-library-library"
         },
         "operationId": "get_v1_admin_maesters",
         "responses": {
@@ -9422,8 +9422,8 @@
       },
       "put": {
         "externalDocs": {
-          "description": "HTTP API",
-          "url": "../protocol/basics.md#http-api"
+          "description": "The Library (library)",
+          "url": "../protocol/library.md#the-library-library"
         },
         "operationId": "put_v1_admin_maesters",
         "requestBody": {
