@@ -280,6 +280,40 @@ fn project_mail_end_to_end() {
         401
     );
 
+    // Large mail: with the relay's secret as a bearer token it is read;
+    // from a caller with neither the secret nor a signature it isn't.
+    let big = mime(
+        "Ken <ken@example.net>",
+        &addr,
+        "Big",
+        "mbig@example.net",
+        "",
+        PASS,
+        &"x".repeat(300 * 1024),
+    );
+    let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    m.update(big.as_bytes());
+    let sig = format!("sha256={}", hex::encode(m.finalize().into_bytes()));
+    let st = |bearer: Option<&str>, sig: Option<&str>| {
+        let mut r = http
+            .post(format!("{url}/v1/mail/inbound"))
+            .header("content-type", "message/rfc822");
+        if let Some(b) = bearer {
+            r = r.bearer_auth(b);
+        }
+        if let Some(s) = sig {
+            r = r.header("x-blastfurnace-signature", s);
+        }
+        r.body(big.clone())
+            .send()
+            .map(|r| r.status().as_u16())
+            .unwrap_or(413)
+    };
+    assert_eq!(st(None, None), 413);
+    assert_eq!(st(Some("not-the-secret"), Some(&sig)), 413);
+    assert_eq!(st(Some(&secret), Some(&sig)), 200);
+    assert_eq!(st(None, Some(&sig)), 200);
+
     // New mail from a member is a post, with a card that says where it came from.
     let raw = mime(
         "Ken <ken@example.net>",

@@ -541,8 +541,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(voice::routes(srv.clone()))
         .merge(web::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
-        .layer(axum::middleware::from_fn(move |req, next| {
-            body::limits(upload_limit, req, next)
+        .layer(axum::middleware::from_fn({
+            let srv = srv.clone();
+            move |req, next| body::limits(srv.clone(), upload_limit, req, next)
         }))
         .layer(axum::middleware::from_fn_with_state(
             srv.clone(),

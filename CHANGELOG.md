@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-22
+
 ### Added
 
 - **CodeRabbit on Gitea, Forgejo and GitCafe (`coderabbit.cli`)**:
@@ -50,6 +52,27 @@ All notable changes are recorded here. The format follows
   or letters from the space's name), found with `task_find`. Tasks link
   as `related` or `duplicate` (`task_link`, a new op); a duplicate is
   closed and points at the task it repeats.
+
+## [0.9.4] - 2026-12-22
+
+### Security
+
+- **Strangers can't make the server hold large requests in memory.** On
+  the routes that take files (`/v1/files`, `/v1/smelter`, `/v1/mail/`,
+  `/hooks/{id}`) the upload limit is now only for callers known before
+  the body is read: a session, app or integration token; a forge hook
+  that exists; or the mail relay sending `inbound_secret` as
+  `Authorization: Bearer`. Everyone else gets 64 KB. Bodies that can only
+  be checked after reading (forge webhooks, and relayed mail with only a
+  signature header) are read four at a time, and webhooks are held to
+  32 MB. Relayed mail's limit is project mail's own `max_bytes` (plus
+  1 MB), not the upload limit, so mail over 4 MB now arrives. Relays
+  should send the bearer secret as well as the signature.
+- **Programs hidden under another name or type are refused.** An upload
+  whose first bytes are a Mach-O, ELF, Windows or Java program, or a
+  `#!` script, must be named or typed as one (so `runs_code` flags it);
+  a script sent as `text/*` may stay. Before, a program named
+  `report.pdf` looked safe to clients.
 
 ## [0.9.3] - 2026-12-22
 
@@ -1497,7 +1520,9 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.4...v0.9.5
+[0.9.4]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...v0.9.1

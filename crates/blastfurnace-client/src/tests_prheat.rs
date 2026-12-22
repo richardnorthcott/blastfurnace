@@ -223,7 +223,7 @@ fn pull_requests_ranked_by_heat() {
         e["error"]
             .as_str()
             .unwrap()
-            .contains("sort is updated or heat"),
+            .contains("sort is updated, heat or priority"),
         "{e}"
     );
 }

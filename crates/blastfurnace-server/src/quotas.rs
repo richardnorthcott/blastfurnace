@@ -7,8 +7,8 @@
 //!
 //! | Budget | Default | For |
 //! | --- | --- | --- |
-//! | `writes_per_minute` | 240 | each person: events signed and sent |
-//! | `agent_writes_per_minute` | 600 | each agent account |
+//! | `writes_per_minute` | 3000 | each person: events signed and sent |
+//! | `agent_writes_per_minute` | 6000 | each agent account |
 //! | `integration_writes_per_minute` | 60 | each integration token |
 //! | `storage_gb` | 50 | each account: files it uploaded and still kept |
 //! | `server_storage_gb` | 0 (no cap but the disk) | every file on the server |
@@ -53,13 +53,13 @@ CREATE TABLE IF NOT EXISTS srv_quotas(
 pub const BUDGETS: &[(&str, i64, i64, &str)] = &[
     (
         "writes_per_minute",
-        240,
+        3000,
         100_000,
         "Events one person may send a minute",
     ),
     (
         "agent_writes_per_minute",
-        600,
+        6000,
         100_000,
         "Events one agent may send a minute",
     ),
@@ -432,7 +432,7 @@ mod tests {
         let ken = db::create_account(&s, "ken", "Ken", Some("a long test password"), false, false)
             .unwrap()
             .id;
-        assert_eq!(limit(&s, "writes_per_minute", &ken).unwrap(), 240);
+        assert_eq!(limit(&s, "writes_per_minute", &ken).unwrap(), 3000);
         set(&s, &admin, &ken, "writes_per_minute", Some(3)).unwrap();
         assert_eq!(limit(&s, "writes_per_minute", &ken).unwrap(), 3);
         charge_writes(&s, &ken, 2).unwrap();
@@ -442,7 +442,7 @@ mod tests {
         // Others aren't touched.
         charge_writes(&s, &admin, 50).unwrap();
         set(&s, &admin, &ken, "writes_per_minute", None).unwrap();
-        assert_eq!(limit(&s, "writes_per_minute", &ken).unwrap(), 240);
+        assert_eq!(limit(&s, "writes_per_minute", &ken).unwrap(), 3000);
         assert!(set(&s, &admin, &ken, "writes_per_minute", Some(-1)).is_err());
         assert!(set(&s, &admin, "nobody", "storage_gb", Some(1)).is_err());
         assert!(set(&s, &admin, &ken, "no_such", Some(1)).is_err());

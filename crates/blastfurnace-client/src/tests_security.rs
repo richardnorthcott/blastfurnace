@@ -465,3 +465,45 @@ fn a_post_can_be_a_file_and_scripts_dont_run() {
     );
     assert!(got["runs_code"].is_null());
 }
+
+#[test]
+fn strangers_cannot_send_large_bodies() {
+    let (url, _sd) = crate::tests::start_server();
+    let big = vec![b'x'; 200 * 1024];
+    let send = |path: &str, auth: Option<&str>, sig: bool| -> u16 {
+        let mut r = crate::tests::http()
+            .post(format!("{url}{path}"))
+            .header("content-type", "application/octet-stream")
+            .header("x-github-event", "push");
+        if let Some(a) = auth {
+            r = r.bearer_auth(a);
+        }
+        if sig {
+            r = r.header("x-blastfurnace-signature", "sha256=00");
+        }
+        r.body(big.clone())
+            .send()
+            .map(|x| x.status().as_u16())
+            .unwrap_or(413)
+    };
+    // No such hook, no mail set up, no session: more than 64 KB is refused
+    // before the body is read.
+    assert_eq!(send("/hooks/h_nosuchhook", None, false), 413);
+    assert_eq!(send("/v1/mail/inbound", None, true), 413);
+    assert_eq!(send("/v1/mail/status", None, true), 413);
+    // Uploads check who is sending before reading at all.
+    assert_eq!(send("/v1/files/uploads", None, false), 401);
+    assert_eq!(
+        send("/v1/smelter/uploads", Some("bf_notatoken"), false),
+        413
+    );
+    // Signed in, the same upload goes through.
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = crate::tests::client(&dir, "aiko");
+    crate::tests::ok(
+        &aiko,
+        serde_json::json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let tok = aiko.require_session().unwrap().token;
+    assert_eq!(send("/v1/files/uploads", Some(&tok), false), 200);
+}
