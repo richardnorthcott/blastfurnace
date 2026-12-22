@@ -563,6 +563,14 @@ pub enum ColumnType {
     Link,
 }
 
+/// A node's terminals (feature `terminals`): on, or off and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalOffer {
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// One change to a space.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -808,6 +816,9 @@ pub enum Op {
         /// How it can keep runs apart (feature `isolation`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         isolation: Vec<policy::Offer>,
+        /// Whether its owner can open terminals on it (feature `terminals`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminals: Option<TerminalOffer>,
     },
     /// Who asked for a finished run accepts its result, or sends it back
     /// with a new request comment, which queues it again (feature `floor`).
@@ -1785,8 +1796,15 @@ impl Op {
                 name,
                 runners,
                 isolation,
+                terminals,
                 ..
             } => {
+                ensure!(
+                    terminals
+                        .as_ref()
+                        .is_none_or(|t| t.reason.as_ref().is_none_or(|r| r.len() <= 300)),
+                    "a node's terminals reason is at most 300 bytes"
+                );
                 ensure!(
                     !name.trim().is_empty() && name.len() <= 100,
                     "a node needs a short name"

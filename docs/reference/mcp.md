@@ -65,7 +65,7 @@ do what the connection may not do itself.
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 12 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
-| `commands` | Let this computer run programs for others | denied | 1 |
+| `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 64 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 33 |
@@ -623,7 +623,9 @@ A `tools/call` for one answers "no tool called …".
 `slack_people`, `space_hook_create`, `spend_price`, `sso_finish`,
 `sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
 `teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
-`teams_manifest`, `teams_people`, `tool_projects`, `tool_update`,
-`unlock`, `voice_settings`, `weld_accept`, `weld_decline`,
-`weld_gateway`, `weld_requests` and `worktree_remove`.
+`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
+`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
+`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
+`tool_update`, `unlock`, `voice_settings`, `weld_accept`,
+`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

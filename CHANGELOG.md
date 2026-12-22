@@ -10,6 +10,14 @@ All notable changes are recorded here. The format follows
 ## [0.9.6] - 2026-12-22
 
 ### Added
+- **Terminals (`terminals`)**: a shell on one of your own machines from any
+  app, relayed in memory by the server: `/v1/terminals*`; client actions
+  `terminals`, `terminal_open`, `terminal_read`, `terminal_write`,
+  `terminal_resize`, `terminal_close`, and on the machine `terminal_allow`,
+  `terminal_revoke`, `terminal_devices`. The first terminal from each device
+  is allowed at the machine with a code. `blastfurnace worker terminals=on`
+  serves them (macOS, Linux); nodes add `terminals: {on, reason?}` to
+  `node_set`. See `docs/protocol/agents.md`.
 - **Single sign-on and automatic account set-up**: OpenID Connect
   providers (feature `signin.sso`) at `/v1/signin/sso/*`, `/v1/admin/sso`; client actions `sso_providers`,
   `sso_start`, `sso_finish`, `sso_settings`; `sign_in` takes a ticket from

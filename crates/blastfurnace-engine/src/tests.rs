@@ -666,6 +666,7 @@ fn nodes_take_and_hand_off_runs() {
                 runners: vec!["claude-code".into()],
                 accepting,
                 isolation: vec![],
+                terminals: None,
             },
         )
     };
@@ -1782,6 +1783,7 @@ fn floor_pause_is_kept_and_reviews_requeue() {
             runners: vec!["codex".into()],
             accepting: true,
             isolation: vec![],
+            terminals: None,
         },
     ))
     .unwrap();

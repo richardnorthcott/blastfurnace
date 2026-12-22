@@ -502,6 +502,18 @@ fn work_dir(home: &Path, r: &Record) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The folder a run works in on this node, when it has a copy here
+/// (terminals open there, feature `terminals`).
+pub fn folder_of(c: &Client, run: &str) -> Result<Option<PathBuf>> {
+    let Some(r) = load(c, run)? else {
+        return Ok(None);
+    };
+    if r.state == State::Removed {
+        return Ok(None);
+    }
+    work_dir(&home(c)?, &r).map(Some)
+}
+
 /// The ref a copy is made from, and what to call it.
 fn base_of(src: &Source, want: Option<&str>) -> Result<(String, String)> {
     let has = |r: &str| src.commit(r).is_some();

@@ -93,6 +93,7 @@ pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
 pub mod teams;
+pub mod terminals;
 pub mod tls;
 pub mod tongs;
 pub mod tools;
@@ -528,6 +529,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(meetings::routes())
         .merge(onboarding::routes())
         .merge(sso::routes())
+        .merge(terminals::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
         .merge(commissions::routes())
@@ -705,6 +707,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tasks.triage", 1),
     ("tasks.views", 1),
     ("teams", 1),
+    ("terminals", 1),
     ("time", 1),
     ("tongs", 1),
     ("tongs.kintone", 1),

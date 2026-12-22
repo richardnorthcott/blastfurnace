@@ -40,6 +40,15 @@ pub const ACTIONS: &[Action] = &[
     ("scim_token_create", "{name?}: a token for an identity provider's SCIM client to make, change and switch off accounts (server admins; feature scim) -> {token, name, base_url}; shown once", &[Cap::ManageAdministrators]),
     ("scim_tokens", "{}: the server's SCIM tokens (server admins) -> [{id, name, created_by, created_at, last_used}]", &[Cap::ManageAdministrators]),
     ("scim_token_remove", "{id}: stop a SCIM token (server admins)", &[Cap::ManageAdministrators]),
+    ("terminals", "{node?}: your open terminals (feature terminals), on one machine or all -> [{id, node, title, run, running, isolated, can_write, cols, rows}]", &[Cap::ExecuteCommands]),
+    ("terminal_open", "{node, run?, cols?, rows?}: open a shell on one of your own machines whose worker has terminals=on; with run, in that run's working copy there -> {id, state: open, isolated, can_write, title}, or {state: needs_approval, code} the first time from this device: check the machine shows the same code and allow it there (terminal_allow), then open again", &[Cap::ExecuteCommands]),
+    ("terminal_read", "{terminal, after?, wait?}: output after byte `after`, waiting up to `wait` seconds (15; 20 at most) -> {data (base64), next, truncated, running, exit}", &[Cap::ExecuteCommands]),
+    ("terminal_write", "{terminal, data | text}: send keys to the program: data in base64, or text", &[Cap::ExecuteCommands]),
+    ("terminal_resize", "{terminal, cols, rows}: the window's size changed", &[Cap::ExecuteCommands]),
+    ("terminal_close", "{terminal}: end the program", &[Cap::ExecuteCommands]),
+    ("terminal_allow", "{code}: on the machine itself, let the device that was shown this code open terminals here (codes work for 10 minutes)", &[Cap::ExecuteCommands]),
+    ("terminal_revoke", "{device}: on the machine itself, stop a device opening terminals here", &[Cap::ExecuteCommands]),
+    ("terminal_devices", "{}: on the machine itself, the devices allowed to open terminals here -> [{device, name, at}]", &[Cap::ExecuteCommands]),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
@@ -3265,6 +3274,11 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 None if r["runs_programs"] == json!(false) => vec![blastfurnace_proto::policy::Offer::no_programs()],
                 None => crate::isolation::offers(),
             };
+            // Whether its owner can open terminals on it (feature `terminals`).
+            let terminals: Option<blastfurnace_proto::TerminalOffer> = match r.get("terminals").filter(|v| !v.is_null()) {
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| anyhow!("invalid: terminals is {{on, reason?}}"))?),
+                None => None,
+            };
             let spaces: Vec<String> = match os(r, "space") {
                 Some(sp) => vec![sp],
                 None => c.with_store(|st| Ok(st.spaces(&sess.account)?.into_iter().map(|x| x.id).collect()))?,
@@ -3272,7 +3286,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             for sp in &spaces {
                 c.submit_now(
                     sp,
-                    Op::NodeSet { name: name.clone(), runners: runners.clone(), accepting, isolation: isolation.clone() },
+                    Op::NodeSet { name: name.clone(), runners: runners.clone(), accepting, isolation: isolation.clone(), terminals: terminals.clone() },
                 )?;
             }
             Ok(json!({ "node": sess.device, "spaces": spaces }))
@@ -4466,6 +4480,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         | "invite_revoke" | "invite_accept" | "pair_start" | "pair_claim" | "pair_status" | "pair_approve"
         | "pair_reject" | "sso_providers" | "sso_start" | "sso_finish" | "sso_settings" | "scim_token_create"
         | "scim_tokens" | "scim_token_remove") => crate::onboarding::action(c, a, r),
+        a @ ("terminals" | "terminal_open" | "terminal_read" | "terminal_write" | "terminal_resize"
+        | "terminal_close" | "terminal_allow" | "terminal_revoke" | "terminal_devices") => crate::terminal::action(c, a, r),
         "devices" => {
             let sess = c.require_session()?;
             Ok(c.get(&sess, "/v1/me", Duration::from_secs(20))?["devices"].clone())

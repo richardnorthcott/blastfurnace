@@ -153,6 +153,7 @@ fn nodes_show_their_isolation() {
             runners: vec!["shell".into()],
             accepting: true,
             isolation: offers.clone(),
+            terminals: None,
         },
     ))
     .unwrap();
@@ -185,6 +186,7 @@ fn placed() -> (Store, User, User, User) {
             runners: vec!["shell".into()],
             accepting: true,
             isolation: vec![],
+            terminals: None,
         },
     ))
     .unwrap();

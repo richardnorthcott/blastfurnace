@@ -308,6 +308,7 @@ fn a_stop_holds_every_queued_run() {
             runners: vec![],
             accepting: true,
             isolation: vec![],
+            terminals: None,
         },
     );
     t.go(ev);

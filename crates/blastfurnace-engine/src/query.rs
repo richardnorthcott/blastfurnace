@@ -271,6 +271,9 @@ pub struct NodeRow {
     pub active_runs: i64,
     /// How it can keep runs apart (feature `isolation`).
     pub isolation: Vec<blastfurnace_proto::policy::Offer>,
+    /// Whether its owner can open terminals on it (feature `terminals`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminals: Option<blastfurnace_proto::TerminalOffer>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1208,7 +1211,7 @@ impl Store {
         let mut st = self.conn.prepare(
             "SELECT n.space, n.device, n.account, n.name, n.runners, n.accepting, n.updated_at,
                     (SELECT count(*) FROM runs r WHERE r.node = n.device AND r.space = n.space AND r.state IN ('queued','running')),
-                    n.isolation
+                    n.isolation, n.terminals
              FROM nodes n JOIN members m ON m.space = n.space AND m.account = ?1
              WHERE (?2 IS NULL OR n.space = ?2) ORDER BY n.accepting DESC, n.updated_at DESC",
         )?;
@@ -1222,6 +1225,7 @@ impl Store {
             i64,
             i64,
             String,
+            Option<String>,
         );
         let rows: Vec<R> = st
             .query_map(rusqlite::params![viewer, space], |r| {
@@ -1235,6 +1239,7 @@ impl Store {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
@@ -1250,6 +1255,7 @@ impl Store {
                     updated_at,
                     active_runs,
                     isolation,
+                    terminals,
                 )| {
                     Ok(NodeRow {
                         space,
@@ -1261,6 +1267,7 @@ impl Store {
                         updated_at,
                         active_runs,
                         isolation: serde_json::from_str(&isolation).unwrap_or_default(),
+                        terminals: terminals.and_then(|t| serde_json::from_str(&t).ok()),
                     })
                 },
             )

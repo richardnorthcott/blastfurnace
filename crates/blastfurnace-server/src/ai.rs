@@ -626,6 +626,7 @@ impl crate::Server {
                     // Sandbox runs say what they enforce on the run; the
                     // server's own AI runs execute nothing here.
                     isolation: vec![],
+                    terminals: None,
                 };
                 if let Err(e) = self.apply_as_bot(&space, op) {
                     crate::report!("ai: couldn't offer the server in {space}: {e:#}");

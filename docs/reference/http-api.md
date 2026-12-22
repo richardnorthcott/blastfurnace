@@ -510,6 +510,13 @@ doc comment, if it has one.
 | `/v1/teams/links/{id}/backfill` | POST: `backfill_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
 | `/v1/teams/manifest` | GET: `manifest_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
 | `/v1/teams/people` | GET: `people_route`<br>POST: `confirm_route` | [Microsoft Teams (teams)](../protocol/integrations.md#microsoft-teams-teams) | [teams/mod.rs](../../crates/blastfurnace-server/src/teams/mod.rs) |
+| `/v1/terminals` | GET: `r_list`<br>POST: `r_open` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/node` | GET: `r_node` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/{id}` | DELETE: `r_close` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/{id}/answer` | POST: `r_answer` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/{id}/input` | POST: `r_write` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/{id}/output` | GET: `r_read`<br>POST: `r_output` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
+| `/v1/terminals/{id}/resize` | POST: `r_resize` | [Terminals (terminals)](../protocol/agents.md#terminals-terminals) | [terminals.rs](../../crates/blastfurnace-server/src/terminals.rs) |
 | `/v1/tongs` | GET: `list_route`<br>POST: `add_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/action` | POST: `act_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |
 | `/v1/tongs/people` | GET: `people_route` | [Project tools (tongs)](../protocol/integrations.md#project-tools-tongs) | [tongs/mod.rs](../../crates/blastfurnace-server/src/tongs/mod.rs) |

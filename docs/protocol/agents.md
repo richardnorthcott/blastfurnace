@@ -1418,6 +1418,47 @@ Sandboxes (below) have copies of their own and don't use any of this:
 `.worktreeinclude` isn't supported there, and nothing it lists is ever
 sent to one, on a node or in the cloud.
 
+## Terminals (`terminals`)
+
+A shell on one of your own machines, drawn by an app anywhere. The program
+runs on the machine, under `blastfurnace worker terminals=on` (macOS and
+Linux); the server passes bytes between the two in memory, writes nothing
+to disk, and forgets a terminal 10 minutes after it ends. A terminal is
+not a sandbox: it does what the worker's account can. Opened for a `run`,
+it starts in that run's working copy on the machine (`worktrees`);
+otherwise in the account's home folder. `isolated` is `false`.
+
+**Who.** Only the account that owns the machine (the node's device is one
+of its own), never an agent account. The first terminal from each of the
+account's devices must be allowed at the machine: the open answers
+`{state: "needs_approval", code}`, the worker prints the same 8 digits,
+and the person runs `blastfurnace terminal_allow code=…` there (codes
+work for 10 minutes). The machine keeps the allowed devices in
+`terminals.json` in its Blastfurnace folder; `terminal_revoke {device}`
+takes one back and `terminal_devices` lists them. At most 16 open
+terminals per account.
+
+**Nodes** add `terminals: {on, reason?}` to `node_set`: on, or off and why
+("Start its worker with terminals=on", or not on this system). A worker
+started only with `terminals=on` offers itself without taking runs.
+
+| Method and path | Who | Purpose |
+| --- | --- | --- |
+| `POST /v1/terminals` | app | `{node, run?, cols?, rows?}` → `{id, state: "open", isolated, can_write, title}` or `{state: "needs_approval", code}`. 409 when the machine isn't polling, 504 when it didn't answer |
+| `GET /v1/terminals?node=` | app | Your terminals: `[{id, node, title, run, running, isolated, can_write, cols, rows}]` |
+| `GET /v1/terminals/{id}/output?after=&wait=` | app | `{data (base64), next, truncated, running, exit}`; waits up to `wait` seconds (20 at most) for output after byte `after`. The last 1 MB is kept; older output answers `truncated` |
+| `POST /v1/terminals/{id}/input` | app | `{data}` (base64, 64 KB at most; 1 MB may wait for the machine) |
+| `POST /v1/terminals/{id}/resize` | app | `{cols, rows}` |
+| `DELETE /v1/terminals/{id}` | app | Hangs up the shell and what it started |
+| `GET /v1/terminals/node?wait=` | machine | `{open: [{id, from_device, from_name, run, cols, rows}], input: [{id, data}], resize: [{id, cols, rows}], close: [id]}`; a machine that hasn't asked for a minute isn't taking terminals, and its terminals end |
+| `POST /v1/terminals/{id}/answer` | machine | `{state: open \| needs_approval \| refused, code?, reason?, isolated?, can_write?, title?}` |
+| `POST /v1/terminals/{id}/output` | machine | `{data, running?, exit?}`; `running: false` ends it |
+
+Client actions: `terminals {node?}`, `terminal_open`, `terminal_read
+{terminal, after?, wait?}`, `terminal_write {terminal, data | text}`,
+`terminal_resize`, `terminal_close`; on the machine `terminal_allow`,
+`terminal_revoke`, `terminal_devices`.
+
 ## Sandboxes (`sandboxes`)
 
 An agent run can work in a **sandbox**: a machine of its own for that one

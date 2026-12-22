@@ -785,6 +785,10 @@ CREATE TABLE task_rules(
     seq INTEGER NOT NULL
 );
 "#,
+    // A node's terminals (feature `terminals`): {on, reason?}, or none.
+    r#"
+ALTER TABLE nodes ADD COLUMN terminals TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

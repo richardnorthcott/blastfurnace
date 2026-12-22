@@ -50,6 +50,15 @@ don't edit it by hand.
 | `scim_token_create` | `{name?}` | a token for an identity provider's SCIM client to make, change and switch off accounts (server admins; feature scim) -> {token, name, base_url}; shown once | `administrators` |
 | `scim_tokens` | `{}` | the server's SCIM tokens (server admins) -> [{id, name, created_by, created_at, last_used}] | `administrators` |
 | `scim_token_remove` | `{id}` | stop a SCIM token (server admins) | `administrators` |
+| `terminals` | `{node?}` | your open terminals (feature terminals), on one machine or all -> [{id, node, title, run, running, isolated, can_write, cols, rows}] | `commands` |
+| `terminal_open` | `{node, run?, cols?, rows?}` | open a shell on one of your own machines whose worker has terminals=on; with run, in that run's working copy there -> {id, state: open, isolated, can_write, title}, or {state: needs_approval, code} the first time from this device: check the machine shows the same code and allow it there (terminal_allow), then open again | `commands` |
+| `terminal_read` | `{terminal, after?, wait?}` | output after byte `after`, waiting up to `wait` seconds (15; 20 at most) -> {data (base64), next, truncated, running, exit} | `commands` |
+| `terminal_write` | `{terminal, data \| text}` | send keys to the program: data in base64, or text | `commands` |
+| `terminal_resize` | `{terminal, cols, rows}` | the window's size changed | `commands` |
+| `terminal_close` | `{terminal}` | end the program | `commands` |
+| `terminal_allow` | `{code}` | on the machine itself, let the device that was shown this code open terminals here (codes work for 10 minutes) | `commands` |
+| `terminal_revoke` | `{device}` | on the machine itself, stop a device opening terminals here | `commands` |
+| `terminal_devices` | `{}` | on the machine itself, the devices allowed to open terminals here -> [{device, name, at}] | `commands` |
 | `email_start` | `{server, email}` | mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at} | `account` |
 | `email_verify` | `{server, email, code}` | trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket | `account` |
 | `git_verify` | `{server, host, token}` | trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register} | `account` |

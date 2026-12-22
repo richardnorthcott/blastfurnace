@@ -405,6 +405,7 @@ dependencies = [
  "encoding_rs",
  "hex",
  "hmac 0.12.1",
+ "libc",
  "mdns-sd",
  "openmls",
  "openmls_basic_credential",

@@ -45,6 +45,7 @@ mod readsync;
 pub mod sandbox;
 pub mod search;
 pub mod skills;
+pub mod terminal;
 mod timework;
 pub mod tools;
 pub mod transcripts;
@@ -216,6 +217,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tasks.triage", 1),
     ("tasks.views", 1),
     ("teams", 1),
+    ("terminals", 1),
     ("time", 1),
     ("tongs", 1),
     ("tongs.kintone", 1),
@@ -761,6 +763,8 @@ mod tests_sharepoint;
 mod tests_sso;
 #[cfg(test)]
 mod tests_teams;
+#[cfg(all(test, unix))]
+mod tests_terminals;
 #[cfg(test)]
 mod tests_time;
 #[cfg(test)]

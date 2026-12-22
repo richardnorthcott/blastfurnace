@@ -90,7 +90,8 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     };
     // Containers for runs given a sandbox (feature `sandboxes`).
     let sandbox = blastfurnace_client::sandbox::local::Config::from_args(&get)?;
-    if command.is_none() && acp.is_none() && sandbox.is_none() {
+    let terminals_only = args.get("terminals").is_some();
+    if command.is_none() && acp.is_none() && sandbox.is_none() && !terminals_only {
         bail!("worker needs command='…' (what to run for each job), acp=<agents>|all (ACP agents from acp.json) or sandbox=docker|container|auto with sandbox_image=… and sandbox_command=…")
     }
     let name = get("name").unwrap_or_else(|| "Worker".into());
@@ -125,8 +126,17 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     // borrowed ones).
     let spaces = list("space");
     let account = c.session()?.context("sign in first")?.account;
-    let offer =
-        json!({"action": "offer_node", "name": name, "runners": runners, "accepting": true});
+    // Terminals (feature `terminals`): its owner's shells, when turned on.
+    let terminals = args
+        .get("terminals")
+        .map(|v| v.as_bool().unwrap_or_else(|| v.as_str() == Some("on")))
+        .unwrap_or(false)
+        && cfg!(unix)
+        && !once;
+    // A machine only for terminals takes no runs.
+    let takes_runs = command.is_some() || acp.is_some() || sandbox.is_some();
+    let offer = json!({"action": "offer_node", "name": name, "runners": runners, "accepting": takes_runs,
+                       "terminals": blastfurnace_client::terminal::offer(terminals)});
     let offers: Vec<Value> = if spaces.is_empty() {
         vec![offer]
     } else {
@@ -149,12 +159,54 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     if spaces.is_empty() {
         eprintln!("blastfurnace worker: only runs you ask for yourself; name spaces (space=s_…,s_…) to take everyone's there");
     }
-    let sandbox = match sandbox {
+    let sandbox_node = match sandbox {
         Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
         None => None,
     };
     // A mistake in worktrees.json shows now, not at the first run.
     blastfurnace_client::worktree::Config::load(c)?;
+    std::thread::scope(|scope| {
+        if terminals {
+            eprintln!(
+                "blastfurnace worker: terminals are on: devices you allow here can open your shell"
+            );
+            scope.spawn(|| {
+                if let Err(e) = blastfurnace_client::terminal::serve(c) {
+                    eprintln!("blastfurnace worker: terminals stopped: {e:#}");
+                }
+            });
+        }
+        work_loop(
+            c,
+            once,
+            &account,
+            &spaces,
+            sandbox_node.as_ref(),
+            acp.as_ref(),
+            command.as_deref(),
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn work_loop(
+    c: &Client,
+    once: bool,
+    account: &str,
+    spaces: &[String],
+    sandbox: Option<&blastfurnace_client::sandbox::local::Node>,
+    acp: Option<&blastfurnace_client::acp::AcpConfig>,
+    command: Option<&str>,
+) -> Result<()> {
+    if command.is_none() && acp.is_none() && sandbox.is_none() {
+        // Terminals only: nothing else to do here.
+        if once {
+            return Ok(());
+        }
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
     let mut last_wipe = 0i64;
     // Borrowed runs waiting to start (feature ai.lend): when to ask again.
     let mut waiting: std::collections::HashMap<String, i64> = Default::default();
@@ -215,8 +267,8 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             }
             waiting.remove(&id);
             if gate["borrowed"] != true
-                && r["requested_by"]["id"] != account.as_str()
-                && !open_to(c, &r, &spaces)
+                && r["requested_by"]["id"] != account
+                && !open_to(c, &r, spaces)
             {
                 let why = "this node takes only its owner's runs here; its owner adds the space to the worker (space=…) to take others'";
                 eprintln!("blastfurnace worker: run {id} refused: {why}");

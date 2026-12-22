@@ -47,6 +47,10 @@ openmls_traits = "=0.7.0-rc.3"
 # BSD-3-Clause (the bundled zstd library is BSD-3-Clause too).
 zstd = { version = "0.14", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+# Terminals: pseudo-terminals for a machine's shells (feature `terminals`).
+libc = "0.2"
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "form", "query"] }
