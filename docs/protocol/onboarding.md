@@ -359,10 +359,10 @@ log, recovery_code, waiting_until?, devices: [{device, name, fingerprint,
 state, this}]}`), `device_log_start`, `device_recovery_code`,
 `device_recover`, `device_recover_cancel`, `device_history {account?}`.
 
-Not yet built (planned): clients keeping each person's log and comparing
-heads inside encrypted messages, keeping unapproved devices out of
-encrypted spaces, verifying a person by QR code or safety number, notices,
-and high-security spaces.
+Clients pin each person's log and keep unapproved devices out of
+encrypted spaces ([e2ee.md](e2ee.md)). Not yet built (planned): comparing
+heads inside encrypted messages, verifying a person by QR code or safety
+number, notices, and high-security spaces.
 
 ## A repository that names its server
 

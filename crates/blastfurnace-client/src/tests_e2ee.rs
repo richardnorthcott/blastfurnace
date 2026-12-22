@@ -43,6 +43,14 @@ pub(crate) fn server_text(dir: &std::path::Path) -> String {
     out
 }
 
+/// Approves `new` in its account's device log from `trusted`, with a
+/// recovery code (a password sign-in alone stays unapproved).
+pub(crate) fn approve(trusted: &Client, new: &Client) {
+    let code = ok(trusted, json!({"action": "device_recovery_code"}))["code"].clone();
+    let t = ok(new, json!({"action": "device_recover", "code": code}));
+    assert_eq!(t["state"], "ok", "{t}");
+}
+
 fn titles(c: &Client, space: &str) -> Vec<String> {
     let f = ok(c, json!({"action": "feed", "space": space, "limit": 100}));
     f.as_array()
@@ -107,6 +115,7 @@ fn encrypted_space_end_to_end() {
         &aiko2,
         json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
     );
+    approve(&aiko, &aiko2);
     ok(
         &ken,
         json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
@@ -282,6 +291,7 @@ fn encrypted_space_end_to_end() {
         &aiko3,
         json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
     );
+    approve(&aiko, &aiko3);
     let st = ok(&aiko3, json!({"action": "e2ee_status", "space": space}));
     assert_eq!(st["joined"], false);
     assert_eq!(
@@ -434,6 +444,7 @@ fn a_key_package_with_a_short_init_key_is_skipped() {
             &c,
             json!({"action": "sign_in", "server": url, "handle": "ken", "password": "another long password"}),
         );
+        approve(&ken, &c);
         // Signing in synced and stocked honest key packages; a full
         // upload of bad ones pushes those out (the server keeps the
         // newest 100).
@@ -602,4 +613,156 @@ fn nothing_is_sealed_to_a_leaf_that_doesnt_check_out() {
     // Not in the directory.
     sql("DELETE FROM devices WHERE id = ?1", &[&kens.device]);
     held("isn't in the directory");
+}
+
+/// Only devices their owner's device log approves go into encrypted
+/// spaces (`devices.log`); a server that shows a log that isn't an
+/// extension of the one pinned here holds sealing.
+#[test]
+fn only_devices_their_owners_approved_read_encrypted_spaces() {
+    use blastfurnace_proto::devicelog::{Basis, Signed};
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
+        );
+    }
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let status = || ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(status()["devices"], 2);
+
+    // A password sign-in isn't approved: it stays out.
+    let ken2 = client(&dir, "ken-laptop");
+    ok(
+        &ken2,
+        json!({"action": "sign_in", "server": url, "handle": "ken", "password": "correct horse battery"}),
+    );
+    let ken2_id = ken2.require_session().unwrap().device;
+    ok(&ken2, json!({"action": "sync"}));
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["devices"], 2, "{}", status());
+    let p = ok(&aiko, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["state"], "ok", "{p}");
+    assert_eq!(p[0]["unapproved"], json!([ken2_id]), "{p}");
+    ok(&ken2, json!({"action": "sync"}));
+    let st = ok(&ken2, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(st["joined"], false, "{st}");
+
+    // Approved with Ken's recovery code: it comes in.
+    approve(&ken, &ken2);
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["devices"], 3, "{}", status());
+    wait("the laptop joins", || {
+        let _ = ken2.sync(0);
+        ok(&ken2, json!({"action": "e2ee_status", "space": space}))["joined"] == true
+    });
+    let p = ok(&aiko, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["unapproved"], json!([]), "{p}");
+
+    // The server tampers with Ken's log.
+    let me = aiko.session().unwrap().unwrap();
+    let plain = blastfurnace_proto::Event::new(
+        &space,
+        &me.account,
+        &me.device,
+        blastfurnace_proto::Op::PostCreate {
+            post: "p_sealed".into(),
+            title: "Plan".into(),
+            body: SECRET.into(),
+            post_type: Default::default(),
+            no_bump: false,
+            card: None,
+        },
+    )
+    .sign(&aiko.device_key().unwrap());
+    aiko.e2ee_seal(&plain).unwrap();
+    let kens = ken.require_session().unwrap();
+    let host = blastfurnace_engine::Store::open(&sd.path().join("server.db"), &[9u8; 32]).unwrap();
+    let bump = || {
+        let v: i64 = host
+            .meta_get("directory_version")
+            .unwrap()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        host.meta_set("directory_version", &(v + 1).to_string())
+            .unwrap();
+    };
+    let (n, last): (i64, String) = host
+        .conn()
+        .query_row(
+            "SELECT n, json FROM srv_device_logs WHERE account = ?1 ORDER BY n DESC LIMIT 1",
+            [&kens.account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    // Shorter: the copy here is kept, with a note; nothing is held.
+    host.conn()
+        .execute(
+            "DELETE FROM srv_device_logs WHERE account = ?1 AND n = ?2",
+            rusqlite::params![kens.account, n],
+        )
+        .unwrap();
+    bump();
+    ok(&aiko, json!({"action": "sync"}));
+    let p = ok(&aiko, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["state"], "ok", "{p}");
+    assert!(
+        p[0]["note"].as_str().unwrap().contains("this device has"),
+        "{p}"
+    );
+    aiko.e2ee_seal(&plain).unwrap();
+    // Another entry in its place, validly signed by Ken's own device: a
+    // fork of the log here. Everything shared with Ken is held.
+    let old: Signed = serde_json::from_str(&last).unwrap();
+    let mut e = old.entry.clone();
+    e.by = kens.device.clone();
+    e.basis = Basis::Paired;
+    e.ts += 1;
+    let forged = e.sign(&ken.device_key().unwrap()).unwrap();
+    host.conn()
+        .execute(
+            "INSERT INTO srv_device_logs(account, n, gen, head, json) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                kens.account,
+                n,
+                forged.entry.gen as i64,
+                forged.entry.head().unwrap(),
+                serde_json::to_string(&forged).unwrap()
+            ],
+        )
+        .unwrap();
+    bump();
+    ok(&aiko, json!({"action": "sync"}));
+    let p = ok(&aiko, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["state"], "conflict", "{p}");
+    let e = aiko.e2ee_seal(&plain).unwrap_err().to_string();
+    assert!(
+        e.starts_with("e2ee_wait") && e.contains("in conflict"),
+        "{e}"
+    );
+    let e = err(
+        &aiko,
+        json!({"action": "keys_accept", "account": "ken", "head": p[0]["log"]["head"]}),
+    );
+    assert!(e.to_string().contains("conflict"), "{e}");
+    assert!(
+        last_warning(&aiko).contains("doesn't match"),
+        "{}",
+        last_warning(&aiko)
+    );
 }

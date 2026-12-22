@@ -7,8 +7,6 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.9.6] - 2026-12-22
-
 ### Added
 - **Your devices' log (`devices.log`)**: each account's signed list of the
   devices it trusts, which the server keeps but can't extend:
@@ -18,6 +16,16 @@ All notable changes are recorded here. The format follows
   starts the log, pairing from a trusted device and recovery codes extend
   it, `revoke_device` revokes in it. A recovery without a code waits 72
   hours when the account was in use. See `docs/protocol/onboarding.md`.
+- **Approved devices only in encrypted spaces**: when an account has a
+  device log, only the devices it approves become leaves; clients pin the
+  logs they have seen and take only extensions. A log that isn't one puts
+  the person in `conflict` and holds sealing; one started again waits for
+  `keys_accept`. New client actions `people_keys` and `keys_accept`. See
+  `docs/protocol/e2ee.md`.
+
+## [0.9.6] - 2026-12-22
+
+### Added
 - **Terminals (`terminals`)**: a shell on one of your own machines from any
   app, relayed in memory by the server: `/v1/terminals*`; client actions
   `terminals`, `terminal_open`, `terminal_read`, `terminal_write`,

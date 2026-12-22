@@ -51,6 +51,29 @@ words wait in the outbox, `held` in `e2ee_status` says why, and the next
 `sync` removes the leaf. (A commit that brings such a leaf is still
 merged: refusing it would split the group.)
 
+**Approved devices only (`devices.log`).** When a member's account has a
+device log ([onboarding.md](onboarding.md#your-devices-log-deviceslog)),
+only the devices it approves are leaves: a client adds no other device,
+removes any it finds, and holds sealing while one is there. A password
+sign-in alone isn't approved; pairing from a trusted device or a recovery
+code approves it. Each client pins the logs it has seen (the first copy
+is trusted as it is) and takes only extensions of the pinned copy, fetched
+with `/v1/device_logs/get` when the directory's `logs` head changes:
+
+- a **shorter** log keeps the pinned copy and notes it (the server may
+  hide a revocation);
+- a log that **isn't an extension** (another entry at a place, a bad
+  signature or signer) puts the person in `conflict`: all of their devices
+  are kept out and sealing in every space shared with them is held. It is
+  never accepted from the server's word alone;
+- a log **started again** (`recover`) puts them in `changed`: their
+  devices are kept out until someone accepts it with `keys_accept
+  {account, head}`. Your own account's is accepted by your devices.
+
+`people_keys {account? | space?}` lists each person's state (`none`, `ok`,
+`changed`, `conflict`), the pinned `log` and their `unapproved` devices.
+Accounts without a log work as before.
+
 **Sealed events.** An event that carries words keeps its outer form and
 signature, with the words taken out, and gains an `e2ee` field:
 

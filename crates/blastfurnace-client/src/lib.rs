@@ -34,6 +34,7 @@ pub mod git_server;
 pub mod imessage;
 pub mod isolation;
 pub mod jj;
+mod keys;
 pub mod locks;
 pub mod logs;
 pub mod mcp;
@@ -303,6 +304,7 @@ impl Client {
         store.conn().execute_batch(OUTBOX)?;
         store.conn().execute_batch(readsync::SCHEMA)?;
         store.conn().execute_batch(e2ee::SCHEMA)?;
+        store.conn().execute_batch(keys::SCHEMA)?;
         // An event of an encrypted space waits in the outbox as written;
         // `sealed` is the copy sealed for sending (feature `e2ee`).
         let has_sealed: bool = store.conn().query_row(

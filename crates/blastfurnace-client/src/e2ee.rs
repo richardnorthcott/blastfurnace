@@ -510,6 +510,11 @@ impl Client {
                 self.with_store(|s| s.role(space, &dev.account))?.is_some(),
                 "device {d} isn't a member's"
             );
+            // Approved in its owner's device log (devices.log), when they
+            // have one.
+            if let Some(why) = crate::keys::excluded(self, &dev.account, &d) {
+                anyhow::bail!("{why}");
+            }
             let seen = {
                 use sha2::Digest;
                 let mut h = sha2::Sha256::new();
@@ -621,10 +626,12 @@ impl Client {
             if d == &me {
                 continue;
             }
-            let keep = self.with_store(|s| {
-                Ok(s.device(d)?
-                    .is_some_and(|x| !x.revoked && members.contains(&x.account)))
-            })?;
+            let dev = self.with_store(|s| s.device(d))?;
+            let keep = dev.is_some_and(|x| {
+                !x.revoked
+                    && members.contains(&x.account)
+                    && crate::keys::excluded(self, &x.account, &x.id).is_none()
+            });
             if !keep || forged.contains(d) {
                 remove.push(d.clone());
                 remove_idx.push(*idx);
@@ -632,17 +639,23 @@ impl Client {
         }
         // Devices to add. Claiming key packages costs the owners one each,
         // so only when something changed or every five minutes.
-        let known: Vec<String> = self.with_store(|s| {
-            let mut v = vec![];
-            for a in &members {
-                for d in s.devices_of(a)? {
-                    if !d.revoked {
-                        v.push(d.id);
+        let known: Vec<String> = self
+            .with_store(|s| {
+                let mut v = vec![];
+                for a in &members {
+                    for d in s.devices_of(a)? {
+                        if !d.revoked {
+                            v.push(d);
+                        }
                     }
                 }
-            }
-            Ok(v)
-        })?;
+                Ok(v)
+            })?
+            .into_iter()
+            // Only devices their owner's log approves (devices.log).
+            .filter(|d| crate::keys::excluded(self, &d.account, &d.id).is_none())
+            .map(|d| d.id)
+            .collect();
         let missing: Vec<&String> = known
             .iter()
             .filter(|d| !in_group.contains_key(*d))
@@ -681,6 +694,7 @@ impl Client {
                         };
                         if in_group.contains_key(&dev.id)
                             || !members.contains(&dev.account)
+                            || crate::keys::excluded(self, &dev.account, &dev.id).is_some()
                             || adds.iter().any(|a| a.0 == dev.id)
                         {
                             continue;

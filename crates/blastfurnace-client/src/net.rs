@@ -449,6 +449,12 @@ impl Client {
             }
             // Which devices the server signs for (`via`), to mark what they wrote.
             s.set_device_via(d["devices"].as_array().map_or(&[][..], |v| v.as_slice()))?;
+            Ok(())
+        })?;
+        // Device logs (devices.log): brought up to the server's heads
+        // before the version is marked, so a failure is tried again.
+        crate::keys::sync(self, sess, &d["logs"])?;
+        self.with_store(|s| {
             s.meta_set(
                 "directory_version",
                 &d["version"].as_i64().unwrap_or(0).to_string(),

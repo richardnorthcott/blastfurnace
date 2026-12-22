@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! Other people's device logs, as this device has seen them (feature
+//! `devices.log`): the copy kept here is the pin. A log may only grow from
+//! it; anything else is a conflict and holds encrypted spaces shared with
+//! that person. Only devices a log approves go into encrypted spaces, so a
+//! device the server added on its own reads nothing sealed. See
+//! docs/protocol/e2ee.md ("Approved devices only").
+
+use crate::{Client, Session};
+use anyhow::{ensure, Context, Result};
+use blastfurnace_proto::devicelog::{self, Role, Signed};
+use blastfurnace_proto::PublicDeviceKey;
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS key_logs(account TEXT NOT NULL, n INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(account, n));
+-- state: ok, changed (started again; not added until accepted), conflict
+-- (the server showed a log that isn't an extension of ours).
+CREATE TABLE IF NOT EXISTS key_state(account TEXT PRIMARY KEY, state TEXT NOT NULL, gen INTEGER NOT NULL, n INTEGER NOT NULL, head TEXT NOT NULL, accepted_gen INTEGER NOT NULL, note TEXT);
+-- Devices the pinned logs trust now.
+CREATE TABLE IF NOT EXISTS key_trust(device TEXT PRIMARY KEY, account TEXT NOT NULL);
+";
+
+struct Pin {
+    state: String,
+    gen: u64,
+    n: u64,
+    head: String,
+    accepted_gen: u64,
+    note: Option<String>,
+}
+
+fn pin(c: &Client, account: &str) -> Result<Option<Pin>> {
+    c.with_store(|s| {
+        Ok(s.conn()
+            .query_row(
+                "SELECT state, gen, n, head, accepted_gen, note FROM key_state WHERE account = ?1",
+                [account],
+                |r| {
+                    Ok(Pin {
+                        state: r.get(0)?,
+                        gen: r.get::<_, i64>(1)? as u64,
+                        n: r.get::<_, i64>(2)? as u64,
+                        head: r.get(3)?,
+                        accepted_gen: r.get::<_, i64>(4)? as u64,
+                        note: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    })
+}
+
+fn stored(c: &Client, account: &str) -> Result<Vec<Signed>> {
+    c.with_store(|s| {
+        let mut q = s
+            .conn()
+            .prepare("SELECT json FROM key_logs WHERE account = ?1 ORDER BY n")?;
+        let v = q
+            .query_map([account], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        v.iter().map(|j| Ok(serde_json::from_str(j)?)).collect()
+    })
+}
+
+fn key_of(c: &Client) -> impl Fn(&str) -> Option<PublicDeviceKey> + '_ {
+    move |id: &str| {
+        c.with_store(|s| s.device(id))
+            .ok()
+            .flatten()
+            .and_then(|d| PublicDeviceKey::from_b64(&d.public).ok())
+    }
+}
+
+fn set_conflict(c: &Client, account: &str, why: &str) -> Result<()> {
+    let first = pin(c, account)?.is_none_or(|p| p.state != "conflict");
+    c.with_store(|s| {
+        s.conn().execute(
+            "INSERT INTO key_state(account, state, gen, n, head, accepted_gen, note) VALUES (?1, 'conflict', 0, 0, '', 0, ?2)
+             ON CONFLICT(account) DO UPDATE SET state = 'conflict', note = excluded.note",
+            params![account, why],
+        )?;
+        Ok(())
+    })?;
+    if first {
+        let _ = c.security_warning(&format!(
+            "the device log of {account} doesn't match the copy on this device: {why}"
+        ));
+    }
+    Ok(())
+}
+
+/// Brings the pinned logs up to the directory's `logs: {account: {n,
+/// head}}`. Errors for one account are kept as its state, not returned.
+pub(crate) fn sync(c: &Client, sess: &Session, logs: &Value) -> Result<()> {
+    let Some(logs) = logs.as_object() else {
+        return Ok(());
+    };
+    for (account, l) in logs {
+        let (Some(n), Some(head)) = (l["n"].as_u64(), l["head"].as_str()) else {
+            continue;
+        };
+        if let Err(e) = sync_one(c, sess, account, n, head) {
+            let _ = c.security_warning(&format!("device log of {account}: {e}"));
+        }
+    }
+    Ok(())
+}
+
+fn sync_one(c: &Client, sess: &Session, account: &str, n: u64, head: &str) -> Result<()> {
+    let p = pin(c, account)?;
+    let (have, our_head) = p
+        .as_ref()
+        .map_or((0, String::new()), |p| (p.n, p.head.clone()));
+    if have == n && our_head == head {
+        return Ok(());
+    }
+    if p.as_ref().is_some_and(|p| p.state == "conflict") {
+        return Ok(());
+    }
+    if n < have {
+        // Kept: the server may have lost entries, or hides a revocation.
+        let note = format!("the server shows {n} entries; this device has {have}");
+        if p.as_ref().and_then(|p| p.note.as_deref()) != Some(note.as_str()) {
+            c.with_store(|s| {
+                s.conn().execute(
+                    "UPDATE key_state SET note = ?2 WHERE account = ?1",
+                    params![account, note],
+                )?;
+                Ok(())
+            })?;
+            let _ = c.security_warning(&format!("device log of {account}: {note}"));
+        }
+        return Ok(());
+    }
+    if n == have {
+        return set_conflict(c, account, "the same length with another head");
+    }
+    // Fetch what we don't have.
+    let mut new: Vec<Signed> = vec![];
+    loop {
+        let from = have + new.len() as u64;
+        let v = c.post(
+            sess,
+            "/v1/device_logs/get",
+            &json!({"want": {account: from}}),
+        )?;
+        let page: Vec<Signed> =
+            serde_json::from_value(v["logs"][account].clone()).unwrap_or_default();
+        let more = v["more"].as_bool().unwrap_or(false) && !page.is_empty();
+        new.extend(page);
+        if !more || have + new.len() as u64 >= n {
+            break;
+        }
+    }
+    let mut all = stored(c, account)?;
+    let old_len = all.len();
+    all.extend(new.iter().cloned());
+    let st = match devicelog::replay(account, &all, &key_of(c)) {
+        Ok(st) => st,
+        Err(e) => return set_conflict(c, account, &e.to_string()),
+    };
+    if st.len < n {
+        let _ = c.security_warning(&format!(
+            "device log of {account}: the server named {n} entries but sent {}",
+            st.len
+        ));
+    }
+    let own = account == sess.account;
+    let (state, accepted) = match &p {
+        // First sight: trusted as it is.
+        None => ("ok", st.gen),
+        Some(_) if own => ("ok", st.gen),
+        Some(p) if st.gen > p.accepted_gen => ("changed", p.accepted_gen),
+        Some(p) => (p.state.as_str(), p.accepted_gen),
+    };
+    let state = state.to_string();
+    if p.as_ref().is_some_and(|p| p.state != "changed") && state == "changed" {
+        let _ = c.security_warning(&format!(
+            "{account} started their device log again: their new devices aren't added until you accept it"
+        ));
+    }
+    c.with_store(|s| {
+        let tx = s.conn().unchecked_transaction()?;
+        for e in &all[old_len..] {
+            s.conn().execute(
+                "INSERT OR REPLACE INTO key_logs(account, n, json) VALUES (?1, ?2, ?3)",
+                params![account, e.entry.n as i64, serde_json::to_string(e)?],
+            )?;
+        }
+        s.conn()
+            .execute("DELETE FROM key_trust WHERE account = ?1", [account])?;
+        for (id, t) in &st.keys {
+            if t.role == Role::Device && !t.revoked && t.gen == st.gen {
+                s.conn().execute(
+                    "INSERT OR REPLACE INTO key_trust(device, account) VALUES (?1, ?2)",
+                    params![id, account],
+                )?;
+            }
+        }
+        s.conn().execute(
+            "INSERT INTO key_state(account, state, gen, n, head, accepted_gen, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)
+             ON CONFLICT(account) DO UPDATE SET state = excluded.state, gen = excluded.gen, n = excluded.n,
+               head = excluded.head, accepted_gen = excluded.accepted_gen, note = NULL",
+            params![account, state, st.gen as i64, st.len as i64, st.head, accepted as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+/// Why `device` of `account` must stay out of encrypted groups, if it
+/// must: its account has a log and it isn't approved there, or the log is
+/// in conflict or started again and not yet accepted. `None` for an
+/// account without a log (as before `devices.log`).
+pub(crate) fn excluded(c: &Client, account: &str, device: &str) -> Option<String> {
+    let p = pin(c, account).ok()??;
+    match p.state.as_str() {
+        "conflict" => Some(format!(
+            "the device log of {account} is in conflict: {}",
+            p.note.unwrap_or_default()
+        )),
+        "changed" => Some(format!(
+            "{account} started their device log again; accept it first (keys_accept)"
+        )),
+        _ if p.n == 0 => None,
+        _ => {
+            let ok = c
+                .with_store(|s| {
+                    Ok(s.conn()
+                        .query_row(
+                            "SELECT 1 FROM key_trust WHERE device = ?1 AND account = ?2",
+                            params![device, account],
+                            |_| Ok(()),
+                        )
+                        .optional()?
+                        .is_some())
+                })
+                .unwrap_or(false);
+            (!ok).then(|| format!("device {device} isn't approved in its owner's device log"))
+        }
+    }
+}
+
+fn person(c: &Client, account: &str) -> Result<Value> {
+    let handle = c
+        .with_store(|s| s.account(account))?
+        .map(|a| a.handle)
+        .unwrap_or_default();
+    let p = pin(c, account)?;
+    let devices = c.with_store(|s| s.devices_of(account))?;
+    let unapproved: Vec<String> = devices
+        .iter()
+        .filter(|d| !d.revoked && excluded(c, account, &d.id).is_some())
+        .map(|d| d.id.clone())
+        .collect();
+    Ok(match p {
+        None => json!({"account": account, "handle": handle, "state": "none", "unapproved": []}),
+        Some(p) => json!({"account": account, "handle": handle, "state": p.state,
+            "log": {"gen": p.gen, "n": p.n, "head": p.head}, "unapproved": unapproved, "note": p.note}),
+    })
+}
+
+pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    match action {
+        "people_keys" => {
+            let _ = c.refresh_directory(&sess);
+            let accounts: Vec<String> = if let Some(sp) = r["space"].as_str() {
+                c.with_store(|s| {
+                    let mut q = s
+                        .conn()
+                        .prepare("SELECT account FROM members WHERE space = ?1 ORDER BY account")?;
+                    let v = q
+                        .query_map([sp], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(v)
+                })?
+            } else if let Some(a) = r["account"].as_str() {
+                vec![c.account_id(a)?]
+            } else {
+                c.with_store(|s| {
+                    let mut q = s
+                        .conn()
+                        .prepare("SELECT account FROM key_state ORDER BY account")?;
+                    let v = q
+                        .query_map([], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(v)
+                })?
+            };
+            Ok(json!(accounts
+                .iter()
+                .map(|a| person(c, a))
+                .collect::<Result<Vec<_>>>()?))
+        }
+        "keys_accept" => {
+            let account = c.account_id(
+                r["account"]
+                    .as_str()
+                    .context("invalid: account is required")?,
+            )?;
+            let head = r["head"]
+                .as_str()
+                .context("invalid: head is required (the one shown)")?;
+            let p = pin(c, &account)?.context("not found: no device log of theirs here")?;
+            ensure!(
+                p.state != "conflict",
+                "conflict: a log in conflict can't be accepted; compare it with them in person"
+            );
+            ensure!(
+                p.head == head,
+                "conflict: their log moved on; look at it again"
+            );
+            c.with_store(|s| {
+                s.conn().execute(
+                    "UPDATE key_state SET state = 'ok', accepted_gen = gen WHERE account = ?1",
+                    [&account],
+                )?;
+                Ok(())
+            })?;
+            person(c, &account)
+        }
+        a => anyhow::bail!("unknown action {a}"),
+    }
+}
