@@ -22,6 +22,7 @@ pub mod capability;
 mod cards;
 mod chat;
 mod checks;
+mod coderabbit_cli;
 mod commissions;
 mod communities;
 mod diff;
@@ -110,6 +111,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("channels.inbound", 1),
     ("code_workspace", 1),
     ("coderabbit", 1),
+    ("coderabbit.cli", 1),
     ("comments", 1),
     ("commissions", 1),
     ("community", 1),

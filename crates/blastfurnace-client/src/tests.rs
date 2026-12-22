@@ -6181,3 +6181,63 @@ fn merge_and_review_pull_requests_on_github() {
     assert_eq!(p4["checks"], "failed", "{p4}");
     assert_eq!(p4["review"], "approved", "{p4}");
 }
+
+#[test]
+#[cfg(unix)]
+fn coderabbit_review_sends_the_tools_findings() {
+    use std::os::unix::fs::PermissionsExt;
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Code"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Fix the parser", "body": "PR"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A checkout, and a stand-in for the tool that prints what it would.
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status()
+        .unwrap()
+        .success());
+    let tool = dir.path().join("coderabbit");
+    std::fs::write(
+        &tool,
+        "#!/bin/sh\n[ \"$1 $2 $3 $4 $5\" = \"review --agent --committed --base trunk\" ] || exit 3\necho '{\"type\":\"finding\",\"severity\":\"trivial\",\"fileName\":\"src/p.rs\",\"startLine\":9,\"title\":\"Name\",\"comment\":\"Rename x\",\"suggestions\":[\"let y = 1;\"]}'\necho '{\"type\":\"complete\",\"status\":\"review_completed\",\"findings\":1}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("BLASTFURNACE_CODERABBIT", &tool);
+    let r = ok(
+        &aiko,
+        json!({"action": "coderabbit_review", "post": post, "dir": repo, "base": "trunk"}),
+    );
+    std::env::remove_var("BLASTFURNACE_CODERABBIT");
+    assert_eq!(r["state"], "reviewed", "{r}");
+    let f = &r["findings"][0];
+    assert_eq!(f["id"], "cli:1", "{r}");
+    assert_eq!(f["severity"], "nit");
+    assert_eq!(f["file"], "src/p.rs");
+    assert_eq!(f["line"], 9);
+    assert_eq!(f["suggestion"], "let y = 1;");
+    assert!(r["summary"].as_str().unwrap().contains("@aiko"), "{r}");
+    // Not a checkout: refused before anything runs.
+    let e = err(
+        &aiko,
+        json!({"action": "coderabbit_review", "post": post, "dir": dir.path().join("nope")}),
+    );
+    assert!(e.to_string().contains("git checkout"), "{e}");
+}

@@ -9,6 +9,12 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **CodeRabbit on Gitea, Forgejo and GitCafe (`coderabbit.cli`)**:
+  `coderabbit_review` runs CodeRabbit's command-line tool on a checkout
+  of the pull request's branch, with the person's own CodeRabbit
+  sign-in, and puts its findings on the pull request
+  (`POST /v1/forge/{post}/coderabbit/findings`), where `coderabbit_findings`
+  and `coderabbit_fix` use them as they do CodeRabbit's own review.
 - **Outside agents (`agents.outside`)**: a space admin connects an agent
   on another platform (Grok Bot, an MCP client, a webhook, a mail
   address) in one step with `outside_agent_add`, which answers its token

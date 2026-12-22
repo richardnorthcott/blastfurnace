@@ -722,6 +722,22 @@ the linked task, the post's discussion and specs in the Library. Whatever
 that account can read, CodeRabbit can read and keep under CodeRabbit's
 own terms, so use an account that is only in the spaces it should see.
 
+**Forges CodeRabbit doesn't review** (Gitea, Forgejo, GitCafe; feature
+`coderabbit.cli`). A member (not a guest) runs CodeRabbit's
+command-line tool on a checkout of the pull request's branch, with their
+own CodeRabbit sign-in, and sends what it found:
+`POST /v1/forge/{post}/coderabbit/findings` `{findings: [...]}`, each
+as the tool's `finding` event (`severity`, `fileName`, `startLine`,
+`title`, `comment`, `codegenInstructions`, `suggestions`), at most 300.
+They replace the last such run's findings, with ids `cli:1`, `cli:2`, …;
+`trivial` is kept as `nit` and `none` as `info`. The answer is the
+report above, `state: reviewed` and a summary naming who ran it. The
+client's `coderabbit_review {post, dir, base?}` runs
+`coderabbit review --agent --committed --base <base>` in `dir` (the
+remote's default branch unless `base` is given) and sends the findings;
+it uses the computer it runs on, so it is never offered over MCP unless
+the person allows it. A worker can do the same as its command.
+
 ## Pull requests that name tasks (`forge.tasks`)
 
 A pull request's title, description, branch name or its post's own text

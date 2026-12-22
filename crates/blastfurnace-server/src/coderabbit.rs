@@ -22,6 +22,13 @@
 //! Nothing here needs a CodeRabbit key: asking for a review, pausing or
 //! resuming is a pull request comment (`@coderabbitai review`, …) that the
 //! client sends through `forge_action do: comment`.
+//!
+//! Where CodeRabbit doesn't review on the forge (Gitea, Forgejo, GitCafe),
+//! a member runs its command-line tool on the pull request's branch with
+//! their own CodeRabbit sign-in (the client's `coderabbit_review`, or a
+//! worker), and sends what it found here (`POST
+//! /v1/forge/{post}/coderabbit/findings`): the same report, each finding's
+//! id starting `cli:`. A new run replaces the last run's findings.
 
 use crate::{auth, blocking, ApiResult, Shared};
 use anyhow::{Context, Result};
@@ -292,8 +299,116 @@ async fn get_report(
     ))
 }
 
+/// The severities the command-line tool writes, as the report's.
+fn cli_severity(s: &str) -> &'static str {
+    match s {
+        "critical" => "critical",
+        "major" => "major",
+        "minor" => "minor",
+        "trivial" | "nit" => "nit",
+        _ => "info",
+    }
+}
+
+/// Findings from a run of CodeRabbit's command-line tool on the pull
+/// request's branch, by `by`. Replaces the last run's.
+pub fn from_cli(s: &Store, post: &str, by: &str, b: &Value) -> Result<Value> {
+    let list = b["findings"]
+        .as_array()
+        .context("invalid: findings is a list")?;
+    anyhow::ensure!(
+        list.len() as i64 <= MAX_FINDINGS,
+        "invalid: at most {MAX_FINDINGS} findings"
+    );
+    let text = |v: &Value, n: usize| -> Option<String> {
+        v.as_str()
+            .map(|t| t.chars().take(n).collect::<String>())
+            .filter(|t| !t.trim().is_empty())
+    };
+    let now = now_ms();
+    s.conn().execute(
+        "DELETE FROM srv_coderabbit_findings WHERE post = ?1 AND id LIKE 'cli:%'",
+        [post],
+    )?;
+    for (i, f) in list.iter().enumerate() {
+        let body = text(&f["comment"], 60_000)
+            .or_else(|| text(&f["codegenInstructions"], 60_000))
+            .unwrap_or_default();
+        let title = text(&f["title"], 200)
+            .or_else(|| body.lines().next().map(|l| l.chars().take(200).collect()))
+            .unwrap_or_else(|| "Finding".into());
+        let suggestion = match &f["suggestions"] {
+            Value::Array(a) => {
+                let t: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                (!t.is_empty()).then(|| t.join("\n\n").chars().take(20_000).collect())
+            }
+            v => text(v, 20_000),
+        };
+        s.conn().execute(
+            "INSERT INTO srv_coderabbit_findings(post, id, file, line, severity, title, body, suggestion, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                post,
+                format!("cli:{}", i + 1),
+                text(&f["fileName"], 1000).or_else(|| text(&f["file"], 1000)),
+                f["startLine"].as_i64().or_else(|| f["line"].as_i64()),
+                cli_severity(f["severity"].as_str().unwrap_or("")),
+                title,
+                body,
+                suggestion,
+                now
+            ],
+        )?;
+    }
+    let handle = s.person(by).map(|p| p.handle).unwrap_or_default();
+    let summary = format!(
+        "Reviewed with CodeRabbit's command-line tool by @{handle}: {} finding{}.",
+        list.len(),
+        if list.len() == 1 { "" } else { "s" }
+    );
+    set_state(s, post, "reviewed", Some(&summary))?;
+    crate::db::audit(s, by, "coderabbit_cli", &format!("{post} {}", list.len()))?;
+    report(s, post)
+}
+
+async fn post_findings(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(post): Path<String>,
+    Json(b): Json<Value>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| {
+                let space: String = s
+                    .conn()
+                    .query_row(
+                        "SELECT space FROM posts WHERE id = ?1 AND deleted = 0",
+                        [&post],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .context("not found")?;
+                let role = s.role(&space, &a.account)?.context("not found")?;
+                anyhow::ensure!(
+                    role != "guest",
+                    "forbidden: guests don't send review findings"
+                );
+                from_cli(s, &post, &a.account, &b)
+            })
+        })
+        .await?,
+    ))
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/v1/forge/{post}/coderabbit", get(get_report))
+    Router::new()
+        .route("/v1/forge/{post}/coderabbit", get(get_report))
+        .route(
+            "/v1/forge/{post}/coderabbit/findings",
+            axum::routing::post(post_findings),
+        )
 }
 
 #[cfg(test)]
