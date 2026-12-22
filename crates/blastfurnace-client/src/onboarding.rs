@@ -639,6 +639,12 @@ fn pair_approve(c: &Client, sess: &Session, r: &Value) -> Result<Value> {
         &json!({"approve": true, "approval": ap, "sig": sig}),
     )?;
     forget(c)?;
+    // In the device log too, when this device is trusted (devices.log).
+    let approved = crate::devicetrust::add_paired(c, sess, &ap.device);
+    let mut v = v;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("approved".into(), json!(approved));
+    }
     Ok(v)
 }
 

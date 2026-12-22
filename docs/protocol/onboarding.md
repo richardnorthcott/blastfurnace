@@ -296,6 +296,74 @@ accounts aren't listed or changed. A user is shown with the extension
 `urn:blastfurnace:scim:user` holding its `handle`. Client actions:
 `scim_token_create {name?}`, `scim_tokens`, `scim_token_remove {id}`.
 
+## Your devices' log (`devices.log`)
+
+Each account keeps a **device log**: the account's own signed list of the
+devices it trusts. Only its trusted devices can extend it. The server
+keeps it and hands it out but can't write to it, so a device the server
+puts in the directory on its own is **unapproved**. Every entry is checked
+the same way by the server and by every client
+(`blastfurnace_proto::devicelog`).
+
+An entry, signed with context `blastfurnace-device-log-v1` over its
+canonical JSON by the device or recovery key in `by`:
+
+| Field | Meaning |
+| --- | --- |
+| `v` | 1 |
+| `account`, `n`, `gen` | Whose log, its place (0, 1, 2… without gaps), its generation (+1 at each `recover`) |
+| `prev` | The head of entry `n − 1`; empty at 0 |
+| `kind` | `root`, `add`, `revoke`, `recover` |
+| `role` | `device`, or `recovery` for a recovery code's key |
+| `device`, `key` | The device (or recovery key) it is about, and SHA-256 of its whole public key (base64url) |
+| `public` | Recovery keys only: their whole key, since they aren't in the directory |
+| `by` | The signer |
+| `basis` | `first`, `paired`, `existing`, `recovery_code`, `none` |
+| `ts` | When, in ms; a claim |
+
+The **head** of an entry is SHA-256 of `blastfurnace-device-log-head-v1`,
+a zero byte and the canonical entry, base64url; the signature stays out.
+Rules: `root` starts the log and `recover` starts a new generation, each
+signed by the device it names; `add` and `revoke` are signed by a key
+trusted in the current generation; `recover` drops trust in every earlier
+key; a recovery key only signs `add` (of the device sending it) and is
+only added or revoked; a revoked key never comes back. A device the log
+revokes is revoked in the directory too.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/device_logs` | `{entries: [{entry, sig}], publics?: {"d_…": key}}`: extend your own log; `publics` gives keys of devices not yet in the directory (one being paired) → `{n, head, gen}`. 409 `log_moved` when another entry came first |
+| `POST /v1/device_logs/get` | `{want: {"a_…": next_n}}` → `{logs: {"a_…": [{entry, sig}]}, more}` |
+| `POST /v1/device_logs/mine` | `{log, waiting_until}`: your whole log, and a recovery that is waiting |
+| `POST /v1/device_logs/recover` | `{entry}`: a `recover` naming this device. When a device the log trusts was used in the last 30 days it waits 72 hours → `{waiting_until}`; else it applies → `{n, head, gen}` |
+| `POST /v1/device_logs/recover/cancel` | From a trusted device |
+
+`GET /v1/directory` adds `logs: {"a_…": {n, head}}` (`n` is the length).
+The waiting period stops someone who only has the password; it doesn't
+stop a server that lies, which the clients' own checks are for.
+
+How a device gets in: a new account's first device writes `root` at
+registration; an account made before writes it with `device_log_start
+{approve?: [device]}`, naming its other devices that really are its own;
+pairing from a trusted device adds the new one (`pair_approve` answers
+`approved`); `device_recovery_code` (from a trusted device; shown once,
+replaces the old one) makes a code of 32 characters whose key
+(SHA-512 of `blastfurnace-recovery-key-v1`, a zero byte and the code) is
+added to the log, and `device_recover {code}` on a new device adds it with
+that key. `device_recover` without a code writes `recover`. A password
+sign-in works as before but stays unapproved. `revoke_device` revokes in
+the log too when the device doing it is trusted (`in_log`).
+
+Client actions: `device_trust` (`{state: none|ok|unapproved|recovering,
+log, recovery_code, waiting_until?, devices: [{device, name, fingerprint,
+state, this}]}`), `device_log_start`, `device_recovery_code`,
+`device_recover`, `device_recover_cancel`, `device_history {account?}`.
+
+Not yet built (planned): clients keeping each person's log and comparing
+heads inside encrypted messages, keeping unapproved devices out of
+encrypted spaces, verifying a person by QR code or safety number, notices,
+and high-security spaces.
+
 ## A repository that names its server
 
 A team can put `.blastfurnace.json` at the root of a repository's default

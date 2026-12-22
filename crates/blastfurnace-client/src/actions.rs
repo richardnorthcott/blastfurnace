@@ -49,6 +49,12 @@ pub const ACTIONS: &[Action] = &[
     ("terminal_allow", "{code}: on the machine itself, let the device that was shown this code open terminals here (codes work for 10 minutes)", &[Cap::ExecuteCommands]),
     ("terminal_revoke", "{device}: on the machine itself, stop a device opening terminals here", &[Cap::ExecuteCommands]),
     ("terminal_devices", "{}: on the machine itself, the devices allowed to open terminals here -> [{device, name, at}]", &[Cap::ExecuteCommands]),
+    ("device_trust", "{}: your device log (feature devices.log) -> {state: none|ok|unapproved|recovering, log: {gen, n, head}, recovery_code: bool, waiting_until?, devices: [{device, name, fingerprint, state: approved|unapproved|revoked, this}]}. A device the log doesn't name is unapproved: approve it by pairing from a trusted device", &[Cap::ManageAccount]),
+    ("device_log_start", "{approve?: [device]}: start your device log on an account made before it, with this device, and the other devices named (only those that are really yours) -> as device_trust", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("device_recovery_code", "{}: a recovery code for your device log, shown once; replaces any earlier one. From a trusted device -> {code}", &[Cap::ManageCredentials, Cap::PersonsDecision]),
+    ("device_recover", "{code?}: when no trusted device is left. With the recovery code, approves this device; without, starts the log again from this device (people see keys changed), after 72 hours if one of your devices was in use in the last 30 days -> as device_trust, with waiting_until", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("device_recover_cancel", "{}: cancel a recovery without a code that is waiting; from a trusted device", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("device_history", "{account?}: a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]}", &[Cap::ReadMessages]),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
@@ -1291,6 +1297,8 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 true,
             )?;
             let mut out = crate::onboarding::joined(c, &sess, &v["spaces"])?;
+            // A new account's device log starts with this device.
+            crate::devicetrust::start_after_register(c);
             out["admin"] = json!(sess.admin);
             out["session"] = v["session"].clone();
             Ok(out)
@@ -4488,8 +4496,16 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "revoke_device" => {
             let sess = c.require_session()?;
-            c.post(&sess, &format!("/v1/devices/{}/revoke", s(r, "device")?), &json!({}))
+            // In the device log first, when this device is trusted there.
+            let in_log = crate::devicetrust::revoke_in_log(c, &sess, s(r, "device")?)?;
+            let mut v = c.post(&sess, &format!("/v1/devices/{}/revoke", s(r, "device")?), &json!({}))?;
+            if let Some(o) = v.as_object_mut() {
+                o.insert("in_log".into(), json!(in_log));
+            }
+            Ok(v)
         }
+        a @ ("device_trust" | "device_log_start" | "device_recovery_code" | "device_recover"
+        | "device_recover_cancel" | "device_history") => crate::devicetrust::action(c, a, r),
         "change_password" => {
             let sess = c.require_session()?;
             let out = c.post(&sess, "/v1/password", &json!({ "old": s(r, "old")?, "new": s(r, "new")? }))?;

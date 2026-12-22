@@ -20,6 +20,7 @@ pub mod avatar;
 pub mod canonical;
 pub mod capabilities;
 pub mod checks;
+pub mod devicelog;
 pub mod dht;
 pub mod e2ee;
 pub mod federation;

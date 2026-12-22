@@ -88,6 +88,7 @@ pub mod slack;
 pub mod smelter;
 pub mod spend;
 pub mod sprint_auto;
+pub mod device_logs;
 pub mod sso;
 pub(crate) mod t3_groups;
 pub mod t3code;
@@ -529,6 +530,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(meetings::routes())
         .merge(onboarding::routes())
         .merge(sso::routes())
+        .merge(device_logs::routes())
         .merge(terminals::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
@@ -615,6 +617,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("counter.sla", 1),
     ("counter.widget", 1),
     ("dashboard", 1),
+    ("devices.log", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -1170,7 +1173,9 @@ async fn directory(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
             }
             let mut devices = json!(devices);
             integrations::mark_via(s, &mut devices)?;
-            Ok(json!({ "version": db::directory_version(s)?, "accounts": accounts, "devices": devices }))
+            // Each account's device log: its length and head (`devices.log`).
+            let logs = device_logs::heads(s)?;
+            Ok(json!({ "version": db::directory_version(s)?, "accounts": accounts, "devices": devices, "logs": logs }))
         })
     })
     .await?;

@@ -10,6 +10,14 @@ All notable changes are recorded here. The format follows
 ## [0.9.6] - 2026-12-22
 
 ### Added
+- **Your devices' log (`devices.log`)**: each account's signed list of the
+  devices it trusts, which the server keeps but can't extend:
+  `/v1/device_logs*`, `logs` in `/v1/directory`; client actions
+  `device_trust`, `device_log_start`, `device_recovery_code`,
+  `device_recover`, `device_recover_cancel`, `device_history`. Registering
+  starts the log, pairing from a trusted device and recovery codes extend
+  it, `revoke_device` revokes in it. A recovery without a code waits 72
+  hours when the account was in use. See `docs/protocol/onboarding.md`.
 - **Terminals (`terminals`)**: a shell on one of your own machines from any
   app, relayed in memory by the server: `/v1/terminals*`; client actions
   `terminals`, `terminal_open`, `terminal_read`, `terminal_write`,

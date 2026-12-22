@@ -45,6 +45,7 @@ mod readsync;
 pub mod sandbox;
 pub mod search;
 pub mod skills;
+pub mod devicetrust;
 pub mod terminal;
 mod timework;
 pub mod tools;
@@ -125,6 +126,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter.sla", 1),
     ("counter.widget", 1),
     ("dashboard", 1),
+    ("devices.log", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
@@ -761,6 +763,8 @@ mod tests_security;
 mod tests_sharepoint;
 #[cfg(test)]
 mod tests_sso;
+#[cfg(test)]
+mod tests_devicelog;
 #[cfg(test)]
 mod tests_teams;
 #[cfg(all(test, unix))]
