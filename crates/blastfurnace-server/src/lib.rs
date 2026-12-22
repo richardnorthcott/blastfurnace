@@ -9,6 +9,7 @@
 //! check every event's signature, so the server can't put words in anyone's
 //! mouth.
 
+pub mod acme;
 pub mod admin;
 pub mod ai;
 pub mod ai_lend;
@@ -478,6 +479,7 @@ pub fn router(srv: Shared) -> Router {
             get(library_read).put(library_write).delete(library_delete),
         )
         .route("/v1/admin/maesters", get(get_maesters).put(put_maester))
+        .route("/v1/admin/certificate", get(get_certificate))
         .route(
             "/v1/memory/note",
             get(memory_read).put(memory_write).delete(memory_delete),
@@ -2201,6 +2203,23 @@ async fn library_delete(
     let s2 = srv.clone();
     blocking(move || s2.with_store(|s| library::delete(&s2, s, &a.account, &q.path))).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Server admins: the web certificate the server keeps itself (`acme`):
+/// its names, issuer, validity, when it renews and the last error.
+async fn get_certificate(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let out = blocking(move || {
+        srv.with_store(|s| {
+            anyhow::ensure!(
+                db::is_admin(s, &a.account)?,
+                "forbidden: server admins only"
+            );
+            acme::status(s)
+        })
+    })
+    .await?;
+    Ok(Json(out))
 }
 
 async fn get_maesters(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {

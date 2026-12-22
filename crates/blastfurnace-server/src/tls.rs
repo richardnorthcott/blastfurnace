@@ -40,6 +40,27 @@ fn read_pem(cert: &Path, key: &Path) -> Result<Pem> {
 #[derive(Debug)]
 pub struct Reloading {
     current: std::sync::RwLock<Arc<rustls::sign::CertifiedKey>>,
+    /// TLS-ALPN-01 answers (RFC 8737) while a certificate is being issued,
+    /// by name; only a handshake that asks for `acme-tls/1` gets one.
+    challenges:
+        std::sync::RwLock<std::collections::HashMap<String, Arc<rustls::sign::CertifiedKey>>>,
+}
+
+/// The ALPN name of ACME's TLS challenge (RFC 8737).
+pub const ACME_TLS_ALPN: &[u8] = b"acme-tls/1";
+
+/// A certificate and key from PEM text.
+pub fn certified_key(chain_pem: &str, key_pem: &str) -> Result<Arc<rustls::sign::CertifiedKey>> {
+    let certs = CertificateDer::pem_slice_iter(chain_pem.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .context("reading the certificate")?;
+    if certs.is_empty() {
+        bail!("no certificate");
+    }
+    let key =
+        PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).context("reading the private key")?;
+    let signer = aws_lc_rs::sign::any_supported_type(&key).context("unsupported private key")?;
+    Ok(Arc::new(rustls::sign::CertifiedKey::new(certs, signer)))
 }
 
 impl Reloading {
@@ -48,6 +69,42 @@ impl Reloading {
         let signer =
             aws_lc_rs::sign::any_supported_type(&key).context("unsupported private key")?;
         Ok(Arc::new(rustls::sign::CertifiedKey::new(certs, signer)))
+    }
+
+    /// Starts with a certificate already in memory.
+    pub fn new(k: Arc<rustls::sign::CertifiedKey>) -> Arc<Self> {
+        Arc::new(Reloading {
+            current: std::sync::RwLock::new(k),
+            challenges: Default::default(),
+        })
+    }
+
+    /// The next connection uses `k`.
+    pub fn set(&self, k: Arc<rustls::sign::CertifiedKey>) -> Result<()> {
+        *self
+            .current
+            .write()
+            .map_err(|_| anyhow::anyhow!("certificate lock"))? = k;
+        Ok(())
+    }
+
+    /// The certificate served now.
+    pub fn current(&self) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        self.current.read().ok().map(|k| k.clone())
+    }
+
+    /// Answers ACME's TLS challenge for `name` with `k`, or stops (`None`).
+    pub fn set_challenge(&self, name: &str, k: Option<Arc<rustls::sign::CertifiedKey>>) {
+        if let Ok(mut m) = self.challenges.write() {
+            match k {
+                Some(k) => {
+                    m.insert(name.to_ascii_lowercase(), k);
+                }
+                None => {
+                    m.remove(&name.to_ascii_lowercase());
+                }
+            }
+        }
     }
 
     /// Reads the files again; the next connection uses them.
@@ -64,8 +121,16 @@ impl Reloading {
 impl rustls::server::ResolvesServerCert for Reloading {
     fn resolve(
         &self,
-        _: rustls::server::ClientHello<'_>,
+        hello: rustls::server::ClientHello<'_>,
     ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let acme = hello
+            .alpn()
+            .is_some_and(|mut a| a.any(|p| p == ACME_TLS_ALPN));
+        if acme {
+            // Only the challenge answer, never the real certificate.
+            let name = hello.server_name()?.to_ascii_lowercase();
+            return self.challenges.read().ok()?.get(&name).cloned();
+        }
         self.current.read().ok().map(|k| k.clone())
     }
 }
@@ -76,12 +141,18 @@ pub fn config_reloading(
     key: &Path,
     pq_only: bool,
 ) -> Result<(Arc<rustls::ServerConfig>, Arc<Reloading>)> {
-    let r = Arc::new(Reloading {
-        current: std::sync::RwLock::new(Reloading::load(cert, key)?),
-    });
+    let r = Reloading::new(Reloading::load(cert, key)?);
     let mut cfg = builder(pq_only)?.with_cert_resolver(r.clone());
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok((Arc::new(cfg), r))
+}
+
+/// For a certificate that ACME keeps (`acme.rs`): reloadable, and
+/// answering ACME's TLS challenge.
+pub fn config_acme(r: Arc<Reloading>, pq_only: bool) -> Result<Arc<rustls::ServerConfig>> {
+    let mut cfg = builder(pq_only)?.with_cert_resolver(r);
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec(), ACME_TLS_ALPN.to_vec()];
+    Ok(Arc::new(cfg))
 }
 
 pub fn config(cert: &Path, key: &Path, pq_only: bool) -> Result<Arc<rustls::ServerConfig>> {
@@ -232,6 +303,10 @@ async fn serve_until(
                     else {
                         return;
                     };
+                    // ACME's TLS challenge ends with the handshake.
+                    if stream.get_ref().1.alpn_protocol() == Some(ACME_TLS_ALPN) {
+                        return;
+                    }
                     serve_connection(stream, app, addr).await;
                 }
                 None => serve_connection(tcp, app, addr).await,

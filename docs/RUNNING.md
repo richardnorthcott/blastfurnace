@@ -82,6 +82,26 @@ cargo build --release -j2 -p blastfurnace-server
   `--https-listen 0.0.0.0:443 --tls-cert … --tls-key …` adds an HTTPS
   listener for everyone while `--listen` stays on loopback, and becomes the
   public URL unless `--public-url` says otherwise.
+- **The web, with a certificate it keeps itself.** Point the name at the
+  server, open port 443, and give
+  `--https-listen 0.0.0.0:443 --acme-domain chat.example.com
+  --acme-email you@example.com --acme-agree-tos`. The server gets a free
+  certificate from Let's Encrypt, proving it holds the name on port 443
+  itself (TLS-ALPN-01; port 80 isn't needed), keeps it and its key in the
+  encrypted database, and renews it two thirds into its life (about 30
+  days before it runs out) without a restart. `--acme-agree-tos` says you
+  accept Let's Encrypt's subscriber agreement
+  (https://letsencrypt.org/repository/). Repeat `--acme-domain` for more
+  names (up to 10; no wildcards). Until the first certificate arrives it
+  serves a self-signed one. A failed attempt is tried again after 1, 2,
+  4 … hours (at most 12), and server admins get a direct message from
+  @furnace at the first failure and again 14 and 7 days before the
+  certificate runs out. `GET /v1/admin/certificate` shows where it stands.
+  Try it first with `--acme-staging` (Let's Encrypt's test server, whose
+  certificates browsers don't trust); `--acme-directory URL` (and
+  `--acme-root FILE` for a test CA such as Pebble) picks another
+  authority. Not for a server behind a proxy (`--insecure-http`) or one
+  given `--tls-cert`; Syrup keeps its own certificates.
 - **The local network.** The server announces itself with Bonjour (mDNS)
   as `_blastfurnace._tcp`, so apps list it under nearby servers. On Linux
   this needs UDP port 5353 open; `--no-bonjour` turns it off. The

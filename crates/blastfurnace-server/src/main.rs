@@ -108,6 +108,29 @@ enum Cmd {
         /// to disk, so this costs disk, not memory.
         #[arg(long, env = "BLASTFURNACE_VIDEO_LIMIT_MB")]
         video_limit_mb: Option<i64>,
+        /// Get and renew a web certificate for this name from Let's Encrypt
+        /// by itself (repeat for more names, up to 10), served on
+        /// --https-listen (port 443 must reach this server). Needs
+        /// --acme-agree-tos; not with --tls-cert or behind a proxy.
+        #[arg(long)]
+        acme_domain: Vec<String>,
+        /// A contact address for the certificate authority.
+        #[arg(long)]
+        acme_email: Option<String>,
+        /// Accept the certificate authority's terms (for Let's Encrypt, its
+        /// subscriber agreement: https://letsencrypt.org/repository/).
+        #[arg(long)]
+        acme_agree_tos: bool,
+        /// Let's Encrypt's staging server, for trying it out (its
+        /// certificates aren't trusted by browsers).
+        #[arg(long)]
+        acme_staging: bool,
+        /// Another ACME certificate authority's directory URL.
+        #[arg(long)]
+        acme_directory: Option<String>,
+        /// A PEM root to trust for that authority's own HTTPS (a test CA).
+        #[arg(long)]
+        acme_root: Option<PathBuf>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
     /// The command gets BLASTFURNACE_ANCHOR_HEX (the 45 bytes to write) and prints a
@@ -494,7 +517,59 @@ fn main() -> Result<()> {
             no_bonjour,
             flux_node,
             video_limit_mb,
+            acme_domain,
+            acme_email,
+            acme_agree_tos,
+            acme_staging,
+            acme_directory,
+            acme_root,
         } => {
+            let acme = if acme_domain.is_empty() {
+                ensure!(
+                    acme_directory.is_none()
+                        && acme_root.is_none()
+                        && !acme_staging
+                        && acme_email.is_none(),
+                    "the --acme-… options need --acme-domain"
+                );
+                None
+            } else {
+                ensure!(
+                    acme_agree_tos,
+                    "--acme-domain needs --acme-agree-tos: read the certificate authority's terms first ({})",
+                    blastfurnace_server::acme::LETS_ENCRYPT_TERMS
+                );
+                ensure!(
+                    tls_cert.is_none() && tls_key.is_none(),
+                    "--acme-domain gets its own certificate: leave out --tls-cert and --tls-key"
+                );
+                ensure!(
+                    !insecure_http,
+                    "--acme-domain isn't for a server behind a proxy (--insecure-http): the proxy keeps the certificate"
+                );
+                ensure!(
+                    https_listen.is_some(),
+                    "--acme-domain needs --https-listen (say 0.0.0.0:443): the certificate authority checks the names there"
+                );
+                let c = blastfurnace_server::acme::Config {
+                    domains: acme_domain
+                        .iter()
+                        .map(|d| d.trim().to_ascii_lowercase())
+                        .collect(),
+                    email: acme_email,
+                    directory: acme_directory.unwrap_or_else(|| {
+                        if acme_staging {
+                            blastfurnace_server::acme::LETS_ENCRYPT_STAGING
+                        } else {
+                            blastfurnace_server::acme::LETS_ENCRYPT
+                        }
+                        .into()
+                    }),
+                    root: acme_root,
+                };
+                c.check()?;
+                Some(c)
+            };
             // Settings an admin saved from an app; a flag given here wins.
             let saved = {
                 let store = open(&at)?;
@@ -588,7 +663,7 @@ fn main() -> Result<()> {
                     v.display()
                 );
             }
-            let cert_tls = match (&tls_cert, &tls_key) {
+            let mut cert_tls = match (&tls_cert, &tls_key) {
                 (Some(c), Some(k)) => Some(blastfurnace_server::tls::config(c, k, pq_only)?),
                 (None, None) => None,
                 _ => bail!("give both --tls-cert and --tls-key"),
@@ -598,8 +673,8 @@ fn main() -> Result<()> {
             let https_addr: Option<std::net::SocketAddr> = match &https_listen {
                 Some(a) => {
                     ensure!(
-                        cert_tls.is_some(),
-                        "--https-listen needs --tls-cert and --tls-key"
+                        cert_tls.is_some() || acme.is_some(),
+                        "--https-listen needs --tls-cert and --tls-key, or --acme-domain"
                     );
                     Some(a.parse().context("--https-listen must be address:port")?)
                 }
@@ -678,6 +753,20 @@ fn main() -> Result<()> {
                     signpost_keys: signpost_key,
                 },
             )?;
+            // The certificate kept, or a stand-in until the authority's arrives.
+            let acme_live = match &acme {
+                Some(c) => {
+                    let live = blastfurnace_server::tls::Reloading::new(
+                        srv.with_store(|s| blastfurnace_server::acme::initial(s, c))?,
+                    );
+                    cert_tls = Some(blastfurnace_server::tls::config_acme(
+                        live.clone(),
+                        pq_only,
+                    )?);
+                    Some(live)
+                }
+                None => None,
+            };
             if let Some(r) = flux_node {
                 let r = Some(r.as_str()).filter(|r| *r != "off");
                 if let Some(n) = blastfurnace_server::flux::set_node(&srv, r)? {
@@ -703,6 +792,14 @@ fn main() -> Result<()> {
             let pending = srv.setup_needed();
             rt.block_on(async move {
                 use blastfurnace_server::report;
+                if let (Some(c), Some(live)) = (acme, acme_live) {
+                    report!(
+                        "Web certificate for {} from {}, renewed by itself",
+                        c.domains.join(", "),
+                        c.directory
+                    );
+                    blastfurnace_server::acme::spawn(srv.clone(), c, live);
+                }
                 // Until setup is done (`setup`) only loopback listens: a
                 // --listen elsewhere waits behind a loopback stand-in on its
                 // port, and --https-listen, Tailscale and Bonjour wait too.
