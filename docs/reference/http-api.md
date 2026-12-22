@@ -354,6 +354,8 @@ doc comment, if it has one.
 | `/v1/noise/digest` | GET: `digest_get` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |
 | `/v1/noise/suggestions` | GET: `suggestions_get` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |
 | `/v1/noise/undo` | POST: `undo_post` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |
+| `/v1/outside-agents` | GET: `r_list`<br>POST: `r_add` | [Apps](../protocol/communities.md#apps) | [outside.rs](../../crates/blastfurnace-server/src/outside.rs) |
+| `/v1/outside-agents/{id}` | PUT: `r_update`<br>DELETE: `r_remove` | [Apps](../protocol/communities.md#apps) | [outside.rs](../../crates/blastfurnace-server/src/outside.rs) |
 | `/v1/pair` | POST: `r_start` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |
 | `/v1/pair/{id}` | GET: `r_get` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |
 | `/v1/pair/{id}/decide` | POST: `r_decide` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |

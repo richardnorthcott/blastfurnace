@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 199 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 200 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -61,12 +61,12 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 109 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 110 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 11 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 1 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 62 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 64 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 68 |
 | `account` | Sign in or out, change devices and invite people | denied | 30 |
 | `person` | Answer in a person's place | denied | 21 |
@@ -130,6 +130,8 @@ don't edit by hand.
 | `plan_settings` | `{space}` | a space's sprint schedule, with the current and next sprints' times, and its subtask rules -> {space, schedule?: {on, length_days, cooldown_days, anchor, time_zone, ahead, current, windows: [{k, start, end}]}, close_parent, close_subtasks} |  | read-only | yes | yes |
 | `sprint_schedule_set` | `{space, on?, length_days?, cooldown_days?, anchor?, time_zone?, ahead?}` | a space admin sets the sprint schedule (feature sprints.schedule): sprints of length_days (14 unless set) with cooldown_days between, the first starting on anchor (YYYY-MM-DD, its weekday is the start day) at midnight in time_zone (IANA, UTC unless set); while on, the server keeps the current and ahead (1 to 4) next sprints made and moves open tasks on as each ends. Each left out keeps | `manage_space` |  | yes | yes |
 | `task_rules_set` | `{space, close_parent?, close_subtasks?}` | a space admin sets how subtasks and parents close each other (feature tasks.subtask_rules): close_parent: the last subtask done closes the parent; close_subtasks: a parent done or cancelled closes its open subtasks the same way | `manage_space` |  | yes | yes |
+| `outside_agents` | `{space}` | the space's outside agents (feature agents.outside): agents on other platforms joined as its agents -> [{id, member, handle, name, space, platform, status: waiting_approval\|ready\|waiting_reply\|failing, joined, status_at, error, connected_by, address, wake: {kind: webhook\|poll\|email, url?}}] |  | read-only | yes | yes |
+| `outside_agent_remove` | `{agent}` | an outside agent leaves the space and its token stops | `manage_space` |  | no | yes |
 | `triage` | `{space?, snoozed?}` | tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}} |  | read-only | yes | yes |
 | `triage_settings` | `{space}` | a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty} |  | read-only | yes | yes |
 | `triage_set` | `{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept\|decline, owner?: handle, priority?}]}` | a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps | `manage_space` |  | yes | yes |
@@ -603,7 +605,8 @@ A `tools/call` for one answers "no tool called …".
 `mail_settings`, `mcp_add`, `mcp_config`, `mcp_sign_in`,
 `memory_folder`, `mfa_off`, `mfa_recovery_renew`, `mfa_status`,
 `mfa_totp_confirm`, `mfa_totp_start`, `noise_apply`, `noise_undo`,
-`offer_node`, `pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
+`offer_node`, `outside_agent_add`, `outside_agent_update`,
+`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
 `pair_status`, `passkey_options`, `passkey_register`,
 `passkey_register_options`, `passkey_remove`, `passkeys`, `quota_set`,
 `reauthenticate`, `register`, `remove_forge`, `revoke_admin_key`,

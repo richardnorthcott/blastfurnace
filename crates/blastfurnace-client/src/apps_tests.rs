@@ -1119,3 +1119,98 @@ fn an_outside_agent_answers_when_mentioned() {
         assert!(poll(&url, &tok).is_empty());
     }
 }
+
+#[test]
+fn outside_agents_are_connected_listed_and_removed() {
+    let (url, _sd) = start(true);
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let rin = person(&dir, &url, "rin");
+    let team = space(&aiko, "Team");
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": team, "handle": "rin"}),
+    );
+    ok(&rin, json!({"action": "sync"}));
+    let thread = post(&aiko, &team, "Launch plan");
+
+    // Only the space's admins connect one, and a wake URL must be https.
+    err(
+        &rin,
+        json!({"action": "outside_agent_add", "space": team, "name": "Grok", "platform": "mcp"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "outside_agent_add", "space": team, "name": "Hook", "platform": "webhook", "wake": {"url": "http://hook.example.com/"}}),
+    );
+    err(
+        &aiko,
+        json!({"action": "outside_agent_add", "space": team, "name": "Mail", "platform": "email"}),
+    );
+    let g = ok(
+        &aiko,
+        json!({"action": "outside_agent_add", "space": team, "name": "Grok Bot", "handle": "grok", "platform": "grokbot"}),
+    );
+    let id = g["id"].as_str().unwrap().to_string();
+    let tok = g["token"].as_str().unwrap().to_string();
+    assert_eq!(g["status"], "ready", "{g}");
+    assert_eq!(g["wake"]["kind"], "poll", "{g}");
+    assert_eq!(g["connected_by"]["handle"], "aiko", "{g}");
+
+    // Rin sees it, without the token.
+    let list = ok(&rin, json!({"action": "outside_agents", "space": team}));
+    assert_eq!(list[0]["handle"], "grok", "{list}");
+    assert!(list[0]["token"].is_null(), "{list}");
+
+    // A mention wakes it: waiting for its reply, then ready again.
+    ok(&rin, json!({"action": "sync"}));
+    ok(
+        &rin,
+        json!({"action": "comment", "post": thread, "body": "@grok what's left?"}),
+    );
+    let mut got = vec![];
+    for _ in 0..10 {
+        got.extend(poll(&url, &tok));
+        if !got.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(got.len(), 1, "{got:?}");
+    let list = ok(&aiko, json!({"action": "outside_agents", "space": team}));
+    assert_eq!(list[0]["status"], "waiting_reply", "{list}");
+    let inv = &got[0];
+    let (st, v) = send(
+        &url,
+        &format!("/v1/interactions/{}/reply", inv["id"].as_str().unwrap()),
+        inv["token"].as_str().unwrap(),
+        json!({"text": "The release notes.", "final": true}),
+    );
+    assert_eq!(st, 200, "{v}");
+    let list = ok(&aiko, json!({"action": "outside_agents", "space": team}));
+    assert_eq!(list[0]["status"], "ready", "{list}");
+
+    // A new token: the old one stops.
+    err(
+        &rin,
+        json!({"action": "outside_agent_update", "agent": id, "rotate_token": true}),
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "outside_agent_update", "agent": id, "rotate_token": true}),
+    );
+    let tok2 = r["token"].as_str().unwrap().to_string();
+    assert_ne!(tok, tok2);
+    let (st, _) = get(&url, "/v1/app/interactions?wait=0", &tok);
+    assert_eq!(st, 401);
+    assert!(poll(&url, &tok2).is_empty());
+
+    // Removed: gone from the list and from the space.
+    ok(
+        &aiko,
+        json!({"action": "outside_agent_remove", "agent": id}),
+    );
+    let list = ok(&aiko, json!({"action": "outside_agents", "space": team}));
+    assert!(list.as_array().unwrap().is_empty(), "{list}");
+    let (st, _) = get(&url, "/v1/app/interactions?wait=0", &tok2);
+    assert_eq!(st, 401);
+}

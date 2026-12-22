@@ -83,6 +83,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("admin.logs", 1),
     ("admin.settings", 1),
     ("agent_transcripts", 1),
+    ("agents.outside", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
     ("ai.providers", 1),

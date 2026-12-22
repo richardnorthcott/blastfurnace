@@ -136,6 +136,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
     s.conn().execute_batch(crate::forge_tasks::SCHEMA)?;
     s.conn().execute_batch(crate::sprint_auto::SCHEMA)?;
+    s.conn().execute_batch(crate::outside::SCHEMA)?;
     s.conn().execute_batch(crate::forge_heat::SCHEMA)?;
     s.conn().execute_batch(crate::coderabbit::SCHEMA)?;
     s.conn().execute_batch(crate::forge_flow::SCHEMA)?;

@@ -9,6 +9,15 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Outside agents (`agents.outside`)**: a space admin connects an agent
+  on another platform (Grok Bot, an MCP client, a webhook, a mail
+  address) in one step with `outside_agent_add`, which answers its token
+  and webhook secret once. `outside_agents` lists them with their status
+  (`ready`, `waiting_reply`, `failing` with the error, or
+  `waiting_approval`), who connected them and how they are woken;
+  `outside_agent_update` changes the wake-up or gives a new token (the
+  old one stops at once); `outside_agent_remove` takes one out. Built on
+  bot apps with the `mention` event.
 - **Sprint schedules (`sprints.schedule`)**: a space's sprints on a
   schedule (length, cooldown, start date, time zone); the server makes the
   next ones and rolls open tasks over as each ends (`sprint_schedule_set`,

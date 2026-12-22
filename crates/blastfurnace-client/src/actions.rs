@@ -91,6 +91,10 @@ pub const ACTIONS: &[Action] = &[
     ("plan_settings", "{space}: a space's sprint schedule, with the current and next sprints' times, and its subtask rules -> {space, schedule?: {on, length_days, cooldown_days, anchor, time_zone, ahead, current, windows: [{k, start, end}]}, close_parent, close_subtasks}", &[Cap::ReadMessages]),
     ("sprint_schedule_set", "{space, on?, length_days?, cooldown_days?, anchor?, time_zone?, ahead?}: a space admin sets the sprint schedule (feature sprints.schedule): sprints of length_days (14 unless set) with cooldown_days between, the first starting on anchor (YYYY-MM-DD, its weekday is the start day) at midnight in time_zone (IANA, UTC unless set); while on, the server keeps the current and ahead (1 to 4) next sprints made and moves open tasks on as each ends. Each left out keeps", &[Cap::ManageSpace]),
     ("task_rules_set", "{space, close_parent?, close_subtasks?}: a space admin sets how subtasks and parents close each other (feature tasks.subtask_rules): close_parent: the last subtask done closes the parent; close_subtasks: a parent done or cancelled closes its open subtasks the same way", &[Cap::ManageSpace]),
+    ("outside_agents", "{space}: the space's outside agents (feature agents.outside): agents on other platforms joined as its agents -> [{id, member, handle, name, space, platform, status: waiting_approval|ready|waiting_reply|failing, joined, status_at, error, connected_by, address, wake: {kind: webhook|poll|email, url?}}]", &[Cap::ReadMessages]),
+    ("outside_agent_add", "{space, name, handle?, platform: grokbot|mcp|webhook|email|other, wake?: {url} (a signed webhook when it is mentioned) | {address} (email agents)}: a space admin connects an agent on another platform; it joins the space as an agent now, or once a server admin approves it (the next outside_agents by a space admin brings it in), and is woken when mentioned -> the agent's row, with its token (for the REST API and MCP) and webhook secret, shown once", &[Cap::ManageCredentials]),
+    ("outside_agent_update", "{agent, rotate_token?, wake?}: change how an outside agent is woken, or give it a new token and secret (shown once; the old ones stop)", &[Cap::ManageCredentials]),
+    ("outside_agent_remove", "{agent}: an outside agent leaves the space and its token stops", &[Cap::ManageSpace]),
     ("triage", "{space?, snoozed?}: tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}}", &[Cap::ReadMessages]),
     ("triage_settings", "{space}: a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty}", &[Cap::ReadMessages]),
     ("triage_set", "{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept|decline, owner?: handle, priority?}]}: a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps", &[Cap::ManageSpace]),
@@ -1733,6 +1737,52 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 close_subtasks: r["close_subtasks"].as_bool().or(old["close_subtasks"].as_bool()).unwrap_or(false),
             };
             c.submit_now(space, op)
+        }
+        "outside_agents" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let path = format!("/v1/outside-agents?space={}", pct(space));
+            let mut rows = c.get(&sess, &path, std::time::Duration::from_secs(20))?;
+            // Approved since it was connected: an admin's client brings it in.
+            let mut joined_any = false;
+            for row in rows.as_array().cloned().unwrap_or_default() {
+                if row["joined"] == false && row["status"] != "waiting_approval" {
+                    let req = json!({"app": row["id"], "space": space, "scopes": ["read", "post"]});
+                    joined_any |= crate::communities::action(c, "app_install", &req).is_ok();
+                }
+            }
+            if joined_any {
+                rows = c.get(&sess, &path, std::time::Duration::from_secs(20))?;
+            }
+            Ok(rows)
+        }
+        "outside_agent_add" => {
+            let sess = c.require_session()?;
+            let mut body = r.clone();
+            if let Some(o) = body.as_object_mut() {
+                o.remove("action");
+            }
+            let mut out = c.post(&sess, "/v1/outside-agents", &body)?;
+            if out["status"] != "waiting_approval" {
+                let req = json!({"app": out["id"], "space": s(r, "space")?, "scopes": ["read", "post"]});
+                crate::communities::action(c, "app_install", &req)?;
+                out["joined"] = json!(true);
+            }
+            Ok(out)
+        }
+        "outside_agent_update" => {
+            let sess = c.require_session()?;
+            let id = s(r, "agent")?;
+            let mut body = r.clone();
+            if let Some(o) = body.as_object_mut() {
+                o.remove("action");
+                o.remove("agent");
+            }
+            c.put(&sess, &format!("/v1/outside-agents/{}", pct(id)), &body)
+        }
+        "outside_agent_remove" => {
+            let sess = c.require_session()?;
+            c.delete(&sess, &format!("/v1/outside-agents/{}", pct(s(r, "agent")?)))
         }
         "triage_settings" => {
             let sess = c.require_session()?;

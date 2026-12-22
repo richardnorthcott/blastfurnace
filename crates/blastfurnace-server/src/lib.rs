@@ -68,6 +68,7 @@ pub mod meetings;
 pub mod mfa;
 pub mod onboarding;
 pub mod outbound;
+pub mod outside;
 pub mod passkey;
 pub mod perms;
 pub mod portfolios;
@@ -495,6 +496,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(forge_write::routes())
         .merge(coderabbit::routes())
         .merge(forge_tasks::routes())
+        .merge(outside::routes())
         .merge(forge_gitcafe::routes())
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
@@ -568,6 +570,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("admin.logs", 1),
     ("admin.settings", 1),
     ("agent_transcripts", 1),
+    ("agents.outside", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
     ("ai.providers", 1),
