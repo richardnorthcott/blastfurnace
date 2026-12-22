@@ -49,13 +49,15 @@ anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
    `dist/notes-vX.Y.Z.md`, and warns about uncommitted changes or a
    missing tag. It also checks the HTTP API against the previous
    release (below) and freezes `docs/reference/openapi.json` as
-   `docs/reference/openapi-X.Y.Z.json`, to commit with the release.
+   `docs/reference/openapi-X.Y.Z.json`, and `docs/spec/vectors.json` as
+   `docs/spec/vectors-X.Y.Z.json`, to commit with the release (a test keeps
+   every frozen vectors file checking with later code).
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a new heading
    `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in the root `Cargo.toml`
    (then `cargo check` so `Cargo.lock` follows). Before 1.0, also go
    through `docs/release/1.0-CHECK.md` (or the newest such check) and
    clear its blockers.
-3. Commit as "Release X.Y.Z" (with `docs/reference/openapi-X.Y.Z.json`) and tag it with a signed, annotated tag:
+3. Commit as "Release X.Y.Z" (with `docs/reference/openapi-X.Y.Z.json` and `docs/spec/vectors-X.Y.Z.json`) and tag it with a signed, annotated tag:
 
    ```bash
    git tag -s vX.Y.Z -m "Blastfurnace X.Y.Z"

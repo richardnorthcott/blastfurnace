@@ -76,10 +76,11 @@ where to start and which tests cover it.
   `docs/reference/openapi-X.Y.Z.json` are frozen releases: never edit them.
   `docs/spec/vectors.json` is regenerated with
   `cargo run -p blastfurnace-conformance -- --vectors > docs/spec/vectors.json`.
+  `docs/spec/vectors-X.Y.Z.json` are frozen from releases: never edit them.
 
 ## Don't load
 
-`target/`, `target-agents/`, `Cargo.lock`, `docs/spec/vectors.json`,
+`target/`, `target-agents/`, `Cargo.lock`, `docs/spec/vectors*.json`,
 `docs/reference/openapi*.json` (query with `jq`),
 `web/blastfurnace.wasm`, `crates/blastfurnace-ffi/blastfurnace.h` (unless
 changing the C API), the inline HTML pages in `crates/blastfurnace-server/src/`

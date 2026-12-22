@@ -134,6 +134,22 @@ else
     echo "froze:  $frozen (new: commit it with the release)"
 fi
 
+step "test vectors"
+# A release's vectors are frozen beside it; the frozen_vectors test keeps
+# every frozen copy checking with later code.
+vfrozen="docs/spec/vectors-$VERSION.json"
+if [ -f "$vfrozen" ]; then
+    if cmp -s docs/spec/vectors.json "$vfrozen"; then
+        echo "frozen: $vfrozen matches docs/spec/vectors.json"
+    else
+        echo "$vfrozen differs from docs/spec/vectors.json: vectors changed after they were frozen." >&2
+        exit 1
+    fi
+else
+    cp docs/spec/vectors.json "$vfrozen"
+    echo "froze:  $vfrozen (new: commit it with the release)"
+fi
+
 step "targets"
 installed=$(rustup target list --installed 2>/dev/null || true)
 has_target() { printf '%s\n' "$installed" | grep -qx "$1"; }
