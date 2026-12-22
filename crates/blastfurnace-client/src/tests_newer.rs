@@ -645,6 +645,8 @@ fn an_encrypted_space_keeps_its_words() {
         &phone,
         json!({"action": "sign_in", "server": t.real, "handle": "aiko", "password": PASSWORD}),
     );
+    // Approved in Aiko's device log, so it joins the encrypted group.
+    crate::tests_e2ee::approve(&t.aiko, &phone);
     sync(&t.aiko);
     sync(&phone);
     t.comment(&p, None, "in the new epoch: a waltz");
