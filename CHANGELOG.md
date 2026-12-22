@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-22
+
 ### Added
 - **Single sign-on and automatic account set-up**: OpenID Connect
   providers (feature `signin.sso`) at `/v1/signin/sso/*`, `/v1/admin/sso`; client actions `sso_providers`,
@@ -1535,7 +1537,8 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.2...v0.9.3

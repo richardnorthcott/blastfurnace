@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-cli"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "blastfurnace-client",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-client"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "argon2",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-conformance"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "blastfurnace-engine",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-engine"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "blastfurnace-proto",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-ffi"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "blastfurnace-client",
  "blastfurnace-proto",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-flux"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "blastfurnace-proto",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-proto"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-search"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-server"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "blastfurnace-wasm"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
