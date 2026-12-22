@@ -5631,7 +5631,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "Blastfurnace reference server",
-    "version": "0.9.7"
+    "version": "0.9.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13691,6 +13691,10 @@
     },
     "/v1/calendar/bookings": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_bookings",
         "parameters": [
           {
@@ -13757,6 +13761,10 @@
         "x-blastfurnace-handler": "bookings::r_bookings"
       },
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_bookings",
         "requestBody": {
           "content": {
@@ -13793,6 +13801,10 @@
     },
     "/v1/calendar/bookings/{id}": {
       "delete": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "delete_v1_calendar_bookings_id",
         "parameters": [
           {
@@ -14337,6 +14349,10 @@
     },
     "/v1/calendar/free": {
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_free",
         "requestBody": {
           "content": {
@@ -14427,6 +14443,10 @@
     },
     "/v1/calendar/resources": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_resources",
         "parameters": [
           {
@@ -14469,6 +14489,10 @@
         "x-blastfurnace-handler": "bookings::r_resources"
       },
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_resources",
         "requestBody": {
           "content": {
@@ -14513,6 +14537,10 @@
     },
     "/v1/calendar/resources/{id}": {
       "delete": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "delete_v1_calendar_resources_id",
         "parameters": [
           {
@@ -14562,6 +14590,10 @@
     },
     "/v1/calendar/resources/{id}/ics": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_resources_id_ics",
         "parameters": [
           {
