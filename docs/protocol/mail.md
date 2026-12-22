@@ -65,7 +65,12 @@ domain set and @furnace in the space (it signs what mail posts).
 signed with the email channel's `inbound_secret`:
 `X-Blastfurnace-Signature: sha256=<hex HMAC-SHA256 of the body>` (as the
 email channel's own webhook), or, for providers that can only add a
-fixed header, `Authorization: Bearer <inbound_secret>`. The body is
+fixed header, `Authorization: Bearer <inbound_secret>`. Send the bearer
+secret (with the signature, if you like): it is checked before the body
+is read, so the server reads up to project mail's `max_bytes` (plus
+1 MB) from it. With only a signature, the server reads at most four such
+bodies at a time and answers 503 with `Retry-After` when busy; without
+either, anything over 64 KB is refused with 413. The body is
 either the raw RFC 5322 message (any content type but JSON, such as
 `message/rfc822`) or JSON: `{raw}` (the message in Base64) or the fields
 `{from, from_name?, to?, cc?, recipient?, subject?, text?, html?,

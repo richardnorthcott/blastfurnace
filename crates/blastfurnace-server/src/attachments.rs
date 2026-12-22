@@ -657,6 +657,35 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// A program or script, by its first bytes: Mach-O (thin and universal),
+/// ELF, Windows PE, Java classes, and scripts with a `#!` line.
+fn program(head: &[u8]) -> Option<&'static str> {
+    let starts = |m: &[u8]| head.starts_with(m);
+    for m in [
+        &[0xfe, 0xed, 0xfa, 0xce][..],
+        &[0xfe, 0xed, 0xfa, 0xcf],
+        &[0xce, 0xfa, 0xed, 0xfe],
+        &[0xcf, 0xfa, 0xed, 0xfe],
+        &[0xca, 0xfe, 0xba, 0xbe],
+        &[0xbe, 0xba, 0xfe, 0xca],
+    ] {
+        if starts(m) {
+            return Some("a program for a Mac or a Java program");
+        }
+    }
+    if starts(b"\x7fELF") {
+        return Some("a Linux program");
+    }
+    if starts(b"MZ") {
+        return Some("a Windows program");
+    }
+    let t = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    if t.starts_with(b"#!") {
+        return Some("a script");
+    }
+    None
+}
+
 /// HTML, SVG or XML at the start (after a BOM and white space).
 fn looks_like_markup(head: &[u8]) -> bool {
     let t = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
@@ -751,6 +780,16 @@ fn choose_mime(declared: Option<&str>, name: &str, head: &[u8]) -> Result<String
         );
     if shown_inline && !active_type(&m) && looks_like_markup(head) {
         bail!("invalid: this file says it is {m} but it is a web page, SVG or XML; send it as what it is (it's only ever downloaded)");
+    }
+    // A program under another name or type would look safe to clients,
+    // which decide by both ([`blastfurnace_proto::files::runs_code`]). A
+    // script kept as text is only read, so that may stay.
+    if let Some(p) = program(head) {
+        let as_text = p == "a script" && m.starts_with("text/");
+        ensure!(
+            as_text || blastfurnace_proto::files::runs_code(name, &m).is_some(),
+            "invalid: this file says it is {m} but it is {p}; send it under its real name (people are asked before opening one)"
+        );
     }
     if let (Some(s), true) = (sniffed, m.starts_with("image/")) {
         ensure!(
@@ -2239,6 +2278,18 @@ mod tests {
         assert_eq!(choose_mime(None, "a.bin", &png).unwrap(), "image/png");
         assert_eq!(dimensions("image/png", &png), Some((640, 480)));
         assert!(choose_mime(Some("image/png"), "x.png", b"  <svg onload=alert(1)>").is_err());
+        // Programs and scripts under another name or type are refused...
+        let macho = [0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1];
+        assert!(choose_mime(Some("application/pdf"), "report.pdf", &macho).is_err());
+        assert!(choose_mime(None, "photo.jpg", b"\x7fELF\x02\x01").is_err());
+        assert!(choose_mime(Some("application/pdf"), "invoice.pdf", b"MZ\x90\x00").is_err());
+        assert!(choose_mime(None, "notes", &macho).is_err());
+        assert!(choose_mime(Some("application/pdf"), "a.pdf", b"#!/bin/sh\nrm -rf ~").is_err());
+        // ...but not under their own, and a script kept as text may stay.
+        assert!(choose_mime(None, "tool.exe", b"MZ\x90\x00").is_ok());
+        assert!(choose_mime(Some("application/x-mach-binary"), "tool", &macho).is_ok());
+        assert!(choose_mime(None, "deploy.sh", b"#!/bin/sh\n").is_ok());
+        assert!(choose_mime(Some("text/plain"), "deploy.txt", b"#!/bin/sh\n").is_ok());
         assert!(choose_mime(Some("text/plain"), "x.txt", b"<!DOCTYPE html><p>").is_err());
         assert_eq!(
             choose_mime(Some("text/html"), "x.html", b"<html>").unwrap(),

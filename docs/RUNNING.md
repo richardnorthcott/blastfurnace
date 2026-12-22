@@ -444,7 +444,12 @@ Files go up in pieces and are encrypted as they reach the disk; a request
 body is cut into 1 MiB records as it arrives, so no upload is held in
 memory, however large. A single request is capped by `upload_limit_mb`
 (4 MB unless changed, and a restart to change it); a file sent in pieces
-by `file_limit_mb` (25 MB unless changed, at once). Videos (MP4, QuickTime and WebM, such as an
+by `file_limit_mb` (25 MB unless changed, at once). Only a caller the
+server knows before reading the body gets the upload limit (a session,
+app or integration token, a forge hook that exists, or the mail relay
+with its bearer secret); anyone else may send 64 KB. Project mail is held
+to its own `max_bytes` instead. Uploads whose first bytes are a program
+or a `#!` script are refused unless their name or type says so. Videos (MP4, QuickTime and WebM, such as an
 agent's screen recording of a UI check) are capped separately, 500 MB by
 default:
 
