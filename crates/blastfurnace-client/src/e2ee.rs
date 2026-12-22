@@ -1301,6 +1301,8 @@ impl Client {
         Ok(json!({
             "space": space,
             "e2ee": true,
+            // A preview in 1.0: OpenMLS 0.10 is a release candidate.
+            "preview": true,
             "protocol": "MLS 1.0 (RFC 9420)",
             "ciphersuite": pe::CIPHERSUITE_NAME,
             "ciphersuite_id": pe::CIPHERSUITE,

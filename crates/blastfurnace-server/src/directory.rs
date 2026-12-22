@@ -256,16 +256,45 @@ fn clean(kind: &str, v: &Value, server: &str) -> Option<Value> {
     Some(out)
 }
 
+/// Requests to one peer's directory a minute, whatever the queries: past
+/// this, a stale answer is used or the peer is left out (security review
+/// 2026-12-18, item 13).
+const PEER_ASKS_PER_MINUTE: usize = 20;
+
+static PEER_ASKS: std::sync::Mutex<Option<HashMap<String, Vec<i64>>>> = std::sync::Mutex::new(None);
+
+/// Whether `base` may be asked now; counts the ask.
+fn may_ask(base: &str) -> bool {
+    let now = now_ms();
+    let Ok(mut g) = PEER_ASKS.lock() else {
+        return false;
+    };
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() > 1000 {
+        m.retain(|_, v| v.iter().any(|t| now - *t < 60_000));
+    }
+    let v = m.entry(base.to_string()).or_default();
+    v.retain(|t| now - *t < 60_000);
+    if v.len() >= PEER_ASKS_PER_MINUTE {
+        return false;
+    }
+    v.push(now);
+    true
+}
+
 async fn fetch(base: String, kind: &'static str, query: String) -> Vec<Value> {
     let key = format!("{kind} {base}?{query}");
-    if let Some((at, v)) = CACHE
+    let cached = CACHE
         .lock()
         .ok()
-        .and_then(|g| g.as_ref().and_then(|c| c.at.get(&key).cloned()))
-    {
+        .and_then(|g| g.as_ref().and_then(|c| c.at.get(&key).cloned()));
+    if let Some((at, v)) = &cached {
         if now_ms() - at < CACHE_MS {
-            return v;
+            return v.clone();
         }
+    }
+    if !may_ask(&base) {
+        return cached.map(|c| c.1).unwrap_or_default();
     }
     let c = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))

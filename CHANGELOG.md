@@ -20,6 +20,16 @@ All notable changes are recorded here. The format follows
   migration 28; client actions `space_security` and `member_verify`;
   `e2ee_status` answers `high_security`. See `docs/protocol/e2ee.md`.
 
+### Changed
+- **Encrypted spaces are a preview in 1.0**: they rest on OpenMLS 0.10,
+  still a release candidate, and the outside security review isn't
+  finished. `e2ee_status` answers `preview: true`.
+
+### Security
+- The public directory asks each peer server at most 20 times a minute,
+  whatever the queries; past that it uses a stale answer or leaves the
+  peer out (internal review item 13).
+
 ## [0.9.7] - 2026-12-22
 
 ### Added

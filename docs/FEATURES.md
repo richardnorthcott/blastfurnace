@@ -416,7 +416,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Encrypted logs (PLE1)**: agent runs and the server's AI calls, logged
   in full and sealed; working files shredded after. Same format as Butter,
   Syrup and FrontierStack. `logs`, `log_read`.
-- **End-to-end encrypted spaces** (MLS, post-quantum X-Wing): the server
+- **End-to-end encrypted spaces** (preview in 1.0; MLS, post-quantum X-Wing): the server
   stores and relays only ciphertext; members' devices read, search and
   run agents locally. Works across companies. `create_space {e2ee: true}`,
   `e2ee_status`.

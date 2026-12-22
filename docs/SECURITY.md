@@ -2,6 +2,15 @@
 
 Report vulnerabilities privately to Enfour, Inc. rather than in an issue.
 
+**Review status at 1.0.** The code has had an internal review
+([security/REVIEW-2026-12-18.md](security/REVIEW-2026-12-18.md)). An
+outside security review of the cryptography, federation and the gateways
+is in progress and not finished. End-to-end encrypted spaces are a
+preview in 1.0 (they use OpenMLS 0.10, still a release candidate). Two
+low findings are accepted for 1.0 and planned for 1.1: project mail
+webhook signatures carry no timestamp (item 9), and whoever imports a
+Discord data package could make up its direct messages (item 12).
+
 ## Identity and signatures
 
 - Each device has its own key pair: **Ed25519 and ML-DSA-65** (FIPS 204)

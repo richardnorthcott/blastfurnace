@@ -18,9 +18,18 @@ compatible. Before it:
   connectors for project management tools.
 - Importers from other team tools.
 - An outside security review of the cryptography, federation and the
-  gateways.
+  gateways: under way, not finished at 1.0 (see docs/SECURITY.md).
 
-## 1.1: reference apps
+## 1.1: reference apps, and what 1.0 left open
+
+- End-to-end encrypted spaces out of preview, on OpenMLS 0.10 final, once
+  the outside review has covered them.
+- Security review items accepted for 1.0 (docs/security/REVIEW-2026-12-18.md):
+  item 9, a timestamp in project mail webhook signatures (with the mail
+  relay sending one), and item 12, limiting who may import Discord data
+  packages, whose direct messages could be made up by the importer.
+- Device trust: comparing log heads inside encrypted messages, and
+  notices (new sign-in, a person's keys changed).
 
 Small apps for macOS and iOS (SwiftUI), Windows, Linux and the web
 (Tauri), and Android, that show every protocol function plainly, as a

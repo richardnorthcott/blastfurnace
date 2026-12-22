@@ -5,6 +5,12 @@ Part of the [protocol reference](README.md).
 
 ## End-to-end encrypted spaces (`e2ee`)
 
+**Preview in 1.0.** Encrypted spaces work and are tested, but are a
+preview: they rest on OpenMLS 0.10, which is still a release candidate,
+and the outside security review isn't finished. Their wire format may
+still change in a 1.x release, with an upgrade path. `e2ee_status`
+answers `preview: true`, and apps should say so where a space is made.
+
 A space can be made end-to-end encrypted when it is created. Its words
 are then readable only on its members' devices: the server stores, orders
 and relays ciphertext. It uses MLS (RFC 9420) through OpenMLS, with the
