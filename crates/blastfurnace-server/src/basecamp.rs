@@ -21,6 +21,7 @@
 //! server's encrypted database.
 
 use crate::forge::{clip, Ctx};
+use crate::signin_code::{self, Code};
 use crate::{auth, blocking, db, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::extract::{Path, Query, State};
@@ -164,7 +165,7 @@ pub struct AddReq {
     pub launchpad: Option<String>,
 }
 
-fn sign_in_link(srv: &crate::Server, s: &Store, id: &str) -> Result<String> {
+fn sign_in_link(srv: &crate::Server, s: &Store, id: &str, by: &str) -> Result<String> {
     let (config, secret): (String, String) = s.conn().query_row(
         "SELECT config, secret FROM srv_basecamp WHERE id = ?1",
         [id],
@@ -175,6 +176,7 @@ fn sign_in_link(srv: &crate::Server, s: &Store, id: &str) -> Result<String> {
     let state = format!("{id}.{}", db::random_token());
     sec["state"] = json!(state);
     sec["state_until"] = json!(now_ms() + 15 * 60_000);
+    signin_code::started(&mut sec, by);
     s.conn().execute(
         "UPDATE srv_basecamp SET secret = ?2 WHERE id = ?1",
         params![id, sec.to_string()],
@@ -222,7 +224,7 @@ pub fn add(srv: &crate::Server, s: &Store, actor: &str, req: &AddReq) -> Result<
     Ok(json!({
         "id": id,
         "status": "needs sign-in",
-        "sign_in": sign_in_link(srv, s, &id)?,
+        "sign_in": sign_in_link(srv, s, &id, actor)?,
         "redirect_uri": redirect(srv)?,
     }))
 }
@@ -428,21 +430,16 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     if let Some(e) = v["expires_in"].as_i64() {
         c.sec["expires_at"] = json!(now_ms() + e * 1000);
     }
-    if let Some(m) = c.sec.as_object_mut() {
-        m.remove("state");
-        m.remove("state_until");
-    }
-    let sec = c.sec.to_string();
     srv.with_store(|s| {
-        s.conn().execute(
-            "UPDATE srv_basecamp SET secret = ?2, api = ?3, status = 'connected', error = NULL WHERE id = ?1",
-            params![id, sec, api],
-        )?;
-        db::audit(s, "oauth", "basecamp_signed_in", &id)?;
-        Ok(())
-    })?;
-    let _ = sync(srv, &id).await;
-    Ok(name)
+        signin_code::wait(
+            s,
+            "srv_basecamp",
+            &id,
+            c.sec,
+            json!({ "api": api }),
+            &format!("{name} on Basecamp"),
+        )
+    })
 }
 
 fn card_for(kind: &str, r: &Value, open: bool) -> Card {
@@ -935,15 +932,13 @@ fn page(msg: &str) -> Html<String> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     Html(format!(
-        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p>{esc}</p></body>"
+        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p style=\"white-space: pre-line; max-width: 36em\">{esc}</p></body>"
     ))
 }
 
 async fn oauth_back(State(srv): State<Shared>, Query(q): Query<OAuthQ>) -> Html<String> {
     match finish(&srv, q).await {
-        Ok(name) => page(&format!(
-            "Blastfurnace is connected to {name} on Basecamp. You can close this window."
-        )),
+        Ok(said) => page(&said),
         Err(e) => page(&format!("Sign-in didn't work: {e}")),
     }
 }
@@ -977,28 +972,42 @@ async fn sign_in_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
+    body: Option<Json<Code>>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
-    Ok(Json(
-        blocking(move || {
-            s2.with_store(|s| {
-                let space: String = s
-                    .conn()
-                    .query_row("SELECT space FROM srv_basecamp WHERE id = ?1", [&id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?
-                    .context("no such Basecamp connection")?;
-                ensure!(
-                    can_manage(s, &space, &a.account)?,
-                    "forbidden: space admins sign in to Basecamp"
-                );
-                Ok(json!({"sign_in": sign_in_link(&s2, s, &id)?}))
-            })
+    let code = body.and_then(|b| b.0.code);
+    let (id2, finishing) = (id.clone(), code.is_some());
+    let out = blocking(move || {
+        s2.with_store(|s| {
+            let space: String = s
+                .conn()
+                .query_row("SELECT space FROM srv_basecamp WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .context("no such Basecamp connection")?;
+            ensure!(
+                can_manage(s, &space, &a.account)?,
+                "forbidden: space admins sign in to Basecamp"
+            );
+            let Some(code) = &code else {
+                return Ok(json!({"sign_in": sign_in_link(&s2, s, &id, &a.account)?}));
+            };
+            let (sec, more) = signin_code::take(s, "srv_basecamp", &id, &a.account, code)?;
+            s.conn().execute(
+                "UPDATE srv_basecamp SET secret = ?2, api = ?3, status = 'connected', error = NULL WHERE id = ?1",
+                params![id, sec.to_string(), more["api"].as_str()],
+            )?;
+            db::audit(s, &a.account, "basecamp_signed_in", &id)?;
+            Ok(json!({"status": "connected"}))
         })
-        .await?,
-    ))
+    })
+    .await?;
+    if finishing {
+        let _ = sync(&srv, &id2).await;
+    }
+    Ok(Json(out))
 }
 
 async fn sync_route(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {

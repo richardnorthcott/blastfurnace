@@ -1548,7 +1548,8 @@ struct EmailIn {
 }
 
 /// Mail in, from Syrup, Butter or any mail system: HMAC-SHA256 of the body
-/// with the desk's email secret, in X-Blastfurnace-Signature.
+/// with the desk's email secret, in X-Blastfurnace-Signature. The same body
+/// is taken once in a month, so a copy of a delivery does nothing.
 async fn pub_email(
     State(srv): State<Shared>,
     Path(slug): Path<String>,
@@ -1573,6 +1574,23 @@ async fn pub_email(
             m.update(&body);
             m.verify_slice(&hex::decode(sig.trim_start_matches("sha256=")).unwrap_or_default())
                 .map_err(|_| anyhow::anyhow!("unauthorized: bad signature"))?;
+            // Kept with the hooks' deliveries, dated ahead so they last.
+            let key = (format!("desk:{space}"), hex::encode(Sha256::digest(&body)));
+            let taken: bool = s.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM srv_hook_seen WHERE hook = ?1 AND sig = ?2)",
+                params![key.0, key.1],
+                |r| r.get(0),
+            )?;
+            if taken {
+                return Ok(json!({ "ok": true, "duplicate": true }));
+            }
+            let keep = |s: &Store| -> Result<()> {
+                s.conn().execute(
+                    "INSERT OR IGNORE INTO srv_hook_seen(hook, sig, at) VALUES (?1, ?2, ?3)",
+                    params![key.0, key.1, now_ms() / 1000 + 30 * 86_400],
+                )?;
+                Ok(())
+            };
             let e: EmailIn = serde_json::from_slice(&body)?;
             limit(
                 &format!("e:{}", e.from.trim().to_lowercase()),
@@ -1581,6 +1599,7 @@ async fn pub_email(
             )?;
             if !e.token.is_empty() {
                 customer_reply(&s2, s, &e.token, &e.body)?;
+                keep(s)?;
                 return Ok(json!({ "ok": true }));
             }
             let t = NewTicket {
@@ -1593,7 +1612,9 @@ async fn pub_email(
                 nonce: String::new(),
                 website: String::new(),
             };
-            open_ticket(&s2, s, &space, &t, "email")
+            let made = open_ticket(&s2, s, &space, &t, "email")?;
+            keep(s)?;
+            Ok(made)
         })
     })
     .await

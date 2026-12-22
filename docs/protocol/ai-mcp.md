@@ -66,6 +66,14 @@ an OAuth 2.1 sign-in link with PKCE (S256) and the `resource` parameter.
 The browser comes back to `GET /v1/mcp/oauth`. Tokens never leave the
 server; they are refreshed there.
 
+**Finishing a sign-in (`signin.code`).** A sign-in link works in any
+browser, so what the provider gives back waits: the page the browser comes
+back to shows a six-digit code and who started the sign-in, and nothing is
+connected until that person sends it, `POST …/sign_in {code}` (the actions
+take `code`), answering `{status: "connected"}`. Someone else's code, or a
+wrong one, is refused; after five wrong ones, or ten minutes, the sign-in
+starts again. Until then the connection goes on with what it had.
+
 `POST /v1/mcp/{id}/rpc` passes JSON-RPC on with the token, carrying
 `Mcp-Session-Id` and `MCP-Protocol-Version` both ways and returning JSON
 or an event stream as the server sent it. A call goes through when the

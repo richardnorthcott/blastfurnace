@@ -3924,6 +3924,15 @@
         ],
         "type": "object"
       },
+      "signin_code.Code": {
+        "description": "What a `sign_in` call may carry: the code, to finish one.",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "skills.Curate": {
         "properties": {
           "agent": {
@@ -5221,7 +5230,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 643 operations on 515 paths. Of 295 request bodies, 181 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 124 query extractors, 111 are typed. Answers are built with `json!`, so 381 of 576 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 643 operations on 515 paths. Of 298 request bodies, 184 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 124 query extractors, 111 are typed. Answers are built with `json!`, so 381 of 576 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -11938,13 +11947,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -24517,13 +24539,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -26582,6 +26617,7 @@
     },
     "/v1/public/desk/{slug}/email": {
       "post": {
+        "description": "Mail in, from Syrup, Butter or any mail system: HMAC-SHA256 of the body with the desk's email secret, in X-Blastfurnace-Signature. The same body is taken once in a month, so a copy of a delivery does nothing.",
         "externalDocs": {
           "description": "The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)",
           "url": "../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget"
@@ -26613,6 +26649,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "duplicate": {
+                      "type": "boolean"
+                    },
                     "ok": {
                       "type": "boolean"
                     }
@@ -33776,13 +33815,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -37340,6 +37392,7 @@
     },
     "/v1/workflow-hook/{id}": {
       "post": {
+        "description": "An outside system starts a webhook workflow, signed as a space hook's delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of time, \".\" and body with the workflow's secret in X-Blastfurnace-Signature. Each delivery starts it once.",
         "externalDocs": {
           "description": "9.2 Workflow webhooks",
           "url": "../spec/blastfurnace-protocol-1.0.md#92-workflow-webhooks"
@@ -37395,7 +37448,7 @@
           }
         },
         "security": [],
-        "summary": "An outside system starts a webhook workflow: HMAC-SHA256 of the body with the workflow's secret, in X-Blastfurnace-Signature.",
+        "summary": "An outside system starts a webhook workflow, signed as a space hook's delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of time, \".\" and body with the workflow's secret in X-Blastfurnace-Signature.",
         "tags": [
           "workflow"
         ],

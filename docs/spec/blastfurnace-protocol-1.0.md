@@ -1622,8 +1622,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
-`mail`, `saved`, `scheduled`, `search`, `smelter`, `view` and `voice`
-(version 2).
+`mail`, `saved`, `scheduled`, `search`, `smelter`, `view`, `voice` and
+`workflows` (version 2).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1697,11 +1697,12 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `forge.swarms`, `forge.write`, `forms`, `integrations`, `keywords`,
 `library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
 `noise`, `pairing`, `pins`, `portfolios`, `receipts`, `recurring`,
-`reminders`, `saved`, `scheduled`, `search`, `signin.email`,
-`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
-`status`, `t3code`, `teams`, `time`, `tongs`, `tongs.kintone`, `tools`,
-`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate` and `workload`.
+`reminders`, `saved`, `scheduled`, `search`, `signin.code`,
+`signin.email`, `signup.git`, `slack`, `smelter`, `space_export`,
+`spend`, `sprints`, `status`, `t3code`, `teams`, `time`, `tongs`,
+`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
@@ -2151,10 +2152,14 @@ merged. Lists MUST NOT include anything from a space the caller isn't in.
 ### 9.2 Workflow webhooks
 
 *Feature: `workflows`.* A workflow whose trigger is `webhook` starts on
-**`POST /v1/workflow-hook/{id}`**. The caller sends
-`X-Blastfurnace-Signature`: the hex HMAC-SHA256 of the raw body with the
-workflow's secret, optionally prefixed `sha256=`. The server MUST refuse a
-missing or wrong signature (401) before acting. The body (at most 256 KiB)
+**`POST /v1/workflow-hook/{id}`**, signed as a space hook's delivery is
+(§9.3): `X-Blastfurnace-Timestamp` (seconds since 1970) and
+`X-Blastfurnace-Signature`, `sha256=` and the hex HMAC-SHA256 of the
+timestamp, `.` and the raw body, keyed with the workflow's secret. The
+server MUST refuse a missing or wrong signature, or a time more than five
+minutes from its clock (401), before acting, and MUST start the workflow
+once for each delivery (the same signature again is 409). Before
+`workflows` 2 the body alone was signed and could be sent again. The body (at most 256 KiB)
 is the trigger's input: JSON, or text taken as `{"text": …}`.
 
 ### 9.3 Space hooks

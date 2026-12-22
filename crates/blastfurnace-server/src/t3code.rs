@@ -42,6 +42,7 @@
 //! and which are inferred); no live T3 Code server was used.
 
 use crate::forge::{clip, Ctx};
+use crate::signin_code::{self, Code};
 use crate::{auth, blocking, db, t3_groups, ApiResult, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::body::Bytes;
@@ -468,7 +469,7 @@ fn base_of(url: &str) -> Result<String> {
 
 /// Registers us with the environment (once) and returns a browser sign-in
 /// link with a fresh PKCE verifier and state.
-async fn sign_in_link(srv: &Shared, id: &str) -> Result<String> {
+async fn sign_in_link(srv: &Shared, id: &str, by: &str) -> Result<String> {
     let mut c = load(srv, id)?;
     let redirect_uri = redirect(srv)?;
     if c.sec["client_id"].as_str().is_none() {
@@ -500,6 +501,7 @@ async fn sign_in_link(srv: &Shared, id: &str) -> Result<String> {
     c.sec["verifier"] = json!(verifier);
     c.sec["state"] = json!(state);
     c.sec["state_until"] = json!(now_ms() + 15 * 60_000);
+    signin_code::started(&mut c.sec, by);
     save(srv, id, "secret", &c.sec)?;
     Ok(format!(
         "{}/oauth/mcp/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&resource={}",
@@ -564,7 +566,7 @@ pub async fn add(srv: &Shared, actor: &str, req: &AddReq) -> Result<Value> {
             record_error(srv, &id, &e);
         }
     } else {
-        out["sign_in"] = json!(sign_in_link(srv, &id).await?);
+        out["sign_in"] = json!(sign_in_link(srv, &id, actor).await?);
     }
     Ok(out)
 }
@@ -659,7 +661,7 @@ struct OAuthQ {
     error: Option<String>,
 }
 
-async fn finish(srv: &Shared, q: OAuthQ) -> Result<()> {
+async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     if let Some(e) = q.error {
         bail!("{}", clip(&e, 100));
     }
@@ -702,16 +704,18 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<()> {
     if let Some(e) = v["expires_in"].as_i64() {
         c.sec["expires_at"] = json!(now_ms() + e * 1000);
     }
-    if let Some(m) = c.sec.as_object_mut() {
-        for k in ["state", "state_until", "verifier"] {
-            m.remove(k);
-        }
-    }
-    save(srv, &id, "secret", &c.sec)?;
+    srv.with_store(|s| signin_code::wait(s, "srv_t3", &id, c.sec, Value::Null, "T3 Code"))
+}
+
+/// The person who started the sign-in typed the browser's code.
+async fn confirm(srv: &Shared, id: &str, actor: &str, code: &str) -> Result<()> {
+    let id = id.to_string();
+    let (sec, _) = srv.with_store(|s| signin_code::take(s, "srv_t3", &id, actor, code))?;
+    save(srv, &id, "secret", &sec)?;
     // A new sign-in is a new principal: its subscriptions start afresh.
     save(srv, &id, "subs", &json!({}))?;
     set_status(srv, &id, "connected", None);
-    srv.with_store(|s| db::audit(s, "oauth", "t3_signed_in", &id))?;
+    srv.with_store(|s| db::audit(s, actor, "t3_signed_in", &id))?;
     if let Err(e) = sync(srv, &id).await {
         record_error(srv, &id, &e);
     }
@@ -1884,13 +1888,13 @@ fn page(msg: &str) -> Html<String> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     Html(format!(
-        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p>{esc}</p></body>"
+        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p style=\"white-space: pre-line; max-width: 36em\">{esc}</p></body>"
     ))
 }
 
 async fn oauth_back(State(srv): State<Shared>, Query(q): Query<OAuthQ>) -> Html<String> {
     match finish(&srv, q).await {
-        Ok(()) => page("Blastfurnace is connected to T3 Code. You can close this window."),
+        Ok(said) => page(&said),
         Err(e) => page(&format!("Sign-in didn't work: {e}")),
     }
 }
@@ -1944,6 +1948,7 @@ async fn sign_in_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
+    body: Option<Json<Code>>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let space = space_of(&srv, &id)?;
@@ -1951,7 +1956,13 @@ async fn sign_in_route(
     if !ok {
         return Err(anyhow!("forbidden: space admins sign in to T3 Code").into());
     }
-    Ok(Json(json!({"sign_in": sign_in_link(&srv, &id).await?})))
+    if let Some(code) = body.and_then(|b| b.0.code) {
+        confirm(&srv, &id, &a.account, &code).await?;
+        return Ok(Json(json!({"status": "connected"})));
+    }
+    Ok(Json(
+        json!({"sign_in": sign_in_link(&srv, &id, &a.account).await?}),
+    ))
 }
 
 async fn sync_route(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {

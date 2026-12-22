@@ -75,6 +75,7 @@ pub mod scheduled;
 pub mod search;
 pub mod sessions;
 pub mod setup;
+mod signin_code;
 pub mod signpost;
 pub mod skills;
 pub mod slack;
@@ -614,6 +615,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
+    ("signin.code", 1),
     ("signin.email", 1),
     ("signup.git", 1),
     ("skills", 1),
@@ -641,7 +643,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("voice.sfu", 1),
     ("voice.stage", 1),
     ("weld", 1),
-    ("workflows", 1),
+    ("workflows", 2),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
     ("workflows.simulate", 1),

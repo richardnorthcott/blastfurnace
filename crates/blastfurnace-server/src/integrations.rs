@@ -1319,7 +1319,8 @@ pub(crate) async fn held(srv: &Shared, row: Row) -> Result<Held, ApiError> {
 }
 
 /// Checks a delivery's signature and time, and that it wasn't taken before.
-fn signed_once(
+/// `id` names the hook, for the deliveries it took.
+pub(crate) fn signed_once(
     s: &Store,
     id: &str,
     secret: &str,

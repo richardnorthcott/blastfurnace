@@ -358,7 +358,7 @@ don't edit it by hand.
 | `server_ai_models` |  | The models the server's AI provider offers: {provider, models} | `administrators` |
 | `mcp_add` | `{space, name, url, token?, client_id?, client_secret?}` | add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server | `credentials` |
 | `mcp_servers` | `{space?}` | the MCP servers you can see: [{id, space, name, url, status: connected\|needs sign-in, granted_to}] | `read` |
-| `mcp_sign_in` | `{mcp}` | a fresh sign-in link for an MCP server (space admins) | `credentials` |
+| `mcp_sign_in` | `{mcp, code?}` | a fresh sign-in link for an MCP server (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can | `credentials` |
 | `mcp_grant` | `{mcp, account, on?}` | let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle | `manage_space` |
 | `mcp_remove` | `{mcp}` | remove an MCP server (space admins) | `manage_space` |
 | `mcp_tools` | `{mcp, run?}` | the tools an MCP server offers | `outside` |
@@ -367,7 +367,7 @@ don't edit it by hand.
 | `mcp_config` | `{run?, space?}` | an MCP configuration for Claude Code or Codex ({mcpServers: {name: {type: http, url, headers}}}) that reaches this space's servers through Blastfurnace, as this device; give run so calls count for the run's Apprentice | `credentials` |
 | `connect_basecamp` | `{space, client_id, client_secret, account?, name?}` | connect Basecamp to a space (space admins). Register an app at launchpad.37signals.com/integrations with redirect_uri as answered; open sign_in in a browser. To-dos become Request posts, messages Discussion posts, comments arrive as comments | `credentials` |
 | `basecamps` | `{space?}` | Basecamp connections: [{id, space, name, status, last_sync, error}] | `read` |
-| `basecamp_sign_in` | `{basecamp}` | a fresh sign-in link (space admins) | `credentials` |
+| `basecamp_sign_in` | `{basecamp, code?}` | a fresh sign-in link (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can | `credentials` |
 | `basecamp_sync` | `{basecamp}` | read what changed in Basecamp now | `manage_space` |
 | `disconnect_basecamp` | `{basecamp}` | stop following a Basecamp account (space admins) | `manage_space` |
 | `basecamp_action` | `{post, do: comment\|complete\|reopen, body?}` | act in Basecamp on the to-do or message a post came from; comments go through the secret firewall | `outside` |
@@ -379,7 +379,7 @@ don't edit it by hand.
 | `disconnect_tool` | `{connection}` | stop following a project tool (space admins); its posts stay | `manage_space` |
 | `connect_t3` | `{space, url, project?, name?, token?}` | connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts | `credentials` |
 | `t3_connections` | `{space?}` | T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error, groups: [{id, name, commission, runs}]}]; groups are T3 Code thread groups, each a commission in the space | `read` |
-| `t3_sign_in` | `{t3}` | a fresh T3 Code sign-in link (space admins) | `credentials` |
+| `t3_sign_in` | `{t3, code?}` | a fresh T3 Code sign-in link (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can | `credentials` |
 | `t3_sync` | `{t3}` | read what changed in T3 Code now | `manage_space` |
 | `disconnect_t3` | `{t3}` | stop following a T3 Code environment (space admins) | `manage_space` |
 | `t3_action` | `{post, do: reply\|answer\|deny, body?, run?}` | act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code | `outside` |

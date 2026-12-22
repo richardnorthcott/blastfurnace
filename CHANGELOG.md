@@ -7,6 +7,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **A sign-in at an MCP server, Basecamp or T3 Code is finished by whoever
+  started it** (`signin.code`): the browser shows a code to send with
+  `mcp_sign_in`, `basecamp_sign_in` or `t3_sign_in`, so a link passed to
+  someone else can't connect their account. Apps must ask for the code.
+- **Workflow webhooks take each delivery once** (`workflows` 2): signed
+  over `X-Blastfurnace-Timestamp` and the body, like space hooks, within
+  five minutes. Callers that signed the body alone must add the time. The
+  desk's signed mail-in takes the same body once in a month.
+
 ## [0.9.2] - 2026-12-22
 
 ### Security

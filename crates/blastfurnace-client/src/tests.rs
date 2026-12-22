@@ -91,6 +91,16 @@ pub(crate) fn http() -> reqwest::blocking::Client {
         .unwrap()
 }
 
+/// The code a sign-in page shows ("… Blastfurnace: 123 456").
+pub(crate) fn shown_code(page: &str) -> String {
+    let at = page.find("Blastfurnace: ").expect("a code on the page") + 14;
+    page[at..]
+        .chars()
+        .take(7)
+        .filter(char::is_ascii_digit)
+        .collect()
+}
+
 pub(crate) fn http_get(url: impl reqwest::IntoUrl) -> reqwest::Result<reqwest::blocking::Response> {
     http().get(url).send()
 }
@@ -1977,9 +1987,41 @@ fn agents_use_remote_mcp_servers_they_are_granted() {
     };
     assert!(back(&format!("{id}.forged")).contains("didn't work"));
     assert!(
-        back(&state).contains("signed in to Cloudflare"),
-        "{}",
-        back(&state)
+        back(&format!("{state}x")).contains("didn't work"),
+        "a state that isn't the link's"
+    );
+    let said = back(&state);
+    assert!(
+        said.contains("Aiko")
+            && said.contains("(@aiko) started this")
+            && said.contains("Cloudflare"),
+        "{said}"
+    );
+    assert!(back(&state).contains("didn't work"), "a link works once");
+    // Nothing is connected until whoever started it types the code: not
+    // someone else, and not a guess.
+    let status =
+        || ok(&aiko, json!({"action": "mcp_servers", "space": space}))[0]["status"].clone();
+    assert_eq!(status(), "needs sign-in");
+    let code = shown_code(&said);
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    err(
+        &ken,
+        json!({"action": "mcp_sign_in", "mcp": id, "code": code}),
+    );
+    err(
+        &aiko,
+        json!({"action": "mcp_sign_in", "mcp": id, "code": wrong}),
+    );
+    assert_eq!(status(), "needs sign-in");
+    let done = ok(
+        &aiko,
+        json!({"action": "mcp_sign_in", "mcp": id, "code": code}),
+    );
+    assert_eq!(done["status"], "connected");
+    err(
+        &aiko,
+        json!({"action": "mcp_sign_in", "mcp": id, "code": code}),
     );
     let list = ok(&ken, json!({"action": "mcp_servers", "space": space}));
     assert_eq!(list[0]["status"], "connected");
@@ -2127,7 +2169,38 @@ fn basecamp_todos_and_messages_become_posts() {
         .unwrap()
         .text()
         .unwrap();
-    assert!(page.contains("connected to Acme"), "{page}");
+    assert!(page.contains("Acme on Basecamp"), "{page}");
+    let basecamp = added["id"].clone();
+    // Five wrong codes, and it has to start again.
+    let code = shown_code(&page);
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    for _ in 0..5 {
+        err(
+            &aiko,
+            json!({"action": "basecamp_sign_in", "basecamp": basecamp, "code": wrong}),
+        );
+    }
+    err(
+        &aiko,
+        json!({"action": "basecamp_sign_in", "basecamp": basecamp, "code": code}),
+    );
+    let link = ok(
+        &aiko,
+        json!({"action": "basecamp_sign_in", "basecamp": basecamp}),
+    )["sign_in"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let st8 = link.split("state=").nth(1).unwrap().replace("%2E", ".");
+    let page = crate::tests::http_get(format!("{url}/v1/basecamp/oauth?code=code-b&state={st8}"))
+        .unwrap()
+        .text()
+        .unwrap();
+    let done = ok(
+        &aiko,
+        json!({"action": "basecamp_sign_in", "basecamp": basecamp, "code": shown_code(&page)}),
+    );
+    assert_eq!(done["status"], "connected");
     let list = ok(&aiko, json!({"action": "basecamps", "space": space}));
     assert_eq!(list[0]["status"], "connected", "{list}");
     assert!(!list.to_string().contains("bt-1"));

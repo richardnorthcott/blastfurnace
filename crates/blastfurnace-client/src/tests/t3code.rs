@@ -298,7 +298,12 @@ fn t3_code_threads_become_posts() {
         .unwrap()
         .text()
         .unwrap();
-    assert!(page.contains("connected to T3 Code"), "{page}");
+    assert!(page.contains("at T3 Code"), "{page}");
+    let t3 = ok(&aiko, json!({"action": "t3_connections", "space": space}))[0]["id"].clone();
+    ok(
+        &aiko,
+        json!({"action": "t3_sign_in", "t3": t3, "code": crate::tests::shown_code(&page)}),
+    );
     let list = ok(&aiko, json!({"action": "t3_connections", "space": space}));
     assert_eq!(list[0]["status"], "connected", "{list}");
     assert_eq!(list[0]["webhooks"], true, "{list}");

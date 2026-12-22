@@ -348,7 +348,7 @@ pub const ACTIONS: &[Action] = &[
     ("server_ai_models", "The models the server's AI provider offers: {provider, models}", &[Cap::ManageAdministrators]),
     ("mcp_add", "{space, name, url, token?, client_id?, client_secret?}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server", &[Cap::ManageCredentials]),
     ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to}]", &[Cap::ReadMessages]),
-    ("mcp_sign_in", "{mcp}: a fresh sign-in link for an MCP server (space admins)", &[Cap::ManageCredentials]),
+    ("mcp_sign_in", "{mcp, code?}: a fresh sign-in link for an MCP server (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can", &[Cap::ManageCredentials]),
     ("mcp_grant", "{mcp, account, on?}: let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle", &[Cap::ManageSpace]),
     ("mcp_remove", "{mcp}: remove an MCP server (space admins)", &[Cap::ManageSpace]),
     ("mcp_tools", "{mcp, run?}: the tools an MCP server offers", &[Cap::ActOutside]),
@@ -357,7 +357,7 @@ pub const ACTIONS: &[Action] = &[
     ("mcp_config", "{run?, space?}: an MCP configuration for Claude Code or Codex ({mcpServers: {name: {type: http, url, headers}}}) that reaches this space's servers through Blastfurnace, as this device; give run so calls count for the run's Apprentice", &[Cap::ManageCredentials]),
     ("connect_basecamp", "{space, client_id, client_secret, account?, name?}: connect Basecamp to a space (space admins). Register an app at launchpad.37signals.com/integrations with redirect_uri as answered; open sign_in in a browser. To-dos become Request posts, messages Discussion posts, comments arrive as comments", &[Cap::ManageCredentials]),
     ("basecamps", "{space?}: Basecamp connections: [{id, space, name, status, last_sync, error}]", &[Cap::ReadMessages]),
-    ("basecamp_sign_in", "{basecamp}: a fresh sign-in link (space admins)", &[Cap::ManageCredentials]),
+    ("basecamp_sign_in", "{basecamp, code?}: a fresh sign-in link (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can", &[Cap::ManageCredentials]),
     ("basecamp_sync", "{basecamp}: read what changed in Basecamp now", &[Cap::ManageSpace]),
     ("disconnect_basecamp", "{basecamp}: stop following a Basecamp account (space admins)", &[Cap::ManageSpace]),
     ("basecamp_action", "{post, do: comment|complete|reopen, body?}: act in Basecamp on the to-do or message a post came from; comments go through the secret firewall", &[Cap::ActOutside]),
@@ -369,7 +369,7 @@ pub const ACTIONS: &[Action] = &[
     ("disconnect_tool", "{connection}: stop following a project tool (space admins); its posts stay", &[Cap::ManageSpace]),
     ("connect_t3", "{space, url, project?, name?, token?}: connect a T3 Code environment (works with T3 Code) to a space (space admins); url is what `t3 mcp url` prints. Open sign_in in a browser to sign in (OAuth). Adds @furnace as an agent. Threads become Discussion posts with a t3_thread card, messages comments, turns that changed files Change posts", &[Cap::ManageCredentials]),
     ("t3_connections", "{space?}: T3 Code connections: [{id, space, name, url, project, status, webhooks, last_sync, error, groups: [{id, name, commission, runs}]}]; groups are T3 Code thread groups, each a commission in the space", &[Cap::ReadMessages]),
-    ("t3_sign_in", "{t3}: a fresh T3 Code sign-in link (space admins)", &[Cap::ManageCredentials]),
+    ("t3_sign_in", "{t3, code?}: a fresh T3 Code sign-in link (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can", &[Cap::ManageCredentials]),
     ("t3_sync", "{t3}: read what changed in T3 Code now", &[Cap::ManageSpace]),
     ("disconnect_t3", "{t3}: stop following a T3 Code environment (space admins)", &[Cap::ManageSpace]),
     ("t3_action", "{post, do: reply|answer|deny, body?, run?}: act in the T3 Code thread a post came from: reply sends body into the thread (members); answer answers the question the agent waits on, deny stops the waiting turn (reviewers and up, audited). T3 Code doesn't let other apps approve; approve in T3 Code", &[Cap::ActOutside]),
@@ -3036,7 +3036,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "mcp_sign_in" => {
             let sess = c.require_session()?;
-            c.post(&sess, &format!("/v1/mcp/{}/sign_in", urlencoding(s(r, "mcp")?)), &json!({}))
+            c.post(&sess, &format!("/v1/mcp/{}/sign_in", urlencoding(s(r, "mcp")?)), &json!({"code": r["code"]}))
         }
         "mcp_grant" => {
             let sess = c.require_session()?;
@@ -3114,7 +3114,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "basecamp_sign_in" => {
             let sess = c.require_session()?;
-            c.post(&sess, &format!("/v1/basecamp/{}/sign_in", urlencoding(s(r, "basecamp")?)), &json!({}))
+            c.post(&sess, &format!("/v1/basecamp/{}/sign_in", urlencoding(s(r, "basecamp")?)), &json!({"code": r["code"]}))
         }
         "basecamp_sync" => {
             let sess = c.require_session()?;
@@ -3151,7 +3151,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "t3_sign_in" => {
             let sess = c.require_session()?;
-            c.post(&sess, &format!("/v1/t3/{}/sign_in", urlencoding(s(r, "t3")?)), &json!({}))
+            c.post(&sess, &format!("/v1/t3/{}/sign_in", urlencoding(s(r, "t3")?)), &json!({"code": r["code"]}))
         }
         "t3_sync" => {
             let sess = c.require_session()?;

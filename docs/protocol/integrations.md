@@ -198,7 +198,7 @@ the posts, so it must be in the space (as an agent) first.
 | `POST /v1/basecamp` | `{space, client_id, client_secret, account?, name?}` (`account`: which Basecamp account, when the person has several) | `{id, status: "needs sign-in", sign_in, redirect_uri}`; space admins (`connect_basecamp`) |
 | `GET /v1/basecamp?space=` | | `[{id, space, name, status, last_sync, error}]` in the caller's spaces (`basecamps`) |
 | `GET /v1/basecamp/oauth?code=&state=` | | Where Launchpad sends the browser back; an HTML page that says whether it worked |
-| `POST /v1/basecamp/{id}/sign_in` | | `{sign_in}`: a fresh link; space admins (`basecamp_sign_in`) |
+| `POST /v1/basecamp/{id}/sign_in` | `{code?}` | `{sign_in}`: a fresh link; space admins (`basecamp_sign_in`). With the code the browser showed, by whoever started the sign-in: `{status: "connected"}` (see `signin.code` in ai-mcp.md) |
 | `POST /v1/basecamp/{id}/sync` | | `{ok, events}`: reads what changed now; members of the space (`basecamp_sync`) |
 | `DELETE /v1/basecamp/{id}` | | `{ok: true}`: stops following the account; space admins (`disconnect_basecamp`) |
 | `POST /v1/basecamp/action` | `{post, do: comment\|complete\|reopen, body?}` | Acts in Basecamp on the to-do or message the post came from, with the connection's token; comments go through the secret firewall first (`basecamp_action`, and the card's buttons) |
