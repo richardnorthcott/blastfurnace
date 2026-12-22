@@ -1,13 +1,13 @@
-# Blastfurnace Protocol 1.0 (draft)
+# Blastfurnace Protocol 1.0
 
 | | |
 | --- | --- |
-| Document | Blastfurnace Protocol, version 1.0, **draft** |
+| Document | Blastfurnace Protocol, version 1.0 |
 | Protocol version | `1` (the event field `v`, and `version` in the capability document) |
-| Date | 2026-12-18 |
-| Status | Draft for Blastfurnace 1.0. Normative once 1.0 is released; until then it may change, and each change is listed in [CHANGELOG.md](../../CHANGELOG.md). |
+| Date | 2026-12-26 |
+| Status | Normative for Blastfurnace 1.0 and every later 1.x release. Later 1.x releases only add to it; each change is listed in [CHANGELOG.md](../../CHANGELOG.md) |
 | Friendly reference | [docs/protocol/](../protocol/README.md) |
-| Test vectors | [vectors.json](vectors.json) |
+| Test vectors | [vectors-1.0.0.json](vectors-1.0.0.json) (frozen with 1.0; [vectors.json](vectors.json) follows later releases) |
 | Conformance suite | `crates/blastfurnace-conformance` ([§13.3](#133-the-conformance-suite)) |
 | Licence | CC BY 4.0 |
 
@@ -528,7 +528,7 @@ A replica's own events it applied once stay applied: a device revoked
 since doesn't remove them. A replica made from nothing refuses those
 events ([§4.5](#45-verifying-an-event)), so the two can differ there.
 
-**Older replicas.** These rules came with this draft. A replica built
+**Older replicas.** These rules came with 1.0. A replica built
 before them can't keep what it can't read: the reference client before
 1.0 stops syncing at the first entry of an unknown kind, and skips an
 event of a known kind with unknown members as one that doesn't verify (a
@@ -1698,19 +1698,19 @@ the core ops whether or not it does.
 
 <!-- generated:features-informative begin -->
 These features are specified, for now, only in the protocol reference
-([docs/protocol/](../protocol/README.md)) and are informative in this
-draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
-`admin.settings`, `agent_transcripts`, `agents.outside`, `ai.complete`,
-`ai.lend`, `ai.providers`, `apps.mentions`, `apps.queue`, `automod`,
-`avatars`, `basecamp`, `bellows`, `bellows.digest`,
-`bellows.when_build`, `budgets`, `calendar`, `calendar.bookings`,
-`calendar.free`, `calendar.resources`, `calendar.subjects`,
-`categories`, `changes`, `channels`, `channels.inbound`,
-`code_workspace`, `coderabbit`, `coderabbit.cli`, `community`,
-`community.directory`, `community.templates`, `counter`, `counter.mail`,
-`counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
-`dashboard`, `devices.log`, `devices.verify`, `e2ee.high_security`,
-`epics`, `events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
+([docs/protocol/](../protocol/README.md)) and are informative in 1.0:
+`acp`, `admin.health`, `admin.keys`, `admin.logs`, `admin.settings`,
+`agent_transcripts`, `agents.outside`, `ai.complete`, `ai.lend`,
+`ai.providers`, `apps.mentions`, `apps.queue`, `automod`, `avatars`,
+`basecamp`, `bellows`, `bellows.digest`, `bellows.when_build`,
+`budgets`, `calendar`, `calendar.bookings`, `calendar.free`,
+`calendar.resources`, `calendar.subjects`, `categories`, `changes`,
+`channels`, `channels.inbound`, `code_workspace`, `coderabbit`,
+`coderabbit.cli`, `community`, `community.directory`,
+`community.templates`, `counter`, `counter.mail`, `counter.reports`,
+`counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`,
+`devices.log`, `devices.verify`, `e2ee.high_security`, `epics`,
+`events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
 `forecourt`, `forge.auto_merge`, `forge.gitcafe`, `forge.merge`,
 `forge.priority`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.tasks`,
@@ -2510,7 +2510,7 @@ Events from Nostr carry only a Schnorr signature: a server MUST keep it
 with whatever it makes from them, MUST NOT present them as signed by a
 device (§3), and MUST NOT let an approval made on Nostr stand in for one
 that its policy keeps for device-signed (ML-DSA) approvals. The event
-kinds, routes and mapping are in docs/protocol/; this draft treats them as
+kinds, routes and mapping are in docs/protocol/; this document treats them as
 informative.
 
 ## 11. Anchoring
@@ -3974,9 +3974,9 @@ an unknown one).
 
 ## Appendix B. Known differences and open questions
 
-Open items found while writing this draft from the code, and parts the
+Open items found while writing this document from the code, and parts the
 feature descriptions in docs/protocol/ list as not built yet. They are listed
-so they can be settled in the code or in this document before 1.0.
+so they can be settled in a later 1.x release, without breaking 1.0.
 Differences found earlier and since fixed (canonical key order, unsigned
 redacted entries, cards left by redaction, error bodies, rate-limit
 statuses, `GET /v1/company` re-signing, `closed` spaces, docs/protocol's
@@ -3988,7 +3988,7 @@ enumerations, the anchor payload's length) are recorded in
    as sent and keep them until they can read them
    ([§4.7](#47-entries-a-replica-cant-read)), so a new optional member
    still needs a feature, but no longer breaks older replicas built to
-   this draft. Replicas built before it are another matter (§4.7, "Older
+   1.0. Replicas built before it are another matter (§4.7, "Older
    replicas").
 2. **Comment paths** use at least six digits per level; a post or comment
    with more than 999999 direct replies would sort out of order.

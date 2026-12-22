@@ -829,13 +829,34 @@ fn response_keys(body: &str) -> BTreeMap<String, Value> {
         if body.as_bytes()[brace] != b'{' {
             continue;
         }
+        // `let mut v = json!({…})` … `Ok(v)`: v's keys, and those set
+        // later with `v["key"] = …`.
+        let named = before.strip_suffix('=').and_then(|b| {
+            let name = b.trim_end().rsplit(|c: char| c.is_whitespace()).next()?;
+            let decl = b.trim_end()[..b.trim_end().len() - name.len()].trim_end();
+            (decl.ends_with("let") || decl.ends_with("let mut"))
+                .then_some(name)
+                .filter(|n| body.contains(&format!("Ok({n})")))
+        });
         let target = if before.ends_with("Json(") {
             &mut direct
-        } else if before.ends_with("Ok(") {
+        } else if before.ends_with("Ok(") || named.is_some() {
             &mut inner
         } else {
             continue;
         };
+        if let Some(n) = named {
+            let set = format!("{n}[\"");
+            for (j, _) in body.match_indices(&set) {
+                let rest = &body[j + set.len()..];
+                if let Some(end) = rest.find("\"]") {
+                    let k = &rest[..end];
+                    if rest[end + 2..].trim_start().starts_with('=') && !k.contains(' ') {
+                        target.entry(k.to_string()).or_insert(json!({}));
+                    }
+                }
+            }
+        }
         for (k, t) in object_keys(body, brace) {
             match target.get(&k) {
                 Some(old) if *old != t => {

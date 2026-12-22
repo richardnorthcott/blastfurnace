@@ -238,7 +238,7 @@ fn features_informative(spec: &str) -> String {
         .collect();
     wrap(&format!(
         "These features are specified, for now, only in the protocol reference \
-         ([docs/protocol/](../protocol/README.md)) and are informative in this draft: {}.",
+         ([docs/protocol/](../protocol/README.md)) and are informative in 1.0: {}.",
         and_list(&rest)
     ))
 }

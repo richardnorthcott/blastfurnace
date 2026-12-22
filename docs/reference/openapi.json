@@ -5621,13 +5621,13 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 704 operations on 561 paths. Of 325 request bodies, 193 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 416 of 627 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 704 operations on 561 paths. Of 325 request bodies, 193 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 440 of 627 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
     },
     "title": "Blastfurnace reference server",
-    "version": "0.9.8"
+    "version": "1.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7797,8 +7797,45 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "ai": {},
+                    "alerts": {},
+                    "at": {},
+                    "audit": {},
+                    "connectors": {},
+                    "counts": {
+                      "type": "object"
+                    },
+                    "events": {
+                      "type": "object"
+                    },
+                    "federation": {
+                      "type": "object"
+                    },
+                    "format": {
+                      "type": "integer"
+                    },
+                    "history": {},
+                    "network": {
+                      "type": "object"
+                    },
+                    "problems": {
+                      "type": "object"
+                    },
+                    "queues": {},
+                    "runs": {
+                      "type": "object"
+                    },
+                    "server": {
+                      "type": "object"
+                    },
+                    "state": {},
+                    "storage": {
+                      "type": "object"
+                    }
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -9046,8 +9083,15 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "account": {},
+                    "created_at": {},
+                    "id": {},
+                    "last_used": {},
+                    "name": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -9599,9 +9643,14 @@
                 "schema": {
                   "properties": {
                     "at": {},
+                    "defaults": {},
                     "key": {},
+                    "limits": {},
+                    "server_storage_bytes": {},
+                    "set": {},
                     "set_by": {},
                     "subject": {},
+                    "used": {},
                     "value": {}
                   },
                   "type": "object",
@@ -10686,8 +10735,12 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "incoming": {},
+                    "outgoing": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -11266,8 +11319,12 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "borrowed": {},
+                    "lent": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -11434,8 +11491,28 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "batch": {
+                      "type": "object"
+                    },
+                    "bfproof": {
+                      "type": "integer"
+                    },
+                    "events": {},
+                    "keys": {},
+                    "manifest": {
+                      "type": "object"
+                    },
+                    "origin": {},
+                    "proof": {},
+                    "receipts": {},
+                    "redactions": {},
+                    "snapshot": {
+                      "type": "object"
+                    }
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -11474,8 +11551,26 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "account": {},
+                    "commands": {},
+                    "created_at": {},
+                    "delivery": {},
+                    "description": {},
+                    "device": {},
+                    "digest": {},
+                    "handle": {},
+                    "id": {},
+                    "installs": {},
+                    "manifest": {},
+                    "name": {},
+                    "owner": {},
                     "scopes": {},
-                    "space": {}
+                    "space": {},
+                    "state": {},
+                    "team": {},
+                    "token_expires_at": {},
+                    "token_expires_soon": {},
+                    "updated_at": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -12512,8 +12607,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "decision": {},
+                    "event": {},
+                    "id": {},
+                    "seq": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -13676,17 +13777,20 @@
                 "schema": {
                   "properties": {
                     "all_day": {},
+                    "calendar": {},
                     "created_by": {},
                     "end": {},
                     "id": {},
                     "kind": {},
                     "location": {},
                     "notes": {},
+                    "private": {},
                     "source": {
                       "type": "string"
                     },
                     "space": {},
                     "start": {},
+                    "subject": {},
                     "title": {},
                     "tz": {}
                   },
@@ -16986,9 +17090,23 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "apps": {},
                     "body": {},
+                    "description": {},
+                    "format": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {},
                     "open": {},
-                    "title": {}
+                    "posts": {},
+                    "settings": {},
+                    "title": {},
+                    "version": {
+                      "type": "integer"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -17908,8 +18026,29 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "assignee": {},
+                    "avatar": {},
+                    "created_at": {},
+                    "email": {},
+                    "first_reply_at": {},
+                    "id": {},
+                    "kind": {},
+                    "links": {},
+                    "messages": {},
+                    "name": {},
+                    "number": {},
+                    "post": {},
+                    "priority": {},
+                    "public": {},
+                    "sla": {},
+                    "sla_due": {},
+                    "space": {},
+                    "status": {},
+                    "subject": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -19975,15 +20114,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "added": {},
-                    "changed": {},
-                    "complete": {},
-                    "files": {},
-                    "removed": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -20592,8 +20724,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "card": {},
+                    "file": {},
+                    "name": {},
+                    "url": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -20651,8 +20789,13 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "items": {},
+                    "next": {},
+                    "note": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -20710,8 +20853,18 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "files": {},
+                    "readable": {
+                      "type": "object"
+                    },
+                    "readers": {},
+                    "signed_in_as": {},
+                    "status": {},
+                    "truncated": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -22169,8 +22322,15 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "anchor_releases": {},
+                    "anchors": {},
+                    "fixer": {},
+                    "scribe": {},
+                    "space": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -22215,8 +22375,15 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "anchor_releases": {},
+                    "anchors": {},
+                    "fixer": {},
+                    "scribe": {},
+                    "space": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -22705,7 +22872,12 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "can_edit": {},
+                    "counter": {},
+                    "forms": {},
+                    "furnace_in_space": {},
                     "id": {},
+                    "posts": {},
                     "title": {}
                   },
                   "type": "object",
@@ -23055,8 +23227,16 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "confirmation": {},
+                    "follow": {},
+                    "post": {},
+                    "submission": {},
+                    "task": {},
+                    "ticket": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -23148,8 +23328,19 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "can_manage": {},
+                    "created_at": {},
+                    "forge": {},
+                    "id": {},
+                    "last_delivery_at": {},
+                    "needs_secret": {},
+                    "repo": {},
+                    "repo_url": {},
+                    "space": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -23975,8 +24166,39 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "app": {
+                      "type": "object"
+                    },
+                    "command": {},
+                    "component": {},
+                    "created_at": {},
+                    "expires_at": {},
+                    "followup_url": {
+                      "type": "string"
+                    },
+                    "id": {},
+                    "mention": {},
+                    "parent": {},
+                    "placeholder": {
+                      "type": "object"
+                    },
+                    "post": {},
+                    "reply_url": {
+                      "type": "string"
+                    },
+                    "server": {},
+                    "space": {
+                      "type": "object"
+                    },
+                    "token": {},
+                    "type": {},
+                    "user": {
+                      "type": "object"
+                    }
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -24463,8 +24685,15 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "allow_none": {},
+                    "can_change": {},
+                    "default": {},
+                    "minimum": {},
+                    "warning": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -26090,8 +26319,13 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "id": {},
+                    "sign_in": {},
+                    "status": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -31629,6 +31863,8 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "remind_at": {},
+                    "reminder": {},
                     "saved": {
                       "type": "boolean"
                     },
@@ -31871,8 +32107,23 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "at": {},
+                    "domain": {},
+                    "first_key": {},
+                    "key": {},
+                    "key_id": {},
+                    "keys": {},
+                    "revocations": {},
+                    "rotations": {},
+                    "server_id": {},
+                    "sig": {},
+                    "v": {
+                      "type": "integer"
+                    }
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -32294,8 +32545,17 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "approval": {},
+                    "expires_at": {},
+                    "old_nonce": {},
+                    "pair": {},
+                    "session": {},
+                    "sig": {},
+                    "state": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -33416,8 +33676,17 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "channel": {},
+                    "channel_name": {},
+                    "connection": {},
+                    "id": {},
+                    "note": {},
+                    "outbound": {},
+                    "space": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -34430,8 +34699,15 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "fields": {},
+                    "kind": {
+                      "type": "string"
+                    },
+                    "title": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -36393,8 +36669,14 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "id": {},
+                    "redirect_uri": {},
+                    "sign_in": {},
+                    "status": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -36806,8 +37088,21 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "connected": {},
+                    "connections": {},
+                    "consent_url": {},
+                    "events_url": {},
+                    "id": {},
+                    "last_event": {},
+                    "links": {},
+                    "status": {},
+                    "teams": {},
+                    "tenant": {},
+                    "tenant_name": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -37135,8 +37430,19 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "channel": {},
+                    "channel_name": {},
+                    "connection": {},
+                    "id": {},
+                    "note": {},
+                    "outbound": {},
+                    "space": {},
+                    "team": {},
+                    "team_name": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -37997,8 +38303,22 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "fields": {},
+                    "id": {},
+                    "last_sync": {},
+                    "name": {},
+                    "project": {
+                      "type": "object"
+                    },
+                    "site": {},
+                    "space": {},
+                    "status": {},
+                    "status_map": {},
+                    "tool": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },

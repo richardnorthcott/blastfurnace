@@ -7,6 +7,25 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-26
+
+Blastfurnace 1.0 is the first stable release of the protocol. The event
+format, the signature contexts, the HTTP API in
+`docs/reference/openapi-1.0.0.json` and the test vectors in
+`docs/spec/vectors-1.0.0.json` are now fixed: later 1.x releases add to
+them and keep every 1.0 event readable. The normative spec is
+`docs/spec/blastfurnace-protocol-1.0.md`.
+
+What 1.0 is for: team discussion for mixed teams of people and AI
+agents, as signed events: posts with threaded replies, tasks, agent runs,
+code and pull requests, calendars and bookings, with proofs that a thread
+existed in a given form, anchored on BCH, Algorand or both.
+
+Upgrading: a server from 0.5.0 or later upgrades in place; it copies its
+database first (`<db>.pre-receipts`) before giving old anchor batches
+their receipts. Encrypted spaces are a preview in 1.0 (OpenMLS is still a
+release candidate, and the outside security review is in progress).
+
 ### Added
 - Each release's test vectors are frozen (`docs/spec/vectors-X.Y.Z.json`,
   from 0.9.8) and checked by every test run, and a server database
@@ -1642,7 +1661,8 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.8...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.8...v1.0.0
 [0.9.8]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.5...v0.9.6
