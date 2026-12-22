@@ -1703,12 +1703,12 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
 `pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
-`run.chat`, `saved`, `scheduled`, `search`, `signin.code`,
-`signin.email`, `signin.mfa`, `signin.passkey`, `signup.git`, `slack`,
-`smelter`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
-`status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
-`tasks.triage`, `tasks.views`, `teams`, `time`, `tongs`,
-`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`run.chat`, `saved`, `scheduled`, `scim`, `search`, `signin.code`,
+`signin.email`, `signin.mfa`, `signin.passkey`, `signin.sso`,
+`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
+`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
+`tasks.subtask_rules`, `tasks.triage`, `tasks.views`, `teams`, `time`,
+`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
 `workflows.bellows`, `workflows.forms`, `workflows.simulate` and
 `workload`.
 <!-- generated:features-informative end -->

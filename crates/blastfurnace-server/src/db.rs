@@ -112,6 +112,7 @@ pub const BOT_HANDLE: &str = "furnace";
 pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
+    s.conn().execute_batch(crate::sso::SCHEMA)?;
     s.conn().execute_batch(crate::mfa::SCHEMA)?;
     s.conn().execute_batch(crate::passkey::SCHEMA)?;
     s.conn().execute_batch(crate::quotas::SCHEMA)?;
@@ -465,6 +466,13 @@ pub fn revoke_device(s: &Store, account: &str, device: &str) -> Result<()> {
 /// sessions are forgotten (see `sessions`).
 pub fn authenticate(s: &Store, token: &str) -> Result<Option<(String, String)>> {
     Ok(crate::sessions::live_at(s, token, now_ms())?.map(|r| (r.account, r.device)))
+}
+
+/// Ends every session of an account (it was switched off).
+pub fn drop_tokens_of(s: &Store, account: &str) -> Result<()> {
+    s.conn()
+        .execute("DELETE FROM srv_tokens WHERE account = ?1", [account])?;
+    Ok(())
 }
 
 pub fn drop_token(s: &Store, token: &str) -> Result<()> {

@@ -301,7 +301,7 @@ pub struct Ticket {
 }
 
 /// Makes a ticket; answers the ticket and when it ends.
-fn issue_ticket(
+pub(crate) fn issue_ticket(
     s: &Store,
     email: Option<&str>,
     git: Option<(&str, &str, &str)>,
@@ -456,7 +456,12 @@ pub fn link(s: &Store, t: &Ticket, account: &str) -> Result<()> {
 
 /// What a proven address or forge account leads to: the answer of
 /// `email_verify` and `git_verify`.
-fn ticket_answer(srv: &crate::Server, s: &Store, ticket: &str, until: i64) -> Result<Value> {
+pub(crate) fn ticket_answer(
+    srv: &crate::Server,
+    s: &Store,
+    ticket: &str,
+    until: i64,
+) -> Result<Value> {
     let t = self::ticket(s, ticket)?;
     // Before setup nobody registers without the setup token.
     let setup = crate::setup::needed(s)?;

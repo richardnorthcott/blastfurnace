@@ -237,6 +237,65 @@ their linked token for the forge (`forge_token`), else the connection's.
 Client actions: `git_verify {server, host, token}`, `git_people {repo,
 token?}`.
 
+## Single sign-on (`signin.sso`)
+
+A server admin lists the organization's identity providers: any OpenID
+Connect provider (Okta, Microsoft Entra ID, Google Workspace, Keycloak,
+WorkOS and others). People then sign in there instead of with a password.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /v1/signin/sso/providers` | `[{id, name}]`: the providers to offer on the sign-in screen |
+| `POST /v1/signin/sso/start` | `{provider, flow}` → `{url, expires_at}`: the address to open in a browser |
+| `GET /v1/signin/sso/callback` | Where the provider sends the browser back (`code`, `state`); answers a small page |
+| `POST /v1/signin/sso/finish` | `{flow}` → `{pending: true}` until the browser came back, then a ticket's answer with `sso: true`, once |
+| `GET`, `PUT /v1/admin/sso` | `{providers: [{id, name, issuer, client_id, client_secret, domains, provision}]}` (server admins). The answer never shows a secret (`has_secret` instead) and gives `redirect_uri`, the address to register at the provider. A provider sent without `client_secret` keeps its old one |
+
+`flow` is a secret of 16 to 200 characters that only the asking app holds,
+as with mailed codes. The server uses the authorization code flow with PKCE
+(S256), a `state` and a `nonce`; it exchanges the code with the client's
+secret (HTTP Basic), then checks the ID token: its signature with the
+provider's published keys (RS256 or ES256), its issuer, its audience (and
+`azp` when there are several), its expiry and its nonce. A sign-in left
+for 10 minutes, a callback used twice, and a result collected twice are
+refused.
+
+The ticket names the provider's subject. Its account is the one linked to
+that subject; else, the first time, the account with the provider's
+verified address, when the address is at one of the provider's `domains`;
+else, with `provision: true`, a new one (its handle from the address).
+An address outside the provider's `domains` is refused when the list
+isn't empty. **A ticket from single sign-on signs in without the
+password**, and without a second factor: the admin chose to trust the
+provider, which should ask for one itself. Switched-off accounts are never
+found.
+
+Client actions: `sso_providers {server}`, `sso_start {server, provider}`
+(keeps `flow` in the library), `sso_finish {server}`, then `sign_in
+{server, ticket}`; `sso_settings {providers?}` for admins.
+
+## Automatic account set-up (`scim`)
+
+An identity provider makes, renames, switches off and on, and removes
+accounts with SCIM 2.0 (RFC 7643, 7644), at `/scim/v2`, with a token a
+server admin made:
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /v1/admin/scim/tokens` | `{name}` → `{token, name, base_url}`, shown once (server admins) |
+| `GET /v1/admin/scim/tokens` | `[{id, name, created_by, created_at, last_used}]` |
+| `DELETE /v1/admin/scim/tokens/{id}` | Stops a token |
+| `GET /scim/v2/ServiceProviderConfig` | What is supported: PATCH and filters; no bulk, sort or passwords |
+| `GET /scim/v2/Users` | `filter` (`userName`, `emails.value` or `externalId` `eq "…"`), `startIndex`, `count` |
+| `POST /scim/v2/Users` | Makes an account: the handle from `userName`, the name from `displayName` or `name`, the work address linked. 409 `uniqueness` when an account has the address |
+| `GET`, `PUT`, `PATCH /scim/v2/Users/{id}` | Reads or changes one; PATCH takes `add` and `replace` (Entra ID's `"False"` too) |
+| `DELETE /scim/v2/Users/{id}` | Switches the account off; nothing it wrote is deleted |
+
+A switched-off account can't sign in, and its sessions end at once. Agents'
+accounts aren't listed or changed. A user is shown with the extension
+`urn:blastfurnace:scim:user` holding its `handle`. Client actions:
+`scim_token_create {name?}`, `scim_tokens`, `scim_token_remove {id}`.
+
 ## A repository that names its server
 
 A team can put `.blastfurnace.json` at the root of a repository's default

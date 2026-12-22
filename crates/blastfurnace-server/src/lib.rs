@@ -88,6 +88,7 @@ pub mod slack;
 pub mod smelter;
 pub mod spend;
 pub mod sprint_auto;
+pub mod sso;
 pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
@@ -526,6 +527,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(dashboard::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
+        .merge(sso::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
         .merge(commissions::routes())
@@ -677,11 +679,13 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
+    ("scim", 1),
     ("search", 2),
     ("signin.code", 1),
     ("signin.email", 1),
     ("signin.mfa", 1),
     ("signin.passkey", 1),
+    ("signin.sso", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -934,8 +938,11 @@ struct LoginReq {
     /// May be left out with a ticket that leads to one account.
     #[serde(default)]
     handle: String,
+    /// Not needed with a ticket from single sign-on (`signin.sso`).
+    #[serde(default)]
     password: String,
-    /// Says who is signing in; the password is still needed.
+    /// Says who is signing in; the password is still needed, unless an
+    /// identity provider the admin trusts gave the ticket.
     #[serde(default)]
     ticket: Option<String>,
     /// Links what the ticket proves to the account, once the password was
@@ -966,6 +973,12 @@ async fn login(
     }
     let s2 = srv.clone();
     let out = blocking(move || {
+        if let Some(t) = req.ticket.as_deref() {
+            let sso = s2.with_store(|s| Ok(sso::is_sso(&onboarding::ticket(s, t)?)))?;
+            if sso {
+                return s2.with_store(|s| sso_login(&s2, s, &req, &h, &addr));
+            }
+        }
         let ahead = db::Ahead::of(&s2, &req.password, |s| {
             Ok(match &req.ticket {
                 Some(t) => {
@@ -1016,6 +1029,49 @@ async fn login(
     })
     .await?;
     Ok(Json(out))
+}
+
+/// Signs in with a ticket from single sign-on: the identity provider the
+/// admin trusts vouched for the person, so no password is asked.
+fn sso_login(
+    srv: &Server,
+    s: &Store,
+    req: &LoginReq,
+    h: &HeaderMap,
+    addr: &SocketAddr,
+) -> Result<Value> {
+    let t = onboarding::ticket(s, req.ticket.as_deref().unwrap_or(""))?;
+    let handle = onboarding::sign_in_handle(s, &t, &req.handle)?;
+    let account = s
+        .account_by_handle(&handle)?
+        .context("unauthorized: no account here uses that sign-in")?;
+    anyhow::ensure!(
+        onboarding::accounts(s, &t)?
+            .iter()
+            .any(|(id, _, _)| *id == account.id),
+        "unauthorized: that sign-in isn't linked to @{handle}"
+    );
+    let tx = s.conn().unchecked_transaction()?;
+    onboarding::use_ticket(s, &t)?;
+    let device = db::register_device(s, &account.id, &req.device.public, &req.device.name)?;
+    let kind = sessions::Kind::of_request(h, account.agent);
+    let token = sessions::issue(s, &account.id, &device, kind, true)?;
+    db::audit(
+        s,
+        &account.id,
+        "login",
+        &format!(
+            "device {device} ({}) by single sign-on from {}",
+            kind.as_str(),
+            addr.ip()
+        ),
+    )?;
+    tx.commit()?;
+    let _ = srv;
+    let session = session_json(s, &token)?;
+    Ok(
+        json!({ "token": token, "account": account, "device": device, "admin": db::is_admin(s, &account.id)?, "session": session }),
+    )
 }
 
 /// A new session's kind and limits, for the sign-in answer.

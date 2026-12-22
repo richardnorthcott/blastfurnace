@@ -65,6 +65,16 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &json!({"host": s(r, "host")?, "token": s(r, "token")?}),
             )
         }
+        "sso_providers" => {
+            let server = crate::normalize_server(s(r, "server")?)?;
+            return c.send(
+                c.http
+                    .get(c.url(&server, "/v1/signin/sso/providers"))
+                    .timeout(T),
+            );
+        }
+        "sso_start" => return sso_start(c, r),
+        "sso_finish" => return sso_finish(c, r),
         "invite_accept" => return accept(c, r),
         "pair_claim" => return pair_claim(c, r),
         "pair_status" => return pair_status(c, r),
@@ -91,6 +101,20 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             }
         }
         "account_emails" => c.get(&sess, "/v1/admin/emails", T),
+        "sso_settings" => match r.get("providers") {
+            Some(p) => c.put(&sess, "/v1/admin/sso", &json!({"providers": p})),
+            None => c.get(&sess, "/v1/admin/sso", T),
+        },
+        "scim_token_create" => c.post(
+            &sess,
+            "/v1/admin/scim/tokens",
+            &json!({"name": r["name"].as_str().unwrap_or("SCIM")}),
+        ),
+        "scim_tokens" => c.get(&sess, "/v1/admin/scim/tokens", T),
+        "scim_token_remove" => c.delete(
+            &sess,
+            &format!("/v1/admin/scim/tokens/{}", enc(s(r, "id")?)),
+        ),
         "git_people" => c.post(&sess, "/v1/git/people", &body(r, &[])),
         "invites_send" => {
             add_furnace(c, r)?;
@@ -119,6 +143,59 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         }
         a => bail!("unknown action {a}"),
     }
+}
+
+// MARK: single sign-on
+
+const SSO_FLOW: &str = "sso_flow";
+
+/// Starts a sign-in at an identity provider: answers the address to open
+/// in a browser. The secret that collects the result stays here.
+fn sso_start(c: &Client, r: &Value) -> Result<Value> {
+    let server = crate::normalize_server(s(r, "server")?)?;
+    let flow = {
+        use rand::RngCore;
+        let mut b = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut b);
+        hex::encode(b)
+    };
+    let v = open_post(
+        c,
+        &server,
+        "/v1/signin/sso/start",
+        &json!({"provider": s(r, "provider")?, "flow": flow}),
+    )?;
+    c.with_store(|st| {
+        st.meta_set(
+            SSO_FLOW,
+            &json!({"server": server, "flow": flow}).to_string(),
+        )
+    })?;
+    Ok(v)
+}
+
+/// After the browser came back: `{pending: true}` until it has, then the
+/// ticket's answer, to `sign_in` or `register` with.
+fn sso_finish(c: &Client, r: &Value) -> Result<Value> {
+    let server = crate::normalize_server(s(r, "server")?)?;
+    let kept: Value = c
+        .with_store(|st| st.meta_get(SSO_FLOW))?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or(Value::Null);
+    ensure!(
+        kept["server"] == server.as_str(),
+        "start the sign-in first (sso_start), from this device"
+    );
+    let v = open_post(
+        c,
+        &server,
+        "/v1/signin/sso/finish",
+        &json!({"flow": kept["flow"]}),
+    )?;
+    if v["pending"] != true {
+        c.with_store(|st| st.meta_set(SSO_FLOW, "null"))?;
+    }
+    Ok(v)
 }
 
 // MARK: email

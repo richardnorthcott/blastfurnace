@@ -59,6 +59,9 @@ doc comment, if it has one.
 | `/oauth/authorize` | GET: `authorize_page`<br>POST: `authorize_post` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/oauth/register` | POST: `register` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
 | `/oauth/token` | POST: `token` | [Connectors: the server as an MCP server (mcp.remote)](../protocol/ai-mcp.md#connectors-the-server-as-an-mcp-server-mcpremote) | [connect.rs](../../crates/blastfurnace-server/src/connect.rs) |
+| `/scim/v2/ServiceProviderConfig` | GET: `scim_config` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/scim/v2/Users` | GET: `scim_users`<br>POST: `scim_create_r` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/scim/v2/Users/{id}` | GET: `scim_user`<br>PUT: `scim_put`<br>PATCH: `scim_patch`<br>DELETE: `scim_delete` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/v1/account/identity` | GET: `r_identity`<br>POST: `r_link`<br>DELETE: `r_unlink` | [Tickets](../protocol/onboarding.md#tickets) | [onboarding/mod.rs](../../crates/blastfurnace-server/src/onboarding/mod.rs) |
 | `/v1/admin/ai` | GET: `get_ai`<br>PUT: `put_ai` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/ai/models` | GET: `get_ai_models` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -98,9 +101,12 @@ doc comment, if it has one.
 | `/v1/admin/maesters` | GET: `get_maesters`<br>PUT: `put_maester` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/mail` | GET: `get_settings`<br>PUT: `put_settings` | [Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail.rs](../../crates/blastfurnace-server/src/mail.rs) |
 | `/v1/admin/quotas` | GET: `get_report`<br>PUT: `put` | [Resource budgets (quotas)](../protocol/admin.md#resource-budgets-quotas) | [quotas.rs](../../crates/blastfurnace-server/src/quotas.rs) |
+| `/v1/admin/scim/tokens` | GET: `r_scim_tokens`<br>POST: `r_scim_token` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/v1/admin/scim/tokens/{id}` | DELETE: `r_scim_token_delete` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/v1/admin/self-serve` | GET: `r_policy`<br>PUT: `r_set_policy` | [Self-serve](../protocol/communities.md#self-serve) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
 | `/v1/admin/settings` | GET: `settings_route`<br>PUT: `set_settings_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [admin.rs](../../crates/blastfurnace-server/src/admin.rs) |
 | `/v1/admin/signup` | GET: `r_settings`<br>PUT: `r_set_settings` | [Tickets](../protocol/onboarding.md#tickets) | [onboarding/mod.rs](../../crates/blastfurnace-server/src/onboarding/mod.rs) |
+| `/v1/admin/sso` | GET: `r_admin_get`<br>PUT: `r_admin_put` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/v1/admin/voice` | GET: `settings_route`<br>PUT: `set_settings_route` | [HTTP API](../protocol/basics.md#http-api)<br>[Settings](../protocol/voice.md#settings) | [voice/mod.rs](../../crates/blastfurnace-server/src/voice/mod.rs) |
 | `/v1/admin/weld/gateway` | GET: `gateway_get`<br>PUT: `gateway_put` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
 | `/v1/admin/weld/gateway/installs` | POST: `gateway_install` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
@@ -431,6 +437,10 @@ doc comment, if it has one.
 | `/v1/signin/pair` | POST: `r_claim` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |
 | `/v1/signin/pair/nonce` | POST: `r_nonce` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |
 | `/v1/signin/pair/status` | POST: `r_status` | [Pairing a device (pairing)](../protocol/onboarding.md#pairing-a-device-pairing) | [onboarding/pairing.rs](../../crates/blastfurnace-server/src/onboarding/pairing.rs) |
+| `/v1/signin/sso/callback` | GET: `r_callback` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/v1/signin/sso/finish` | POST: `r_finish` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/v1/signin/sso/providers` | GET: `r_public` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/v1/signin/sso/start` | POST: `r_start` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/v1/skills` | GET: `get_list`<br>POST: `post_propose` | [Team skills (skills)](../protocol/agents.md#team-skills-skills) | [skills.rs](../../crates/blastfurnace-server/src/skills.rs) |
 | `/v1/skills/_curate` | POST: `post_curate` | [Team skills (skills)](../protocol/agents.md#team-skills-skills) | [skills.rs](../../crates/blastfurnace-server/src/skills.rs) |
 | `/v1/skills/_usage` | GET: `get_usage` | [Team skills (skills)](../protocol/agents.md#team-skills-skills) | [skills.rs](../../crates/blastfurnace-server/src/skills.rs) |

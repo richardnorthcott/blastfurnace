@@ -67,8 +67,8 @@ do what the connection may not do itself.
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 1 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 64 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 68 |
-| `account` | Sign in or out, change devices and invite people | denied | 30 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 72 |
+| `account` | Sign in or out, change devices and invite people | denied | 33 |
 | `person` | Answer in a person's place | denied | 21 |
 <!-- generated:mcp-capabilities end -->
 
@@ -614,12 +614,14 @@ A `tools/call` for one answers "no tool called …".
 `reauthenticate`, `register`, `remove_forge`, `revoke_admin_key`,
 `revoke_device`, `rotate_admin_key`, `run_permission`,
 `sandbox_connect`, `sandbox_disconnect`, `sandbox_update`,
+`scim_token_create`, `scim_token_remove`, `scim_tokens`,
 `self_serve_policy`, `server_ai`, `server_ai_models`,
 `server_emoji_add`, `set_admin_anchor`, `set_admin_settings`,
 `set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
 `sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
 `slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
-`slack_people`, `space_hook_create`, `spend_price`, `t3_sign_in`,
+`slack_people`, `space_hook_create`, `spend_price`, `sso_finish`,
+`sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
 `teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
 `teams_manifest`, `teams_people`, `tool_projects`, `tool_update`,
 `unlock`, `voice_settings`, `weld_accept`, `weld_decline`,

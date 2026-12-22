@@ -190,11 +190,13 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("sandboxes", 1),
     ("saved", 2),
     ("scheduled", 2),
+    ("scim", 1),
     ("search", 2),
     ("signin.code", 1),
     ("signin.email", 1),
     ("signin.mfa", 1),
     ("signin.passkey", 1),
+    ("signin.sso", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -755,6 +757,8 @@ mod tests_sandboxes;
 mod tests_security;
 #[cfg(test)]
 mod tests_sharepoint;
+#[cfg(test)]
+mod tests_sso;
 #[cfg(test)]
 mod tests_teams;
 #[cfg(test)]

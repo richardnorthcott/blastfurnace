@@ -84,6 +84,8 @@ Where each section of this file went:
   - [Invites (`invites` 2)](protocol/onboarding.md#invites-invites-2)
   - [Pairing a device (`pairing`)](protocol/onboarding.md#pairing-a-device-pairing)
   - [Signing up with a Git account (`signup.git`)](protocol/onboarding.md#signing-up-with-a-git-account-signupgit)
+  - [Single sign-on (`signin.sso`)](protocol/onboarding.md#single-sign-on-signinsso)
+  - [Automatic account set-up (`scim`)](protocol/onboarding.md#automatic-account-set-up-scim)
   - [A repository that names its server](protocol/onboarding.md#a-repository-that-names-its-server)
   - [Setting up a new server](protocol/onboarding.md#setting-up-a-new-server)
   - [Sessions](protocol/onboarding.md#sessions)

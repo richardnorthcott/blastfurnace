@@ -2736,16 +2736,16 @@
             "description": "Or a passkey's answer (`signin.passkey`)."
           },
           "password": {
+            "description": "Not needed with a ticket from single sign-on (`signin.sso`).",
             "type": "string"
           },
           "ticket": {
-            "description": "Says who is signing in; the password is still needed.",
+            "description": "Says who is signing in; the password is still needed, unless an identity provider the admin trusts gave the ticket.",
             "type": "string"
           }
         },
         "required": [
-          "device",
-          "password"
+          "device"
         ],
         "type": "object",
         "x-blastfurnace-shape": "partly-loose"
@@ -4471,6 +4471,63 @@
         },
         "type": "object"
       },
+      "sso.CallbackQ": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sso.FinishReq": {
+        "properties": {
+          "flow": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow"
+        ],
+        "type": "object"
+      },
+      "sso.ListQ": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "startIndex": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "sso.StartReq": {
+        "properties": {
+          "flow": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow",
+          "provider"
+        ],
+        "type": "object"
+      },
       "t3code.ActReq": {
         "properties": {
           "body": {
@@ -5331,7 +5388,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 662 operations on 530 paths. Of 306 request bodies, 188 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 128 query extractors, 115 are typed. Answers are built with `json!`, so 393 of 595 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 678 operations on 540 paths. Of 313 request bodies, 190 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 130 query extractors, 117 are typed. Answers are built with `json!`, so 399 of 603 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -6625,6 +6682,298 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "connect::token"
+      }
+    },
+    "/scim/v2/ServiceProviderConfig": {
+      "get": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "get_scim_v2_ServiceProviderConfig",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "sso::scim_config"
+      }
+    },
+    "/scim/v2/Users": {
+      "get": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "get_scim_v2_Users",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "startIndex",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_users"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "post_scim_v2_Users",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_create_r"
+      }
+    },
+    "/scim/v2/Users/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "delete_scim_v2_Users_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Removing a user switches the account off; what they wrote stays.",
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_delete"
+      },
+      "get": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "get_scim_v2_Users_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_user"
+      },
+      "patch": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "patch_scim_v2_Users_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_patch"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "put_scim_v2_Users_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "sso::scim_put"
       }
     },
     "/v1/account/identity": {
@@ -9094,6 +9443,158 @@
         "x-blastfurnace-handler": "quotas::put"
       }
     },
+    "/v1/admin/scim/tokens": {
+      "get": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "get_v1_admin_scim_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "created_at": {},
+                    "created_by": {},
+                    "id": {},
+                    "last_used": {},
+                    "name": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "sso::r_scim_tokens"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "post_v1_admin_scim_tokens",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "name": {},
+                    "token": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/admin/scim/tokens {name}`: a token for a provider's SCIM client, shown once.",
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "sso::r_scim_token"
+      }
+    },
+    "/v1/admin/scim/tokens/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Automatic account set-up (scim)",
+          "url": "../protocol/onboarding.md#automatic-account-set-up-scim"
+        },
+        "operationId": "delete_v1_admin_scim_tokens_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "sso::r_scim_token_delete"
+      }
+    },
     "/v1/admin/self-serve": {
       "get": {
         "externalDocs": {
@@ -9359,6 +9860,94 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "onboarding::r_set_settings"
+      }
+    },
+    "/v1/admin/sso": {
+      "get": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "get_v1_admin_sso",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "providers": {},
+                    "redirect_uri": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "sso::r_admin_get"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "put_v1_admin_sso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "sso::r_admin_put"
       }
     },
     "/v1/admin/voice": {
@@ -30742,6 +31331,188 @@
         "x-blastfurnace-handler": "onboarding::pairing::r_status"
       }
     },
+    "/v1/signin/sso/callback": {
+      "get": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "get_v1_signin_sso_callback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error_description",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "`GET /v1/signin/sso/callback?code&state`: where the provider sends the browser back.",
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "sso::r_callback"
+      }
+    },
+    "/v1/signin/sso/finish": {
+      "post": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "post_v1_signin_sso_finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/sso.FinishReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "pending": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "`POST /v1/signin/sso/finish {flow}`: `{pending: true}`, the ticket's answer, or the error.",
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "sso::r_finish"
+      }
+    },
+    "/v1/signin/sso/providers": {
+      "get": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "get_v1_signin_sso_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "sso::r_public"
+      }
+    },
+    "/v1/signin/sso/start": {
+      "post": {
+        "externalDocs": {
+          "description": "Single sign-on (signin.sso)",
+          "url": "../protocol/onboarding.md#single-sign-on-signinsso"
+        },
+        "operationId": "post_v1_signin_sso_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/sso.StartReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "url": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "`POST /v1/signin/sso/start {provider, flow}` → `{url, expires_at}`.",
+        "tags": [
+          "sso"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "sso::r_start"
+      }
+    },
     "/v1/skills": {
       "get": {
         "externalDocs": {
@@ -39366,6 +40137,9 @@
     },
     {
       "name": "spend"
+    },
+    {
+      "name": "sso"
     },
     {
       "name": "t3code"

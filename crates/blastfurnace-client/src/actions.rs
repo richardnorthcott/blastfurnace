@@ -19,7 +19,7 @@ pub const ACTIONS: &[Action] = &[
     ("status", "Who is signed in, sync state, items that need a newer version, device fingerprint", &[Cap::ReadMessages]),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features", &[Cap::ReadMessages]),
     ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has", &[Cap::ReadMessages]),
-    ("sign_in", "{server, handle?, password, code?, passkey?, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify) that leads to one account; the password is always needed (or pair the device). code: the second factor's code (authenticator app or recovery code), after an error with code mfa_required; or passkey: the browser's answer to navigator.credentials.get for passkey_options. link: true links the ticket's address or Git account to the account", &[Cap::ManageAccount]),
+    ("sign_in", "{server, handle?, password?, code?, passkey?, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify, sso_finish) that leads to one account; the password is needed (or pair the device), except with a ticket from single sign-on. code: the second factor's code (authenticator app or recovery code), after an error with code mfa_required; or passkey: the browser's answer to navigator.credentials.get for passkey_options. link: true links the ticket's address or Git account to the account", &[Cap::ManageAccount]),
     ("register", "{server, handle, name, password, invite?, ticket?, setup_token?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites. On a server whose server_info says setup.needed, only setup_token (bfsetup_…, from the file setup-token in its data folder or its console) registers, and makes the first server admin; refused otherwise with code setup_required -> {account, handle, name, server, admin, spaces, session}", &[Cap::ManageAccount]),
     ("mfa_status", "Your second factor (feature signin.mfa): {totp, on_at, recovery_left, required}", &[Cap::ManageAccount]),
     ("mfa_totp_start", "Start turning an authenticator app on (needs a fresh password): {secret, uri: otpauth:// link to show as a QR code}; then mfa_totp_confirm", &[Cap::ManageCredentials]),
@@ -33,6 +33,13 @@ pub const ACTIONS: &[Action] = &[
     ("mfa_off", "{code}: turn the second factor off (needs a fresh password; refused for admins where the server requires one)", &[Cap::ManageCredentials]),
     ("reauthenticate", "{password, code?, passkey?}: type the password again (and the second factor's code, when it's on) for sensitive admin changes in the next few minutes (admin keys, sign-up, federation, secrets, whole-space exports), after an error with code reauth_required -> {ok, session}", &[Cap::ManageAccount]),
     ("session_info", "This device's session: {kind: web|app|agent|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?}", &[Cap::ReadMessages]),
+    ("sso_providers", "{server}: the identity providers a server offers for single sign-on (feature signin.sso) -> [{id, name}]", &[Cap::ManageAccount]),
+    ("sso_start", "{server, provider}: start signing in with an identity provider -> {url, expires_at}; open url in a browser, then sso_finish", &[Cap::ManageAccount]),
+    ("sso_finish", "{server}: after the browser came back -> {pending: true}, or a ticket's answer {ticket, expires_at, accounts, may_register, sso: true}. sign_in with the ticket needs no password", &[Cap::ManageAccount]),
+    ("sso_settings", "{providers?: [{id, name, issuer, client_id, client_secret?, domains?, provision?}]}: the server's identity providers (server admins). Given, replaces the list (a provider without client_secret keeps its old one); without, shows it and the redirect_uri to register at the provider", &[Cap::ManageAdministrators]),
+    ("scim_token_create", "{name?}: a token for an identity provider's SCIM client to make, change and switch off accounts (server admins; feature scim) -> {token, name, base_url}; shown once", &[Cap::ManageAdministrators]),
+    ("scim_tokens", "{}: the server's SCIM tokens (server admins) -> [{id, name, created_by, created_at, last_used}]", &[Cap::ManageAdministrators]),
+    ("scim_token_remove", "{id}: stop a SCIM token (server admins)", &[Cap::ManageAdministrators]),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
@@ -1260,7 +1267,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.sign_in(
                 s(r, "server")?,
                 json!({"handle": if os(r, "ticket").is_some() { r["handle"].as_str().unwrap_or("") } else { s(r, "handle")? },
-                       "password": s(r, "password")?, "code": os(r, "code"), "passkey": r["passkey"], "ticket": os(r, "ticket"), "link": r["link"].as_bool().unwrap_or(false)}),
+                       "password": if os(r, "ticket").is_some() { r["password"].as_str().unwrap_or("") } else { s(r, "password")? }, "code": os(r, "code"), "passkey": r["passkey"], "ticket": os(r, "ticket"), "link": r["link"].as_bool().unwrap_or(false)}),
                 false,
             )?;
             let _ = c.sync(0);
@@ -4457,7 +4464,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         a @ ("email_start" | "email_verify" | "git_verify" | "git_people" | "identity" | "identity_link"
         | "identity_unlink" | "signup_settings" | "account_emails" | "invites_send" | "invite_link" | "invites"
         | "invite_revoke" | "invite_accept" | "pair_start" | "pair_claim" | "pair_status" | "pair_approve"
-        | "pair_reject") => crate::onboarding::action(c, a, r),
+        | "pair_reject" | "sso_providers" | "sso_start" | "sso_finish" | "sso_settings" | "scim_token_create"
+        | "scim_tokens" | "scim_token_remove") => crate::onboarding::action(c, a, r),
         "devices" => {
             let sess = c.require_session()?;
             Ok(c.get(&sess, "/v1/me", Duration::from_secs(20))?["devices"].clone())

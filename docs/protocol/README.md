@@ -90,6 +90,8 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Invites (`invites` 2)](onboarding.md#invites-invites-2)
   - [Pairing a device (`pairing`)](onboarding.md#pairing-a-device-pairing)
   - [Signing up with a Git account (`signup.git`)](onboarding.md#signing-up-with-a-git-account-signupgit)
+  - [Single sign-on (`signin.sso`)](onboarding.md#single-sign-on-signinsso)
+  - [Automatic account set-up (`scim`)](onboarding.md#automatic-account-set-up-scim)
   - [A repository that names its server](onboarding.md#a-repository-that-names-its-server)
   - [Setting up a new server](onboarding.md#setting-up-a-new-server)
   - [Sessions](onboarding.md#sessions)

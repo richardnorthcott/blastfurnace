@@ -8,7 +8,13 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-
+- **Single sign-on and automatic account set-up**: OpenID Connect
+  providers (feature `signin.sso`) at `/v1/signin/sso/*`, `/v1/admin/sso`; client actions `sso_providers`,
+  `sso_start`, `sso_finish`, `sso_settings`; `sign_in` takes a ticket from
+  single sign-on without a password. Automatic account set-up with SCIM 2.0
+  (feature `scim`) at `/scim/v2/Users`, with tokens from
+  `/v1/admin/scim/tokens` (`scim_token_create`, `scim_tokens`,
+  `scim_token_remove`). See `docs/protocol/onboarding.md`.
 - **Talk to an agent while it works (`run.chat`)**: `run_say` sends an
   ACP agent a message on its run; the node hands it over when the turn
   ends, or at once with `now` (cancelling the turn). An agent that ends

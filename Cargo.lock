@@ -392,6 +392,7 @@ version = "0.9.5"
 dependencies = [
  "anyhow",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "bip39",
