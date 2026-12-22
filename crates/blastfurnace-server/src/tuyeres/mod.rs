@@ -223,7 +223,7 @@ impl Kind {
                 "template_language",
             ],
             Kind::Line => &["basic_id"],
-            Kind::Sms => &["account_sid", "from", "messaging_service_sid"],
+            Kind::Sms => &["account_sid", "from", "messaging_service_sid", "rcs"],
             Kind::Email => &["send_url", "from", "inbound_address"],
         }
     }

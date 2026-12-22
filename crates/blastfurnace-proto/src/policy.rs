@@ -440,7 +440,7 @@ const CAPPABLE: &[&str] = &["cpus", "memory", "disk", "processes"];
 /// Which of [`CAPPABLE`] a backend can cap.
 fn can_cap(backend: &str, what: &str) -> bool {
     let has: &[&str] = match backend {
-        "bubblewrap" => &["memory", "processes"],
+        "bubblewrap" => &["cpus", "memory", "processes"],
         "docker" => &["cpus", "memory", "processes"],
         "container" | "boat" => &["cpus", "memory"],
         "windows-sandbox" => &["memory"],
@@ -726,6 +726,7 @@ impl Enforced {
         }
         e.limits = Limits {
             max_minutes: p.max_minutes,
+            cpus: p.cpus.filter(|_| can_cap(backend, "cpus")),
             memory_gb: p.memory_gb.filter(|_| can_cap(backend, "memory")),
             processes: p.processes.filter(|_| can_cap(backend, "processes")),
             ..Default::default()
@@ -784,6 +785,11 @@ impl Enforced {
             ));
         }
         if b == "bubblewrap" {
+            if l.cpus.is_some() {
+                self.gaps.push(Gap::new(
+                    "cpus: held to that many cores, and to that many cores' worth of CPU time for the run",
+                ));
+            }
             if l.memory_gb.is_some() {
                 self.gaps
                     .push(Gap::new("memory: capped for each process, not in total"));
@@ -966,8 +972,9 @@ mod tests {
             }
             let mut e = Enforced::expected(level, b, &all);
             e.note_unenforced(&all);
-            // Sizes nothing here can hold.
-            assert!(e.limits.cpus.is_none() && e.limits.disk_gb.is_none());
+            // Sizes nothing here can hold (bubblewrap holds cores).
+            assert_eq!(e.limits.cpus.is_some(), b == "bubblewrap", "{b}");
+            assert!(e.limits.disk_gb.is_none());
             assert!(e.gaps.iter().any(|g| g.about("cpus")), "{b}");
             assert!(e.gaps.iter().any(|g| g.about("disk")), "{b}");
             // Named hosts are held by sandbox-exec's filter only.

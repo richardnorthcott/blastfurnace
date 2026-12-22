@@ -21,8 +21,64 @@ use super::*;
 use base64::Engine as _;
 
 pub const BASE: &str = "https://api.twilio.com";
+/// Content templates (RCS buttons) live on their own host.
+pub const CONTENT_BASE: &str = "https://content.twilio.com";
+/// RCS shows at most this many suggested replies.
+pub const MAX_RCS_BUTTONS: usize = 11;
+
+/// Whether RCS is on: `rcs: true` and a Messaging Service that has an RCS
+/// sender (Twilio tries RCS first and falls back to SMS by itself).
+fn rcs(c: &Conf) -> bool {
+    c.cfg["rcs"].as_bool().unwrap_or(false) && !c.c("messaging_service_sid").is_empty()
+}
+
+/// The person's number, without the `rcs:` Twilio puts on RCS messages,
+/// so a person is one address whichever way their phone answered.
+fn plain(addr: &str) -> String {
+    addr.strip_prefix("rcs:").unwrap_or(addr).to_string()
+}
+
+/// A quick-reply content template with `n` buttons, all words as
+/// variables: `{{1}}` the text, then title and id of each button.
+pub fn quick_reply_template(n: usize) -> Value {
+    let mut vars = serde_json::Map::new();
+    vars.insert("1".into(), json!("Message"));
+    let actions: Vec<Value> = (0..n)
+        .map(|i| {
+            let (t, id) = (2 + 2 * i, 3 + 2 * i);
+            vars.insert(t.to_string(), json!(format!("Button {}", i + 1)));
+            vars.insert(id.to_string(), json!(format!("b{}", i + 1)));
+            json!({"title": format!("{{{{{t}}}}}"), "id": format!("{{{{{id}}}}}")})
+        })
+        .collect();
+    json!({
+        "friendly_name": format!("blastfurnace_quick_reply_{n}"),
+        "language": "en",
+        "variables": vars,
+        "types": {"twilio/quick-reply": {"body": "{{1}}", "actions": actions}},
+    })
+}
+
+/// The variables that fill [`quick_reply_template`] for one message.
+pub fn quick_reply_vars(text: &str, buttons: &[(String, String)]) -> Value {
+    let mut v = serde_json::Map::new();
+    v.insert("1".into(), json!(text));
+    for (i, (label, data)) in buttons.iter().enumerate() {
+        // RCS cuts a suggestion's title at 25 characters.
+        v.insert(
+            (2 + 2 * i).to_string(),
+            json!(label.chars().take(25).collect::<String>()),
+        );
+        v.insert((3 + 2 * i).to_string(), json!(data));
+    }
+    Value::Object(v)
+}
 
 pub struct Twilio(pub Conf);
+
+/// Content template ids made on this server, by number of buttons.
+static TEMPLATES: std::sync::Mutex<Vec<(String, usize, String)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// Twilio's signature for a POST to `url` with form `params`.
 pub fn signature(auth_token: &str, url: &str, params: &[(String, String)]) -> String {
@@ -69,23 +125,67 @@ pub fn map(params: &[(String, String)]) -> (Option<InMsg>, Option<StatusUpdate>)
             }),
         );
     }
-    let from = get("From").unwrap_or("").to_string();
+    let from = plain(get("From").unwrap_or(""));
     if from.is_empty() {
         return (None, None);
     }
+    // A tapped RCS suggestion: its id is the button's data.
+    let button = get("ButtonPayload")
+        .filter(|b| !b.is_empty())
+        .map(str::to_string);
     (
         Some(InMsg {
             user: from.clone(),
             address: from,
             name: String::new(),
-            text: get("Body").unwrap_or("").to_string(),
+            text: get("Body")
+                .filter(|b| !b.is_empty())
+                .or(get("ButtonText"))
+                .unwrap_or("")
+                .to_string(),
             reply_to: None,
-            button: None,
+            button,
             id: sid,
             reply_token: None,
         }),
         None,
     )
+}
+
+impl Twilio {
+    /// The quick-reply template for `n` buttons, made once per account.
+    async fn template(&self, n: usize) -> Result<String> {
+        let account = self.0.c("account_sid").to_string();
+        if let Some((_, _, sid)) = TEMPLATES
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(a, k, _)| *a == account && *k == n)
+        {
+            return Ok(sid.clone());
+        }
+        let base = if self.0.base == BASE {
+            CONTENT_BASE
+        } else {
+            self.0.base.as_str()
+        };
+        let v = self
+            .0
+            .send(
+                self.0
+                    .h
+                    .post(format!("{base}/v1/Content"))
+                    .basic_auth(&account, Some(self.0.s("auth_token")))
+                    .json(&quick_reply_template(n)),
+            )
+            .await?;
+        let sid = v["sid"]
+            .as_str()
+            .context("Twilio made no content template")?
+            .to_string();
+        TEMPLATES.lock().unwrap().push((account, n, sid.clone()));
+        Ok(sid)
+    }
 }
 
 impl ChannelAdapter for Twilio {
@@ -98,8 +198,12 @@ impl ChannelAdapter for Twilio {
             inbound: "webhook",
             verified_by: "X-Twilio-Signature (HMAC-SHA1, auth token)",
             threaded_replies: false,
-            buttons: false,
-            receipts: &["delivered"],
+            buttons: rcs(&self.0),
+            receipts: if rcs(&self.0) {
+                &["delivered", "read"]
+            } else {
+                &["delivered"]
+            },
             max_len: 1600,
             window_hours: None,
         }
@@ -138,7 +242,25 @@ impl ChannelAdapter for Twilio {
     fn send<'a>(&'a self, m: &'a Outgoing) -> Fut<'a, Sent> {
         Box::pin(async move {
             let sid = self.0.c("account_sid");
-            let mut f: Vec<(&str, &str)> = vec![("To", &m.address), ("Body", &m.text)];
+            let to = plain(&m.address);
+            let buttons = &m.buttons[..m.buttons.len().min(MAX_RCS_BUTTONS)];
+            let content = if rcs(&self.0) && !buttons.is_empty() {
+                Some((
+                    self.template(buttons.len()).await?,
+                    quick_reply_vars(&m.text, buttons).to_string(),
+                ))
+            } else {
+                None
+            };
+            let mut f: Vec<(&str, &str)> = vec![("To", &to)];
+            match &content {
+                // Phones without RCS get the words, from the template's text.
+                Some((csid, vars)) => {
+                    f.push(("ContentSid", csid));
+                    f.push(("ContentVariables", vars));
+                }
+                None => f.push(("Body", &m.text)),
+            }
             match self.0.c("messaging_service_sid") {
                 "" => f.push(("From", self.0.c("from"))),
                 ms => f.push(("MessagingServiceSid", ms)),
@@ -244,6 +366,48 @@ mod tests {
         assert!(t.verify(&h).is_ok());
         h.url = "https://mycompany.com/other".into();
         assert!(t.verify(&h).is_err());
+    }
+
+    #[test]
+    fn rcs_buttons_and_taps() {
+        let t = quick_reply_template(2);
+        assert_eq!(
+            t["types"]["twilio/quick-reply"]["actions"][1]["id"],
+            "{{5}}"
+        );
+        assert_eq!(t["variables"]["4"], "Button 2");
+        let v = quick_reply_vars(
+            "Task due",
+            &[
+                ("Done".into(), "done:ob_1".into()),
+                (
+                    "A very long label that RCS cuts".into(),
+                    "later:ob_1".into(),
+                ),
+            ],
+        );
+        assert_eq!(v["1"], "Task due");
+        assert_eq!(v["3"], "done:ob_1");
+        assert_eq!(v["4"].as_str().unwrap().chars().count(), 25);
+        let (m, _) = map(&p(&[
+            ("MessageSid", "SM9"),
+            ("From", "rcs:+819012345678"),
+            ("ButtonPayload", "done:ob_1"),
+            ("ButtonText", "Done"),
+        ]));
+        let m = m.unwrap();
+        assert_eq!(
+            (m.address.as_str(), m.button.as_deref(), m.text.as_str()),
+            ("+819012345678", Some("done:ob_1"), "Done")
+        );
+        // Off unless asked for, and only with a Messaging Service.
+        let c = |cfg| Twilio(Conf::new(Kind::Sms, cfg, json!({}), BASE, ""));
+        assert!(!c(json!({"rcs": true, "from": "+1555"})).caps().buttons);
+        assert!(
+            c(json!({"rcs": true, "messaging_service_sid": "MG1"}))
+                .caps()
+                .buttons
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@
 // #p/<post>, #find/<words>. What you're writing lives outside #view, so
 // news can redraw the page without touching it.
 
-import { Device } from "/web/bf.js";
+import { Device, secondFactor } from "/web/bf.js";
 import { ago, el, markdown, plain, size, when } from "/web/text.js";
 import { answerPermission, runView, startForm } from "/web/agents.js";
 
@@ -42,7 +42,7 @@ async function api(method, path, body, { raw, type } = {}) {
   const text = await r.text();
   let v;
   try { v = JSON.parse(text); } catch { v = { error: text }; }
-  if (!r.ok) throw new Error(clean(v.error || r.statusText));
+  if (!r.ok) { const e = new Error(clean(v.error || r.statusText)); e.code = v.code; throw e; }
   return v;
 }
 
@@ -314,7 +314,15 @@ $("signin-form").addEventListener("submit", async (e) => {
   try {
     const key = await Device.key();
     const name = `Web browser (${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "unknown"})`;
-    const r = await api("POST", "/v1/login", { handle: f.get("handle").trim().replace(/^@/, ""), password: f.get("password"), device: { public: key.public, name } });
+    const handle = f.get("handle").trim().replace(/^@/, "");
+    const body = { handle, password: f.get("password"), device: { public: key.public, name } };
+    let r;
+    try { r = await api("POST", "/v1/login", body); } catch (err) {
+      if (err.code !== "mfa_required") throw err;
+      const second = await secondFactor(() => api("POST", "/v1/passkeys/options", { handle }));
+      if (!second) throw err;
+      r = await api("POST", "/v1/login", { ...body, ...second });
+    }
     session = { token: r.token, account: r.account, device: r.device };
     await Device.setSession(session);
     e.target.reset();

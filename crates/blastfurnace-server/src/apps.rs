@@ -1309,6 +1309,8 @@ fn payload(srv: &crate::Server, s: &Store, id: &str, token: Option<&str>) -> Res
         v["command"] = json!({"name": command, "options": options});
     } else if kind == "component" {
         v["component"] = json!({"custom_id": custom_id, "message": source, "button": command});
+    } else if kind == "mention" {
+        v["mention"] = json!({"text": options["text"], "message": source});
     }
     Ok(v)
 }
@@ -1581,15 +1583,18 @@ fn record(
     let mut fields = vec![
         field("Source", &a.name),
         field(
-            if kind == "command" {
-                "Invoked by"
-            } else {
-                "Pressed by"
+            match kind {
+                "command" => "Invoked by",
+                "mention" => "Asked by",
+                _ => "Pressed by",
             },
             &format!("@{who}"),
         ),
     ];
-    let line = options_line(options);
+    let line = match kind {
+        "mention" => String::new(),
+        _ => options_line(options),
+    };
     if !line.is_empty() {
         fields.push(field("Options", &line));
     }
@@ -2894,6 +2899,140 @@ fn paid(r: Result<Value, ApiError>) -> ApiResult {
         }
         r => Ok(Json(r?)),
     }
+}
+
+// MARK: mentions (feature apps.mentions)
+
+/// Apps that asked for `mention`, by their bot's account.
+fn listening(s: &Store) -> Result<Vec<App>> {
+    let mut q = s.conn().prepare(&format!(
+        "SELECT {COLS} FROM srv_apps WHERE state = 'active'"
+    ))?;
+    let all = q
+        .query_map([], app_of)?
+        .collect::<rusqlite::Result<Vec<App>>>()?;
+    Ok(all
+        .into_iter()
+        .filter(|a| a.manifest.events.iter().any(|e| e == "mention"))
+        .collect())
+}
+
+/// What wakes a listening app since the last look: posts and comments
+/// that @mention its bot in a space it's installed in, and anything
+/// written in a direct message with it. Each becomes an interaction of
+/// kind `mention`, made as if its writer had run a command, so their
+/// limits and the app's queue hold.
+fn mention_wakes(srv: &crate::Server, s: &Store) -> Result<Vec<Pending>> {
+    let apps = listening(s)?;
+    let cur: Option<i64> = s.meta_get("apps_mention_seq")?.and_then(|v| v.parse().ok());
+    let top: i64 = s.conn().query_row(
+        "SELECT max(coalesce((SELECT max(seq) FROM posts), 0), coalesce((SELECT max(seq) FROM comments), 0))",
+        [],
+        |r| r.get(0),
+    )?;
+    let Some(cur) = cur.filter(|_| !apps.is_empty()) else {
+        // Nothing listens, or a first look: start from now.
+        s.meta_set("apps_mention_seq", &top.to_string())?;
+        return Ok(vec![]);
+    };
+    // (seq, source, post, parent comment, space, author, words)
+    let mut q = s.conn().prepare(
+        "SELECT seq, id, id, NULL, space, author, title || char(10) || body FROM posts WHERE seq > ?1 AND deleted = 0
+         UNION ALL
+         SELECT c.seq, c.id, c.post, c.id, p.space, c.author, c.body FROM comments c JOIN posts p ON p.id = c.post
+          WHERE c.seq > ?1 AND c.deleted = 0
+         ORDER BY 1 LIMIT 200",
+    )?;
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(i64, String, String, Option<String>, String, String, String)> = q
+        .query_map([cur], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = vec![];
+    let mut last = cur;
+    for (seq, source, post, parent, space, author, words) in rows {
+        last = seq;
+        let named = blastfurnace_proto::text::mentions(&words);
+        for a in &apps {
+            // Never itself, nor another bot: no loops between agents.
+            if author == a.account || s.account(&author)?.is_some_and(|x| x.agent) {
+                continue;
+            }
+            let called = named.contains(&a.handle);
+            let dm = dm_space_with(s, a, &space)?;
+            if !(called || dm) || scopes_in(s, a, &space)?.is_none() {
+                continue;
+            }
+            let text: String = words.trim().chars().take(4000).collect();
+            match record(
+                srv,
+                s,
+                &author,
+                a,
+                &space,
+                Some(&post),
+                parent.as_deref(),
+                "mention",
+                "mention",
+                &json!({"text": text}),
+                None,
+                Some(&source),
+                None,
+                0,
+            ) {
+                Ok(p) => out.push(p),
+                Err(e) => crate::report!("apps: mention for {}: {e:#}", a.handle),
+            }
+        }
+    }
+    s.meta_set("apps_mention_seq", &last.to_string())?;
+    Ok(out)
+}
+
+/// Finds new mentions and wakes the apps they call, now: how many woke.
+pub async fn scan_mentions(srv: &Shared) -> Result<usize> {
+    let list = srv.with_store(|s| mention_wakes(srv, s))?;
+    let n = list.len();
+    for p in list {
+        let srv2 = srv.clone();
+        match tokio::task::spawn_blocking(move || launch(&srv2, p)).await {
+            Ok(Err(e)) => crate::report!("apps: mention: {e:#}"),
+            Err(e) => crate::report!("apps: mention: {e}"),
+            Ok(Ok(_)) => {}
+        }
+    }
+    Ok(n)
+}
+
+/// Looks for mentions every few seconds and wakes the apps they call.
+pub fn spawn_mentions(srv: Shared) {
+    // Start from what is there when the server starts, so a mention
+    // written before the first look still counts.
+    if let Err(e) = srv.with_store(|s| {
+        if s.meta_get("apps_mention_seq")?.is_none() {
+            mention_wakes(&srv, s)?;
+        }
+        Ok(())
+    }) {
+        crate::report!("apps: mentions: {e:#}");
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if let Err(e) = scan_mentions(&srv).await {
+                crate::report!("apps: mentions: {e:#}");
+            }
+        }
+    });
 }
 
 #[cfg(test)]

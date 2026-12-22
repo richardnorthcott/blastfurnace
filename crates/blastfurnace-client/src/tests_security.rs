@@ -403,23 +403,45 @@ fn a_post_can_be_a_file_and_scripts_dont_run() {
     ok(&aiko, json!({"action": "sync"}));
     let files = tempfile::tempdir().unwrap();
     let pdf = files.path().join("Q4 report.pdf");
-    std::fs::write(&pdf, b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n").unwrap();
-    let posted = ok(&aiko, json!({"action": "post", "space": space, "files": [pdf]}));
+    std::fs::write(
+        &pdf,
+        b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n",
+    )
+    .unwrap();
+    let posted = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "files": [pdf]}),
+    );
     let post = posted["post"].as_str().unwrap().to_string();
-    assert_eq!(posted["files"][0]["mime"], "application/pdf", "{posted}");
+    assert_eq!(
+        posted["files"][0]["file"]["mime"], "application/pdf",
+        "{posted}"
+    );
     ok(&aiko, json!({"action": "sync"}));
     let shown = ok(&aiko, json!({"action": "tree", "post": post}));
-    assert!(shown.to_string().contains("\"title\":\"Q4 report.pdf\""), "{shown}");
+    assert!(
+        shown.to_string().contains("\"title\":\"Q4 report.pdf\""),
+        "{shown}"
+    );
     // A title or a file is still needed.
     let _ = err(&aiko, json!({"action": "post", "space": space}));
 
     let script = files.path().join("setup.command");
     std::fs::write(&script, b"#!/bin/sh\necho hi\n").unwrap();
-    let up = ok(&aiko, json!({"action": "file_upload", "local_file": script}));
+    let up = ok(
+        &aiko,
+        json!({"action": "file_upload", "local_file": script}),
+    );
     let id = up["file"]["id"].clone();
     let out = tempfile::tempdir().unwrap();
-    let refused = err(&aiko, json!({"action": "file_download", "file": id, "to": out.path()}));
-    assert!(refused["error"].as_str().unwrap().contains("can run code"), "{refused}");
+    let refused = err(
+        &aiko,
+        json!({"action": "file_download", "file": id, "to": out.path()}),
+    );
+    assert!(
+        refused["error"].as_str().unwrap().contains("can run code"),
+        "{refused}"
+    );
     assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
     let saved = ok(
         &aiko,
@@ -429,11 +451,17 @@ fn a_post_can_be_a_file_and_scripts_dont_run() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(saved["path"].as_str().unwrap()).unwrap().permissions().mode();
+        let mode = std::fs::metadata(saved["path"].as_str().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o111, 0, "saved executable: {mode:o}");
     }
     // A PDF is just saved.
-    let pdf_id = posted["files"][0]["id"].clone();
-    let got = ok(&aiko, json!({"action": "file_download", "file": pdf_id, "to": out.path()}));
+    let pdf_id = posted["files"][0]["file"]["id"].clone();
+    let got = ok(
+        &aiko,
+        json!({"action": "file_download", "file": pdf_id, "to": out.path()}),
+    );
     assert!(got["runs_code"].is_null());
 }

@@ -1955,6 +1955,7 @@ fn upload_files(srv: &Shared, files: &[InFile]) -> (Vec<FileRef>, Vec<String>) {
                 sha256: hex::encode(sha2::Sha256::digest(&f.bytes)),
                 name: name.clone(),
                 mime: f.mime.clone(),
+                one_request: false,
             };
             let done = crate::attachments::upload_finish(srv, &srv.bot.account, &id, &fin)?;
             Ok(serde_json::from_value(done["file"].clone())?)

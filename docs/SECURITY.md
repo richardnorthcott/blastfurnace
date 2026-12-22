@@ -168,8 +168,15 @@ end 90 days after they were made.
 
 Some admin changes need the password typed within the last
 `reauth_minutes` (default 10, 1–60). Signing in or registering counts;
-otherwise `POST /v1/session/reauth {password}` (rate limited like
-sign-in, audited). Without it the answer is 403
+otherwise `POST /v1/session/reauth {password, code?}` (rate limited like
+sign-in, audited). With a second factor on (`signin.mfa`: an
+authenticator app, with ten single-use recovery codes for a lost phone),
+the code is needed there too, as at sign-in, so a stolen password alone
+neither signs in nor confirms admin work. `admin_mfa: required` keeps
+admins without one from sensitive changes until they turn it on.
+Passkeys and security keys (`signin.passkey`, WebAuthn bound to the
+server's own address, so phishing pages get nothing) count as that
+second factor too. Without it the answer is 403
 `{"error": "reauth_required: …", "code": "reauth_required"}`.
 They are: making or rotating admin keys; changing admins (`/v1/admin/maesters`)
 and server settings, sign-up, directory, firewall, anchor, AI, mail and

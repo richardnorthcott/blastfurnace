@@ -773,6 +773,7 @@ pub fn spawn(srv: Shared) {
             for h in hooks {
                 kick(&srv, &h);
             }
+            crate::forge_prs::auto_tick(&srv);
         }
     });
 }

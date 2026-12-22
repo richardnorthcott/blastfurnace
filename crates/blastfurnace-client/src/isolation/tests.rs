@@ -242,6 +242,16 @@ fn bubblewrap_arguments() {
     assert!(!linux::args(&pl, false).contains(&"--unshare-net".to_string()));
     let lim = linux::prlimit(&pl.policy).join(" ");
     assert_eq!(lim, "prlimit --nproc=64 --as=2147483648 --");
+    let mut cpu = pl.policy.clone();
+    cpu.cpus = Some(2);
+    cpu.max_minutes = Some(10);
+    assert!(linux::prlimit(&cpu)
+        .join(" ")
+        .starts_with("prlimit --cpu=1200 "));
+    assert_eq!(linux::taskset(2, 8).join(" "), "taskset -c 0-1");
+    // Never more cores than the machine has, never none.
+    assert_eq!(linux::taskset(64, 4).join(" "), "taskset -c 0-3");
+    assert_eq!(linux::taskset(0, 4).join(" "), "taskset -c 0-0");
 }
 
 #[test]
@@ -567,4 +577,25 @@ fn sandbox_exec_really_blocks() {
         "{text}"
     );
     assert_eq!(w.enforced.network, "ai_only");
+}
+
+/// The CPU time cap really stops a program that spins, on this machine.
+#[cfg(unix)]
+#[test]
+fn cpu_time_cap_stops_a_spinning_program() {
+    let p: Policy =
+        serde_json::from_value(serde_json::json!({"cpus": 1, "max_minutes": 1})).unwrap();
+    assert_eq!(macos::cpu_seconds(&p), Some(60));
+    let started = std::time::Instant::now();
+    let st = std::process::Command::new(&macos::cpu_time_prefix(1)[0])
+        .args(&macos::cpu_time_prefix(1)[1..])
+        .args(["/bin/sh", "-c", "while :; do :; done"])
+        .status()
+        .unwrap();
+    assert!(!st.success());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
 }

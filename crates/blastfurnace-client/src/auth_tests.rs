@@ -476,3 +476,183 @@ fn bot_app_tokens_rotate_with_an_overlap_and_end() {
     set("UPDATE srv_apps SET token_expires_at = 1");
     assert_eq!(me(&new), 401);
 }
+
+/// An admin turns an authenticator app on: signing in then takes a code,
+/// fresh sign-in for sensitive work takes one too, recovery codes work once
+/// each, and where the server requires it an admin without one can't make
+/// sensitive changes until they turn it on.
+#[test]
+fn admins_sign_in_with_a_second_factor() {
+    let (url, srv, dir) = start();
+    let aiko = client(&dir, "aiko");
+    register(&aiko, &url, "aiko", json!({"setup_token": token_of(&srv)}));
+    let ken = client(&dir, "ken");
+    register(&ken, &url, "ken", json!({}));
+    let ken_id = ken.session().unwrap().unwrap().account.clone();
+    srv.with_store(|s| {
+        s.conn()
+            .execute("UPDATE srv_accounts SET admin = 1 WHERE id = ?1", [&ken_id])?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Required for admins: Aiko, without one, is sent to turn it on.
+    ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"admin_mfa": "required"}}),
+    );
+    let out = call(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
+    assert_eq!(out["code"], "mfa_setup_required", "{out}");
+    assert_eq!(ok(&aiko, json!({"action": "mfa_status"}))["required"], true);
+
+    let st = ok(&aiko, json!({"action": "mfa_totp_start"}));
+    let secret = st["secret"].as_str().unwrap().to_string();
+    assert!(st["uri"]
+        .as_str()
+        .unwrap()
+        .starts_with("otpauth://totp/Fresh:aiko?"));
+    let bad = call(
+        &aiko,
+        json!({"action": "mfa_totp_confirm", "code": "12345"}),
+    );
+    assert_eq!(bad["ok"], false, "{bad}");
+    let now = blastfurnace_proto::now_ms();
+    let code = blastfurnace_server::mfa::code_for(&secret, now).unwrap();
+    let on = ok(&aiko, json!({"action": "mfa_totp_confirm", "code": code}));
+    let recovery: Vec<String> = on["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(recovery.len(), 10);
+    ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
+    // Ken, another admin, is still sent to set one up.
+    let out = call(&ken, json!({"action": "create_admin_key", "name": "ken's"}));
+    assert_eq!(out["code"], "mfa_setup_required", "{out}");
+
+    // Signing in: the password alone isn't enough.
+    let phone = client(&dir, "aiko-phone");
+    let out = call(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW}),
+    );
+    assert_eq!(out["code"], "mfa_required", "{out}");
+    let out = call(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW, "code": code}),
+    );
+    assert_eq!(
+        out["ok"], false,
+        "the code that turned it on was used: {out}"
+    );
+    let next = blastfurnace_server::mfa::code_for(&secret, now + 30_000).unwrap();
+    ok(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW, "code": next}),
+    );
+
+    // Step-up: fresh sign-in takes a code too; a recovery code works once.
+    stale(&srv, &aiko);
+    let out = call(&aiko, json!({"action": "reauthenticate", "password": PW}));
+    assert_eq!(out["code"], "mfa_required", "{out}");
+    let r = ok(
+        &aiko,
+        json!({"action": "reauthenticate", "password": PW, "code": recovery[0]}),
+    );
+    assert_eq!(r["session"]["fresh"], true, "{r}");
+    stale(&srv, &aiko);
+    let out = call(
+        &aiko,
+        json!({"action": "reauthenticate", "password": PW, "code": recovery[0]}),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert_eq!(
+        ok(&aiko, json!({"action": "mfa_status"}))["recovery_left"],
+        9
+    );
+
+    // Required: it can't be turned off.
+    ok(
+        &aiko,
+        json!({"action": "reauthenticate", "password": PW, "code": recovery[1]}),
+    );
+    let out = call(&aiko, json!({"action": "mfa_off", "code": recovery[2]}));
+    assert_eq!(out["ok"], false, "{out}");
+    let audit = ok(&aiko, json!({"action": "admin_audit"})).to_string();
+    assert!(
+        audit.contains("mfa_on") && audit.contains("mfa_recovery_used"),
+        "{audit}"
+    );
+}
+
+/// A passkey (here a stand-in authenticator) is a second factor: it adds
+/// with a fresh password, signs in beside the password, confirms
+/// sensitive work, and an admin where it's required keeps one.
+#[test]
+fn passkeys_sign_in_and_confirm_admin_work() {
+    use blastfurnace_server::passkey::stand_in::Authenticator;
+    let (url, srv, dir) = start();
+    let aiko = client(&dir, "aiko");
+    register(&aiko, &url, "aiko", json!({"setup_token": token_of(&srv)}));
+    // The test server's public_url; the stand-in answers for its origin.
+    let mut key = Authenticator::new("https://bf.example", 9);
+
+    let o = ok(&aiko, json!({"action": "passkey_register_options"}));
+    assert_eq!(o["rp"]["id"], "bf.example", "{o}");
+    let added = ok(
+        &aiko,
+        json!({"action": "passkey_register", "credential": key.create(&o), "name": "MacBook"}),
+    );
+    assert_eq!(added["name"], "MacBook");
+    let list = ok(&aiko, json!({"action": "passkeys"}));
+    assert_eq!(list["passkeys"].as_array().unwrap().len(), 1, "{list}");
+    ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"admin_mfa": "required"}}),
+    );
+
+    // Sign in on another device: password, then the passkey.
+    let phone = client(&dir, "aiko-phone");
+    let out = call(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW}),
+    );
+    assert_eq!(out["code"], "mfa_required", "{out}");
+    let o = ok(
+        &phone,
+        json!({"action": "passkey_options", "server": url, "handle": "aiko"}),
+    );
+    // Asking about someone without passkeys (or nobody) looks the same.
+    let none = ok(
+        &phone,
+        json!({"action": "passkey_options", "server": url, "handle": "nobody"}),
+    );
+    assert_eq!(none["allowCredentials"], json!([]));
+    ok(
+        &phone,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW, "passkey": key.get(&o)}),
+    );
+
+    // Step-up with the passkey.
+    stale(&srv, &aiko);
+    let o = ok(&aiko, json!({"action": "passkey_options"}));
+    ok(
+        &aiko,
+        json!({"action": "reauthenticate", "password": PW, "passkey": key.get(&o)}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "create_admin_key", "name": "supervisor"}),
+    );
+    // The only second factor of an admin where it's required stays.
+    let id = added["id"].as_str().unwrap();
+    let out = call(&aiko, json!({"action": "passkey_remove", "id": id}));
+    assert_eq!(out["ok"], false, "{out}");
+}

@@ -79,12 +79,42 @@ impl Backend for SandboxExec {
                 "the agent's own program, and folders the node's owner named",
             ));
         }
+        let mut prefix = vec![];
+        // macOS can't hold a process to some cores, but it can to an
+        // amount of CPU time: that many cores for the run's minutes.
+        if let Some(secs) = cpu_seconds(&plan.policy) {
+            prefix.extend(cpu_time_prefix(secs));
+            enforced.gaps.push(Gap::because(
+                format!(
+                    "cpus: not held to cores; CPU time is capped at {} minutes",
+                    secs / 60
+                ),
+                "macOS has no way to keep a process to some cores",
+            ));
+        }
+        prefix.extend([SANDBOX_EXEC.into(), "-f".into(), file.display().to_string()]);
         Ok(Prepared {
-            prefix: vec![SANDBOX_EXEC.into(), "-f".into(), file.display().to_string()],
+            prefix,
             enforced,
             files: vec![file],
         })
     }
+}
+
+/// CPU seconds a run may use: its cores times its minutes, when both
+/// are set.
+pub fn cpu_seconds(p: &Policy) -> Option<i64> {
+    Some(p.cpus?.max(1) * p.max_minutes?.max(1) * 60)
+}
+
+/// A shell in front that sets the CPU time limit (`ulimit -t`), which every
+/// process the run starts inherits, then runs the rest.
+pub fn cpu_time_prefix(secs: i64) -> Vec<String> {
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("ulimit -t {secs} && exec \"$0\" \"$@\""),
+    ]
 }
 
 /// A string in a profile.

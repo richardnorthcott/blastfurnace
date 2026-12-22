@@ -88,6 +88,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("anchoring", 1),
     ("apps", 1),
     ("apps.commands", 1),
+    ("apps.mentions", 1),
     ("apps.queue", 1),
     ("audit", 1),
     ("automod", 1),
@@ -106,6 +107,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("channels", 1),
     ("channels.inbound", 1),
     ("code_workspace", 1),
+    ("coderabbit", 1),
     ("comments", 1),
     ("commissions", 1),
     ("community", 1),
@@ -134,8 +136,10 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.auto_merge", 1),
     ("forge.gitcafe", 1),
     ("forge.merge", 2),
+    ("forge.priority", 1),
     ("forge.queue", 1),
     ("forge.radicle", 1),
     ("forge.releases", 1),
@@ -167,6 +171,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
+    ("quotas", 1),
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
@@ -182,6 +187,8 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("search", 2),
     ("signin.code", 1),
     ("signin.email", 1),
+    ("signin.mfa", 1),
+    ("signin.passkey", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -607,6 +614,12 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     } else if let Some(rest) = msg.strip_prefix("reauth_required: ") {
         // Sensitive admin work: `reauthenticate` with the password, then retry.
         ("reauth_required", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("mfa_required: ") {
+        // Signing in or reauthenticating: send the second factor's code too.
+        ("mfa_required", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("mfa_setup_required: ") {
+        // An admin on a server that requires it: turn a second factor on.
+        ("mfa_setup_required", rest.to_string())
     } else if let Some(rest) = msg.strip_prefix("setup_required: ") {
         // A server without an admin yet: register with its setup token.
         ("setup_required", rest.to_string())

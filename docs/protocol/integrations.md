@@ -398,7 +398,7 @@ unchanged; channels come on top.
 | `matrix` | `homeserver` (https), `access_token`* | `user_id` |
 | `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
 | `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
-| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid` | |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender) | |
 | `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
 
 Every channel also takes `enabled` (the kill switch: off, its webhook
@@ -407,6 +407,17 @@ nothing that comes in is read, receipts still count) and
 `inbound_per_minute` (default 300). `capabilities` is `{inbound: webhook |
 interactions | poll, verified_by, threaded_replies, buttons, receipts:
 [delivered, read…], max_len, window_hours}`.
+
+**RCS** (`sms` with `rcs: true` and a `messaging_service_sid` whose
+sender pool has a Twilio RCS sender). Twilio tries RCS first and falls
+back to SMS by itself. Buttons go as RCS suggested replies (at most 11,
+titles cut at 25 characters) through one quick-reply content template per
+number of buttons, made on first use; a phone without RCS gets the words.
+A tapped reply comes back as `ButtonPayload`, the button's data, like a
+Telegram or LINE button. `rcs:` is taken off the person's number, so one
+person is one address however their phone answered. Receipts include
+`read`. Twilio's RCS countries are listed at
+twilio.com/docs/rcs/regional (Japan isn't one as of 2026-10).
 
 **Delivery.** When the Bellows nudges someone in a thread or fires a
 reminder (outside their quiet hours), and when it sends the daily digest,
