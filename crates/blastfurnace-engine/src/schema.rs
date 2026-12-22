@@ -749,6 +749,21 @@ CREATE TABLE task_view_follows(
     PRIMARY KEY(view, account)
 );
 "#,
+    // 25: triage (`tasks.triage`).
+    r#"
+ALTER TABLE tasks ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN triage_until INTEGER;
+CREATE TABLE triage_settings(
+    space TEXT PRIMARY KEY,
+    on_ INTEGER NOT NULL,
+    rota TEXT NOT NULL,
+    rota_days INTEGER NOT NULL,
+    rules TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

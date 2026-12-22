@@ -604,6 +604,11 @@ impl Store {
                 [task],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
+        let (triage, triage_until): (bool, Option<i64>) = self.conn().query_row(
+            "SELECT triage, triage_until FROM tasks WHERE id = ?1",
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         Ok(TaskWorkRow {
             sprint,
             status_id,
@@ -618,6 +623,8 @@ impl Store {
             number: self.task_number(task)?.map(|(n, _)| n),
             key: self.task_number(task)?.map(|(_, k)| k),
             links: self.task_links(task)?,
+            triage,
+            triage_until,
         })
     }
 
@@ -775,6 +782,11 @@ pub struct TaskWorkRow {
     /// Tasks linked to it: `related`, `duplicate` (this one repeats the
     /// other) or `duplicated_by`.
     pub links: Vec<TaskLinkRow>,
+    /// Waiting in triage (feature `tasks.triage`), and snoozed until.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub triage: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub triage_until: Option<i64>,
 }
 
 /// One task linked to another (`tasks.numbers`).

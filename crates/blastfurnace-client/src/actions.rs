@@ -88,6 +88,10 @@ pub const ACTIONS: &[Action] = &[
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again", &[Cap::ModifyTasks]),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
     ("task_link", "{task, other, link: related|duplicate, remove?}: link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off", &[Cap::ModifyTasks]),
+    ("triage", "{space?, snoozed?}: tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}}", &[Cap::ReadMessages]),
+    ("triage_settings", "{space}: a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty}", &[Cap::ReadMessages]),
+    ("triage_set", "{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept|decline, owner?: handle, priority?}]}: a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps", &[Cap::ManageSpace]),
+    ("task_triage", "{task, decision: accept|decline|snooze|duplicate, until? (snooze, ms), of? (duplicate: the task it repeats)}: decide on a task waiting in triage (id or key)", &[Cap::ModifyTasks]),
     ("task_history", "{task}: what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created|changed|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key", &[Cap::ReadMessages]),
     ("views", "{space?}: the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}]", &[Cap::ReadMessages]),
     ("view_set", "{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status|owner|priority|label|sprint, sort?: number|priority|due|updated|title}: make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...}", &[Cap::ModifyTasks]),
@@ -1671,7 +1675,87 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 status: os(r, "status"),
                 include_closed: r["include_closed"].as_bool().unwrap_or(false),
             };
-            c.with_store(|st| Ok(serde_json::to_value(st.tasks(&sess.account, &q, None)?)?))
+            // Tasks waiting in triage show in `triage`, not here, unless asked.
+            let with_triage = r["include_triage"].as_bool().unwrap_or(false);
+            c.with_store(|st| {
+                let rows: Vec<_> = st.tasks(&sess.account, &q, None)?.into_iter().filter(|t| with_triage || !t.work.triage).collect();
+                Ok(serde_json::to_value(rows)?)
+            })
+        }
+        "triage" => {
+            let sess = c.require_session()?;
+            let now = blastfurnace_proto::now_ms();
+            let snoozed = r["snoozed"].as_bool().unwrap_or(false);
+            let q = TaskQuery { space: os(r, "space"), owner: None, status: None, include_closed: false };
+            let rows: Vec<_> = c.with_store(|st| st.tasks(&sess.account, &q, None))?
+                .into_iter()
+                .filter(|t| t.work.triage && (snoozed || t.work.triage_until.is_none_or(|u| u <= now)))
+                .collect();
+            let mut out = json!({"tasks": rows});
+            if let Some(space) = os(r, "space") {
+                out["settings"] = c.with_store(|st| st.triage_settings(&sess.account, &space, now))?;
+            }
+            Ok(out)
+        }
+        "triage_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            c.with_store(|st| st.triage_settings(&sess.account, space, blastfurnace_proto::now_ms()))
+        }
+        "triage_set" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let old = c.with_store(|st| st.triage_settings(&sess.account, space, 0))?;
+            let ids = |v: &Value| -> Result<Vec<String>> {
+                v.as_array()
+                    .context("invalid: rota is a list of handles")?
+                    .iter()
+                    .map(|x| match x.as_str() {
+                        Some(h) => c.account_id(h.trim_start_matches('@')),
+                        None => x["id"].as_str().map(str::to_string).context("invalid: rota is a list of handles"),
+                    })
+                    .collect()
+            };
+            let rota = ids(r.get("rota").unwrap_or(&old["rota"]))?;
+            let mut rules: Vec<blastfurnace_proto::TriageRule> = match r.get("rules") {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| anyhow!("invalid: rules: {e}"))?,
+                None => serde_json::from_value(old["rules"].clone()).unwrap_or_default(),
+            };
+            for rule in &mut rules {
+                if let Some(o) = &rule.owner {
+                    rule.owner = Some(c.account_id(o.trim_start_matches('@'))?);
+                }
+            }
+            let op = Op::TriageSet {
+                on: r["on"].as_bool().or(old["on"].as_bool()).unwrap_or(false),
+                rota,
+                rota_days: r["rota_days"].as_u64().or(old["rota_days"].as_u64()).map(|d| d as u32),
+                rules,
+            };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            c.submit_now(space, op)
+        }
+        "task_triage" => {
+            let sess = c.require_session()?;
+            let key = s(r, "task")?;
+            let find = |k: &str| -> Result<String> {
+                if k.starts_with("t_") {
+                    return Ok(k.to_string());
+                }
+                c.with_store(|st| st.task_by_key(&sess.account, k, None))?.with_context(|| format!("not found: no task {k}"))
+            };
+            let task = find(key)?;
+            let (space, _) = current_task(c, &task)?;
+            let decision = s(r, "decision")?;
+            let op = if decision == "duplicate" {
+                Op::TaskLink { task: task.clone(), other: find(s(r, "of")?)?, link: "duplicate".into(), remove: false }
+            } else {
+                Op::TaskTriage { task: task.clone(), decision: decision.into(), until: r["until"].as_i64() }
+            };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            let mut out = c.submit_now(&space, op)?;
+            out["task"] = json!(task);
+            Ok(out)
         }
         "task_changes" => {
             let sess = c.require_session()?;

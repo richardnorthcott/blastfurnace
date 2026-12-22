@@ -51,17 +51,17 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 196 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 198 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
-| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 32 |
+| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 33 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 12 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 106 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 107 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 11 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -127,6 +127,10 @@ don't edit by hand.
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |  | no | yes |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence |  | read-only | yes | yes |
 | `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |  | no | yes |
+| `triage` | `{space?, snoozed?}` | tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}} |  | read-only | yes | yes |
+| `triage_settings` | `{space}` | a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty} |  | read-only | yes | yes |
+| `triage_set` | `{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept\|decline, owner?: handle, priority?}]}` | a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps | `manage_space` |  | yes | yes |
+| `task_triage` | `{task, decision: accept\|decline\|snooze\|duplicate, until? (snooze, ms), of? (duplicate: the task it repeats)}` | decide on a task waiting in triage (id or key) | `tasks` |  | no | yes |
 | `task_history` | `{task}` | what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created\|changed\|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key |  | read-only | no | yes |
 | `views` | `{space?}` | the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}] |  | read-only | yes | yes |
 | `view_set` | `{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status\|owner\|priority\|label\|sprint, sort?: number\|priority\|due\|updated\|title}` | make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...} | `tasks` |  | yes | yes |

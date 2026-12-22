@@ -1133,6 +1133,61 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         off: bool,
     },
+    /// A space's triage (feature `tasks.triage`), set by a space admin:
+    /// when `on`, a task that an agent, a guest or a bridge makes waits in
+    /// triage until someone accepts, declines or snoozes it. `rota`
+    /// takes turns being on duty, `rota_days` each (7 if absent);
+    /// `rules` decide on a task as it arrives, the first that matches.
+    TriageSet {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        on: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rota: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rota_days: Option<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rules: Vec<TriageRule>,
+    },
+    /// Decide on a task waiting in triage (feature `tasks.triage`):
+    /// `accept` (it joins the space's tasks), `decline` (it's cancelled)
+    /// or `snooze` (out of the queue until `until`). Duplicates are
+    /// marked with `task_link`, which takes them out of triage.
+    TaskTriage {
+        task: String,
+        decision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+    },
+}
+
+/// One rule of a space's triage ([`Op::TriageSet`]): when a task arrives
+/// with any of `labels`, and a title that has every word of `text`, it is
+/// given `owner` and `priority` and then `decision` (`accept`, `decline`,
+/// or empty to leave it waiting).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TriageRule {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+}
+
+impl TriageRule {
+    /// Whether a task with this title and these labels matches.
+    pub fn matches(&self, title: &str, labels: &[String]) -> bool {
+        let t = title.to_lowercase();
+        (self.labels.is_empty() || labels.iter().any(|l| self.labels.contains(l)))
+            && self
+                .text
+                .split_whitespace()
+                .all(|w| t.contains(&w.to_lowercase()))
+    }
 }
 
 /// Which tasks a shared view shows ([`Op::ViewSet`]). Every member left
@@ -1456,6 +1511,7 @@ impl Op {
                 .collect(),
             Op::TimeSet { note, .. } => vec![note],
             Op::ViewSet { name, filter, .. } => vec![name, &mut filter.text],
+            Op::TriageSet { rules, .. } => rules.iter_mut().map(|r| &mut r.text).collect(),
             _ => vec![],
         }
     }
@@ -1527,6 +1583,8 @@ impl Op {
             Op::TaskLink { .. } => "task_link",
             Op::ViewSet { .. } => "view_set",
             Op::ViewFollow { .. } => "view_follow",
+            Op::TriageSet { .. } => "triage_set",
+            Op::TaskTriage { .. } => "task_triage",
         }
     }
 
@@ -2273,6 +2331,59 @@ impl Op {
                 Ok(())
             }
             Op::ViewFollow { view, .. } => check_id(view),
+            Op::TriageSet {
+                rota,
+                rota_days,
+                rules,
+                ..
+            } => {
+                ensure!(rota.len() <= 50, "a rota has at most 50 people");
+                for a in rota {
+                    check_id(a)?;
+                }
+                ensure!(
+                    rota_days.is_none_or(|d| (1..=90).contains(&d)),
+                    "rota_days is 1 to 90"
+                );
+                ensure!(rules.len() <= 50, "at most 50 triage rules");
+                for r in rules {
+                    ensure!(
+                        !r.labels.is_empty() || !r.text.trim().is_empty(),
+                        "a triage rule needs labels or text"
+                    );
+                    ensure!(
+                        r.labels.len() <= 20
+                            && r.labels.iter().all(|l| !l.is_empty() && l.len() <= 100),
+                        "a triage rule has at most 20 labels of 1 to 100 bytes"
+                    );
+                    ensure!(r.text.len() <= 200, "a rule's text is at most 200 bytes");
+                    ensure!(
+                        matches!(r.decision.as_str(), "" | "accept" | "decline"),
+                        "a rule's decision is accept, decline or empty"
+                    );
+                    if let Some(o) = &r.owner {
+                        check_id(o)?;
+                    }
+                    ensure!(r.priority.is_none_or(|p| p <= 4), "priority is 0 to 4");
+                }
+                Ok(())
+            }
+            Op::TaskTriage {
+                task,
+                decision,
+                until,
+            } => {
+                check_id(task)?;
+                ensure!(
+                    matches!(decision.as_str(), "accept" | "decline" | "snooze"),
+                    "decision is accept, decline or snooze"
+                );
+                ensure!(
+                    (decision == "snooze") == until.is_some(),
+                    "until goes with snooze, and only with it"
+                );
+                Ok(())
+            }
         }
     }
 }

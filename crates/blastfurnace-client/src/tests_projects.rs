@@ -1058,3 +1058,101 @@ fn task_history_and_shared_views() {
     let views = ok(&aiko, json!({"action": "views"}));
     assert_eq!(views.as_array().unwrap().len(), 1, "{views}");
 }
+
+#[test]
+fn triage_holds_tasks_from_agents() {
+    let (url, _sd, dir, aiko, ken, space) = setup();
+    let bot = crate::tests::client(&dir, "bot");
+    register(&bot, &url, "bot");
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "bot", "role": "agent"}),
+    );
+    ok(&bot, json!({"action": "sync"}));
+    // Off: the agent's task is an ordinary one.
+    let before = task(&bot, &space, "Before triage", json!({}));
+    err(
+        &ken,
+        json!({"action": "triage_set", "space": space, "on": true}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "triage_set", "space": space, "on": true, "rota": ["aiko", "@ken"], "rota_days": 7,
+            "rules": [{"labels": ["spam"], "decision": "decline"},
+                      {"text": "outage", "decision": "accept", "owner": "ken", "priority": 1}]}),
+    );
+    ok(&bot, json!({"action": "sync"}));
+    let held = task(&bot, &space, "Customer asks for export", json!({}));
+    let spam = task(&bot, &space, "Buy now", json!({"labels": ["spam"]}));
+    let outage = task(&bot, &space, "Outage in Osaka", json!({}));
+    let mine = task(&ken, &space, "Ken's own", json!({}));
+    ok(&aiko, json!({"action": "sync"}));
+
+    let q = ok(&aiko, json!({"action": "triage", "space": space}));
+    let ids: Vec<&str> = q["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![held.as_str()], "{q}");
+    assert_eq!(q["settings"]["on"], true, "{q}");
+    assert!(
+        ["aiko", "ken"].contains(&q["settings"]["on_duty"]["handle"].as_str().unwrap()),
+        "{q}"
+    );
+    // Rules decided the others; the space's list leaves the held one out.
+    let listed = ok(
+        &aiko,
+        json!({"action": "tasks", "space": space, "include_closed": true}),
+    );
+    let has = |id: &str| listed.as_array().unwrap().iter().any(|t| t["id"] == id);
+    assert!(
+        has(&before) && has(&mine) && has(&outage) && has(&spam) && !has(&held),
+        "{listed}"
+    );
+    assert_eq!(task_row(&aiko, &space, &spam)["status"], "cancelled");
+    let o = task_row(&aiko, &space, &outage);
+    assert_eq!(
+        (o["owner"]["handle"].as_str(), o["priority"].as_i64()),
+        (Some("ken"), Some(1)),
+        "{o}"
+    );
+
+    // Snooze hides it for now; accept takes it in.
+    let later = blastfurnace_proto::now_ms() + 3_600_000;
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "task_triage", "task": held, "decision": "snooze", "until": later}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let q = ok(&aiko, json!({"action": "triage", "space": space}));
+    assert!(q["tasks"].as_array().unwrap().is_empty(), "{q}");
+    let q = ok(
+        &aiko,
+        json!({"action": "triage", "space": space, "snoozed": true}),
+    );
+    assert_eq!(q["tasks"][0]["triage_until"], later, "{q}");
+    ok(
+        &aiko,
+        json!({"action": "task_triage", "task": held, "decision": "accept"}),
+    );
+    assert!(has(&held) || task_row(&aiko, &space, &held)["triage"].is_null());
+    err(
+        &aiko,
+        json!({"action": "task_triage", "task": held, "decision": "decline"}),
+    );
+
+    // A duplicate leaves triage closed.
+    let dup = task(&bot, &space, "Customer asks for export again", json!({}));
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "task_triage", "task": dup, "decision": "duplicate", "of": held}),
+    );
+    let d = task_row(&aiko, &space, &dup);
+    assert_eq!(d["status"], "cancelled", "{d}");
+    assert!(d["triage"].is_null(), "{d}");
+}

@@ -91,6 +91,33 @@ Client actions: `views {space?}`, `view_set` (owners as handles),
 `view_remove`, `view_follow`, and `view_tasks {view}` →
 `{view, tasks, groups: [{key, tasks: [ids]}]}`.
 
+## Triage (`tasks.triage`)
+
+A space admin turns triage on with `triage_set {on, rota, rota_days,
+rules}` (op). While it is on, a task that an agent, a guest or someone
+outside the space makes (forms, mail, bridges and integrations write as
+agents) waits in triage: it has `triage: true` and is left out of the
+space's task list (`tasks`, shared views) until someone decides. Tasks
+people in the space make themselves never wait.
+
+- **Rules** decide as a task arrives, the first that matches: any of
+  `labels`, and every word of `text` in the title (case-blind; a rule
+  needs one or both). It gives the task `owner` and `priority`, then
+  `decision`: `accept`, `decline` (cancelled), or empty to leave it
+  waiting. Every copy applies them in the host's order, so all agree.
+- **Rota**: the people in `rota` take turns being on duty, `rota_days`
+  each (7 unless set), counted from 1970-01-01 UTC; `triage_settings`
+  says who it is now (`on_duty`).
+- **Deciding**: `task_triage {task, decision: accept|decline|snooze,
+  until?}` (op; anyone who can change tasks). A snoozed task stays in
+  triage but out of the queue until `until`. Marking it a duplicate
+  (`task_link` `duplicate`) closes it and takes it out of triage too.
+
+Client actions: `triage {space?, snoozed?}` (the queue, with the space's
+settings), `triage_settings {space}`, `triage_set` (rota and rule owners
+as handles; each member left out keeps), `task_triage` (also `decision:
+duplicate, of`), and `tasks {include_triage: true}`.
+
 ## Sprints (`sprints`)
 
 A sprint (a cycle) is a time box in a space that tasks are planned in.

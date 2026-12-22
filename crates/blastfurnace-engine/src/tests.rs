@@ -1490,7 +1490,8 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
+            "DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+             DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
              ALTER TABLE tasks DROP COLUMN occurrence;
@@ -1556,7 +1557,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // and nothing after them.
     host.conn
         .execute_batch(
-            "DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
+            "DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+             DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
              DELETE FROM meta WHERE k = 'schema_numbering';
@@ -1581,14 +1583,15 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
     // 18 kept entries, 19 sandboxes and policies, 20 search rows, 21 log
-    // indexes, 22 working copies, 23 task numbers, 24 task views).
-    assert_eq!(latest, "24");
+    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage).
+    assert_eq!(latest, "25");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
     host.conn
         .execute_batch(
-            "DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
+            "DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+             DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;

@@ -1382,7 +1382,8 @@ fn apply(
             }
             // A new task takes the space's next number (`tasks.numbers`):
             // events apply in the host's order, so every copy agrees.
-            if existing.is_none() && !made {
+            let is_new = existing.is_none() && !made;
+            if is_new {
                 let n: i64 = c.query_row(
                     "UPDATE spaces SET task_next = task_next + 1 WHERE id = ?1 RETURNING task_next - 1",
                     [space],
@@ -1431,6 +1432,9 @@ fn apply(
                     )?;
                 }
                 crate::projects::apply_task_work(c, task, space, work, clear, e2ee)?;
+                if is_new {
+                    triage_arrival(c, space, me, my_role, task, title, labels)?;
+                }
                 if let Some(cid) = comment {
                     c.execute(
                         "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -3021,7 +3025,7 @@ fn apply(
                 )?;
                 if link == "duplicate" {
                     c.execute(
-                        "UPDATE tasks SET status = 'cancelled', updated_at = ?2, seq = ?3
+                        "UPDATE tasks SET status = 'cancelled', triage = 0, triage_until = NULL, updated_at = ?2, seq = ?3
                          WHERE id = ?1 AND status IN ('todo', 'doing')",
                         params![task, ts, seq],
                     )?;
@@ -3081,6 +3085,72 @@ fn apply(
                 c.execute("DELETE FROM task_view_follows WHERE view = ?1", [view])?;
             }
         }
+        Op::TriageSet {
+            on,
+            rota,
+            rota_days,
+            rules,
+        } => {
+            chk(may("manage.space"), "only space admins set up triage")?;
+            for a in rota
+                .iter()
+                .chain(rules.iter().filter_map(|r| r.owner.as_ref()))
+            {
+                need(
+                    role_of(c, space, a)?.is_some(),
+                    "the rota and rule owners must be members of the space",
+                )?;
+            }
+            c.execute(
+                "INSERT OR REPLACE INTO triage_settings(space, on_, rota, rota_days, rules, by, at, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    space,
+                    on,
+                    serde_json::to_string(rota)?,
+                    rota_days.unwrap_or(7),
+                    serde_json::to_string(rules)?,
+                    me,
+                    ts,
+                    seq
+                ],
+            )?;
+        }
+        Op::TaskTriage {
+            task,
+            decision,
+            until,
+        } => {
+            need(can_write, "you can't change tasks in this space")?;
+            let row: Option<(String, bool, String)> = c
+                .query_row(
+                    "SELECT space, triage, post FROM tasks WHERE id = ?1",
+                    [task],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((ts_space, waiting, post)) = row else {
+                bail!("no such task in this space");
+            };
+            ensure!(ts_space == *space, "no such task in this space");
+            ensure!(waiting, "the task isn't waiting in triage");
+            match decision.as_str() {
+                "accept" => c.execute(
+                    "UPDATE tasks SET triage = 0, triage_until = NULL, updated_at = ?2, seq = ?3 WHERE id = ?1",
+                    params![task, ts, seq],
+                )?,
+                "decline" => c.execute(
+                    "UPDATE tasks SET triage = 0, triage_until = NULL, status = 'cancelled', updated_at = ?2, seq = ?3
+                     WHERE id = ?1",
+                    params![task, ts, seq],
+                )?,
+                _ => c.execute(
+                    "UPDATE tasks SET triage_until = ?2, updated_at = ?3, seq = ?4 WHERE id = ?1",
+                    params![task, until, ts, seq],
+                )?,
+            };
+            out.post = Some(post);
+        }
         Op::ViewFollow { view, off } => {
             need(member, "you aren't in this space")?;
             let vs: Option<String> = c
@@ -3106,6 +3176,66 @@ fn apply(
     }
     let _ = (PostType::Discussion, SpaceKind::Open);
     Ok(out)
+}
+
+/// A new task in a space with triage on (`tasks.triage`): one an agent,
+/// a guest or someone outside the space made waits, unless the first rule
+/// that matches it decides.
+fn triage_arrival(
+    c: &Connection,
+    space: &str,
+    me: &str,
+    my_role: Option<Role>,
+    task: &str,
+    title: &str,
+    labels: &[String],
+) -> Result<()> {
+    let set: Option<(bool, String)> = c
+        .query_row(
+            "SELECT on_, rules FROM triage_settings WHERE space = ?1",
+            [space],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((true, rules)) = set else {
+        return Ok(());
+    };
+    let agent: bool = c
+        .query_row("SELECT agent FROM accounts WHERE id = ?1", [me], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or(true);
+    if !agent && my_role.is_some_and(|r| r >= Role::Member) {
+        return Ok(());
+    }
+    let rules: Vec<blastfurnace_proto::TriageRule> =
+        serde_json::from_str(&rules).unwrap_or_default();
+    let rule = rules.iter().find(|r| r.matches(title, labels));
+    let (triage, status) = match rule.map(|r| r.decision.as_str()) {
+        Some("accept") => (false, None),
+        Some("decline") => (false, Some("cancelled")),
+        _ => (true, None),
+    };
+    c.execute(
+        "UPDATE tasks SET triage = ?2, status = coalesce(?3, status) WHERE id = ?1",
+        params![task, triage, status],
+    )?;
+    if let Some(r) = rule {
+        if let Some(o) = &r.owner {
+            c.execute(
+                "UPDATE tasks SET owner = ?2 WHERE id = ?1",
+                params![task, o],
+            )?;
+        }
+        if let Some(p) = r.priority {
+            c.execute(
+                "UPDATE tasks SET priority = ?2 WHERE id = ?1",
+                params![task, p],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// System and run-result comments come from agents and integrations.

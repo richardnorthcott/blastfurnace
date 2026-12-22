@@ -127,6 +127,40 @@ fn group_keys(t: &TaskRow, by: &str) -> Vec<String> {
 }
 
 impl Store {
+    /// A space's triage settings (`tasks.triage`), with who is on duty
+    /// at `now`: `{space, on, rota, rota_days, rules, on_duty}`.
+    pub fn triage_settings(&self, viewer: &str, space: &str, now: i64) -> Result<Value> {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM members WHERE space = ?1 AND account = ?2",
+                params![space, viewer],
+                |_| Ok(()),
+            )
+            .optional()?
+            .context("not found: no such space")?;
+        let row: Option<(bool, String, i64, String)> = self
+            .conn()
+            .query_row(
+                "SELECT on_, rota, rota_days, rules FROM triage_settings WHERE space = ?1",
+                [space],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let (on, rota, days, rules) = row.unwrap_or((false, "[]".into(), 7, "[]".into()));
+        let rota: Vec<String> = serde_json::from_str(&rota).unwrap_or_default();
+        let people: Vec<Person> = rota.iter().filter_map(|a| self.person(a).ok()).collect();
+        let on_duty = if people.is_empty() {
+            Value::Null
+        } else {
+            let turn = now.div_euclid(days.max(1) * DAY_MS) as usize % people.len();
+            json!(people[turn])
+        };
+        Ok(
+            json!({"space": space, "on": on, "rota": people, "rota_days": days,
+            "rules": serde_json::from_str::<Value>(&rules).unwrap_or(json!([])), "on_duty": on_duty}),
+        )
+    }
+
     fn view_rows(
         &self,
         viewer: &str,
@@ -205,7 +239,7 @@ impl Store {
         let mut tasks: Vec<TaskRow> = self
             .tasks(viewer, &q, None)?
             .into_iter()
-            .filter(|t| view_matches(&v.filter, viewer, t, now))
+            .filter(|t| !t.work.triage && view_matches(&v.filter, viewer, t, now))
             .collect();
         sort_tasks(&mut tasks, &v.sort);
         let mut groups: Vec<ViewGroup> = vec![];

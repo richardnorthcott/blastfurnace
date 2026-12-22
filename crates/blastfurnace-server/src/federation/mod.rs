@@ -1231,6 +1231,7 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
         | Op::TaskLink { .. }
         | Op::ViewSet { .. }
         | Op::ViewFollow { .. }
+        | Op::TaskTriage { .. }
         | Op::CommissionSet { .. }
         | Op::CommissionRun { .. }
         | Op::CommissionReview { .. }
@@ -1320,6 +1321,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }
         | Op::SprintSet { .. }
+        | Op::TriageSet { .. }
         | Op::ViewSet { .. }
         | Op::ViewFollow { .. }
         | Op::FieldDefSet { .. }
@@ -1378,6 +1380,16 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
                     .ok(),
                 (None, None) => None,
             };
+            match post {
+                Some(p) => post_visible(s, &p, from, 0)?,
+                None => false,
+            }
+        }
+        Op::TaskTriage { task, .. } => {
+            let post: Option<String> = s
+                .conn()
+                .query_row("SELECT post FROM tasks WHERE id = ?1", [task], |r| r.get(0))
+                .optional()?;
             match post {
                 Some(p) => post_visible(s, &p, from, 0)?,
                 None => false,

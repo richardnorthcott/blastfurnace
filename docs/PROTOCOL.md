@@ -92,6 +92,7 @@ Where each section of this file went:
 - [Projects: sprints, fields, statuses, epics, repeats and budgets](protocol/projects.md)
   - [Task numbers and links (`tasks.numbers`)](protocol/projects.md#task-numbers-and-links-tasksnumbers)
   - [Task history and shared views (`tasks.views`)](protocol/projects.md#task-history-and-shared-views-tasksviews)
+  - [Triage (`tasks.triage`)](protocol/projects.md#triage-taskstriage)
   - [Sprints (`sprints`)](protocol/projects.md#sprints-sprints)
   - [Custom fields and statuses (`fields`)](protocol/projects.md#custom-fields-and-statuses-fields)
   - [Epics (`epics`)](protocol/projects.md#epics-epics)

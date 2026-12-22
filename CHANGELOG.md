@@ -9,6 +9,10 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Triage (`tasks.triage`)**: with triage on, tasks that agents,
+  guests and bridges make wait to be accepted, declined, snoozed or
+  marked a duplicate (`task_triage`, a new op). Rules decide as tasks
+  arrive and a rota says who is on duty (`triage_set`, a new op).
 - **Task history and shared views (`tasks.views`)**: `task_history`
   shows who changed what on a task and how long it spent in each status,
   from its signed events. Views of a space's tasks (filter, group, sort)
