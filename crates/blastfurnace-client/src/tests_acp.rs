@@ -103,6 +103,19 @@ fn stand_in() {
                     permission_scenario(&mut a, &cwd)
                 } else if text.contains("SCENARIO:commit") {
                     commit_scenario(&mut a, &cwd, &text)
+                } else if text.contains("Messages from your team") {
+                    // The person's words come back as the next turn.
+                    let said = text
+                        .split("says:\n")
+                        .nth(1)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    a.say(&format!("Done as you said: {said}"));
+                    "end_turn"
+                } else if text.contains("SCENARIO:ask") {
+                    a.say("I can make the button.\nWhich colour should it be?");
+                    "end_turn"
                 } else if text.contains("SCENARIO:wait") {
                     wait_scenario(&mut a, &cwd)
                 } else {
@@ -1115,4 +1128,124 @@ fn a_run_works_in_a_copy_that_only_the_nodes_owner_can_find_and_remove() {
 #[test]
 fn an_encrypted_spaces_copy_keeps_its_branch_and_base_from_the_server() {
     a_run_in_a_copy(true);
+}
+
+/// Talking to an agent while it works (feature `run.chat`): a question it
+/// ends its turn with waits for an answer, and a message sent now cuts
+/// its turn short.
+#[test]
+fn acp_agents_take_messages_and_ask_questions() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    register(&aiko, &url, "aiko", false);
+    register(&ken, &url, "ken", false);
+    let node = client(&dir, "builder");
+    register(&node, &url, "builder", true);
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Chat", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (h, role) in [("ken", "member"), ("builder", "agent")] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h, "role": role}),
+        );
+    }
+    let repo = dir.path().join("checkout");
+    std::fs::create_dir_all(&repo).unwrap();
+    let mut cfg = AcpConfig {
+        agents: vec![AgentConfig {
+            name: "stand-in".into(),
+            command: Some(std::env::current_exe().unwrap().display().to_string()),
+            args: vec![
+                "--exact".into(),
+                "tests_acp::acp_stand_in_agent".into(),
+                "--nocapture".into(),
+                "--test-threads=1".into(),
+                "-q".into(),
+            ],
+            vars: [("ACP_STAND_IN".to_string(), "1".to_string())]
+                .into_iter()
+                .collect(),
+            handles: vec!["builder".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    cfg.repos.insert(space.clone(), repo.clone());
+    cfg.resolve().unwrap();
+    let agent = cfg.agents[0].clone();
+    ok(&node, json!({"action": "sync"}));
+    ok(
+        &node,
+        json!({"action": "offer_node", "name": "Build Mac", "runners": cfg.runners()}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "sync"}));
+    let spawn = |row: Value| {
+        let (agent, cfg) = (agent.clone(), cfg.clone());
+        let dir = dir.path().join("builder");
+        std::thread::spawn(move || {
+            let node = Client::open(&dir, &[3u8; 32]).unwrap();
+            work(&node, &row, &agent, &cfg).unwrap()
+        })
+    };
+
+    // 1. A question: posted, the run waits, an answer carries it on.
+    let r1 = start(&aiko, &space, "SCENARIO:ask Make a button");
+    let worker = spawn(node_run(&node, &r1));
+    until("the question", || {
+        // Forge Floor shows needs_approval as waiting.
+        floor_run(&aiko, &r1)["state"] == "waiting"
+    });
+    let run = floor_run(&aiko, &r1);
+    let post = run["post"].as_str().unwrap().to_string();
+    let q = comments(&aiko, &post)
+        .into_iter()
+        .find(|cm| cm["card"]["kind"] == "run_question")
+        .expect("the question is posted");
+    assert!(q["body"].as_str().unwrap().contains("Which colour"), "{q}");
+    // Ken isn't who asked or a reviewer: he can't answer.
+    err(&ken, json!({"action": "run_say", "run": r1, "text": "Red"}));
+    let said = ok(
+        &aiko,
+        json!({"action": "run_say", "run": r1, "text": "Blue, please."}),
+    );
+    assert_eq!(said["waiting_question"], true, "{said}");
+    assert_eq!(worker.join().unwrap(), Outcome::Done);
+    let run = floor_run(&aiko, &r1);
+    // Done, waiting for who asked to look (Forge Floor's review).
+    assert_eq!(run["state"], "review");
+    assert!(
+        result_body(&aiko, &run).contains("Done as you said: Blue, please."),
+        "{}",
+        result_body(&aiko, &run)
+    );
+    err(
+        &aiko,
+        json!({"action": "run_say", "run": r1, "text": "Too late"}),
+    );
+
+    // 2. A message now: the turn is cancelled and the message is next.
+    let r2 = start(&aiko, &space, "SCENARIO:wait Take your time");
+    let worker = spawn(node_run(&node, &r2));
+    until("the plan to show", || {
+        floor_run(&aiko, &r2)["steps"][0]["text"] == "Wait for a long time"
+    });
+    ok(
+        &aiko,
+        json!({"action": "run_say", "run": r2, "text": "Stop waiting and finish.", "now": true}),
+    );
+    assert_eq!(worker.join().unwrap(), Outcome::Done);
+    let run = floor_run(&aiko, &r2);
+    assert!(
+        result_body(&aiko, &run).contains("Done as you said: Stop waiting and finish."),
+        "{}",
+        result_body(&aiko, &run)
+    );
 }

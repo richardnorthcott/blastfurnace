@@ -699,6 +699,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `repos` | The checkout runs in a space work from, by space id (not its name, which anyone can give a space of theirs); each run gets a copy of its own, like `cwd`. Else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |
 | `permission_timeout_secs` | How long a question waits before it's denied (600) |
+| `question_timeout_secs` | How long a run whose agent asked a question waits for an answer (1800; 0: never) |
 
 `choices` in `acp_agents {local: true}` is what the agent offered the last
 time it ran on this device, empty until then.
@@ -817,6 +818,34 @@ no answer within `permission_timeout_secs` the node comments "No answer
 within N minutes: denied.", answers a reject option (else `cancelled`)
 and carries on. Pausing doesn't count against the time; stopping answers
 `cancelled` and cancels the session.
+
+**Talking to it while it works (feature `run.chat`).** `run_say {run,
+text, now?}` (who asked for the run or a reviewer; on a borrowed run the
+lender; never an agent account; the run queued, running, waiting or
+paused) posts the text as a comment on the run's post, a reply to the
+ask, with this card:
+
+```json
+{"kind": "run_message", "title": "For the agent",
+ "fields": [{"label": "Run", "value": "r_…"}, {"label": "Now", "value": "no"}]}
+```
+
+The node reads such comments every two seconds (anyone else's are
+ignored). When the agent's turn ends it sends them, oldest first, as its
+next `session/prompt` ("Messages from your team while you worked …",
+each as "<name> says:"), in the same session, instead of finishing; with
+`now` it sends `session/cancel` first, so the message is the next turn
+at once. The run's answer is the last turn's.
+
+A turn that ends (`end_turn`) with a question, its last line ending in
+`?`, posts that text as a comment with a `run_question` card (fields
+`Run`, `Waits`) and signs the run `needs_approval` ("Waiting for your
+answer to its question"; Forge Floor: `waiting`). A `run_say` answers
+it: the agent gets it as its next turn. With no answer in
+`question_timeout_secs` (`acp.json`, default 1800; 0 never waits) the
+run finishes with the question as its answer. Borrowed runs don't wait
+on questions. `run_say` answers `{run, comment, now, waiting_question}`.
+Runs on `blastfurnace worker` command nodes take no messages.
 
 **Pause and stop.** As for any node: paused suspends the agent's process
 group (and its terminals, which share it) with SIGSTOP until the run is

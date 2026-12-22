@@ -35,6 +35,10 @@ pub const PROTOCOL_VERSION: u64 = 1;
 pub const PERMISSION_CARD: &str = "acp_permission";
 /// The card kind of an answer to one.
 pub const ANSWER_CARD: &str = "acp_permission_answer";
+/// A message for a working agent (feature `run.chat`).
+pub const MESSAGE_CARD: &str = "run_message";
+/// A question an agent asked and waits on (feature `run.chat`).
+pub const QUESTION_CARD: &str = "run_question";
 
 /// What a node does with a kind of tool call when the agent asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +115,10 @@ impl AgentConfig {
     }
 }
 
+fn half_an_hour() -> u64 {
+    1800
+}
+
 fn ten_minutes() -> u64 {
     600
 }
@@ -132,7 +140,8 @@ fn mib() -> u64 {
 ///   "registry": "/Users/aiko/.config/acp/registry.json",
 ///   "repos": {"s_…": "/Users/aiko/src/app"},
 ///   "permissions": {"read": "allow", "search": "allow", "think": "allow", "edit": "ask", "execute": "ask", "default": "ask"},
-///   "permission_timeout_secs": 600
+///   "permission_timeout_secs": 600,
+///   "question_timeout_secs": 1800
 /// }
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,6 +165,11 @@ pub struct AcpConfig {
     /// denied.
     #[serde(default = "ten_minutes")]
     pub permission_timeout_secs: u64,
+    /// How long a run whose agent ended its turn with a question waits
+    /// for an answer (`run_say`) before it finishes as it is; 0 doesn't
+    /// wait (feature `run.chat`).
+    #[serde(default = "half_an_hour")]
+    pub question_timeout_secs: u64,
     /// Serve `fs/read_text_file` and `fs/write_text_file`.
     #[serde(default = "yes")]
     pub fs: bool,
@@ -411,7 +425,7 @@ pub(crate) fn agents_action(c: &Client, r: &Value) -> Result<Value> {
             kinds.iter().map(|k| (*k, cfg.decision(k))).collect();
         return Ok(json!({
             "config": path, "exists": path.exists(), "agents": agents, "permissions": policy,
-            "permission_timeout_secs": cfg.permission_timeout_secs, "fs": cfg.fs, "terminal": cfg.terminal,
+            "permission_timeout_secs": cfg.permission_timeout_secs, "question_timeout_secs": cfg.question_timeout_secs, "fs": cfg.fs, "terminal": cfg.terminal,
             "repos": cfg.repos,
         }));
     }
@@ -590,6 +604,95 @@ pub(crate) fn card_option(
             )
         })
     })
+}
+
+/// `run_say {run, text, now?}`: who asked for the run, or a reviewer (on
+/// a borrowed run, the lender), writes to its agent while it works: a
+/// comment on the run's post with a `run_message` card, which the node
+/// hands the agent when its turn ends, or at once (cancelling the turn)
+/// with `now`. It also answers a question the agent is waiting on.
+pub(crate) fn say_action(c: &Client, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let run = r["run"].as_str().context("run is required")?;
+    let text = r["text"].as_str().map(str::trim).unwrap_or("");
+    ensure!(
+        !text.is_empty() && text.chars().count() <= 8000,
+        "invalid: text is 1 to 8000 characters"
+    );
+    let now = r["now"].as_bool().unwrap_or(false);
+    let info = run_info(c, run)?;
+    if borrowed(c, run)? {
+        ensure!(
+            info.node_account.as_deref() == Some(sess.account.as_str()),
+            "forbidden: this run is on a lent AI; only the lender talks to its agent"
+        );
+    } else {
+        ensure!(
+            may_answer(c, &info, &sess.account)?,
+            "forbidden: only who asked for the run, or a reviewer, talks to its agent"
+        );
+    }
+    ensure!(
+        matches!(
+            info.state.as_str(),
+            "queued" | "running" | "needs_approval" | "paused"
+        ),
+        "conflict: the run has finished (it is {}); ask again in a new request",
+        info.state
+    );
+    let request_comment: Option<String> = c.with_store(|st| {
+        Ok(st
+            .conn()
+            .query_row(
+                "SELECT request_comment FROM runs WHERE id = ?1",
+                [run],
+                |x| x.get(0),
+            )
+            .optional()?
+            .flatten())
+    })?;
+    let card = json!({"kind": MESSAGE_CARD, "title": "For the agent",
+        "fields": [{"label": "Run", "value": run}, {"label": "Now", "value": if now { "yes" } else { "no" }}]});
+    let mut req = json!({"action": "comment", "post": info.post, "body": text, "card": card});
+    if let Some(rc) = request_comment {
+        req["parent"] = json!(rc);
+    }
+    let waiting_question = info.state == "needs_approval" && question_waiting(c, &info, run)?;
+    let posted = c.call(&req)?;
+    Ok(json!({"run": run, "comment": posted["comment"], "now": now,
+              "waiting_question": waiting_question}))
+}
+
+/// Whether the run's node has asked a question for `run` that no message
+/// has answered yet.
+pub(crate) fn question_waiting(c: &Client, info: &RunInfo, run: &str) -> Result<bool> {
+    let cards: Vec<String> = c.with_store(|st| {
+        let mut q = st.conn().prepare(
+            "SELECT card FROM comments WHERE post = ?1 AND deleted = 0 AND card IS NOT NULL ORDER BY seq DESC LIMIT 50",
+        )?;
+        let v = q
+            .query_map([&info.post], |x| x.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(v)
+    })?;
+    for j in cards {
+        let Ok(card) = serde_json::from_str::<blastfurnace_proto::Card>(&j) else {
+            continue;
+        };
+        if !card
+            .fields
+            .iter()
+            .any(|f| f.label == "Run" && f.value == run)
+        {
+            continue;
+        }
+        match card.kind.as_str() {
+            QUESTION_CARD => return Ok(true),
+            MESSAGE_CARD => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
 }
 
 /// `run_permission {run, option, kind?, post?}`: who asked for the run, or a

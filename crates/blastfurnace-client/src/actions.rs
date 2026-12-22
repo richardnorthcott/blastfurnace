@@ -194,6 +194,7 @@ pub const ACTIONS: &[Action] = &[
     ("hand_off", "{run, node}: move a run to another node (a device id, or \"here\")", &[Cap::StartAgents]),
     ("node_runs", "Runs placed on this device that are waiting, under way, paused or waiting for approval", &[Cap::ReadMessages]),
     ("acp_agents", "{space?, node?, local?}: ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: \"acp:<name>\", node, node_name, space, account, accepting, active_runs}]; node is a device id or \"here\"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos}", &[Cap::ReadMessages]),
+    ("run_say", "{run, text, now?}: talk to an agent while it works (feature run.chat; who asked for the run, or a reviewer): a comment with a run_message card that its node hands the agent as its next turn when this one ends, or at once with now: true (cancelling the turn); also answers a question the agent ended its turn with (a run_question comment, the run waiting) -> {run, comment, now, waiting_question}", &[Cap::PublishMessages]),
     ("run_permission", "{run, option, kind?}: answer the permission request an ACP agent's run waits on (who asked for the run, or a reviewer): option is an optionId from the request's acp_permission card; signs an acp_permission_answer comment and sets the run running -> {run, option, outcome: allowed|denied, comment}", &[Cap::PersonsDecision]),
     ("search", "{query, space?, limit?}", &[Cap::ReadMessages]),
     ("find", "{query, space?, limit?, team?}: search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post|comment|code|task|run|list|library|memory|event, from:handle, in:space-id, in:#space-name, in:@handle (a direct message), before:/after:/on:YYYY-MM-DD, during:YYYY-MM or YYYY, has:file|link|image|poll|task|pin, is:unread|saved|pinned|thread|mine, mentions:@handle (or me), \"phrases\", -word and -\"phrase\" (leave out), any: (match any word). Filters run on this device, so they work in encrypted spaces too (feature search 2)", &[Cap::ReadMessages]),
@@ -3289,6 +3290,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "acp_agents" => crate::acp::agents_action(c, r),
         "run_permission" => crate::acp::permission_action(c, r),
+        "run_say" => crate::acp::say_action(c, r),
         "worktree_remove" => crate::worktree::remove_action(c, r),
         "node_runs" => {
             let sess = c.require_session()?;

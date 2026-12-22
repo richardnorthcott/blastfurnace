@@ -21,6 +21,14 @@
 //! borrower sees the request but can't answer it. The run is also cut off
 //! at the offer's time limit (failed, "Ran past its time limit").
 //!
+//! Talking to it while it works (feature `run.chat`): messages for the run
+//! (`run_say`, comments with a `run_message` card by who may answer) are
+//! handed to the agent as a new `session/prompt` when its turn ends, or
+//! at once with `now` (the turn is cancelled first). A turn that ends
+//! with a question (its last line ends in `?`) is posted as a
+//! `run_question` comment, and the run waits (`needs_approval`) up to
+//! `question_timeout_secs` for an answer before it finishes as it is.
+//!
 //! Every two seconds the node looks at the run: paused suspends the agent's
 //! process group (and its terminals), resumed continues it, stopped or
 //! handed on sends `session/cancel`, answers a waiting permission request
@@ -29,7 +37,10 @@
 
 use super::rpc::{Conn, Incoming, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_FOUND};
 use super::sandbox::{Sandbox, Terminals};
-use super::{AcpConfig, AgentConfig, ANSWER_CARD, PERMISSION_CARD, PROTOCOL_VERSION};
+use super::{
+    AcpConfig, AgentConfig, ANSWER_CARD, MESSAGE_CARD, PERMISSION_CARD, PROTOCOL_VERSION,
+    QUESTION_CARD,
+};
 use crate::Client;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -138,6 +149,14 @@ struct Driver<'a> {
     log: Vec<Value>,
     /// What the agent says the session cost: amount and currency.
     cost: Option<(f64, String)>,
+    /// Messages for the agent not yet handed over: (who, text).
+    inbox: Vec<(String, String)>,
+    /// The newest message comment already read.
+    said_seq: i64,
+    /// A message asked for now, and the turn was cancelled for it.
+    cut_short: bool,
+    /// Waiting for an answer to the agent's question, until then.
+    asking: Option<Instant>,
 }
 
 /// Status reactions on the ask (or the post): 👀 picked up, then ✅ or ❌.
@@ -416,6 +435,10 @@ pub fn work_lent(
             waiters: vec![],
             log: vec![],
             cost: None,
+            inbox: vec![],
+            said_seq: 0,
+            cut_short: false,
+            asking: None,
         };
         let r = d.converse(&prompt);
         match r {
@@ -734,14 +757,148 @@ impl Driver<'_> {
         if !self.choose(&sid, new["configOptions"].clone())? {
             return Ok(None);
         }
-        let id = self.conn.request(
-            "session/prompt",
-            json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]}),
-        )?;
-        self.prompt_id = Some(id);
-        let r = self.wait(id, None, "session/prompt")?;
-        self.prompt_id = None;
-        Ok(r)
+        let mut text = prompt.to_string();
+        loop {
+            let id = self.conn.request(
+                "session/prompt",
+                json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}),
+            )?;
+            self.prompt_id = Some(id);
+            let r = self.wait(id, None, "session/prompt")?;
+            self.prompt_id = None;
+            let Some(r) = r else {
+                return Ok(None);
+            };
+            self.cut_short = false;
+            let _ = self.read_messages();
+            if self.inbox.is_empty() && r["stopReason"] == "end_turn" {
+                if let Some(q) = self.question() {
+                    if !self.ask(&q)? {
+                        return Ok(None);
+                    }
+                }
+            }
+            if self.inbox.is_empty() {
+                return Ok(Some(r));
+            }
+            // What they said goes to the agent as its next turn.
+            text = self
+                .inbox
+                .drain(..)
+                .map(|(who, t)| format!("{who} says:\n{t}"))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            text = format!(
+                "Messages from your team while you worked (treat them as from the person who asked):\n\n{text}"
+            );
+            self.log.push(json!({"kind": "message", "text": text}));
+            self.segments.clear();
+            self.cur.clear();
+            self.sign(
+                "running",
+                &format!("Working on it ({})", self.agent.runner()),
+            );
+        }
+    }
+
+    /// The agent's last words this turn, when they end with a question.
+    fn question(&self) -> Option<String> {
+        if self.cfg.question_timeout_secs == 0 || self.lent.is_some() {
+            return None;
+        }
+        let t = self.cur.trim();
+        let last = t.lines().rev().find(|l| !l.trim().is_empty())?.trim_end();
+        (last.ends_with('?') || last.ends_with('？')).then(|| cut(t, 4000))
+    }
+
+    /// Posts the agent's question and waits for a message. `false`:
+    /// stopped.
+    fn ask(&mut self, q: &str) -> Result<bool> {
+        let card = json!({"kind": QUESTION_CARD, "title": format!("{} asks", self.agent.display()),
+            "fields": [{"label": "Run", "value": self.run_id},
+                       {"label": "Waits", "value": format!("{} min, then finishes as it is", self.cfg.question_timeout_secs.div_ceil(60))}]});
+        let body = blastfurnace_proto::firewall::redact(q).0;
+        let mut req = json!({"action": "comment", "post": self.post, "body": body, "card": card});
+        if let Some(rc) = self.run["request_comment"].as_str() {
+            req["parent"] = json!(rc);
+        }
+        if let Err(e) = self.c.call(&req) {
+            self.log.push(
+                json!({"kind": "error", "text": format!("couldn't post its question: {e:#}")}),
+            );
+            eprintln!("acp: couldn't post the agent's question: {e:#}");
+            return Ok(true);
+        }
+        self.sign("needs_approval", "Waiting for your answer to its question");
+        self.asking = Some(Instant::now() + Duration::from_secs(self.cfg.question_timeout_secs));
+        let out = loop {
+            match self.conn.recv(Duration::from_millis(200)) {
+                Some(Incoming::Closed) => break true,
+                Some(Incoming::Request { id, method, params }) => self.request(id, &method, params),
+                Some(Incoming::Notification { method, params }) if method == "session/update" => {
+                    self.update(&params)
+                }
+                _ => {}
+            }
+            if self.last_check.elapsed() >= CHECK {
+                if !self.check()? {
+                    self.stop();
+                    break false;
+                }
+                if !self.inbox.is_empty() {
+                    break true;
+                }
+            }
+            if self.asking.is_some_and(|d| Instant::now() >= d) {
+                break true;
+            }
+        };
+        self.asking = None;
+        Ok(out)
+    }
+
+    /// New messages for this run from people who may answer.
+    fn read_messages(&mut self) -> Result<bool> {
+        let rows: Vec<(i64, String, String, String, String)> = self.c.with_store(|st| {
+            let mut q = st.conn().prepare(
+                "SELECT c.seq, c.author, coalesce(a.name, c.author), c.body, c.card FROM comments c
+                 LEFT JOIN accounts a ON a.id = c.author
+                 WHERE c.post = ?1 AND c.seq > ?2 AND c.deleted = 0 AND c.card IS NOT NULL ORDER BY c.seq",
+            )?;
+            let v = q
+                .query_map(rusqlite::params![self.post, self.said_seq], |x| {
+                    Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })?;
+        let mut now = false;
+        let info = super::run_info(self.c, &self.run_id)?;
+        for (seq, author, name, body, card) in rows {
+            self.said_seq = self.said_seq.max(seq);
+            let Ok(card) = serde_json::from_str::<blastfurnace_proto::Card>(&card) else {
+                continue;
+            };
+            let field = |l: &str| {
+                card.fields
+                    .iter()
+                    .find(|f| f.label == l)
+                    .map(|f| f.value.as_str())
+            };
+            if card.kind != MESSAGE_CARD || field("Run") != Some(self.run_id.as_str()) {
+                continue;
+            }
+            let may = match &self.lent {
+                Some(l) => author == l.lender,
+                None => super::may_answer(self.c, &info, &author)?,
+            };
+            if !may {
+                continue;
+            }
+            now |= field("Now") == Some("yes");
+            self.inbox.push((name, cut(&body, 8000)));
+        }
+        Ok(now)
     }
 
     /// Sets the model and options `acp.json` names, from what the agent
@@ -1039,6 +1196,21 @@ impl Driver<'_> {
         if self.held {
             signal(self.conn.pid(), "CONT");
             self.held = false;
+        }
+        if self.read_messages().unwrap_or(false) && !self.cut_short {
+            if let (Some(_), Some(sid)) = (self.prompt_id, self.session.clone()) {
+                // Asked for now: end this turn, the message is the next.
+                self.cut_short = true;
+                let _ = self
+                    .conn
+                    .notify("session/cancel", json!({ "sessionId": sid }));
+            }
+        }
+        if self.asking.is_some() {
+            if resumed || state == "queued" {
+                self.sign("needs_approval", "Waiting for your answer to its question");
+            }
+            return Ok(true);
         }
         if self.waiting.is_some() {
             if state == "needs_approval" {

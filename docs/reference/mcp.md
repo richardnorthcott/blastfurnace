@@ -52,7 +52,7 @@ do what the connection may not do itself.
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
 | `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 200 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 57 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
@@ -212,6 +212,7 @@ don't edit by hand.
 | `hand_off` | `{run, node}` | move a run to another node (a device id, or "here") | `agents` |  | yes | yes |
 | `node_runs` |  | Runs placed on this device that are waiting, under way, paused or waiting for approval |  | read-only | no | yes |
 | `acp_agents` | `{space?, node?, local?}` | ACP agents (Claude Code, Codex, Goose, … through their ACP adapters) that nodes offer: [{agent, runner: "acp:&lt;name>", node, node_name, space, account, accepting, active_runs}]; node is a device id or "here"; local reads this device's acp.json instead: {config, exists, agents, permissions, permission_timeout_secs, fs, terminal, repos} |  | read-only | yes | yes, without `local` |
+| `run_say` | `{run, text, now?}` | talk to an agent while it works (feature run.chat; who asked for the run, or a reviewer): a comment with a run_message card that its node hands the agent as its next turn when this one ends, or at once with now: true (cancelling the turn); also answers a question the agent ended its turn with (a run_question comment, the run waiting) -> {run, comment, now, waiting_question} |  |  | yes | yes |
 | `search` | `{query, space?, limit?}` |  |  | read-only | yes | yes |
 | `find` | `{query, space?, limit?, team?}` | search everything: posts, comments, code, tasks, runs, my memory, and (team) the Library, the team's memory and the calendar. Operators: kind:post\|comment\|code\|task\|run\|list\|library\|memory\|event, from:handle, in:space-id, in:#space-name, in:@handle (a direct message), before:/after:/on:YYYY-MM-DD, during:YYYY-MM or YYYY, has:file\|link\|image\|poll\|task\|pin, is:unread\|saved\|pinned\|thread\|mine, mentions:@handle (or me), "phrases", -word and -"phrase" (leave out), any: (match any word). Filters run on this device, so they work in encrypted spaces too (feature search 2) |  | read-only | yes | yes |
 | `reindex` |  | Rebuild this device's search index |  |  | no | yes |

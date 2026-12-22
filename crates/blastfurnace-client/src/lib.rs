@@ -183,6 +183,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
+    ("run.chat", 1),
     ("run.checks", 1),
     ("run.diff", 1),
     ("runs", 1),

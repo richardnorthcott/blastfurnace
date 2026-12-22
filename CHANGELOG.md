@@ -7,6 +7,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Talk to an agent while it works (`run.chat`)**: `run_say` sends an
+  ACP agent a message on its run; the node hands it over when the turn
+  ends, or at once with `now` (cancelling the turn). An agent that ends
+  its turn with a question posts it (`run_question` card) and its run
+  waits up to `question_timeout_secs` (default 30 minutes) for an
+  answer, which `run_say` gives.
+
 ## [0.9.5] - 2026-12-22
 
 ### Added
