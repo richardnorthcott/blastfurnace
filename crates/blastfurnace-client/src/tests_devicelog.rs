@@ -135,3 +135,103 @@ fn device_logs_approve_only_what_a_trusted_device_signed() {
     let acct = sess.account.clone();
     assert_eq!(dirv["logs"][&acct]["n"], 7, "{}", dirv["logs"]);
 }
+
+/// Verifying a person (`devices.verify`): the same safety number on both
+/// sides, QR links checked against the pinned log, statements reaching
+/// the account's other devices, and none the server forges.
+#[test]
+fn verifying_people_by_number_and_by_code() {
+    use blastfurnace_proto::devicelog::Verification;
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": PW}),
+        );
+    }
+    let ipad = client(&dir, "aiko-ipad");
+    ok(
+        &ipad,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": PW}),
+    );
+    let code = ok(&aiko, json!({"action": "device_recovery_code"}))["code"].clone();
+    ok(&ipad, json!({"action": "device_recover", "code": code}));
+
+    // Both see the same number; a different one isn't confirmed.
+    let a = ok(&aiko, json!({"action": "verify_show", "account": "ken"}));
+    let k = ok(&ken, json!({"action": "verify_show", "account": "aiko"}));
+    assert_eq!(a["number"], k["number"], "{a} {k}");
+    assert_eq!(a["person"]["verified"], false);
+    let e = err(
+        &aiko,
+        json!({"action": "verify_confirm", "account": "ken", "number": "00000 00000"}),
+    );
+    assert!(e.to_string().contains("isn't the safety number"), "{e}");
+    let v = ok(
+        &aiko,
+        json!({"action": "verify_confirm", "account": "ken", "number": a["number"]}),
+    );
+    assert_eq!(v["verified"], true, "{v}");
+    // Aiko's iPad takes the statement her Mac signed.
+    let p = ok(&ipad, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["verified"], true, "{p}");
+
+    // Ken's code, scanned: it matches.
+    let s = ok(&aiko, json!({"action": "verify_scan", "url": k["url"]}));
+    assert_eq!(s["scan"], "verified", "{s}");
+    assert!(
+        err(&aiko, json!({"action": "verify_scan", "url": a["url"]}))
+            .to_string()
+            .contains("your own code")
+    );
+
+    // A statement the server makes up isn't taken.
+    let host = blastfurnace_engine::Store::open(&sd.path().join("server.db"), &[9u8; 32]).unwrap();
+    let me = aiko.require_session().unwrap();
+    let kens = ken.require_session().unwrap();
+    let fake = blastfurnace_proto::DeviceKey::generate();
+    let forged = Verification {
+        v: 1,
+        owner: me.account.clone(),
+        by: fake.public().id(),
+        account: kens.account.clone(),
+        gen: 0,
+        n: 1,
+        head: "x".into(),
+        state: "cleared".into(),
+        ts: blastfurnace_proto::now_ms() + 60_000,
+    }
+    .sign(&fake)
+    .unwrap();
+    host.conn()
+        .execute(
+            "UPDATE srv_verifications SET json = ?1, ts = ?2 WHERE owner = ?3",
+            rusqlite::params![
+                serde_json::to_string(&forged).unwrap(),
+                forged.statement.ts,
+                me.account
+            ],
+        )
+        .unwrap();
+    let p = ok(&ipad, json!({"action": "people_keys", "account": "ken"}));
+    assert_eq!(p[0]["verified"], true, "{p}");
+
+    // Ken's device shows an entry the server keeps from Aiko: withheld.
+    ok(&ken, json!({"action": "device_recovery_code"}));
+    let k2 = ok(&ken, json!({"action": "verify_show", "account": "aiko"}));
+    host.conn()
+        .execute(
+            "DELETE FROM srv_device_logs WHERE account = ?1 AND n = (SELECT max(n) FROM srv_device_logs WHERE account = ?1)",
+            [&kens.account],
+        )
+        .unwrap();
+    let s = ok(&ipad, json!({"action": "verify_scan", "url": k2["url"]}));
+    assert_eq!(s["scan"], "withheld", "{s}");
+
+    // Cleared.
+    let v = ok(&aiko, json!({"action": "verify_clear", "account": "ken"}));
+    assert_eq!(v["verified"], false, "{v}");
+}

@@ -255,6 +255,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-device-log-v1` | the canonical bytes of a device log entry | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
+| `blastfurnace-verify-v1` | the canonical bytes of a verification statement | [protocol/onboarding.md](../protocol/onboarding.md#verifying-a-person-devicesverify) |
 | `blastfurnace-pair-v1` | the canonical bytes of a device pairing's approval | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
@@ -289,6 +290,7 @@ received.
 | `blastfurnace-thread-v1` | hashed into an anchor's thread hash | [§11.1](#111-thread-hash-and-leaf) |
 | `blastfurnace-device-log-head-v1` | hashed into a device log entry's head | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-recovery-key-v1` | hashed with a recovery code into its key's seed | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
+| `blastfurnace-safety-number-v1` | hashed into a safety number | [protocol/onboarding.md](../protocol/onboarding.md#verifying-a-person-devicesverify) |
 | `blastfurnace-skill-version-v1` | hashed into a skill version id | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
@@ -1699,8 +1701,8 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `coderabbit.cli`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`, `counter.reports`,
 `counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`,
-`devices.log`, `epics`, `events.rsvp`, `fields`, `files`,
-`files.browse`, `folders`, `forecourt`, `forge.auto_merge`,
+`devices.log`, `devices.verify`, `epics`, `events.rsvp`, `fields`,
+`files`, `files.browse`, `folders`, `forecourt`, `forge.auto_merge`,
 `forge.gitcafe`, `forge.merge`, `forge.priority`, `forge.queue`,
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
 `forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `integrations`,

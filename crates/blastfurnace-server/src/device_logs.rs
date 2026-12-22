@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS srv_device_logs(
     json TEXT NOT NULL,
     PRIMARY KEY(account, n)
 );
+CREATE TABLE IF NOT EXISTS srv_verifications(
+    owner TEXT NOT NULL,
+    account TEXT NOT NULL,
+    json TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    PRIMARY KEY(owner, account)
+);
 CREATE TABLE IF NOT EXISTS srv_log_recoveries(
     account TEXT PRIMARY KEY,
     json TEXT NOT NULL,
@@ -358,6 +365,62 @@ async fn r_mine(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     Ok(Json(out))
 }
 
+/// `GET /v1/verifications`: your own signed statements about who you
+/// verified (feature `devices.verify`), for your other devices.
+async fn r_verifications(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let out = blocking(move || {
+        srv.with_store(|s| {
+            let mut q = s
+                .conn()
+                .prepare("SELECT json FROM srv_verifications WHERE owner = ?1 ORDER BY account")?;
+            let v = q
+                .query_map([&a.account], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let v: Vec<Value> = v
+                .iter()
+                .filter_map(|j| serde_json::from_str(j).ok())
+                .collect();
+            Ok(json!({"verifications": v}))
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// `PUT /v1/verifications {statement, sig}`: keep one, signed by this
+/// device; a newer one for the same person replaces it.
+async fn r_put_verification(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<Value>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    let sv: devicelog::SignedVerification = serde_json::from_value(b)
+        .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid: {statement, sig}".into()))?;
+    let out = blocking(move || {
+        srv.with_store(|s| {
+            let st = &sv.statement;
+            ensure!(
+                st.owner == a.account && st.by == a.device,
+                "forbidden: only your own statements, signed by this device"
+            );
+            let k = key_in_directory(s, &a.account, &a.device)?
+                .context("this device isn't in the directory")?;
+            sv.check(&k).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
+            let n = s.conn().execute(
+                "INSERT INTO srv_verifications(owner, account, json, ts) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(owner, account) DO UPDATE SET json = excluded.json, ts = excluded.ts
+                 WHERE excluded.ts > srv_verifications.ts",
+                params![a.account, st.account, serde_json::to_string(&sv)?, st.ts],
+            )?;
+            Ok(json!({"kept": n > 0}))
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/device_logs", post(r_append))
@@ -365,4 +428,8 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/device_logs/mine", post(r_mine))
         .route("/v1/device_logs/recover", post(r_recover))
         .route("/v1/device_logs/recover/cancel", post(r_cancel))
+        .route(
+            "/v1/verifications",
+            axum::routing::get(r_verifications).put(r_put_verification),
+        )
 }

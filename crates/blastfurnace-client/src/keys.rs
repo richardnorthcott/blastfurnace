@@ -10,7 +10,7 @@
 
 use crate::{Client, Session};
 use anyhow::{ensure, Context, Result};
-use blastfurnace_proto::devicelog::{self, Role, Signed};
+use blastfurnace_proto::devicelog::{self, Role, Signed, SignedVerification, Verification};
 use blastfurnace_proto::PublicDeviceKey;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS key_logs(account TEXT NOT NULL, n INTEGER NOT NULL, j
 -- state: ok, changed (started again; not added until accepted), conflict
 -- (the server showed a log that isn't an extension of ours).
 CREATE TABLE IF NOT EXISTS key_state(account TEXT PRIMARY KEY, state TEXT NOT NULL, gen INTEGER NOT NULL, n INTEGER NOT NULL, head TEXT NOT NULL, accepted_gen INTEGER NOT NULL, note TEXT);
+-- Whom this account verified (devices.verify): the newest statement.
+CREATE TABLE IF NOT EXISTS key_verified(account TEXT PRIMARY KEY, gen INTEGER NOT NULL, n INTEGER NOT NULL, head TEXT NOT NULL, state TEXT NOT NULL, ts INTEGER NOT NULL, json TEXT NOT NULL);
 -- Devices the pinned logs trust now.
 CREATE TABLE IF NOT EXISTS key_trust(device TEXT PRIMARY KEY, account TEXT NOT NULL);
 ";
@@ -258,9 +260,14 @@ fn person(c: &Client, account: &str) -> Result<Value> {
         .map(|d| d.id.clone())
         .collect();
     Ok(match p {
-        None => json!({"account": account, "handle": handle, "state": "none", "unapproved": []}),
-        Some(p) => json!({"account": account, "handle": handle, "state": p.state,
-            "log": {"gen": p.gen, "n": p.n, "head": p.head}, "unapproved": unapproved, "note": p.note}),
+        None => {
+            json!({"account": account, "handle": handle, "state": "none", "verified": false, "unapproved": []})
+        }
+        Some(p) => {
+            let verified = p.state != "conflict" && verified_gen(c, account)? == Some(p.gen);
+            json!({"account": account, "handle": handle, "state": p.state, "verified": verified,
+                "log": {"gen": p.gen, "n": p.n, "head": p.head}, "unapproved": unapproved, "note": p.note})
+        }
     })
 }
 
@@ -269,6 +276,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
     match action {
         "people_keys" => {
             let _ = c.refresh_directory(&sess);
+            let _ = pull_verifications(c, &sess);
             let accounts: Vec<String> = if let Some(sp) = r["space"].as_str() {
                 c.with_store(|s| {
                     let mut q = s
@@ -324,6 +332,197 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             })?;
             person(c, &account)
         }
+        "verify_show" => {
+            let _ = c.refresh_directory(&sess);
+            let account = c.account_id(
+                r["account"]
+                    .as_str()
+                    .context("invalid: account is required")?,
+            )?;
+            let mine = pin(c, &sess.account)?
+                .filter(|p| p.n > 0)
+                .context("invalid: your device log hasn't started (device_log_start)")?;
+            let url =
+                devicelog::verify_url(&sess.server, &sess.account, mine.gen, mine.n, &mine.head);
+            let number = number_with(c, &sess, &account)?;
+            let _ = pull_verifications(c, &sess);
+            Ok(json!({"url": url, "number": number, "person": person(c, &account)?}))
+        }
+        "verify_scan" => {
+            let l = devicelog::parse_verify_url(
+                r["url"].as_str().context("invalid: url is required")?,
+            )?;
+            ensure!(
+                l.server.trim_end_matches('/') == sess.server.trim_end_matches('/'),
+                "invalid: that person is on another server ({})",
+                l.server
+            );
+            ensure!(l.account != sess.account, "invalid: that's your own code");
+            let _ = c.refresh_directory(&sess);
+            let p = pin(c, &l.account)?.context("not found: no device log of theirs here")?;
+            let state = if p.state == "conflict" {
+                "mismatch"
+            } else if p.n < l.n {
+                // Their device shows entries the server hasn't given us.
+                "withheld"
+            } else {
+                let log = stored(c, &l.account)?;
+                let e = log.iter().find(|e| e.entry.n + 1 == l.n);
+                match e {
+                    Some(e) if e.entry.head()? == l.head && e.entry.gen == l.gen => "verified",
+                    _ => "mismatch",
+                }
+            };
+            match state {
+                "verified" => {
+                    record(c, &sess, &l.account, "verified")?;
+                }
+                "mismatch" => {
+                    set_conflict(c, &l.account, "their own device showed another log")?;
+                }
+                _ => {
+                    let _ = c.security_warning(&format!(
+                        "{}'s device shows a longer device log than the server gave this device",
+                        l.account
+                    ));
+                }
+            }
+            let mut v = person(c, &l.account)?;
+            v["scan"] = json!(state);
+            Ok(v)
+        }
+        "verify_confirm" => {
+            let account = c.account_id(
+                r["account"]
+                    .as_str()
+                    .context("invalid: account is required")?,
+            )?;
+            let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+            let number = number_with(c, &sess, &account)?;
+            ensure!(
+                digits(r["number"].as_str().context("invalid: number is required")?) == digits(&number),
+                "forbidden: that isn't the safety number this device shows; if the two differ, don't confirm"
+            );
+            record(c, &sess, &account, "verified")?;
+            person(c, &account)
+        }
+        "verify_clear" => {
+            let account = c.account_id(
+                r["account"]
+                    .as_str()
+                    .context("invalid: account is required")?,
+            )?;
+            record(c, &sess, &account, "cleared")?;
+            person(c, &account)
+        }
         a => anyhow::bail!("unknown action {a}"),
     }
+}
+
+/// The safety number of this account and `account`.
+fn number_with(c: &Client, sess: &Session, account: &str) -> Result<String> {
+    let mine = devicelog::start_head(&stored(c, &sess.account)?)
+        .context("invalid: your device log hasn't started (device_log_start)")?;
+    let p = pin(c, account)?.context("not found: they have no device log")?;
+    ensure!(
+        p.state != "conflict",
+        "conflict: their device log is in conflict"
+    );
+    let theirs = devicelog::start_head(&stored(c, account)?)
+        .context("not found: they have no device log")?;
+    Ok(devicelog::safety_number(
+        (&sess.account, &mine),
+        (account, &theirs),
+    ))
+}
+
+/// The generation of `account`'s log this account verified, if it did.
+fn verified_gen(c: &Client, account: &str) -> Result<Option<u64>> {
+    c.with_store(|s| {
+        Ok(s.conn()
+            .query_row(
+                "SELECT gen FROM key_verified WHERE account = ?1 AND state = 'verified'",
+                [account],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|g| g as u64))
+    })
+}
+
+fn keep(c: &Client, sv: &SignedVerification) -> Result<bool> {
+    let st = &sv.statement;
+    c.with_store(|s| {
+        let n = s.conn().execute(
+            "INSERT INTO key_verified(account, gen, n, head, state, ts, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(account) DO UPDATE SET gen = excluded.gen, n = excluded.n, head = excluded.head,
+               state = excluded.state, ts = excluded.ts, json = excluded.json
+             WHERE excluded.ts > key_verified.ts",
+            params![st.account, st.gen as i64, st.n as i64, st.head, st.state, st.ts, serde_json::to_string(sv)?],
+        )?;
+        Ok(n > 0)
+    })
+}
+
+/// Signs a statement about `account`'s log as pinned here, keeps it and
+/// hands it to the server for this account's other devices.
+fn record(c: &Client, sess: &Session, account: &str, state: &str) -> Result<()> {
+    let p = pin(c, account)?.context("not found: no device log of theirs here")?;
+    let sv = Verification {
+        v: 1,
+        owner: sess.account.clone(),
+        by: sess.device.clone(),
+        account: account.to_string(),
+        gen: p.gen,
+        n: p.n,
+        head: p.head,
+        state: state.into(),
+        ts: blastfurnace_proto::now_ms(),
+    }
+    .sign(&c.device_key()?)?;
+    keep(c, &sv)?;
+    c.put(sess, "/v1/verifications", &json!(sv))?;
+    Ok(())
+}
+
+/// Takes statements from this account's other devices: only those signed
+/// by a device this account's own log trusts.
+fn pull_verifications(c: &Client, sess: &Session) -> Result<()> {
+    let v = c.get(
+        sess,
+        "/v1/verifications",
+        std::time::Duration::from_secs(20),
+    )?;
+    for s in v["verifications"].as_array().into_iter().flatten() {
+        let Ok(sv) = serde_json::from_value::<SignedVerification>(s.clone()) else {
+            continue;
+        };
+        let st = &sv.statement;
+        if st.owner != sess.account {
+            continue;
+        }
+        let trusted = c.with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT 1 FROM key_trust WHERE device = ?1 AND account = ?2",
+                    params![st.by, sess.account],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        })?;
+        let key = key_of(c)(&st.by);
+        match key {
+            Some(k) if trusted && sv.check(&k).is_ok() => {
+                keep(c, &sv)?;
+            }
+            _ => {
+                let _ = c.security_warning(&format!(
+                    "a verification statement about {} wasn't signed by one of your approved devices",
+                    st.account
+                ));
+            }
+        }
+    }
+    Ok(())
 }

@@ -360,9 +360,40 @@ state, this}]}`), `device_log_start`, `device_recovery_code`,
 `device_recover`, `device_recover_cancel`, `device_history {account?}`.
 
 Clients pin each person's log and keep unapproved devices out of
-encrypted spaces ([e2ee.md](e2ee.md)). Not yet built (planned): comparing
-heads inside encrypted messages, verifying a person by QR code or safety
-number, notices, and high-security spaces.
+encrypted spaces ([e2ee.md](e2ee.md)).
+
+### Verifying a person (`devices.verify`)
+
+Two ways, both against the log as this device pinned it:
+
+- **QR code.** `verify_show {account}` answers this account's own link,
+  `blastfurnace://verify?s=<server>&a=<account>&g=<gen>&n=<n>&h=<head>`
+  (`n` the log's length, `h` the head of entry `n − 1`). The other person
+  scans it with `verify_scan {url}`: their copy of entry `n − 1` must have
+  head `h` → `verified`; another head → `mismatch` (the person goes into
+  `conflict`); a longer log than theirs → `withheld` (the server kept
+  entries from them). This also shows a hidden revocation.
+- **Safety number.** `verify_show` also answers 60 digits in 12 groups of
+  five: SHA-512 of `blastfurnace-safety-number-v1`, a zero byte, and the
+  two (account id, head of the current `root` or `recover` entry) pairs,
+  sorted by account id, each string with a 4-byte big-endian length; each
+  of the first 12 five-byte groups, mod 100000. It doesn't change when
+  devices come and go. Both read it aloud and confirm with
+  `verify_confirm {account, number}`, which refuses another number.
+
+A verification is a statement `{v: 1, owner, by, account, gen, n, head,
+state: verified|cleared, ts}`, signed with context
+`blastfurnace-verify-v1` by the device that made it. `PUT
+/v1/verifications {statement, sig}` keeps it on the server (only your own,
+signed by the device sending it; a newer `ts` replaces) and `GET
+/v1/verifications` hands yours to your other devices, which take one only
+when its `by` is approved in your own log. A person counts as verified
+while the statement's `gen` is their log's current one and they aren't in
+`conflict`: starting again (`recover`) resets it, adding devices doesn't.
+`verify_clear {account}` forgets it. `people_keys` answers `verified`.
+
+Not yet built (planned): comparing heads inside encrypted messages,
+notices, and high-security spaces.
 
 ## A repository that names its server
 

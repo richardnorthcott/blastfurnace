@@ -128,6 +128,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter.widget", 1),
     ("dashboard", 1),
     ("devices.log", 1),
+    ("devices.verify", 1),
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),

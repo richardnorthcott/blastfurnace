@@ -22,6 +22,11 @@ All notable changes are recorded here. The format follows
   the person in `conflict` and holds sealing; one started again waits for
   `keys_accept`. New client actions `people_keys` and `keys_accept`. See
   `docs/protocol/e2ee.md`.
+- **Verifying a person (`devices.verify`)**: by QR code (`verify_show`,
+  `verify_scan`, which also finds a withheld revocation) or by a 60-digit
+  safety number (`verify_confirm`); signed statements in
+  `/v1/verifications` reach your other devices; `verify_clear`.
+  `people_keys` answers `verified`.
 
 ## [0.9.6] - 2026-12-22
 

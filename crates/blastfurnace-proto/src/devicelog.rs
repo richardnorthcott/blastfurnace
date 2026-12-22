@@ -412,10 +412,215 @@ pub fn replay(
     Ok(st)
 }
 
+// MARK: verifying a person (feature `devices.verify`)
+
+/// Signature context of a verification statement.
+pub const VERIFY_CTX: &[u8] = b"blastfurnace-verify-v1";
+const SAFETY_LABEL: &str = "blastfurnace-safety-number-v1";
+
+/// The safety number two people compare: 60 digits in 12 groups of five.
+/// Made from each account id and the head of its log's current start
+/// (`root` or `recover`), so it stays the same while devices come and go,
+/// and changes when either starts again.
+pub fn safety_number(a: (&str, &str), b: (&str, &str)) -> String {
+    let mut pairs = [a, b];
+    pairs.sort();
+    let mut h = Sha512::new();
+    h.update(SAFETY_LABEL.as_bytes());
+    h.update([0]);
+    for (acct, head) in pairs {
+        for part in [acct, head] {
+            h.update((part.len() as u32).to_be_bytes());
+            h.update(part.as_bytes());
+        }
+    }
+    let d = h.finalize();
+    (0..12)
+        .map(|i| {
+            let v = d[i * 5..i * 5 + 5]
+                .iter()
+                .fold(0u64, |acc, b| (acc << 8) | *b as u64);
+            format!("{:05}", v % 100_000)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The head of the entry that started a log's current generation.
+pub fn start_head(log: &[Signed]) -> Option<String> {
+    log.iter()
+        .rev()
+        .find(|s| matches!(s.entry.kind, Kind::Root | Kind::Recover))
+        .and_then(|s| s.entry.head().ok())
+}
+
+/// `blastfurnace://verify?s=<server>&a=<account>&g=<gen>&n=<n>&h=<head>`:
+/// what a person's QR code holds. `n` is the log's length and `h` the head
+/// of entry `n - 1`.
+pub fn verify_url(server: &str, account: &str, gen: u64, n: u64, head: &str) -> String {
+    let enc = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    format!(
+        "blastfurnace://verify?s={}&a={}&g={gen}&n={n}&h={}",
+        enc(server),
+        enc(account),
+        enc(head)
+    )
+}
+
+/// A scanned verify link's parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyLink {
+    pub server: String,
+    pub account: String,
+    pub gen: u64,
+    pub n: u64,
+    pub head: String,
+}
+
+pub fn parse_verify_url(url: &str) -> Result<VerifyLink> {
+    let q = url
+        .strip_prefix("blastfurnace://verify?")
+        .context("invalid: not a blastfurnace://verify link")?;
+    let dec = |s: &str| -> String {
+        let b = s.as_bytes();
+        let mut out = vec![];
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let mut m = BTreeMap::new();
+    for kv in q.split('&') {
+        if let Some((k, v)) = kv.split_once('=') {
+            m.insert(k, dec(v));
+        }
+    }
+    let get = |k: &str| {
+        m.get(k)
+            .cloned()
+            .with_context(|| format!("invalid: the link has no {k}"))
+    };
+    Ok(VerifyLink {
+        server: get("s")?,
+        account: get("a")?,
+        gen: get("g")?.parse().context("invalid: g")?,
+        n: get("n")?.parse().context("invalid: n")?,
+        head: get("h")?,
+    })
+}
+
+/// That `owner` verified `account`'s log as it was at (`gen`, `n`, `head`),
+/// or cleared it; signed by one of the owner's devices (`by`) so their
+/// other devices take it, and the server keeping it can't forge one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verification {
+    pub v: u8,
+    pub owner: String,
+    pub by: String,
+    pub account: String,
+    pub gen: u64,
+    pub n: u64,
+    pub head: String,
+    /// `verified` or `cleared`.
+    pub state: String,
+    pub ts: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedVerification {
+    pub statement: Verification,
+    pub sig: String,
+}
+
+impl Verification {
+    pub fn sign(self, key: &crate::DeviceKey) -> Result<SignedVerification> {
+        let bytes = canonical::to_vec(&serde_json::to_value(&self)?);
+        Ok(SignedVerification {
+            sig: b64(&key.sign(VERIFY_CTX, &bytes)),
+            statement: self,
+        })
+    }
+}
+
+impl SignedVerification {
+    /// Checks the signature with the key of `statement.by`.
+    pub fn check(&self, key: &PublicDeviceKey) -> Result<()> {
+        ensure!(self.statement.v == 1, "unknown verification version");
+        ensure!(key.id() == self.statement.by, "signed by another device");
+        ensure!(
+            matches!(self.statement.state.as_str(), "verified" | "cleared"),
+            "unknown verification state"
+        );
+        let bytes = canonical::to_vec(&serde_json::to_value(&self.statement)?);
+        key.verify(VERIFY_CTX, &bytes, &unb64(&self.sig)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::DeviceKey;
+
+    #[test]
+    fn safety_numbers_and_verify_links() {
+        let n = safety_number(("a_1", "h1"), ("a_2", "h2"));
+        assert_eq!(n, safety_number(("a_2", "h2"), ("a_1", "h1")));
+        assert_eq!(n.len(), 12 * 5 + 11);
+        assert!(n
+            .split(' ')
+            .all(|g| g.len() == 5 && g.bytes().all(|b| b.is_ascii_digit())));
+        assert_ne!(n, safety_number(("a_1", "h1"), ("a_2", "h3")));
+        let u = verify_url("https://bf.example.com", "a_1", 2, 7, "ab-_c");
+        let l = parse_verify_url(&u).unwrap();
+        assert_eq!(
+            l,
+            VerifyLink {
+                server: "https://bf.example.com".into(),
+                account: "a_1".into(),
+                gen: 2,
+                n: 7,
+                head: "ab-_c".into()
+            }
+        );
+        assert!(parse_verify_url("blastfurnace://pair?x=1").is_err());
+        let k = DeviceKey::generate();
+        let s = Verification {
+            v: 1,
+            owner: "a_1".into(),
+            by: k.public().id(),
+            account: "a_2".into(),
+            gen: 0,
+            n: 3,
+            head: "h".into(),
+            state: "verified".into(),
+            ts: 1,
+        }
+        .sign(&k)
+        .unwrap();
+        s.check(&k.public()).unwrap();
+        let mut bad = s.clone();
+        bad.statement.n = 4;
+        assert!(bad.check(&k.public()).is_err());
+        assert!(s.check(&DeviceKey::generate().public()).is_err());
+    }
 
     fn entry(st: &State, kind: Kind, device: &PublicDeviceKey, by: &str, basis: Basis) -> Entry {
         Entry {

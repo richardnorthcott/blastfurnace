@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 202 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 203 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -68,8 +68,8 @@ do what the connection may not do itself.
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
-| `account` | Sign in or out, change devices and invite people | denied | 38 |
-| `person` | Answer in a person's place | denied | 26 |
+| `account` | Sign in or out, change devices and invite people | denied | 41 |
+| `person` | Answer in a person's place | denied | 29 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -87,6 +87,7 @@ don't edit by hand.
 | `session_info` |  | This device's session: {kind: web\|app\|agent\|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?} |  | read-only | no | yes |
 | `device_history` | `{account?}` | a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]} |  | read-only | no | yes |
 | `people_keys` | `{account? or space?}` | people's device logs as this device pinned them (feature devices.log) -> [{account, handle, state: none\|ok\|changed\|conflict, log?: {gen, n, head}, unapproved: [device], note?}]. Only approved devices go into encrypted spaces; changed (they started again) and conflict (the server showed a log that isn't an extension of the one here) keep all their devices out |  | read-only | no | yes |
+| `verify_show` | `{account}` | what to compare with a person to verify them (feature devices.verify) -> {url: your own blastfurnace://verify link for a QR code, number: the safety number of you two (60 digits), person: as people_keys} |  | read-only | no | yes |
 | `sync` | `{wait?}` | send queued changes and fetch new ones |  |  | yes | yes |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused |  | read-only | no | yes |
 | `retry` |  | Try refused changes again |  |  | no | yes |
@@ -629,6 +630,7 @@ A `tools/call` for one answers "no tool called …".
 `teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
 `terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
 `terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
-`tool_update`, `unlock`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
+`tool_update`, `unlock`, `verify_clear`, `verify_confirm`,
+`verify_scan`, `voice_settings`, `weld_accept`, `weld_decline`,
+`weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

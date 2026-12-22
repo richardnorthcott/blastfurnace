@@ -57,6 +57,10 @@ pub const ACTIONS: &[Action] = &[
     ("device_history", "{account?}: a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]}", &[Cap::ReadMessages]),
     ("people_keys", "{account? or space?}: people's device logs as this device pinned them (feature devices.log) -> [{account, handle, state: none|ok|changed|conflict, log?: {gen, n, head}, unapproved: [device], note?}]. Only approved devices go into encrypted spaces; changed (they started again) and conflict (the server showed a log that isn't an extension of the one here) keep all their devices out", &[Cap::ReadMessages]),
     ("keys_accept", "{account, head}: accept a person's log that started again (state changed), with the head shown; never clears conflict -> as people_keys, one person", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("verify_show", "{account}: what to compare with a person to verify them (feature devices.verify) -> {url: your own blastfurnace://verify link for a QR code, number: the safety number of you two (60 digits), person: as people_keys}", &[Cap::ReadMessages]),
+    ("verify_scan", "{url}: a person's verify link from their QR code, checked against their log as this device pinned it -> as people_keys, with scan: verified|mismatch|withheld. mismatch puts them in conflict; withheld means their device shows entries the server didn't give this one", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("verify_confirm", "{account, number}: you compared the safety number with them and it matched; refused when it isn't the number this device shows -> as people_keys", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("verify_clear", "{account}: forget that you verified them -> as people_keys", &[Cap::ManageAccount, Cap::PersonsDecision]),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
@@ -4508,7 +4512,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         a @ ("device_trust" | "device_log_start" | "device_recovery_code" | "device_recover"
         | "device_recover_cancel" | "device_history") => crate::devicetrust::action(c, a, r),
-        a @ ("people_keys" | "keys_accept") => crate::keys::action(c, a, r),
+        a @ ("people_keys" | "keys_accept" | "verify_show" | "verify_scan" | "verify_confirm"
+        | "verify_clear") => crate::keys::action(c, a, r),
         "change_password" => {
             let sess = c.require_session()?;
             let out = c.post(&sess, "/v1/password", &json!({ "old": s(r, "old")?, "new": s(r, "new")? }))?;
