@@ -7,6 +7,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **High-security spaces (`e2ee.high_security`)**: an encrypted space that
+  admits a device only when its owner's device log approves it and a space
+  admin vouched for that member (`member_verify` event, after verifying
+  them). Turned on at creation or with `space_security`; it can't be turned
+  off. New events `space_high_security` and `member_verify`; engine
+  migration 28; client actions `space_security` and `member_verify`;
+  `e2ee_status` answers `high_security`. See `docs/protocol/e2ee.md`.
+
 ## [0.9.7] - 2026-12-22
 
 ### Added

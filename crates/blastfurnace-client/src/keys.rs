@@ -247,6 +247,111 @@ pub(crate) fn excluded(c: &Client, account: &str, device: &str) -> Option<String
     }
 }
 
+/// Whether a space is high-security (`e2ee.high_security`).
+pub(crate) fn high_security(c: &Client, space: &str) -> bool {
+    c.with_store(|s| {
+        Ok(s.conn()
+            .query_row(
+                "SELECT high_security FROM spaces WHERE id = ?1",
+                [space],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    })
+    .unwrap_or(false)
+}
+
+/// Why `account`'s log doesn't qualify in high-security `space`: an admin
+/// must have vouched (`member_verify`) for the log's current generation
+/// with a head that is in our own copy (the creator needs no one's).
+fn vouch_problem(c: &Client, space: &str, account: &str) -> Option<String> {
+    let p = match pin(c, account) {
+        Ok(Some(p)) if p.n > 0 => p,
+        _ => {
+            return Some(format!(
+                "{account} has no device log; a high-security space needs one"
+            ))
+        }
+    };
+    let row: Option<(String, i64, i64, String)> = c
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT (SELECT created_by FROM spaces WHERE id = ?1),
+                            k.gen, k.n, k.head FROM member_keys k WHERE k.space = ?1 AND k.account = ?2",
+                    params![space, account],
+                    |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?)
+        })
+        .ok()?;
+    let creator: Option<String> = c
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT created_by FROM spaces WHERE id = ?1",
+                    [space],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+        .ok()?;
+    if creator.as_deref() == Some(account) {
+        return None;
+    }
+    let Some((_, gen, n, head)) = row else {
+        return Some(format!(
+            "no space admin has vouched for {account} yet (member_verify)"
+        ));
+    };
+    if gen as u64 != p.gen {
+        return Some(format!(
+            "{account} started their device log again; an admin must vouch for them again"
+        ));
+    }
+    let ours = stored(c, account)
+        .ok()?
+        .into_iter()
+        .find(|e| e.entry.n + 1 == n as u64)
+        .and_then(|e| e.entry.head().ok());
+    if ours.as_deref() != Some(head.as_str()) {
+        return Some(format!(
+            "the log an admin vouched for isn't {account}'s log as this device has it"
+        ));
+    }
+    None
+}
+
+/// Why `device` of `account` may not be a leaf of `space`'s group, if it
+/// may not: as [`excluded`], and in a high-security space also when its
+/// account has no log or no admin vouched for it.
+pub(crate) fn out_of(c: &Client, space: &str, account: &str, device: &str) -> Option<String> {
+    if let Some(w) = excluded(c, account, device) {
+        return Some(w);
+    }
+    if !high_security(c, space) {
+        return None;
+    }
+    if let Some(w) = vouch_problem(c, space, account) {
+        return Some(w);
+    }
+    // With a log, every device must be approved in it.
+    let ok = c
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT 1 FROM key_trust WHERE device = ?1 AND account = ?2",
+                    params![device, account],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+        })
+        .unwrap_or(false);
+    (!ok).then(|| format!("device {device} isn't approved in its owner's device log"))
+}
+
 fn person(c: &Client, account: &str) -> Result<Value> {
     let handle = c
         .with_store(|s| s.account(account))?
@@ -331,6 +436,68 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 Ok(())
             })?;
             person(c, &account)
+        }
+        "member_verify" => {
+            let space = r["space"].as_str().context("invalid: space is required")?;
+            let account = c.account_id(
+                r["account"]
+                    .as_str()
+                    .context("invalid: account is required")?,
+            )?;
+            vouch(c, &sess, space, &account)?;
+            Ok(json!({"space": space, "account": account, "vouched": true}))
+        }
+        "space_security" => {
+            let space = r["space"].as_str().context("invalid: space is required")?;
+            ensure!(
+                r["high_security"].as_bool() == Some(true),
+                "invalid: high_security: true (it can't be turned off)"
+            );
+            let _ = c.refresh_directory(&sess);
+            let _ = pull_verifications(c, &sess);
+            let members: Vec<String> = c.with_store(|s| {
+                let mut q = s
+                    .conn()
+                    .prepare("SELECT account FROM members WHERE space = ?1 ORDER BY account")?;
+                let v = q
+                    .query_map([space], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(v)
+            })?;
+            let creator: Option<String> = c.with_store(|s| {
+                Ok(s.conn()
+                    .query_row(
+                        "SELECT created_by FROM spaces WHERE id = ?1",
+                        [space],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })?;
+            let mut missing = vec![];
+            let mut to_vouch = vec![];
+            for a in &members {
+                let p = person(c, a)?;
+                if p["state"] == "none" {
+                    missing
+                        .push(json!({"account": a, "handle": p["handle"], "why": "no device log"}));
+                } else if creator.as_deref() == Some(a.as_str()) || *a == sess.account {
+                    to_vouch.push(a.clone());
+                } else if p["verified"] != true {
+                    missing.push(json!({"account": a, "handle": p["handle"], "why": "you haven't verified them"}));
+                } else {
+                    to_vouch.push(a.clone());
+                }
+            }
+            if !missing.is_empty() || r["check"].as_bool() == Some(true) {
+                return Ok(json!({"ready": missing.is_empty(), "missing": missing}));
+            }
+            for a in &to_vouch {
+                if creator.as_deref() != Some(a.as_str()) {
+                    vouch(c, &sess, space, a)?;
+                }
+            }
+            c.submit_now(space, blastfurnace_proto::Op::SpaceHighSecurity {})?;
+            Ok(json!({"ready": true, "missing": [], "high_security": true}))
         }
         "verify_show" => {
             let _ = c.refresh_directory(&sess);
@@ -417,6 +584,34 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         }
         a => anyhow::bail!("unknown action {a}"),
     }
+}
+
+/// Signs `account`'s log into `space` as this device pinned it: only a
+/// person this account verified (or itself).
+fn vouch(c: &Client, sess: &Session, space: &str, account: &str) -> Result<()> {
+    let _ = c.refresh_directory(sess);
+    let _ = pull_verifications(c, sess);
+    let p = pin(c, account)?
+        .filter(|p| p.n > 0)
+        .context("invalid: they have no device log")?;
+    ensure!(
+        p.state != "conflict",
+        "conflict: their device log is in conflict"
+    );
+    ensure!(
+        account == sess.account || verified_gen(c, account)? == Some(p.gen),
+        "forbidden: verify them first (verify_show, verify_scan or verify_confirm)"
+    );
+    c.submit_now(
+        space,
+        blastfurnace_proto::Op::MemberVerify {
+            account: account.to_string(),
+            gen: p.gen,
+            n: p.n,
+            head: p.head,
+        },
+    )?;
+    Ok(())
 }
 
 /// The safety number of this account and `account`.

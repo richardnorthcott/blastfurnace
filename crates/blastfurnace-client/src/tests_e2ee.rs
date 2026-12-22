@@ -766,3 +766,140 @@ fn only_devices_their_owners_approved_read_encrypted_spaces() {
         last_warning(&aiko)
     );
 }
+
+/// High-security spaces (`e2ee.high_security`): turned on only when the
+/// admin verified every member; then a device joins only when its owner's
+/// log approves it and an admin vouched for that log.
+#[test]
+fn high_security_spaces_admit_only_vouched_members() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let [aiko, ken, mia, bo] = ["aiko", "ken", "mia", "bo"].map(|h| {
+        let c = client(&dir, h);
+        ok(
+            &c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
+        );
+        c
+    });
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Board", "kind": "closed", "e2ee": true}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for h in ["ken", "mia"] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h}),
+        );
+    }
+    ok(&aiko, json!({"action": "sync"}));
+    let status = || ok(&aiko, json!({"action": "e2ee_status", "space": space}));
+    assert_eq!(status()["devices"], 3);
+
+    // Not until Aiko has verified everyone.
+    let r = ok(
+        &aiko,
+        json!({"action": "space_security", "space": space, "high_security": true}),
+    );
+    assert_eq!(r["ready"], false, "{r}");
+    assert_eq!(r["missing"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(status()["high_security"], false);
+    let verify = |who: &str| {
+        let n = ok(&aiko, json!({"action": "verify_show", "account": who}))["number"].clone();
+        ok(
+            &aiko,
+            json!({"action": "verify_confirm", "account": who, "number": n}),
+        );
+    };
+    verify("ken");
+    verify("mia");
+    let r = ok(
+        &aiko,
+        json!({"action": "space_security", "space": space, "high_security": true}),
+    );
+    assert_eq!(r["high_security"], true, "{r}");
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["high_security"], true);
+    assert_eq!(status()["devices"], 3, "{}", status());
+    ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Merger", "body": SECRET}),
+    );
+    wait("Ken reads it", || sees(&ken, &space, "Merger"));
+
+    // Ken's laptop, approved in his log, comes in: he was vouched for.
+    let ken2 = client(&dir, "ken-laptop");
+    ok(
+        &ken2,
+        json!({"action": "sign_in", "server": url, "handle": "ken", "password": "correct horse battery"}),
+    );
+    approve(&ken, &ken2);
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["devices"], 4, "{}", status());
+
+    // Bo joins the space, but nobody vouched for him: he stays out.
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "bo"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["devices"], 4, "{}", status());
+    let e = err(
+        &aiko,
+        json!({"action": "member_verify", "space": space, "account": "bo"}),
+    );
+    assert!(e.to_string().contains("verify them first"), "{e}");
+    verify("bo");
+    ok(
+        &aiko,
+        json!({"action": "member_verify", "space": space, "account": "bo"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(status()["devices"], 5, "{}", status());
+    wait("Bo joins", || {
+        let _ = bo.sync(0);
+        ok(&bo, json!({"action": "e2ee_status", "space": space}))["joined"] == true
+    });
+
+    // A vouch this device doesn't have (as if the host made one up, or
+    // dropped one): sealing waits.
+    let mias = mia.require_session().unwrap();
+    aiko.with_store(|s| {
+        Ok(s.conn().execute(
+            "DELETE FROM member_keys WHERE space = ?1 AND account = ?2",
+            [&space, &mias.account],
+        )?)
+    })
+    .unwrap();
+    let me = aiko.require_session().unwrap();
+    let plain = blastfurnace_proto::Event::new(
+        &space,
+        &me.account,
+        &me.device,
+        blastfurnace_proto::Op::PostCreate {
+            post: "p_hs".into(),
+            title: "Plan".into(),
+            body: SECRET.into(),
+            post_type: Default::default(),
+            no_bump: false,
+            card: None,
+        },
+    )
+    .sign(&aiko.device_key().unwrap());
+    let e = aiko.e2ee_seal(&plain).unwrap_err().to_string();
+    assert!(e.starts_with("e2ee_wait") && e.contains("vouched"), "{e}");
+    // Only a space admin vouches.
+    let n = ok(&ken, json!({"action": "verify_show", "account": "bo"}))["number"].clone();
+    ok(
+        &ken,
+        json!({"action": "verify_confirm", "account": "bo", "number": n}),
+    );
+    let e = err(
+        &ken,
+        json!({"action": "member_verify", "space": space, "account": "bo"}),
+    );
+    assert!(e.to_string().contains("admins"), "{e}");
+}

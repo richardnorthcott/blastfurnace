@@ -789,6 +789,27 @@ CREATE TABLE task_rules(
     r#"
 ALTER TABLE nodes ADD COLUMN terminals TEXT;
 "#,
+    // 28: high-security spaces (`e2ee.high_security`): the flag, the logs
+    // admins vouched for, and (filled by a host only) which devices each
+    // account's device log approves now.
+    r#"
+ALTER TABLE spaces ADD COLUMN high_security INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE member_keys(
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    gen INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    by TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(space, account)
+);
+CREATE TABLE device_trust(
+    device TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    gen INTEGER NOT NULL
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

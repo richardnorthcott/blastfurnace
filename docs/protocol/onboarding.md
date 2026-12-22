@@ -392,8 +392,8 @@ while the statement's `gen` is their log's current one and they aren't in
 `conflict`: starting again (`recover`) resets it, adding devices doesn't.
 `verify_clear {account}` forgets it. `people_keys` answers `verified`.
 
-Not yet built (planned): comparing heads inside encrypted messages,
-notices, and high-security spaces.
+High-security spaces use verification: see [e2ee.md](e2ee.md). Not yet
+built (planned): comparing heads inside encrypted messages, and notices.
 
 ## A repository that names its server
 

@@ -61,6 +61,8 @@ pub const ACTIONS: &[Action] = &[
     ("verify_scan", "{url}: a person's verify link from their QR code, checked against their log as this device pinned it -> as people_keys, with scan: verified|mismatch|withheld. mismatch puts them in conflict; withheld means their device shows entries the server didn't give this one", &[Cap::ManageAccount, Cap::PersonsDecision]),
     ("verify_confirm", "{account, number}: you compared the safety number with them and it matched; refused when it isn't the number this device shows -> as people_keys", &[Cap::ManageAccount, Cap::PersonsDecision]),
     ("verify_clear", "{account}: forget that you verified them -> as people_keys", &[Cap::ManageAccount, Cap::PersonsDecision]),
+    ("member_verify", "{space, account}: as a space admin, vouch for a member's device log in a high-security space (feature e2ee.high_security); you must have verified them -> {space, account, vouched}", &[Cap::ManageSpace, Cap::PersonsDecision]),
+    ("space_security", "{space, high_security: true, check?}: make an encrypted space high-security: from then on a device joins only when its owner's device log approves it and an admin vouched for that member. It can't be turned off. Vouches for every member you verified; refused while any member has no log or isn't verified by you -> {ready, missing: [{account, handle, why}], high_security?}. check: true only answers ready and missing", &[Cap::ManageSpace, Cap::PersonsDecision]),
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
@@ -81,7 +83,7 @@ pub const ACTIONS: &[Action] = &[
     ("joinable", "Open spaces you could join", &[Cap::ReadMessages]),
     ("join", "{space}", &[Cap::PublishMessages]),
     ("leave", "{space}", &[Cap::PublishMessages]),
-    ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?, e2ee?}: e2ee makes it end-to-end encrypted (MLS); fixed for the space's life", &[Cap::PublishMessages]),
+    ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?, e2ee?, high_security?}: e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off", &[Cap::PublishMessages]),
     ("e2ee_status", "{space}: an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit", &[Cap::ReadMessages]),
     ("update_space", "{space, name?, topic?, archived?, task_prefix?}: task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; \"\" goes back to letters from the space's name", &[Cap::ManageSpace]),
     ("members", "{space}", &[Cap::ReadMessages]),
@@ -1450,6 +1452,13 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             out["space"] = json!(space);
             if e2ee {
                 out["e2ee"] = json!(true);
+            }
+            // High-security from the start (e2ee.high_security): nobody
+            // else is in it yet, so there is nobody to vouch for.
+            if r["high_security"].as_bool() == Some(true) {
+                ensure!(e2ee, "invalid: high_security needs e2ee: true");
+                c.submit_now(&space, Op::SpaceHighSecurity {})?;
+                out["high_security"] = json!(true);
             }
             Ok(out)
         }
@@ -4513,7 +4522,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         a @ ("device_trust" | "device_log_start" | "device_recovery_code" | "device_recover"
         | "device_recover_cancel" | "device_history") => crate::devicetrust::action(c, a, r),
         a @ ("people_keys" | "keys_accept" | "verify_show" | "verify_scan" | "verify_confirm"
-        | "verify_clear") => crate::keys::action(c, a, r),
+        | "verify_clear" | "member_verify" | "space_security") => crate::keys::action(c, a, r),
         "change_password" => {
             let sess = c.require_session()?;
             let out = c.post(&sess, "/v1/password", &json!({ "old": s(r, "old")?, "new": s(r, "new")? }))?;

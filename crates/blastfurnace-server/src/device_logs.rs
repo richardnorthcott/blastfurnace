@@ -112,6 +112,23 @@ pub fn state(s: &Store, account: &str) -> Result<devicelog::State> {
     devicelog::replay(account, &all_of(s, account)?, &key_of)
 }
 
+/// Mirrors which devices `account`'s log approves into the engine's
+/// `device_trust`, where the host's rules for high-security spaces look.
+fn mirror(s: &Store, account: &str) -> Result<()> {
+    let st = state(s, account)?;
+    s.conn()
+        .execute("DELETE FROM device_trust WHERE account = ?1", [account])?;
+    for (id, t) in &st.keys {
+        if t.role == devicelog::Role::Device && !t.revoked && t.gen == st.gen {
+            s.conn().execute(
+                "INSERT OR REPLACE INTO device_trust(device, account, gen) VALUES (?1, ?2, ?3)",
+                params![id, account, st.gen as i64],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Keeps entries after checking each; answers the new `{n, head}`.
 /// `publics` gives keys of devices not yet in the directory (one being
 /// paired).
@@ -174,6 +191,7 @@ fn append(
             )?;
         }
     }
+    mirror(s, account)?;
     db::bump_directory(s)?;
     db::audit(
         s,
@@ -211,6 +229,7 @@ fn settle(s: &Store, account: &str) -> Result<()> {
             "INSERT INTO srv_device_logs(account, n, gen, head, json) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![account, e.entry.n as i64, e.entry.gen as i64, head, j],
         )?;
+        mirror(s, account)?;
         db::bump_directory(s)?;
         db::audit(s, account, "device_log_recovered", &e.entry.device)?;
     }
@@ -312,6 +331,7 @@ async fn r_recover(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Value>
                 "INSERT INTO srv_device_logs(account, n, gen, head, json) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![a.account, e.entry.n as i64, e.entry.gen as i64, head, serde_json::to_string(&e)?],
             )?;
+            mirror(s, &a.account)?;
             db::bump_directory(s)?;
             db::audit(s, &a.account, "device_log_recovered", &a.device)?;
             Ok(json!({"n": st.len, "head": st.head, "gen": st.gen}))

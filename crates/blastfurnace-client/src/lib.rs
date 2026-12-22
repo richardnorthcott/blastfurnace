@@ -132,6 +132,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("dht", 1),
     ("discovery.names", 1),
     ("e2ee", 1),
+    ("e2ee.high_security", 1),
     ("emoji", 1),
     ("epics", 1),
     ("events.rsvp", 1),

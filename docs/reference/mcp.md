@@ -61,7 +61,7 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 110 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 112 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 12 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -69,7 +69,7 @@ do what the connection may not do itself.
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 41 |
-| `person` | Answer in a person's place | denied | 29 |
+| `person` | Answer in a person's place | denied | 31 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -95,7 +95,7 @@ don't edit by hand.
 | `joinable` |  | Open spaces you could join |  | read-only | no | yes |
 | `join` | `{space}` |  |  |  | no | yes |
 | `leave` | `{space}` |  |  | destructive | yes | yes |
-| `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life |  |  | no | yes |
+| `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?, high_security?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off |  |  | no | yes |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit |  | read-only | yes | yes |
 | `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |  | yes | yes |
 | `members` | `{space}` |  |  | read-only | yes | yes |
@@ -609,9 +609,9 @@ A `tools/call` for one answers "no tool called …".
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,
 `keys_accept`, `lock_remove`, `lock_settings`, `lock_setup`,
 `log_escrow`, `mail_settings`, `mcp_add`, `mcp_config`, `mcp_sign_in`,
-`memory_folder`, `mfa_off`, `mfa_recovery_renew`, `mfa_status`,
-`mfa_totp_confirm`, `mfa_totp_start`, `noise_apply`, `noise_undo`,
-`offer_node`, `outside_agent_add`, `outside_agent_update`,
+`member_verify`, `memory_folder`, `mfa_off`, `mfa_recovery_renew`,
+`mfa_status`, `mfa_totp_confirm`, `mfa_totp_start`, `noise_apply`,
+`noise_undo`, `offer_node`, `outside_agent_add`, `outside_agent_update`,
 `pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
 `pair_status`, `passkey_options`, `passkey_register`,
 `passkey_register_options`, `passkey_remove`, `passkeys`, `quota_set`,
@@ -624,13 +624,13 @@ A `tools/call` for one answers "no tool called …".
 `set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
 `sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
 `slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
-`slack_people`, `space_hook_create`, `spend_price`, `sso_finish`,
-`sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
-`teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
-`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
-`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
-`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
-`tool_update`, `unlock`, `verify_clear`, `verify_confirm`,
-`verify_scan`, `voice_settings`, `weld_accept`, `weld_decline`,
-`weld_gateway`, `weld_requests` and `worktree_remove`.
+`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
+`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
+`t3_sign_in`, `teams_confirm`, `teams_connect`, `teams_disconnect`,
+`teams_link_me`, `teams_manifest`, `teams_people`, `terminal_allow`,
+`terminal_close`, `terminal_devices`, `terminal_open`, `terminal_read`,
+`terminal_resize`, `terminal_revoke`, `terminal_write`, `terminals`,
+`tool_projects`, `tool_update`, `unlock`, `verify_clear`,
+`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
+`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

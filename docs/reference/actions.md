@@ -71,6 +71,8 @@ don't edit it by hand.
 | `verify_scan` | `{url}` | a person's verify link from their QR code, checked against their log as this device pinned it -> as people_keys, with scan: verified\|mismatch\|withheld. mismatch puts them in conflict; withheld means their device shows entries the server didn't give this one | `account`<br>`person` |
 | `verify_confirm` | `{account, number}` | you compared the safety number with them and it matched; refused when it isn't the number this device shows -> as people_keys | `account`<br>`person` |
 | `verify_clear` | `{account}` | forget that you verified them -> as people_keys | `account`<br>`person` |
+| `member_verify` | `{space, account}` | as a space admin, vouch for a member's device log in a high-security space (feature e2ee.high_security); you must have verified them -> {space, account, vouched} | `manage_space`<br>`person` |
+| `space_security` | `{space, high_security: true, check?}` | make an encrypted space high-security: from then on a device joins only when its owner's device log approves it and an admin vouched for that member. It can't be turned off. Vouches for every member you verified; refused while any member has no log or isn't verified by you -> {ready, missing: [{account, handle, why}], high_security?}. check: true only answers ready and missing | `manage_space`<br>`person` |
 | `email_start` | `{server, email}` | mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at} | `account` |
 | `email_verify` | `{server, email, code}` | trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket | `account` |
 | `git_verify` | `{server, host, token}` | trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register} | `account` |
@@ -91,7 +93,7 @@ don't edit it by hand.
 | `joinable` |  | Open spaces you could join | `read` |
 | `join` | `{space}` |  | `publish` |
 | `leave` | `{space}` |  | `publish` |
-| `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life | `publish` |
+| `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?, high_security?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off | `publish` |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit | `read` |
 | `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |
 | `members` | `{space}` |  | `read` |

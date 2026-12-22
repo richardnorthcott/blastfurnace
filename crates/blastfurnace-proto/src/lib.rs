@@ -993,6 +993,21 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remove: Vec<String>,
     },
+    /// Makes an encrypted space high-security (feature
+    /// `e2ee.high_security`): from then on a device joins its group only
+    /// when its account's device log approves it and a space admin signed
+    /// that member's log into the space ([`Op::MemberVerify`]). It can't be
+    /// turned off.
+    SpaceHighSecurity {},
+    /// A space admin vouches for a member's device log as it was (feature
+    /// `e2ee.high_security`): generation `gen`, `n` entries, entry `n - 1`
+    /// with head `head`. The admin verified that person first.
+    MemberVerify {
+        account: String,
+        gen: u64,
+        n: u64,
+        head: String,
+    },
     /// Attach a file to a post or comment, or take it off (`on: false`).
     /// The file was uploaded to the host first (feature `files.attachments`).
     Attach {
@@ -1661,6 +1676,8 @@ impl Op {
             Op::ListItemSet { .. } => "list_item_set",
             Op::Delete { .. } => "delete",
             Op::MlsCommit { .. } => "mls_commit",
+            Op::SpaceHighSecurity {} => "space_high_security",
+            Op::MemberVerify { .. } => "member_verify",
             Op::Attach { .. } => "attach",
             Op::RoleSet { .. } => "role_set",
             Op::RoleAssign { .. } => "role_assign",
@@ -2227,6 +2244,21 @@ impl Op {
                 artifacts.iter().try_for_each(RunArtifact::validate)
             }
             Op::Delete { target } => check_id(target),
+            Op::SpaceHighSecurity {} => Ok(()),
+            Op::MemberVerify {
+                account, n, head, ..
+            } => {
+                check_id(account)?;
+                ensure!(*n > 0, "member_verify names a log with entries");
+                ensure!(
+                    head.len() == 43
+                        && head
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                    "member_verify's head is a base64url SHA-256"
+                );
+                Ok(())
+            }
             Op::MlsCommit {
                 commit,
                 welcome,

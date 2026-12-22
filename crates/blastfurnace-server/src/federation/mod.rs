@@ -1372,6 +1372,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         // The encrypted group's history is structure: every copy needs
         // every commit to follow the epochs.
         Op::MlsCommit { .. } => true,
+        Op::SpaceHighSecurity {} | Op::MemberVerify { .. } => true,
         // Time goes with the post it is on (deleted entries keep their row).
         Op::TimeSet { task, post, .. } => {
             let post = match (post, task) {

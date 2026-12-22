@@ -512,7 +512,7 @@ impl Client {
             );
             // Approved in its owner's device log (devices.log), when they
             // have one.
-            if let Some(why) = crate::keys::excluded(self, &dev.account, &d) {
+            if let Some(why) = crate::keys::out_of(self, space, &dev.account, &d) {
                 anyhow::bail!("{why}");
             }
             let seen = {
@@ -630,7 +630,7 @@ impl Client {
             let keep = dev.is_some_and(|x| {
                 !x.revoked
                     && members.contains(&x.account)
-                    && crate::keys::excluded(self, &x.account, &x.id).is_none()
+                    && crate::keys::out_of(self, space, &x.account, &x.id).is_none()
             });
             if !keep || forged.contains(d) {
                 remove.push(d.clone());
@@ -653,7 +653,7 @@ impl Client {
             })?
             .into_iter()
             // Only devices their owner's log approves (devices.log).
-            .filter(|d| crate::keys::excluded(self, &d.account, &d.id).is_none())
+            .filter(|d| crate::keys::out_of(self, space, &d.account, &d.id).is_none())
             .map(|d| d.id)
             .collect();
         let missing: Vec<&String> = known
@@ -694,7 +694,7 @@ impl Client {
                         };
                         if in_group.contains_key(&dev.id)
                             || !members.contains(&dev.account)
-                            || crate::keys::excluded(self, &dev.account, &dev.id).is_some()
+                            || crate::keys::out_of(self, space, &dev.account, &dev.id).is_some()
                             || adds.iter().any(|a| a.0 == dev.id)
                         {
                             continue;
@@ -1311,6 +1311,7 @@ impl Client {
             "devices": roster.devices.len(),
             "pending_removals": roster.leftovers,
             "held": held,
+            "high_security": crate::keys::high_security(self, space),
             "agents_reading": agents,
             "waiting": waiting,
             "members": people,

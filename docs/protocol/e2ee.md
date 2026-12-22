@@ -74,6 +74,33 @@ with `/v1/device_logs/get` when the directory's `logs` head changes:
 `changed`, `conflict`), the pinned `log` and their `unapproved` devices.
 Accounts without a log work as before.
 
+**High-security spaces (`e2ee.high_security`).** An encrypted space can
+be made high-security, at creation (`create_space {e2ee: true,
+high_security: true}`) or later (`space_security {space, high_security:
+true}`). It can't be turned off. From then on a device is a leaf only when:
+
+1. its account's device log approves it; and
+2. a space admin vouched for that member's log, with the event
+   `{"kind": "member_verify", "account", "gen", "n", "head"}` (entry `n −
+   1` of generation `gen` has head `head`). The space's creator needs none.
+
+An admin vouches only for people they verified themselves
+(`verify_show`, `verify_scan`, `verify_confirm`), so members don't each
+have to verify everyone. `space_security` vouches for every member the
+admin verified and answers `{ready: false, missing: [{account, handle,
+why}]}` while any member has no log or isn't verified; `check: true` only
+asks. `member_verify {space, account}` vouches for someone who joins
+later. After a member starts their log again (`recover`) the generation
+differs, so they are out until an admin vouches again.
+
+Enforced in two places. The host (event `space_high_security`, engine
+rules) refuses a commit that adds another device and counts such devices
+among those to remove, from its mirror of the accounts' logs. Every
+client checks each leaf before sealing whatever the host allowed: the
+vouched head must be in its own pinned copy of the log. High-security
+spaces aren't shared with partner servers yet. `e2ee_status` answers
+`high_security`.
+
 **Sealed events.** An event that carries words keeps its outer form and
 signature, with the words taken out, and gains an `e2ee` field:
 

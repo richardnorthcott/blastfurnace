@@ -646,6 +646,49 @@ pub(crate) fn roster_leftovers(c: &Connection, space: &str) -> Result<Vec<String
     Ok(rows)
 }
 
+/// Devices in a high-security space's group that a host must see removed
+/// (`e2ee.high_security`): their account's device log doesn't approve them
+/// (as the host's `device_trust` mirrors it), or no admin vouched for that
+/// log's current generation (the space's creator needs nobody's). Only a
+/// host fills `device_trust`, so only a host asks.
+pub(crate) fn high_security_leftovers(c: &Connection, space: &str) -> Result<Vec<String>> {
+    let hs: bool = c
+        .query_row(
+            "SELECT high_security FROM spaces WHERE id = ?1",
+            [space],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !hs {
+        return Ok(vec![]);
+    }
+    let mut st = c.prepare(
+        "SELECT r.device FROM mls_roster r
+         WHERE r.space = ?1 AND NOT EXISTS (
+             SELECT 1 FROM device_trust t WHERE t.device = r.device AND t.account = r.account AND (
+                 r.account = (SELECT created_by FROM spaces WHERE id = r.space)
+                 OR EXISTS (SELECT 1 FROM member_keys k WHERE k.space = r.space
+                            AND k.account = r.account AND k.gen = t.gen)))
+         ORDER BY r.device",
+    )?;
+    let rows = st
+        .query_map([space], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// Every device a host wants out of a space's group.
+fn host_leftovers(c: &Connection, space: &str) -> Result<Vec<String>> {
+    let mut v = roster_leftovers(c, space)?;
+    for d in high_security_leftovers(c, space)? {
+        if !v.contains(&d) {
+            v.push(d);
+        }
+    }
+    Ok(v)
+}
+
 /// `sealed` is the event's sealed words, when it has them; `s` is then the
 /// event as opened (or still sealed, on a server).
 fn apply(
@@ -797,7 +840,7 @@ fn apply(
                     "e2ee: this device isn't in the space's encrypted group yet"
                 );
                 if host {
-                    let left = roster_leftovers(c, space)?;
+                    let left = host_leftovers(c, space)?;
                     ensure!(
                         left.is_empty(),
                         "e2ee_stale: {} device(s) must be removed from the encrypted group first",
@@ -2464,7 +2507,7 @@ fn apply(
                 "e2ee: only a device in the encrypted group can change it"
             );
             let leftovers = if host {
-                roster_leftovers(c, space)?
+                host_leftovers(c, space)?
             } else {
                 vec![]
             };
@@ -2505,6 +2548,21 @@ fn apply(
                         "e2ee: only devices of the space's members can join its encrypted group",
                     )?;
                 }
+                if host {
+                    let q: bool = c.query_row(
+                        "SELECT NOT (SELECT high_security FROM spaces WHERE id = ?1) OR EXISTS (
+                             SELECT 1 FROM device_trust t WHERE t.device = ?2 AND t.account = ?3 AND (
+                                 ?3 = (SELECT created_by FROM spaces WHERE id = ?1)
+                                 OR EXISTS (SELECT 1 FROM member_keys k WHERE k.space = ?1
+                                            AND k.account = ?3 AND k.gen = t.gen)))",
+                        params![space, d, dev.as_ref().map(|x| x.0.clone()).unwrap_or_default()],
+                        |r| r.get(0),
+                    )?;
+                    need(
+                        q,
+                        "e2ee: in a high-security space a device joins only when its owner's device log approves it and a space admin vouched for that log",
+                    )?;
+                }
                 c.execute(
                     "INSERT INTO mls_roster(space, device, account, seq) VALUES (?1, ?2, ?3, ?4)",
                     params![space, d, dev.map(|x| x.0).unwrap_or_default(), seq],
@@ -2513,6 +2571,42 @@ fn apply(
             c.execute(
                 "UPDATE spaces SET mls_epoch = mls_epoch + 1 WHERE id = ?1",
                 [space],
+            )?;
+        }
+        Op::SpaceHighSecurity {} => {
+            ensure!(
+                e2ee,
+                "e2ee: only an end-to-end encrypted space can be high-security"
+            );
+            chk(
+                may("manage.space"),
+                "only space admins can make the space high-security",
+            )?;
+            c.execute("UPDATE spaces SET high_security = 1 WHERE id = ?1", [space])?;
+        }
+        Op::MemberVerify {
+            account,
+            gen,
+            n,
+            head,
+        } => {
+            ensure!(
+                e2ee,
+                "e2ee: only an end-to-end encrypted space vouches for logs"
+            );
+            chk(
+                may("manage.space"),
+                "only space admins vouch for a member's device log",
+            )?;
+            ensure!(
+                role_of(c, space, account)?.is_some(),
+                "{account} isn't a member of this space"
+            );
+            c.execute(
+                "INSERT INTO member_keys(space, account, gen, n, head, by, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(space, account) DO UPDATE SET gen = excluded.gen, n = excluded.n,
+                   head = excluded.head, by = excluded.by, seq = excluded.seq",
+                params![space, account, *gen as i64, *n as i64, head, me, seq],
             )?;
         }
         Op::Attach { target, on, .. } => {
