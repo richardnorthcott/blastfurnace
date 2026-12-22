@@ -295,6 +295,13 @@ pub struct Chain {
     /// Confirmations after which an anchor is final; 0 is the chain's default.
     #[serde(default)]
     pub finality: u32,
+    /// Algorand: an algod node's address, for the built-in provider
+    /// (set only on the server's machine).
+    #[serde(default)]
+    pub algod: String,
+    /// Algorand: the file holding the account's key (0600).
+    #[serde(default)]
+    pub key_file: String,
 }
 
 impl Chain {
@@ -327,6 +334,13 @@ pub struct Config {
     pub explorer: String,
     #[serde(default)]
     pub finality: u32,
+    /// Algorand: an algod node's address, for the built-in provider
+    /// (set only on the server's machine).
+    #[serde(default)]
+    pub algod: String,
+    /// Algorand: the file holding the account's key (0600).
+    #[serde(default)]
+    pub key_file: String,
     /// Writes to a second chain as well (off by default).
     #[serde(default)]
     pub multi_chain: bool,
@@ -355,6 +369,8 @@ impl Default for Config {
             every_minutes: 60,
             explorer: String::new(),
             finality: 0,
+            algod: String::new(),
+            key_file: String::new(),
             multi_chain: false,
             second: None,
         }
@@ -371,6 +387,8 @@ pub fn algorand() -> Chain {
         every_minutes: 5,
         explorer: String::new(),
         finality: 0,
+        algod: String::new(),
+        key_file: String::new(),
     }
 }
 
@@ -384,6 +402,8 @@ impl Config {
             every_minutes: self.every_minutes,
             explorer: self.explorer.clone(),
             finality: self.finality,
+            algod: self.algod.clone(),
+            key_file: self.key_file.clone(),
         }
     }
 
@@ -698,11 +718,40 @@ pub type Providers = dyn Fn(&Chain) -> Option<Box<dyn AnchorProvider>> + Send + 
 /// The host's commands: a destination without a command has no provider,
 /// and its batches wait.
 pub fn command_providers(c: &Chain) -> Option<Box<dyn AnchorProvider>> {
+    if c.chain == "algorand" && !c.algod.trim().is_empty() && !c.key_file.trim().is_empty() {
+        return match crate::algorand::load_key(&c.key_file) {
+            Ok(k) => Some(Box::new(crate::algorand::Algod::new(
+                &c.algod, &c.network, k,
+            ))),
+            Err(e) => {
+                crate::admin::log("warning", format!("anchoring: {e:#}"));
+                None
+            }
+        };
+    }
     if c.command.trim().is_empty() {
         None
     } else {
         Some(Box::new(CommandProvider { chain: c.clone() }))
     }
+}
+
+/// Each destination's account, where the server holds it: the address
+/// to fund and its balance (`GET /v1/admin/anchor`'s `wallets`). Programs
+/// the host runs keep their own wallets and aren't shown.
+pub fn wallets(cfg: &Config) -> Vec<Value> {
+    cfg.chains()
+        .into_iter()
+        .filter(|c| c.chain == "algorand" && !c.algod.is_empty() && !c.key_file.is_empty())
+        .map(|c| {
+            let mut w = match crate::algorand::load_key(&c.key_file) {
+                Ok(k) => crate::algorand::Algod::new(&c.algod, &c.network, k).wallet(),
+                Err(e) => json!({"error": format!("{e:#}")}),
+            };
+            w["network_id"] = json!(format!("{}:{}", c.chain, c.network));
+            w
+        })
+        .collect()
 }
 
 // MARK: batching

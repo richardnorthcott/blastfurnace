@@ -332,90 +332,6 @@
         },
         "type": "object"
       },
-      "anchor.Chain": {
-        "description": "One chain the host writes to.",
-        "properties": {
-          "chain": {
-            "description": "bch, btc, algorand…",
-            "type": "string"
-          },
-          "check_command": {
-            "description": "The program that prints the evidence a transaction is in a block.",
-            "type": "string"
-          },
-          "command": {
-            "description": "The program that writes a root on chain; empty keeps batches waiting.",
-            "type": "string"
-          },
-          "every_minutes": {
-            "description": "Minutes between anchors.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "explorer": {
-            "description": "A transaction link, with {txid}.",
-            "type": "string"
-          },
-          "finality": {
-            "description": "Confirmations after which an anchor is final; 0 is the chain's default.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "network": {
-            "description": "mainnet, testnet…",
-            "type": "string"
-          }
-        },
-        "required": [
-          "chain",
-          "every_minutes"
-        ],
-        "type": "object"
-      },
-      "anchor.Config": {
-        "properties": {
-          "chain": {
-            "description": "The main chain's name, for people and explorers: bch, btc, algorand…",
-            "type": "string"
-          },
-          "check_command": {
-            "type": "string"
-          },
-          "command": {
-            "description": "The program that writes a root on chain; empty keeps batches waiting.",
-            "type": "string"
-          },
-          "every_minutes": {
-            "description": "Minutes between anchors on the main chain.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "explorer": {
-            "description": "A transaction link, with {txid}.",
-            "type": "string"
-          },
-          "finality": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "multi_chain": {
-            "description": "Writes to a second chain as well (off by default).",
-            "type": "boolean"
-          },
-          "network": {
-            "type": "string"
-          },
-          "second": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/anchor.Chain"
-              }
-            ],
-            "description": "The second chain; Algorand every 5 minutes unless set."
-          }
-        },
-        "type": "object"
-      },
       "attachments.DownloadQ": {
         "properties": {
           "by": {
@@ -5705,7 +5621,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 704 operations on 561 paths. Of 325 request bodies, 194 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 416 of 627 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 704 operations on 561 paths. Of 325 request bodies, 193 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 416 of 627 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -7677,7 +7593,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/anchor.Config"
+                "x-blastfurnace-shape": "loose"
               }
             }
           },

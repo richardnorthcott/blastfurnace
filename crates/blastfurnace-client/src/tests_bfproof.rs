@@ -190,6 +190,22 @@ fn a_thread_is_exported_and_checked_without_its_server() {
         .unwrap();
     assert_eq!(ident["server_id"], pkg["origin"]["server_id"]);
 
+    // The same check in the app, offline, from a file and from JSON.
+    let path = dir.path().join("decision.bfproof");
+    std::fs::write(&path, serde_json::to_vec(&pkg).unwrap()).unwrap();
+    let offline = client(&dir, "offline");
+    let c = ok(
+        &offline,
+        json!({"action": "bfproof_check", "file": path.to_str().unwrap()}),
+    );
+    assert_eq!(c["ok"], true, "{c}");
+    let c = ok(
+        &offline,
+        json!({"action": "bfproof_check", "json": pkg.to_string()}),
+    );
+    assert_eq!(c["verified_receipts"], 2);
+    crate::tests::err(&offline, json!({"action": "bfproof_check", "json": "{}"}));
+
     // Altered events.
     let mut bad = pkg.clone();
     let i = bad["events"]
@@ -254,4 +270,45 @@ impl AnchorProvider for Shared {
     fn status(&self, req: &Request, txid: Option<&str>) -> Status {
         self.0[self.1].status(req, txid)
     }
+}
+
+/// The admin sees the Algorand account to fund, never its key file's
+/// place, and saving the settings back keeps the machine's own settings.
+#[test]
+fn the_admin_sees_the_wallet_to_fund() {
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let kf = dir.path().join("algo.key");
+    let addr = blastfurnace_server::algorand::new_key(&kf).unwrap();
+    let store = blastfurnace_engine::Store::open(&sd.path().join("server.db"), &[9u8; 32]).unwrap();
+    let cfg = sa::Config {
+        multi_chain: true,
+        second: Some(Chain {
+            network: "testnet".into(),
+            algod: "http://127.0.0.1:9".into(),
+            key_file: kf.to_str().unwrap().into(),
+            ..sa::algorand()
+        }),
+        ..sa::Config::default()
+    };
+    sa::set_config(&store, &cfg).unwrap();
+    let a = ok(&aiko, json!({"action": "admin_anchor"}));
+    assert_eq!(a["wallets"][0]["address"], addr.as_str(), "{a}");
+    assert_eq!(a["wallets"][0]["network_id"], "algorand:testnet");
+    assert!(a["wallets"][0]["error"].is_string());
+    assert!(!a.to_string().contains("algo.key"), "{a}");
+    ok(
+        &aiko,
+        json!({"action": "set_admin_anchor", "every_minutes": 30}),
+    );
+    let now = sa::config(&store).unwrap();
+    assert_eq!(now.every_minutes, 30);
+    let second = now.second.unwrap();
+    assert_eq!(second.key_file, kf.to_str().unwrap());
+    assert_eq!(second.algod, "http://127.0.0.1:9");
 }

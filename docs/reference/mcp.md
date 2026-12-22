@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 207 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 208 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -326,6 +326,7 @@ don't edit by hand.
 | `anchors` | `{post}` | a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending\|submitted\|confirmed\|finalized\|failed\|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network |  | read-only | yes | yes |
 | `anchor_verify` | `{post}` | check the anchored snapshots against this device's own copy of the thread |  | read-only | yes | yes |
 | `anchor_export` | `{post, upto_seq, events?}` | a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them |  | read-only | yes | yes |
+| `bfproof_check` | `{file \| json}` | check a .bfproof package someone sent, on this device with no server: the thread, its proof, each network's receipt on its own, the signed events and the origin's identity -> {ok, receipts, events, origin, problems, cannot_check, …}; then look up the block hashes it names |  | read-only | no | yes, without `file` |
 | `mark_read` | `{post}` |  |  |  | yes | yes |
 | `mark_unread` | `{post}` |  |  |  | yes | yes |
 | `mark_space_read` | `{space}` |  |  |  | yes | yes |

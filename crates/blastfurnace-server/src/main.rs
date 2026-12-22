@@ -159,6 +159,19 @@ enum Cmd {
         resolve: Option<String>,
         #[arg(long)]
         txid: Option<String>,
+        /// Algorand without a program: an algod node's address (as
+        /// https://testnet-api.4160.nodely.dev), for the Algorand
+        /// destination (main or second). BLASTFURNACE_ALGOD_TOKEN is sent
+        /// if set.
+        #[arg(long)]
+        algod: Option<String>,
+        /// The file holding the Algorand account's key.
+        #[arg(long)]
+        algorand_key_file: Option<String>,
+        /// Make a new Algorand account key in this file (0600) and print its
+        /// address, to fund before anchoring.
+        #[arg(long)]
+        algorand_new_key: Option<std::path::PathBuf>,
         /// Mark one of the server's past keys (a key id) revoked in its
         /// identity record.
         #[arg(long)]
@@ -938,7 +951,19 @@ fn main() -> Result<()> {
             txid,
             revoke_key,
             reason,
+            algod,
+            algorand_key_file,
+            algorand_new_key,
         } => {
+            if let Some(p) = algorand_new_key {
+                let addr = blastfurnace_server::algorand::new_key(&p)?;
+                println!("{addr}");
+                eprintln!(
+                    "Fund this address, then: anchor --algod URL --algorand-key-file {}",
+                    p.display()
+                );
+                return Ok(());
+            }
             let store = open(&at)?;
             if let Some(r) = resolve {
                 blastfurnace_server::anchor::resolve(&store, &r, txid.as_deref())?;
@@ -998,6 +1023,23 @@ fn main() -> Result<()> {
             }
             if let Some(x) = second_every {
                 second.every_minutes = x;
+            }
+            let touched = touched
+                || ((algod.is_some() || algorand_key_file.is_some()) && c.chain != "algorand");
+            if c.chain == "algorand" {
+                if let Some(x) = &algod {
+                    c.algod = x.clone();
+                }
+                if let Some(x) = &algorand_key_file {
+                    c.key_file = x.clone();
+                }
+            } else {
+                if let Some(x) = &algod {
+                    second.algod = x.clone();
+                }
+                if let Some(x) = &algorand_key_file {
+                    second.key_file = x.clone();
+                }
             }
             if touched {
                 c.second = Some(second);

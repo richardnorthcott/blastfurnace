@@ -12,6 +12,7 @@
 pub mod admin;
 pub mod ai;
 pub mod ai_lend;
+pub mod algorand;
 pub mod anchor;
 pub mod apps;
 pub mod attachments;
@@ -1858,15 +1859,41 @@ async fn get_anchor_config(State(srv): State<Shared>, h: HeaderMap) -> ApiResult
         })
     })
     .await?;
-    Ok(Json(serde_json::to_value(c).unwrap_or_default()))
+    // The balance comes from the network, outside the store's lock.
+    let out = blocking(move || {
+        let w = anchor::wallets(&c);
+        let mut v = serde_json::to_value(&c)?;
+        // The key file's place stays on the server's machine.
+        v["key_file"] = json!(!c.key_file.is_empty());
+        if let Some(s) = v.get_mut("second").filter(|s| s.is_object()) {
+            s["key_file"] = json!(s["key_file"].as_str().is_some_and(|k| !k.is_empty()));
+        }
+        v["wallets"] = json!(w);
+        Ok(v)
+    })
+    .await?;
+    Ok(Json(out))
 }
 
 async fn put_anchor_config(
     State(srv): State<Shared>,
     h: HeaderMap,
-    Json(c): Json<anchor::Config>,
+    Json(mut v): Json<Value>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    // What GET added, sent back as it came: the machine's own settings are
+    // kept below whatever is sent.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("wallets");
+        o.remove("key_file");
+        o.remove("algod");
+        if let Some(s) = o.get_mut("second").and_then(Value::as_object_mut) {
+            s.remove("key_file");
+            s.remove("algod");
+        }
+    }
+    let c: anchor::Config =
+        serde_json::from_value(v).map_err(|e| anyhow::anyhow!("invalid: {e}"))?;
     blocking(move || {
         srv.with_store(|s| {
             anyhow::ensure!(
@@ -1879,10 +1906,14 @@ async fn put_anchor_config(
             let was = anchor::config(s)?;
             c.command = was.command;
             c.check_command = was.check_command;
+            c.algod = was.algod;
+            c.key_file = was.key_file;
             if let Some(x) = c.second.as_mut() {
                 let old = was.second.unwrap_or_else(anchor::algorand);
                 x.command = old.command;
                 x.check_command = old.check_command;
+                x.algod = old.algod;
+                x.key_file = old.key_file;
             }
             anchor::set_config(s, &c)?;
             db::audit(

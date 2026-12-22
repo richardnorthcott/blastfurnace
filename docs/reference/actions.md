@@ -365,6 +365,7 @@ don't edit it by hand.
 | `anchors` | `{post}` | a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending\|submitted\|confirmed\|finalized\|failed\|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network | `read` |
 | `anchor_verify` | `{post}` | check the anchored snapshots against this device's own copy of the thread | `read` |
 | `anchor_export` | `{post, upto_seq, events?}` | a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them | `read` |
+| `bfproof_check` | `{file \| json}` | check a .bfproof package someone sent, on this device with no server: the thread, its proof, each network's receipt on its own, the signed events and the origin's identity -> {ok, receipts, events, origin, problems, cannot_check, …}; then look up the block hashes it names | `read`<br>`read_files` with `file` |
 | `mark_read` | `{post}` |  | `own_settings` |
 | `mark_unread` | `{post}` |  | `own_settings` |
 | `mark_space_read` | `{space}` |  | `own_settings` |

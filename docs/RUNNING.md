@@ -208,6 +208,23 @@ blastfurnace-server --data /var/lib/blastfurnace anchor --multi-chain on \
   --second-command /usr/local/bin/algorand-note --second-check-command /usr/local/bin/algorand-proof
 ```
 
+Algorand needs no program: the server publishes through an algod node
+with an account whose key it keeps in a file.
+
+```bash
+blastfurnace-server anchor --algorand-new-key /var/lib/blastfurnace/algorand.key
+blastfurnace-server --data /var/lib/blastfurnace anchor --multi-chain on \
+  --second-network testnet --algod https://testnet-api.4160.nodely.dev \
+  --algorand-key-file /var/lib/blastfurnace/algorand.key
+```
+
+The first prints the account's address (the key file is made 0600); fund
+it before anchoring. Each publication is a zero payment to itself with
+the 45 bytes as its note; its lease is the hash of the request id, so the
+network refuses a second copy. `GET /v1/admin/anchor` (Settings ▸
+Anchoring) shows the address, its balance and whether it is funded;
+`BLASTFURNACE_ALGOD_TOKEN` is sent to nodes that want one.
+
 Each chain writes on its own schedule, and only when something is new;
 the hourly BCH anchor covers every batch since its last one. The wallet
 for each chain is yours to fund: at the minimum fees, Algorand every 5

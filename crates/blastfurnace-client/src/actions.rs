@@ -355,6 +355,7 @@ pub const ACTIONS: &[Action] = &[
     ("anchors", "{post}: a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending|submitted|confirmed|finalized|failed|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network", &[Cap::ReadMessages]),
     ("anchor_verify", "{post}: check the anchored snapshots against this device's own copy of the thread", &[Cap::ReadMessages]),
     ("anchor_export", "{post, upto_seq, events?}: a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them", &[Cap::ReadMessages]),
+    ("bfproof_check", "{file | json}: check a .bfproof package someone sent, on this device with no server: the thread, its proof, each network's receipt on its own, the signed events and the origin's identity -> {ok, receipts, events, origin, problems, cannot_check, …}; then look up the block hashes it names", &[Cap::ReadMessages]),
     ("mark_read", "{post}", &[Cap::OwnSettings]),
     ("mark_unread", "{post}", &[Cap::OwnSettings]),
     ("mark_space_read", "{space}", &[Cap::OwnSettings]),
@@ -3161,6 +3162,21 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             let _ = c.sync_if_idle();
             c.post(&sess, "/v1/anchor", &json!({"post": s(r, "post")?}))
+        }
+        "bfproof_check" => {
+            // Offline: no session and no server.
+            let v: Value = match (r.get("json"), os(r, "file")) {
+                (Some(Value::String(s)), _) => serde_json::from_str(s).context("invalid: json isn't a .bfproof")?,
+                (Some(v @ Value::Object(_)), _) => v.clone(),
+                (_, Some(path)) => {
+                    let meta = std::fs::metadata(&path).with_context(|| format!("not found: {path}"))?;
+                    ensure!(meta.len() <= 64 << 20, "invalid: {path} is larger than a .bfproof should be");
+                    serde_json::from_slice(&std::fs::read(&path)?).context("invalid: the file isn't a .bfproof")?
+                }
+                _ => bail!("invalid: give file or json"),
+            };
+            ensure!(v.get("bfproof").is_some(), "invalid: not a .bfproof package");
+            Ok(blastfurnace_proto::anchor::check_bfproof(&v))
         }
         "anchor_export" => {
             let sess = c.require_session()?;

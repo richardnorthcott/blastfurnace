@@ -221,6 +221,7 @@ pub const PARAMS: &[(&str, &str, Cap)] = &[
     ("acp_agents", "local", Cap::ReadLocalFiles),
     ("agent_start", "commission", Cap::PersonsDecision),
     ("avatar_fetch", "save_to", Cap::WriteLocalFiles),
+    ("bfproof_check", "file", Cap::ReadLocalFiles),
     ("desk_report_csv", "to_file", Cap::WriteLocalFiles),
     ("find_server", "path", Cap::ReadLocalFiles),
     ("share", "file", Cap::ReadLocalFiles),

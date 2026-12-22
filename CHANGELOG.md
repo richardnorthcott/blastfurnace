@@ -47,6 +47,11 @@ All notable changes are recorded here. The format follows
   changes, restores and key rotations), and `blastfurnace anchor-check
   FILE` checks it without the server. Older batches get a receipt each
   when the server upgrades, from a copy of the database made first.
+- **Algorand without a program**: `anchor --algod URL --algorand-key-file
+  FILE` publishes through an algod node, signing in the server; `anchor
+  --algorand-new-key FILE` makes the account. `GET /v1/admin/anchor`
+  answers `wallets` (address, balance, funded). `bfproof_check {file |
+  json}` checks a `.bfproof` on a device with no server.
 - **Encrypted spaces are a preview in 1.0**: they rest on OpenMLS 0.10,
   still a release candidate, and the outside security review isn't
   finished. `e2ee_status` answers `preview: true`.
