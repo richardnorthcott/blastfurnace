@@ -820,7 +820,9 @@ fn pull_state(cx: &mut Ctx, post: &str, st: &str, into: &str, who: Option<&str>)
             }
             cx.note(post, format!("Merged into `{into}` by {by}"))?;
             cx.state(post, PostState::Resolved)?;
-            cx.card_state(post, "Merged", false)
+            cx.card_state(post, "Merged", false)?;
+            crate::forge_tasks::on_pr(cx, post, &[], crate::forge_tasks::Moment::Merge)?;
+            Ok(())
         }
         "closed" => {
             cx.note(post, format!("Closed without merging by {by}"))?;

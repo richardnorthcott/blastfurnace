@@ -898,3 +898,70 @@ fn tasks_have_numbers_keys_and_links() {
     let d = task(&ken, &space, "Ship", json!({}));
     assert_eq!(task_row(&ken, &space, &d)["key"], "WEB-4");
 }
+
+#[test]
+fn pull_requests_that_name_tasks_move_them() {
+    use crate::tests::{deliver, mock_pr_forge, pr_payload};
+    let (url, _sd, _dir, aiko, _ken, space) = setup();
+    let (forge, _prs, _seen) = mock_pr_forge();
+    let repo = "enfour/launch";
+    let hook = ok(
+        &aiko,
+        json!({"action": "connect_forge", "space": space, "forge": "gitea", "repo_url": format!("{forge}/{repo}")}),
+    );
+    let (hook_url, secret) = (
+        hook["url"].as_str().unwrap().to_string(),
+        hook["secret"].as_str().unwrap().to_string(),
+    );
+    let send = |event: &str, body: Value| {
+        assert_eq!(
+            deliver(&url, &hook_url, Some(&secret), event, &body),
+            200,
+            "{event} {body}"
+        );
+    };
+    let fix = task(&aiko, &space, "Fix login", json!({}));
+    let docs = task(&aiko, &space, "Write docs", json!({}));
+    let other = task(&aiko, &space, "Unrelated", json!({}));
+    // Review moves nothing here; merging moves what it finishes.
+    ok(
+        &aiko,
+        json!({"action": "forge_settings", "space": space, "task_on_review": "none"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "forge_settings", "space": space, "task_on_open": "shipped"}),
+    );
+    send(
+        "pull_request",
+        pr_payload(
+            repo,
+            7,
+            "sha7",
+            json!({"title": "Fixes LAU-1, see lau-2", "body": "", "head": {"ref": "ken/lau-1-login", "sha": "sha7"}}),
+        ),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(task_row(&aiko, &space, &fix)["status"], "doing");
+    assert_eq!(task_row(&aiko, &space, &docs)["status"], "doing");
+    assert_eq!(task_row(&aiko, &space, &other)["status"], "todo");
+    let ch = ok(&aiko, json!({"action": "task_changes", "task": fix}));
+    assert_eq!(ch["changes"][0]["closes"], true, "{ch}");
+    let pulls = ok(&aiko, json!({"action": "pull_requests", "space": space}));
+    assert_eq!(pulls[0]["tasks"].as_array().unwrap().len(), 2, "{pulls}");
+    let mut merged = pr_payload(
+        repo,
+        7,
+        "sha7",
+        json!({"title": "Fixes LAU-1, see lau-2", "merged": true, "merged_by": {"login": "ken"}}),
+    );
+    merged["action"] = json!("closed");
+    send("pull_request", merged);
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(task_row(&aiko, &space, &fix)["status"], "done");
+    // Only named, not finished: it stays where it was.
+    assert_eq!(task_row(&aiko, &space, &docs)["status"], "doing");
+    let st = ok(&aiko, json!({"action": "forge_settings", "space": space}));
+    assert_eq!(st["task_on_review"], "none");
+    assert_eq!(st["task_on_merge"], "done");
+}

@@ -147,6 +147,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forge.review", 1),
     ("forge.stacks", 1),
     ("forge.swarms", 1),
+    ("forge.tasks", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),

@@ -63,6 +63,7 @@ Where each section of this file went:
   - [Radicle (`forge.radicle`)](protocol/forge.md#radicle-forgeradicle)
   - [Jujutsu changes (`changes`)](protocol/forge.md#jujutsu-changes-changes)
   - [CodeRabbit (`coderabbit`)](protocol/forge.md#coderabbit-coderabbit)
+  - [Pull requests that name tasks (`forge.tasks`)](protocol/forge.md#pull-requests-that-name-tasks-forgetasks)
 - [Integrations](protocol/integrations.md)
   - [Project tools (`tongs`)](protocol/integrations.md#project-tools-tongs)
   - [Basecamp (`basecamp`)](protocol/integrations.md#basecamp-basecamp)

@@ -523,6 +523,12 @@ fn handle_delivery(
                     if let Some(m) = pr["mergeable"].as_bool() {
                         crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
                     }
+                    crate::forge_tasks::on_pr(
+                        &mut cx,
+                        &post,
+                        &[s(pr, &["title"]), s(pr, &["body"]), s(pr, &["head", "ref"])],
+                        crate::forge_tasks::Moment::Open,
+                    )?;
                     if action == "opened" {
                         return Ok(Handled {
                             applied: cx.applied,
@@ -537,6 +543,25 @@ fn handle_delivery(
             }
             if let Some(l) = crate::forge_prs::labels_of(pr) {
                 crate::forge_prs::set_labels(cx.store, &post, &l)?;
+            }
+            // Tasks the pull request names move with it (`forge.tasks`).
+            let moment = match action.as_str() {
+                "closed" if pr["merged"].as_bool().unwrap_or(false) => {
+                    Some(crate::forge_tasks::Moment::Merge)
+                }
+                "review_requested" => Some(crate::forge_tasks::Moment::Review),
+                "opened" | "reopened" | "edited" | "synchronize" | "synchronized" => {
+                    Some(crate::forge_tasks::Moment::Open)
+                }
+                _ => None,
+            };
+            if let Some(m) = moment {
+                crate::forge_tasks::on_pr(
+                    &mut cx,
+                    &post,
+                    &[s(pr, &["title"]), s(pr, &["body"]), s(pr, &["head", "ref"])],
+                    m,
+                )?;
             }
             match action.as_str() {
                 "closed" if pr["merged"].as_bool().unwrap_or(false) => {
@@ -626,6 +651,12 @@ fn handle_delivery(
                 };
                 if verdict.is_some() && d.event != "pull_request_review_comment" {
                     crate::forge_prs::set_review(cx.store, &post, verdict)?;
+                    crate::forge_tasks::on_pr(
+                        &mut cx,
+                        &post,
+                        &[],
+                        crate::forge_tasks::Moment::Review,
+                    )?;
                 }
                 let kind = if d.event == "pull_request_review_comment" {
                     "review_comment"
@@ -950,6 +981,16 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                         Some(card),
                     )?;
                     cx.follow_change(&repo, &post, &sha)?;
+                    crate::forge_tasks::on_pr(
+                        cx,
+                        &post,
+                        &[
+                            s(o, &["title"]),
+                            s(o, &["description"]),
+                            s(o, &["source_branch"]),
+                        ],
+                        crate::forge_tasks::Moment::Open,
+                    )?;
                     if action == "open" {
                         return Ok(());
                     }
@@ -966,6 +1007,24 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
             // GitLab puts the labels beside the merge request.
             if let Some(l) = crate::forge_prs::labels_of(p) {
                 crate::forge_prs::set_labels(cx.store, &post, &l)?;
+            }
+            let moment = match action {
+                "merge" => Some(crate::forge_tasks::Moment::Merge),
+                "approved" | "approval" | "unapproved" => Some(crate::forge_tasks::Moment::Review),
+                "open" | "reopen" | "update" => Some(crate::forge_tasks::Moment::Open),
+                _ => None,
+            };
+            if let Some(m) = moment {
+                crate::forge_tasks::on_pr(
+                    cx,
+                    &post,
+                    &[
+                        s(o, &["title"]),
+                        s(o, &["description"]),
+                        s(o, &["source_branch"]),
+                    ],
+                    m,
+                )?;
             }
             match action {
                 "merge" if cx.card_label(&post)?.as_deref() == Some("Merged") => {}

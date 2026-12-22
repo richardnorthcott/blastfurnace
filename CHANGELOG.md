@@ -9,6 +9,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Pull requests move the tasks they name (`forge.tasks`)**: a key such
+  as `WEB-12` in a pull request's title, description or branch links it to
+  the task; the task moves to doing when it opens and to done when it
+  merges, if it said `fixes` or `closes`. Each space can change those
+  steps in `forge_settings`; `task_changes` lists a task's pull requests.
 - **Task numbers and links (`tasks.numbers`)**: every task has a number
   in its space and a key such as `WEB-12` (the prefix a space admin sets,
   or letters from the space's name), found with `task_find`. Tasks link

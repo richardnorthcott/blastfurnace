@@ -69,6 +69,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Radicle (`forge.radicle`)](forge.md#radicle-forgeradicle)
   - [Jujutsu changes (`changes`)](forge.md#jujutsu-changes-changes)
   - [CodeRabbit (`coderabbit`)](forge.md#coderabbit-coderabbit)
+  - [Pull requests that name tasks (`forge.tasks`)](forge.md#pull-requests-that-name-tasks-forgetasks)
 - [Integrations](integrations.md)
   - [Project tools (`tongs`)](integrations.md#project-tools-tongs)
   - [Basecamp (`basecamp`)](integrations.md#basecamp-basecamp)

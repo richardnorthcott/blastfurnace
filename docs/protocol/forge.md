@@ -721,3 +721,32 @@ connection limited to `read`, `read_code` and `tasks`) lets reviews see
 the linked task, the post's discussion and specs in the Library. Whatever
 that account can read, CodeRabbit can read and keep under CodeRabbit's
 own terms, so use an account that is only in the spaces it should see.
+
+## Pull requests that name tasks (`forge.tasks`)
+
+A pull request's title, description, branch name or its post's own text
+naming a task's key (`WEB-12`, see `tasks.numbers` in
+[projects.md](projects.md)) links the two, for tasks in the pull
+request's own space. A key right after a closing word (`close`, `fix`,
+`resolve`, `complete`, in any form: `fixes`, `closed`, `resolving`, …)
+marks it as one the pull request finishes; any other mention only links.
+Branch names count part by part: `ken/web-12-login` names `WEB-12`.
+
+The server then moves the tasks, as `@furnace` (a `task_set` that keeps
+everything but the status), by the space's flow in `forge_settings`:
+
+| Setting | When | Unless set |
+| --- | --- | --- |
+| `task_on_open` | the pull request opens, reopens, is edited or gets commits | `doing` |
+| `task_on_review` | a review is asked for or given | `doing` |
+| `task_on_merge` | it merges (GitHub, Gitea, GitLab, GitCafe, or from Blastfurnace), only tasks it finishes | `done` |
+
+Each is `todo`, `doing`, `done` or `none` (leave it). A task is never
+moved backwards: one that is doing isn't set to todo, and one that is
+done or cancelled stays so.
+
+- `GET /v1/forge/task-changes?task=` (people in the task's space) →
+  `{task, changes: [{post, title, state, closes}]}` (client
+  `task_changes`).
+- Each row of `GET /v1/forge/pulls` has `tasks: [{task, key, title,
+  status, closes}]`.

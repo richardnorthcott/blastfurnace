@@ -615,6 +615,7 @@ async fn merge(
                 cx.state(&p2, PostState::Resolved)?;
                 cx.card_state(&p2, "Merged", false)?;
             }
+            crate::forge_tasks::on_pr(&mut cx, &p2, &[], crate::forge_tasks::Moment::Merge)?;
             // Stacks, the queue and swarms move on.
             crate::forge_flow::refresh(&mut cx)?;
             db::audit(
@@ -958,6 +959,10 @@ pub fn list(
             .unwrap_or_else(|| none.clone());
         r["heat"] = serde_json::to_value(h)?;
         r["coderabbit"] = crate::coderabbit::brief(s, r["post"].as_str().unwrap_or_default())?;
+        r["tasks"] = json!(crate::forge_tasks::tasks_of(
+            s,
+            r["post"].as_str().unwrap_or_default()
+        )?);
     }
     if by_priority {
         // Most urgent first, none last; then as they came (most recent).

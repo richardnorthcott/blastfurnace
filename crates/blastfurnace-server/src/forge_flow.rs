@@ -304,13 +304,21 @@ fn settings_json(s: &Store, space: &str) -> Result<Value> {
             .map(|p| json!(p.handle))
             .unwrap_or(Value::Null)
     };
-    Ok(json!({
+    let mut out = json!({
         "space": space,
         "fixer": handle(&st.fixer),
         "scribe": handle(&st.scribe),
         "anchor_releases": st.anchor_releases,
         "anchors": anchors(s, space)?,
-    }))
+    });
+    for (k, v) in crate::forge_tasks::flow_json(s, space)?
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        out[k] = v.clone();
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -380,6 +388,7 @@ async fn put_settings(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Val
                         anchor_releases = excluded.anchor_releases, at = excluded.at",
                     params![space, st.fixer, st.scribe, st.anchor_releases.map(i64::from), now_ms()],
                 )?;
+                crate::forge_tasks::set_flow(s, space, &b)?;
                 db::audit(s, &a.account, "forge_settings", space)?;
                 settings_json(s, space)
             })

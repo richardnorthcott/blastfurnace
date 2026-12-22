@@ -1699,15 +1699,15 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `folders`, `forecourt`, `forge.auto_merge`, `forge.gitcafe`,
 `forge.merge`, `forge.priority`, `forge.queue`, `forge.radicle`,
 `forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
-`forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
-`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
-`pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
-`saved`, `scheduled`, `search`, `signin.code`, `signin.email`,
-`signin.mfa`, `signin.passkey`, `signup.git`, `slack`, `smelter`,
-`space_export`, `spend`, `sprints`, `status`, `t3code`, `tasks.numbers`,
-`teams`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
-`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
-`workflows.simulate` and `workload`.
+`forge.tasks`, `forge.write`, `forms`, `integrations`, `keywords`,
+`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
+`noise`, `pairing`, `pins`, `portfolios`, `quotas`, `receipts`,
+`recurring`, `reminders`, `saved`, `scheduled`, `search`, `signin.code`,
+`signin.email`, `signin.mfa`, `signin.passkey`, `signup.git`, `slack`,
+`smelter`, `space_export`, `spend`, `sprints`, `status`, `t3code`,
+`tasks.numbers`, `teams`, `time`, `tongs`, `tongs.kintone`, `tools`,
+`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

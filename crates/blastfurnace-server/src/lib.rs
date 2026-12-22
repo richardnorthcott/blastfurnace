@@ -51,6 +51,7 @@ pub mod forge_prs;
 pub mod forge_queue;
 pub mod forge_releases;
 pub mod forge_stacks;
+pub mod forge_tasks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
@@ -492,6 +493,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(bellows::routes())
         .merge(forge_write::routes())
         .merge(coderabbit::routes())
+        .merge(forge_tasks::routes())
         .merge(forge_gitcafe::routes())
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
@@ -629,6 +631,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.review", 1),
     ("forge.stacks", 1),
     ("forge.swarms", 1),
+    ("forge.tasks", 1),
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
