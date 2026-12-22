@@ -335,7 +335,9 @@ fn a_run_from_before_working_copies_is_still_there_after_the_upgrade() {
     // As the version before left it.
     s.conn
         .execute_batch(
-            "ALTER TABLE run_sandboxes DROP COLUMN worktree;
+            "DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
+             ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
+             ALTER TABLE run_sandboxes DROP COLUMN worktree;
              UPDATE meta SET v = '21' WHERE k = 'schema';",
         )
         .unwrap();
