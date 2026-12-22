@@ -98,6 +98,12 @@ don't edit it by hand.
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence | `read` |
 | `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |
+| `task_history` | `{task}` | what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created\|changed\|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key | `read` |
+| `views` | `{space?}` | the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}] | `read` |
+| `view_set` | `{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status\|owner\|priority\|label\|sprint, sort?: number\|priority\|due\|updated\|title}` | make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...} | `tasks` |
+| `view_remove` | `{view}` | take a shared view away (its maker or a space admin) | `tasks` |
+| `view_follow` | `{view, off?}` | follow a shared view, so it shows among yours; off: true stops | `read` |
+| `view_tasks` | `{view}` | the tasks a shared view shows, sorted, with its groups -> {view, tasks: [task rows], groups: [{key, tasks: [ids]}]} | `read` |
 | `task_changes` | `{task}` | the pull requests that name a task (feature forge.tasks) -> {task, changes: [{post, title, state: open\|merged\|closed, closes}]} | `read_code` |
 | `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found | `read` |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |

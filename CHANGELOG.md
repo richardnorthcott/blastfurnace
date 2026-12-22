@@ -9,6 +9,11 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Task history and shared views (`tasks.views`)**: `task_history`
+  shows who changed what on a task and how long it spent in each status,
+  from its signed events. Views of a space's tasks (filter, group, sort)
+  are shared with everyone in it (`view_set`, a new op) and can be
+  followed (`view_follow`); `me` in a view means whoever looks.
 - **Pull requests move the tasks they name (`forge.tasks`)**: a key such
   as `WEB-12` in a pull request's title, description or branch links it to
   the task; the task moves to doing when it opens and to done when it

@@ -965,3 +965,96 @@ fn pull_requests_that_name_tasks_move_them() {
     assert_eq!(st["task_on_review"], "none");
     assert_eq!(st["task_on_merge"], "done");
 }
+
+#[test]
+fn task_history_and_shared_views() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let a = task(&aiko, &space, "Fix login", json!({"priority": 2}));
+    let b = task(&aiko, &space, "Write docs", json!({"labels": ["docs"]}));
+    let c = task(&aiko, &space, "Old idea", json!({}));
+    ok(
+        &aiko,
+        json!({"action": "task", "task": a, "post": task_row(&aiko, &space, &a)["post"], "title": "Fix login", "owner": "ken", "priority": 1}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_status", "task": a, "status": "doing"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_link", "task": c, "other": a, "link": "duplicate"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+
+    // History: made, changed (owner and priority), status, linked.
+    let h = ok(&ken, json!({"action": "task_history", "task": "LAU-1"}));
+    let e = h["entries"].as_array().unwrap();
+    assert_eq!(e[0]["kind"], "created", "{h}");
+    assert_eq!(e[0]["by"]["handle"], "aiko", "{h}");
+    let fields: Vec<&str> = e
+        .iter()
+        .flat_map(|x| x["changes"].as_array().into_iter().flatten())
+        .map(|c| c["field"].as_str().unwrap())
+        .collect();
+    assert!(
+        fields.contains(&"owner") && fields.contains(&"priority") && fields.contains(&"status"),
+        "{h}"
+    );
+    assert_eq!(e.last().unwrap()["link"], "duplicated_by", "{h}");
+    assert!(h["time_in_status"]["todo"].as_i64().is_some(), "{h}");
+    assert!(h["time_in_status"]["doing"].as_i64().is_some(), "{h}");
+    let hc = ok(&aiko, json!({"action": "task_history", "task": c}));
+    assert_eq!(hc["entries"][1]["changes"][0]["to"], "cancelled", "{hc}");
+
+    // A view everyone shares: Ken's open tasks, grouped by priority.
+    let v = ok(
+        &aiko,
+        json!({"action": "view_set", "space": space, "name": "Mine", "filter": {"owners": ["me"]}, "group_by": "priority"}),
+    )["view"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    err(
+        &aiko,
+        json!({"action": "view_set", "space": space, "name": "Bad", "sort": "colour"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let vt = ok(&ken, json!({"action": "view_tasks", "view": v}));
+    assert_eq!(vt["tasks"].as_array().unwrap().len(), 1, "{vt}");
+    assert_eq!(vt["tasks"][0]["id"], a, "{vt}");
+    assert_eq!(vt["groups"][0]["key"], "P0", "{vt}");
+    // The same view shows Aiko her own: none.
+    let va = ok(&aiko, json!({"action": "view_tasks", "view": v}));
+    assert!(va["tasks"].as_array().unwrap().is_empty(), "{va}");
+
+    // Ken follows it; Ken can't change Aiko's view, Aiko can.
+    ok(&ken, json!({"action": "view_follow", "view": v}));
+    let views = ok(&ken, json!({"action": "views", "space": space}));
+    assert_eq!(views[0]["followed"], true, "{views}");
+    err(
+        &ken,
+        json!({"action": "view_set", "view": v, "name": "Ken's"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "view_set", "view": v, "filter": {"labels": ["docs"]}, "sort": "title"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let vt = ok(&ken, json!({"action": "view_tasks", "view": v}));
+    assert_eq!(vt["tasks"][0]["id"], b, "{vt}");
+    assert_eq!(vt["view"]["name"], "Mine", "{vt}");
+    // Closed tasks only when asked.
+    let all = ok(
+        &aiko,
+        json!({"action": "view_set", "space": space, "name": "All", "filter": {"include_closed": true}, "group_by": "status"}),
+    )["view"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let vt = ok(&aiko, json!({"action": "view_tasks", "view": all}));
+    assert_eq!(vt["tasks"].as_array().unwrap().len(), 3, "{vt}");
+    ok(&aiko, json!({"action": "view_remove", "view": all}));
+    err(&aiko, json!({"action": "view_tasks", "view": all}));
+    let views = ok(&aiko, json!({"action": "views"}));
+    assert_eq!(views.as_array().unwrap().len(), 1, "{views}");
+}

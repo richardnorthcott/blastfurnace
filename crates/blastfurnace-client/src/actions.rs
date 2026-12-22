@@ -88,6 +88,12 @@ pub const ACTIONS: &[Action] = &[
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again", &[Cap::ModifyTasks]),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
     ("task_link", "{task, other, link: related|duplicate, remove?}: link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off", &[Cap::ModifyTasks]),
+    ("task_history", "{task}: what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created|changed|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key", &[Cap::ReadMessages]),
+    ("views", "{space?}: the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}]", &[Cap::ReadMessages]),
+    ("view_set", "{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status|owner|priority|label|sprint, sort?: number|priority|due|updated|title}: make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...}", &[Cap::ModifyTasks]),
+    ("view_remove", "{view}: take a shared view away (its maker or a space admin)", &[Cap::ModifyTasks]),
+    ("view_follow", "{view, off?}: follow a shared view, so it shows among yours; off: true stops", &[Cap::ReadMessages]),
+    ("view_tasks", "{view}: the tasks a shared view shows, sorted, with its groups -> {view, tasks: [task rows], groups: [{key, tasks: [ids]}]}", &[Cap::ReadMessages]),
     ("task_changes", "{task}: the pull requests that name a task (feature forge.tasks) -> {task, changes: [{post, title, state: open|merged|closed, closes}]}", &[Cap::ReadSourceCode]),
     ("task_find", "{key, space?}: the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found", &[Cap::ReadMessages]),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused", &[Cap::ModifyTasks]),
@@ -1670,6 +1676,87 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "task_changes" => {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/forge/task-changes?task={}", pct(s(r, "task")?)), std::time::Duration::from_secs(20))
+        }
+        "views" => {
+            let sess = c.require_session()?;
+            let space = os(r, "space");
+            c.with_store(|st| Ok(serde_json::to_value(st.views(&sess.account, space.as_deref())?)?))
+        }
+        "view_tasks" => {
+            let sess = c.require_session()?;
+            let view = s(r, "view")?;
+            c.with_store(|st| Ok(serde_json::to_value(st.view_tasks(&sess.account, view, blastfurnace_proto::now_ms())?)?))
+        }
+        "task_history" => {
+            let sess = c.require_session()?;
+            let key = s(r, "task")?;
+            let task = if key.starts_with("t_") {
+                key.to_string()
+            } else {
+                c.with_store(|st| st.task_by_key(&sess.account, key, None))?
+                    .with_context(|| format!("not found: no task {key}"))?
+            };
+            c.with_store(|st| st.task_history(&sess.account, &task, blastfurnace_proto::now_ms()))
+        }
+        "view_set" | "view_remove" | "view_follow" => {
+            let sess = c.require_session()?;
+            let existing = |view: &str| -> Result<Option<blastfurnace_engine::ViewRow>> {
+                Ok(c.with_store(|st| st.views(&sess.account, None))?.into_iter().find(|v| v.view == view))
+            };
+            if action == "view_follow" {
+                let view = s(r, "view")?;
+                let v = existing(view)?.context("not found: no such view")?;
+                let op = Op::ViewFollow { view: view.into(), off: r["off"].as_bool().unwrap_or(false) };
+                let mut out = c.submit_now(&v.space, op)?;
+                out["view"] = json!(view);
+                return Ok(out);
+            }
+            if action == "view_remove" {
+                let view = s(r, "view")?;
+                let v = existing(view)?.context("not found: no such view")?;
+                let op = Op::ViewSet {
+                    view: view.into(),
+                    name: v.name,
+                    filter: v.filter,
+                    group_by: v.group_by,
+                    sort: v.sort,
+                    removed: true,
+                };
+                let mut out = c.submit_now(&v.space, op)?;
+                out["view"] = json!(view);
+                return Ok(out);
+            }
+            let (view, space, old) = match os(r, "view") {
+                Some(v) => {
+                    let old = existing(&v)?.context("not found: no such view")?;
+                    (v, old.space.clone(), Some(old))
+                }
+                None => (new_id("v"), s(r, "space")?.to_string(), None),
+            };
+            let mut filter: blastfurnace_proto::TaskFilter = match r.get("filter") {
+                Some(f) if !f.is_null() => serde_json::from_value(f.clone()).map_err(|e| anyhow!("invalid: filter: {e}"))?,
+                _ => old.as_ref().map(|o| o.filter.clone()).unwrap_or_default(),
+            };
+            filter.owners = filter
+                .owners
+                .iter()
+                .map(|o| if o == "me" { Ok(o.clone()) } else { c.account_id(o.trim_start_matches('@')) })
+                .collect::<Result<_>>()?;
+            let keep = |k: &str, o: Option<&String>| -> String {
+                r[k].as_str().map(str::to_string).or(o.cloned()).unwrap_or_default()
+            };
+            let op = Op::ViewSet {
+                view: view.clone(),
+                name: keep("name", old.as_ref().map(|o| &o.name)),
+                filter,
+                group_by: keep("group_by", old.as_ref().map(|o| &o.group_by)),
+                sort: keep("sort", old.as_ref().map(|o| &o.sort)),
+                removed: false,
+            };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            let mut out = c.submit_now(&space, op)?;
+            out["view"] = json!(view);
+            Ok(out)
         }
         "task_link" | "task_find" => {
             use rusqlite::OptionalExtension;

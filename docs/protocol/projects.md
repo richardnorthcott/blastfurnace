@@ -56,6 +56,41 @@ remove?}` (tasks by id or key), and `update_space {task_prefix}`.
 A partner linked to a shared space "from now" (federation) has only the
 tasks on posts made since, so its numbers can be lower than the host's.
 
+## Task history and shared views (`tasks.views`)
+
+**History** is read from a task's signed events, so every copy of the
+space gives the same one and nothing extra is stored. Client
+`task_history {task}` (id or key) answers `{task, entries, time_in_status}`:
+one entry per `task_set` that changed something (`created`, then
+`changed` with `changes: [{field, from, to}]` for title, owner, due,
+status, priority, labels, start, estimate, sprint and parent) and per
+`task_link` (`link`, `other`, `remove`; a link made on the other task
+shows as `duplicated_by`). `time_in_status` adds up how long the task
+spent in each status by the events' times, the last one up to now.
+Redacted events are left out.
+
+**Shared views** are signed, so every member's apps see the same ones:
+
+- `view_set {view, name, filter, group_by?, sort?, removed?}` (op).
+  Anyone who can change tasks makes one; its maker or a space admin
+  changes or removes it. Not in end-to-end encrypted spaces yet.
+- `filter`: `{status?, owners?, labels?, priority?, sprint?,
+  due_within_days?, text?, include_closed?}`. An empty member matches
+  everything; within one, any value matches. `owners` are account ids,
+  or `me` for whoever looks, so one view shows each person their own.
+  `status` takes built-in statuses or custom status ids; without it,
+  done and cancelled tasks show only with `include_closed`.
+  `due_within_days` includes overdue tasks. `text` is words the title
+  has, case-blind.
+- `group_by`: `status`, `owner`, `priority`, `label` (a task shows under
+  each of its labels) or `sprint`; `sort`: `number` (default),
+  `priority` (urgent first, none last), `due`, `updated` or `title`.
+- `view_follow {view, off?}` (op): the author follows a view, or stops.
+
+Client actions: `views {space?}`, `view_set` (owners as handles),
+`view_remove`, `view_follow`, and `view_tasks {view}` →
+`{view, tasks, groups: [{key, tasks: [ids]}]}`.
+
 ## Sprints (`sprints`)
 
 A sprint (a cycle) is a time box in a space that tasks are planned in.

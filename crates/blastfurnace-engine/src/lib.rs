@@ -25,6 +25,7 @@ mod query;
 mod roles;
 mod schema;
 mod tracking;
+mod views;
 
 use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_proto::{AccountInfo, DeviceInfo, PublicDeviceKey, Signed};
@@ -43,6 +44,7 @@ pub use projects::*;
 pub use query::*;
 pub use roles::{EmojiInfo, ModEntry, PollInfo, RoleInfo};
 pub use tracking::*;
+pub use views::*;
 
 pub struct Store {
     pub(crate) conn: Connection,

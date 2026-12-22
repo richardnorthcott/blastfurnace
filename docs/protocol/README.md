@@ -97,6 +97,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Passkeys and security keys (`signin.passkey`)](onboarding.md#passkeys-and-security-keys-signinpasskey)
 - [Projects: sprints, fields, statuses, epics, repeats and budgets](projects.md)
   - [Task numbers and links (`tasks.numbers`)](projects.md#task-numbers-and-links-tasksnumbers)
+  - [Task history and shared views (`tasks.views`)](projects.md#task-history-and-shared-views-tasksviews)
   - [Sprints (`sprints`)](projects.md#sprints-sprints)
   - [Custom fields and statuses (`fields`)](projects.md#custom-fields-and-statuses-fields)
   - [Epics (`epics`)](projects.md#epics-epics)

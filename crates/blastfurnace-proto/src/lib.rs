@@ -1108,7 +1108,65 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         remove: bool,
     },
+    /// A view of a space's tasks that everyone in it shares (feature
+    /// `tasks.views`): a filter, how to group and how to sort. Anyone who
+    /// can change tasks makes one; its maker or a space admin changes or
+    /// removes it.
+    ViewSet {
+        view: String,
+        name: String,
+        #[serde(default)]
+        filter: TaskFilter,
+        /// One of [`VIEW_GROUPS`]; empty: none.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        group_by: String,
+        /// One of [`VIEW_SORTS`]; empty: by number.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        sort: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Follow a shared view, or stop (`off`): the author's own choice
+    /// (feature `tasks.views`).
+    ViewFollow {
+        view: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        off: bool,
+    },
 }
+
+/// Which tasks a shared view shows ([`Op::ViewSet`]). Every member left
+/// empty matches everything; within a member any value matches.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TaskFilter {
+    /// `todo`, `doing`, `done`, `cancelled`, or a custom status id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status: Vec<String>,
+    /// Account ids; `me` is whoever looks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// 0 none, 1 urgent to 4 low.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<String>,
+    /// Due in at most this many days (overdue ones included).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_within_days: Option<u32>,
+    /// Words the title has, case-blind.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Done and cancelled tasks too, when `status` doesn't name them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_closed: bool,
+}
+
+/// What a shared view may group by.
+pub const VIEW_GROUPS: &[&str] = &["status", "owner", "priority", "label", "sprint"];
+/// What a shared view may sort by.
+pub const VIEW_SORTS: &[&str] = &["number", "priority", "due", "updated", "title"];
 
 /// What [`Op::TaskLink`] may say.
 pub const TASK_LINKS: &[&str] = &["related", "duplicate"];
@@ -1397,6 +1455,7 @@ impl Op {
                 .chain(options.iter_mut())
                 .collect(),
             Op::TimeSet { note, .. } => vec![note],
+            Op::ViewSet { name, filter, .. } => vec![name, &mut filter.text],
             _ => vec![],
         }
     }
@@ -1466,6 +1525,8 @@ impl Op {
             Op::TimeSet { .. } => "time_set",
             Op::TimeDelete { .. } => "time_delete",
             Op::TaskLink { .. } => "task_link",
+            Op::ViewSet { .. } => "view_set",
+            Op::ViewFollow { .. } => "view_follow",
         }
     }
 
@@ -2166,6 +2227,52 @@ impl Op {
                 );
                 Ok(())
             }
+            Op::ViewSet {
+                view,
+                name,
+                filter,
+                group_by,
+                sort,
+                ..
+            } => {
+                check_id(view)?;
+                ensure!(
+                    !name.trim().is_empty() && name.len() <= 100,
+                    "a view's name is 1 to 100 bytes"
+                );
+                ensure!(
+                    group_by.is_empty() || VIEW_GROUPS.contains(&group_by.as_str()),
+                    "group_by is one of {}",
+                    VIEW_GROUPS.join(", ")
+                );
+                ensure!(
+                    sort.is_empty() || VIEW_SORTS.contains(&sort.as_str()),
+                    "sort is one of {}",
+                    VIEW_SORTS.join(", ")
+                );
+                let f = filter;
+                ensure!(
+                    f.status.len() + f.owners.len() + f.labels.len() + f.priority.len() <= 100,
+                    "a view's filter names at most 100 values"
+                );
+                ensure!(
+                    f.status
+                        .iter()
+                        .chain(&f.owners)
+                        .chain(&f.labels)
+                        .chain(f.sprint.iter())
+                        .all(|v| !v.is_empty() && v.len() <= 100),
+                    "each value in a view's filter is 1 to 100 bytes"
+                );
+                ensure!(f.priority.iter().all(|p| *p <= 4), "priority is 0 to 4");
+                ensure!(f.text.len() <= 200, "a view's text is at most 200 bytes");
+                ensure!(
+                    f.due_within_days.is_none_or(|d| d <= 3650),
+                    "due_within_days is at most 3650"
+                );
+                Ok(())
+            }
+            Op::ViewFollow { view, .. } => check_id(view),
         }
     }
 }

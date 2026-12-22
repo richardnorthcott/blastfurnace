@@ -51,12 +51,12 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 192 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 196 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
-| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 30 |
+| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 32 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 12 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
@@ -127,6 +127,12 @@ don't edit by hand.
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |  | no | yes |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence |  | read-only | yes | yes |
 | `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |  | no | yes |
+| `task_history` | `{task}` | what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created\|changed\|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key |  | read-only | no | yes |
+| `views` | `{space?}` | the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}] |  | read-only | yes | yes |
+| `view_set` | `{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status\|owner\|priority\|label\|sprint, sort?: number\|priority\|due\|updated\|title}` | make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...} | `tasks` |  | yes | yes |
+| `view_remove` | `{view}` | take a shared view away (its maker or a space admin) | `tasks` |  | no | yes |
+| `view_follow` | `{view, off?}` | follow a shared view, so it shows among yours; off: true stops |  | read-only | no | yes |
+| `view_tasks` | `{view}` | the tasks a shared view shows, sorted, with its groups -> {view, tasks: [task rows], groups: [{key, tasks: [ids]}]} |  | read-only | no | yes |
 | `task_changes` | `{task}` | the pull requests that name a task (feature forge.tasks) -> {task, changes: [{post, title, state: open\|merged\|closed, closes}]} | `read_code` | read-only | no | yes |
 | `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found |  | read-only | yes | yes |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |  | no | yes |

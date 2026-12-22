@@ -727,6 +727,28 @@ CREATE TABLE task_links(
 );
 CREATE INDEX task_links_other ON task_links(other);
 "#,
+    // 24: shared task views (`tasks.views`).
+    r#"
+CREATE TABLE task_views(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    filter TEXT NOT NULL,
+    group_by TEXT NOT NULL,
+    sort TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX task_views_space ON task_views(space);
+CREATE TABLE task_view_follows(
+    view TEXT NOT NULL,
+    account TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(view, account)
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

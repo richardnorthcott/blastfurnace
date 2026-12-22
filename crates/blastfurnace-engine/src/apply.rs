@@ -3031,6 +3031,78 @@ fn apply(
                 .query_row("SELECT post FROM tasks WHERE id = ?1", [task], |r| r.get(0))
                 .optional()?;
         }
+        Op::ViewSet {
+            view,
+            name,
+            filter,
+            group_by,
+            sort,
+            removed,
+        } => {
+            need(can_write, "you can't change tasks in this space")?;
+            ensure!(
+                !e2ee,
+                "e2ee: shared views aren't available in end-to-end encrypted spaces yet"
+            );
+            let old: Option<(String, String)> = c
+                .query_row(
+                    "SELECT space, by FROM task_views WHERE id = ?1",
+                    [view],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((vs, by)) = &old {
+                ensure!(vs == space, "no such view in this space");
+                need(
+                    by == me || can_manage || may("manage.space"),
+                    "only its maker or a space admin changes a view",
+                )?;
+            }
+            c.execute(
+                "INSERT INTO task_views(id, space, name, filter, group_by, sort, by, at, seq, removed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, filter = excluded.filter,
+                    group_by = excluded.group_by, sort = excluded.sort, at = excluded.at,
+                    seq = excluded.seq, removed = excluded.removed",
+                params![
+                    view,
+                    space,
+                    name,
+                    serde_json::to_string(filter)?,
+                    group_by,
+                    sort,
+                    old.as_ref().map(|o| o.1.as_str()).unwrap_or(me),
+                    ts,
+                    seq,
+                    removed
+                ],
+            )?;
+            if *removed {
+                c.execute("DELETE FROM task_view_follows WHERE view = ?1", [view])?;
+            }
+        }
+        Op::ViewFollow { view, off } => {
+            need(member, "you aren't in this space")?;
+            let vs: Option<String> = c
+                .query_row(
+                    "SELECT space FROM task_views WHERE id = ?1 AND removed = 0",
+                    [view],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            ensure!(vs.as_deref() == Some(space), "no such view in this space");
+            if *off {
+                c.execute(
+                    "DELETE FROM task_view_follows WHERE view = ?1 AND account = ?2",
+                    params![view, me],
+                )?;
+            } else {
+                c.execute(
+                    "INSERT OR REPLACE INTO task_view_follows(view, account, seq) VALUES (?1, ?2, ?3)",
+                    params![view, me, seq],
+                )?;
+            }
+        }
     }
     let _ = (PostType::Discussion, SpaceKind::Open);
     Ok(out)

@@ -1229,6 +1229,8 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
         | Op::TimeSet { .. }
         | Op::TimeDelete { .. }
         | Op::TaskLink { .. }
+        | Op::ViewSet { .. }
+        | Op::ViewFollow { .. }
         | Op::CommissionSet { .. }
         | Op::CommissionRun { .. }
         | Op::CommissionReview { .. }
@@ -1318,6 +1320,8 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }
         | Op::SprintSet { .. }
+        | Op::ViewSet { .. }
+        | Op::ViewFollow { .. }
         | Op::FieldDefSet { .. }
         | Op::StatusDefSet { .. }
         | Op::ListSet { .. }
