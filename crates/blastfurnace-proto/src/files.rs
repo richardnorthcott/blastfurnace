@@ -143,9 +143,92 @@ pub fn active_type(m: &str) -> bool {
     ) || m.ends_with("+xml")
 }
 
+/// Why opening this file on a computer could run code: a program, a
+/// script, an installer or disk image, a shortcut, a document with
+/// macros, or a web page. `None` for files that are only read (PDF,
+/// pictures, plain documents). Clients ask before saving or opening one,
+/// and never mark it executable. Decided by the name and the type, so
+/// every client gives the same answer.
+pub fn runs_code(name: &str, mime: &str) -> Option<&'static str> {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let why = match ext.as_str() {
+        "app" | "exe" | "com" | "scr" | "msi" | "msix" | "appx" | "dll" | "so" | "dylib"
+        | "run" | "elf" | "apk" | "ipa" | "jar" | "class" | "wasm" => "a program",
+        "sh" | "bash" | "zsh" | "fish" | "csh" | "ksh" | "command" | "tool" | "bat" | "cmd"
+        | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "mjs" | "cjs" | "wsf" | "wsh" | "hta"
+        | "py" | "pyw" | "rb" | "pl" | "php" | "lua" | "applescript" | "scpt" | "scptd"
+        | "workflow" | "action" | "shortcut" | "reg" | "inf" => "a script",
+        "pkg" | "mpkg" | "dmg" | "iso" | "img" | "deb" | "rpm" | "appimage" | "snap"
+        | "flatpak" | "crx" | "xpi" | "vsix" | "prefpane" | "kext" | "plugin" | "mobileconfig"
+        | "terminal" => "an installer or disk image",
+        "lnk" | "url" | "webloc" | "inetloc" | "desktop" | "library-ms" | "searchconnector-ms"
+        | "settingcontent-ms" | "scf" => "a shortcut",
+        "docm" | "dotm" | "xlsm" | "xltm" | "xlam" | "pptm" | "potm" | "ppam" | "ppsm" | "sldm"
+        | "xll" => "a document with macros",
+        "html" | "htm" | "xhtml" | "mht" | "mhtml" | "svg" | "svgz" | "xml" | "xsl" => "a web page",
+        _ => "",
+    };
+    if !why.is_empty() {
+        return Some(why);
+    }
+    if active_type(mime) {
+        return Some("a web page");
+    }
+    match mime {
+        "application/x-msdownload"
+        | "application/x-executable"
+        | "application/x-mach-binary"
+        | "application/x-sh"
+        | "application/x-apple-diskimage"
+        | "application/vnd.microsoft.portable-executable" => Some("a program"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_runs_code() {
+        assert_eq!(runs_code("report.pdf", "application/pdf"), None);
+        assert_eq!(runs_code("photo.JPG", "image/jpeg"), None);
+        assert_eq!(
+            runs_code(
+                "notes.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ),
+            None
+        );
+        assert_eq!(
+            runs_code("install.command", "application/octet-stream"),
+            Some("a script")
+        );
+        assert_eq!(
+            runs_code("Setup.EXE", "application/octet-stream"),
+            Some("a program")
+        );
+        assert_eq!(
+            runs_code("budget.xlsm", "application/octet-stream"),
+            Some("a document with macros")
+        );
+        assert_eq!(
+            runs_code("invoice.pdf.html", "text/html"),
+            Some("a web page")
+        );
+        assert_eq!(
+            runs_code("Tool.dmg", "application/octet-stream"),
+            Some("an installer or disk image")
+        );
+        assert_eq!(
+            runs_code("noname", "application/x-mach-binary"),
+            Some("a program")
+        );
+        assert_eq!(runs_code("picture", "image/svg+xml"), Some("a web page"));
+    }
 
     #[test]
     fn names() {

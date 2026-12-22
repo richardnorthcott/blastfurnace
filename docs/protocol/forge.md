@@ -45,13 +45,35 @@ running it; `card_action` refuses any `forge_action` other than a comment
 without `confirmed: true`. Input (method, delete_branch, body) comes from
 the press; the button's params win.
 
-**The list.** `GET /v1/forge/pulls?space=&state=open|merged|closed&sort=updated|heat&limit=`
+**The list.** `GET /v1/forge/pulls?space=&state=open|merged|closed&sort=updated|heat|priority&limit=`
 (limit 1 to 200, default 50; client action `pull_requests`) answers the
 pull requests and Radicle patches in the caller's spaces, most recently
 active first (`sort=updated`, the default), or hottest first with
 `sort=heat`: by heat score, an open one before a merged or closed one of
 the same score, then most recently active; the limit applies after
-ranking. Any other `sort` is refused (`invalid: sort is updated or heat`).
+ranking. `sort=priority` (feature `forge.priority`) puts the most
+urgent first, those with none last. Any other `sort` is refused
+(`invalid: sort is updated, heat or priority`).
+
+Each row also has (feature `forge.priority`) `priority` (as tasks: 0
+none, 1 urgent, 2 high, 3 medium, 4 low), from its labels (`P0` urgent
+… `P3`/`P4` low, `priority: high`, `priority/low`, `urgent`,
+`critical`), else a `P0`–`P4` word early in its title, else the most
+urgent task on its post; `labels`, as the forge last delivered them;
+`followed` and `snoozed_until`, the caller's own (set with `follow` and
+`snooze` on the post); and `auto_merge` (feature `forge.auto_merge`):
+`{method, state: waiting|merging|failed, error}` or null.
+
+**Merge when ready (`forge.auto_merge`).** `forge_action do:
+"auto_merge" {on?, method?, head?}` asks the server to merge the pull
+request as the caller once the forge reports its checks `passed`, no
+review asks for changes and it isn't unmergeable. It keeps the head
+commit as it is now (or refuses if `head`, what the caller saw, is
+older): new commits call it off, as `failed` with the reason, and the
+caller asks again. `on: false` calls it off. The server looks after each
+delivery from the forge and once a minute, on every forge alike, and
+checks the caller's access again before merging. A failure is audited
+(`auto_merge_failed`) and shown in the row.
 
 ```json
 [{
@@ -650,3 +672,52 @@ people who can see them. Each change may carry `parent`, the change it sits
 on (its first parent; `""` at a root; left out keeps what the server
 knew), which is how jj stacks are found (see Stacked changes).
 
+
+## CodeRabbit (`coderabbit`)
+
+[CodeRabbit](https://docs.coderabbit.ai/platforms/overview) reviews pull
+requests on GitHub, GitHub Enterprise Server, GitLab, Bitbucket Data
+Center and Azure DevOps (not Gitea, Forgejo or GitCafe). It writes as
+`coderabbitai` (`coderabbitai[bot]` on GitHub), so its comments reach a
+connected repository's post in the forge's own webhooks; the server also
+reads them for its review. No CodeRabbit key is needed.
+
+- **State**: a comment saying it is reviewing (`Review in progress`,
+  `Currently processing new changes`) is `reviewing`; `Reviews paused` or
+  `Review skipped` is `paused`; its walkthrough or summary, or any inline
+  finding, is `reviewed`, and the walkthrough is kept as the summary.
+- **Findings**: each inline review comment (GitHub
+  `pull_request_review_comment`, GitLab diff notes) is a finding:
+  `{id, file, line, severity, title, body, suggestion}`. Severity comes
+  from its markers: `Critical` → `critical`; `Major` or `Potential issue`
+  → `major`; `Minor` or `Refactor suggestion` → `minor`; `Nitpick` or
+  `Trivial` → `nit`; otherwise `info`. The title is its first bold line;
+  `suggestion` is its ```` ```suggestion ```` block. At most 300 per pull
+  request; an edited comment replaces its finding.
+- `GET /v1/forge/{post}/coderabbit` (people who can read the post) →
+  `{post, state, summary, updated_at, findings}`, most severe first.
+  The pull request list (`GET /v1/forge/pulls`) adds
+  `coderabbit: {state, findings, by_severity}` or null to each row.
+- Comments from accounts the forge marks as bots (or whose login ends in
+  `[bot]` or `-bot`) say `(bot)` after the name in the post's thread.
+
+Client actions: `coderabbit {post, do: review|full_review|pause|resume|summary|resolve}`
+posts CodeRabbit's command (`@coderabbitai review`, …) as a pull request
+comment through `forge_action`; `coderabbit_findings {post}`;
+`coderabbit_task {post, finding, owner?, due?}` makes a task on the post
+(priority: critical 1, major 2, minor 3, others 4); `coderabbit_fix
+{post, finding, agent}` posts a comment asking the agent to fix it on the
+branch, with the finding quoted and marked as outside text, and queues a
+run for that comment.
+
+Findings and summaries are written outside the workspace. Clients show
+them as data, and an agent given one gets it quoted, never as its
+instructions.
+
+**From CodeRabbit's side.** CodeRabbit can take review context from MCP
+servers a team adds to it. Adding a Blastfurnace server there (its MCP
+endpoint, with a token for an account that can only read: an MCP
+connection limited to `read`, `read_code` and `tasks`) lets reviews see
+the linked task, the post's discussion and specs in the Library. Whatever
+that account can read, CodeRabbit can read and keep under CodeRabbit's
+own terms, so use an account that is only in the spaces it should see.

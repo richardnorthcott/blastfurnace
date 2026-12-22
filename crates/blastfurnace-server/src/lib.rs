@@ -27,6 +27,7 @@ pub mod budgets;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
+pub mod coderabbit;
 pub mod commissions;
 pub mod community;
 pub mod connect;
@@ -63,10 +64,13 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod mfa;
 pub mod onboarding;
 pub mod outbound;
+pub mod passkey;
 pub mod perms;
 pub mod portfolios;
+pub mod quotas;
 pub mod radicle;
 pub mod readstate;
 pub mod roles;
@@ -75,6 +79,7 @@ pub mod scheduled;
 pub mod search;
 pub mod sessions;
 pub mod setup;
+mod signin_code;
 pub mod signpost;
 pub mod skills;
 pub mod slack;
@@ -270,24 +275,59 @@ impl Server {
 
 pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
+/// A stable reason for a refused file, beside `error`, for programs that
+/// act on it (spec §5.14). The words in `error` may change; these don't.
+pub(crate) fn file_reason(msg: &str) -> Option<&'static str> {
+    const REASONS: &[(&str, &str)] = &[
+        ("but it is a web page, SVG or XML", "file_disguised"),
+        ("this file says it is", "file_type_mismatch"),
+        ("SHA-256 is", "file_hash_mismatch"),
+        ("SHA-256 isn't", "file_hash_mismatch"),
+        ("too big: ", "file_too_large"),
+        ("uploads open", "too_many_uploads"),
+        ("uploaded but not attached", "unattached_limit"),
+        ("disk is almost full", "server_disk_full"),
+        ("e2ee: files can't be attached", "encrypted_space"),
+        ("quota: ", "quota_exceeded"),
+    ];
+    REASONS
+        .iter()
+        .find(|(m, _)| msg.contains(m))
+        .map(|(_, c)| *c)
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         if self.0 == StatusCode::TOO_MANY_REQUESTS {
             // Every limit here counts over minutes; a minute is a fair wait.
+            let mut body = json!({ "error": self.1 });
+            if let Some(c) = file_reason(&self.1) {
+                body["code"] = json!(c);
+            }
             return (
                 self.0,
                 [(axum::http::header::RETRY_AFTER, "60")],
-                Json(json!({ "error": self.1 })),
+                Json(body),
             )
                 .into_response();
         }
         // Refusals a client acts on carry a code: sign in again with the
         // password (`reauth_required`), or finish setup (`setup_required`).
         let msg = self.1.trim_start_matches("forbidden: ");
-        for code in ["reauth_required", "setup_required"] {
+        for code in [
+            "reauth_required",
+            "mfa_setup_required",
+            "mfa_required",
+            "setup_required",
+        ] {
             if msg.starts_with(code) {
                 return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
             }
+        }
+        if let Some(code) =
+            file_reason(msg).filter(|_| self.0.is_client_error() || self.0.is_server_error())
+        {
+            return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
         }
         (self.0, Json(json!({ "error": self.1 }))).into_response()
     }
@@ -296,12 +336,17 @@ impl IntoResponse for ApiError {
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         let msg = e.to_string();
-        let code = if msg.starts_with("forbidden") || msg.starts_with("reauth_required") {
+        let code = if msg.starts_with("forbidden")
+            || msg.starts_with("reauth_required")
+            || msg.starts_with("mfa_setup_required")
+        {
             StatusCode::FORBIDDEN
         } else if msg.starts_with("not found") || msg.starts_with("no such") {
             StatusCode::NOT_FOUND
-        } else if msg.starts_with("unauthorized") {
+        } else if msg.starts_with("unauthorized") || msg.starts_with("mfa_required") {
             StatusCode::UNAUTHORIZED
+        } else if msg.starts_with("too large: quota") {
+            StatusCode::PAYLOAD_TOO_LARGE
         } else if msg.starts_with("slow down") {
             StatusCode::TOO_MANY_REQUESTS
         } else {
@@ -446,6 +491,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(isolation::routes())
         .merge(bellows::routes())
         .merge(forge_write::routes())
+        .merge(coderabbit::routes())
         .merge(forge_gitcafe::routes())
         .merge(forge_prs::routes())
         .merge(forge_flow::routes())
@@ -469,6 +515,9 @@ pub fn router(srv: Shared) -> Router {
         .merge(directory::routes())
         .merge(admin::routes())
         .merge(sessions::routes())
+        .merge(mfa::routes())
+        .merge(passkey::routes())
+        .merge(quotas::routes())
         .merge(dashboard::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
@@ -522,6 +571,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("anchoring", 1),
     ("apps", 1),
     ("apps.commands", 1),
+    ("apps.mentions", 1),
     ("apps.queue", 1),
     ("audit", 1),
     ("automod", 1),
@@ -540,6 +590,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("channels", 1),
     ("channels.inbound", 1),
     ("code_workspace", 1),
+    ("coderabbit", 1),
     ("comments", 1),
     ("commissions", 1),
     ("community", 1),
@@ -568,8 +619,10 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("folders", 1),
     ("forecourt", 1),
     ("forge_webhooks", 1),
+    ("forge.auto_merge", 1),
     ("forge.gitcafe", 1),
     ("forge.merge", 2),
+    ("forge.priority", 1),
     ("forge.queue", 1),
     ("forge.radicle", 1),
     ("forge.releases", 1),
@@ -601,6 +654,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
+    ("quotas", 1),
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
@@ -614,7 +668,10 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("saved", 2),
     ("scheduled", 2),
     ("search", 2),
+    ("signin.code", 1),
     ("signin.email", 1),
+    ("signin.mfa", 1),
+    ("signin.passkey", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -641,7 +698,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("voice.sfu", 1),
     ("voice.stage", 1),
     ("weld", 1),
-    ("workflows", 1),
+    ("workflows", 2),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
     ("workflows.simulate", 1),
@@ -870,6 +927,13 @@ struct LoginReq {
     /// right.
     #[serde(default)]
     link: bool,
+    /// The second factor's code (feature `signin.mfa`), when the account
+    /// has one on.
+    #[serde(default)]
+    code: Option<String>,
+    /// Or a passkey's answer (`signin.passkey`).
+    #[serde(default)]
+    passkey: Option<Value>,
     device: DeviceReg,
 }
 
@@ -912,6 +976,12 @@ async fn login(
                 db::audit(s, "-", "login_failed", &format!("{} from {}", handle.chars().take(40).collect::<String>(), addr.ip()))?;
                 anyhow::bail!("unauthorized: wrong handle or password");
             };
+            let proof = mfa::Proof {
+                code: req.code.as_deref(),
+                passkey: req.passkey.as_ref(),
+                public_url: &s2.config.public_url,
+            };
+            mfa::verify_for(s, &account, proof, &format!("sign-in from {}", addr.ip()))?;
             let tx = s.conn().unchecked_transaction()?;
             if let Some(t) = &ticket {
                 onboarding::use_ticket(s, t)?;
@@ -1158,6 +1228,8 @@ async fn post_events(
     let s2 = srv.clone();
     let (mut results, shared) = blocking(move || {
         s2.with_store(|s| {
+            // The sender's budget of writes a minute (feature `quotas`).
+            quotas::charge_writes(s, &a.account, events.len())?;
             let mut out = Vec::new();
             // Events of spaces another server hosts go to that host.
             let mut shared = Vec::new();
@@ -1180,6 +1252,7 @@ async fn post_events(
                         .and_then(|_| community::check_event(s, ev))
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                         .and_then(|_| roles::check_event(s, ev))
+                        .and_then(|_| quotas::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })
                 } else {
@@ -1476,6 +1549,7 @@ async fn webhook(
     srv.notify();
     // A check finishing (say) can let the merge queue move.
     forge_queue::kick(&srv, &hook_id);
+    forge_prs::auto_tick(&srv);
     Ok(Json(json!({ "ok": true, "events": n })))
 }
 
@@ -2139,6 +2213,7 @@ pub async fn serve_staged(
     ai::spawn(srv.clone());
     sandboxes::manager::spawn(srv.clone());
     tuyeres::spawn(srv.clone());
+    apps::spawn_mentions(srv.clone());
     federation::spawn(srv.clone());
     hub::spawn(srv.clone());
     weld::spawn(srv.clone());

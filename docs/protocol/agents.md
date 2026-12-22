@@ -860,7 +860,7 @@ environments to a space; its threads then show up like native posts.
 |---|---|
 | `POST /v1/t3 {space, url, project?, name?, token?}` | space admins, with @furnace in the space as an agent. `url` is the environment's address (what `t3 mcp url` prints; https, or a loopback stand-in in debug builds). `project` limits it to one T3 Code project. `{id, status: "needs sign-in", sign_in, redirect_uri}`; with `token` (an MCP access token got elsewhere) `status` is `connected` and the first sync runs at once |
 | `GET /v1/t3?space` | `[{id, space, name, url, project, status, webhooks, last_sync, error, groups}]`; `webhooks` is whether T3 Code delivers milestones by webhook; `groups` is its thread groups, `[{id, name, commission, runs}]` |
-| `POST /v1/t3/{id}/sign_in` | space admins; `{sign_in}`, a fresh link |
+| `POST /v1/t3/{id}/sign_in` | space admins; `{sign_in}`, a fresh link. `{code}`, the code the browser showed, finishes it (whoever started it; `signin.code` in ai-mcp.md) |
 | `GET /v1/t3/oauth?code&state` | where the browser comes back after signing in |
 | `POST /v1/t3/{id}/sync`, `DELETE /v1/t3/{id}` | members sync now; space admins disconnect (posts stay) |
 | `POST /v1/t3/action {post, do, body?, run?}` | `do: reply` (members) sends `body` into the thread; `answer` (reviewers and up) answers the question the agent waits on with `body`; `deny` (reviewers and up) stops the waiting turn (`run`, else the newest). `approve` is refused: see below. Answers and denials are audited (`t3_answered`, `t3_denied`) |

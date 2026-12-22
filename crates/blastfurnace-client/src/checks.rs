@@ -223,7 +223,14 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
                 .file
                 .as_deref()
                 .context("invalid: that evidence is a link, not a file")?;
-            let mut out = c.file_download(&sess, file, s(r, "to")?, None, e.sha256.as_deref())?;
+            let mut out = c.file_download(
+                &sess,
+                file,
+                s(r, "to")?,
+                None,
+                e.sha256.as_deref(),
+                r["allow_code"].as_bool().unwrap_or(false),
+            )?;
             out["evidence"] = json!(e);
             Ok(out)
         }

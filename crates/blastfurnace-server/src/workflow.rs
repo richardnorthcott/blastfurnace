@@ -1533,23 +1533,29 @@ async fn post_run(
     ))
 }
 
-/// An outside system starts a webhook workflow: HMAC-SHA256 of the body
-/// with the workflow's secret, in X-Blastfurnace-Signature.
+/// An outside system starts a webhook workflow, signed as a space hook's
+/// delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of
+/// time, "." and body with the workflow's secret in X-Blastfurnace-Signature.
+/// Each delivery starts it once.
 async fn hook(
     State(srv): State<Shared>,
     Path(id): Path<String>,
     h: HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult {
-    use hmac::{Hmac, Mac};
-    let sig = h
-        .get("x-blastfurnace-signature")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .trim_start_matches("sha256=")
-        .to_string();
+    let hv = |k: &str| {
+        h.get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    };
+    let (ts, sig) = (
+        hv("x-blastfurnace-timestamp"),
+        hv("x-blastfurnace-signature"),
+    );
     let out = blocking(move || {
-        let (secret, on): (String, String) = srv.with_store(|s| {
+        ensure!(body.len() <= 256 * 1024, "too big");
+        let taken = srv.with_store(|s| {
             let (sec, j): (String, String) = s
                 .conn()
                 .query_row(
@@ -1559,19 +1565,18 @@ async fn hook(
                 )
                 .optional()?
                 .context("not found")?;
-            Ok((sec, serde_json::from_str::<Workflow>(&j)?.trigger.on))
+            let on = serde_json::from_str::<Workflow>(&j)?.trigger.on;
+            ensure!(on == "webhook", "not found");
+            crate::integrations::signed_once(s, &id, &sec, &ts, &sig, &body)
         })?;
-        ensure!(on == "webhook", "not found");
-        let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes())?;
-        m.update(&body);
-        m.verify_slice(&hex::decode(&sig).unwrap_or_default())
-            .map_err(|_| anyhow::anyhow!("unauthorized: bad signature"))?;
-        ensure!(body.len() <= 256 * 1024, "too big");
+        if let Err(e) = taken {
+            return Ok(Err(e));
+        }
         let input: Value = serde_json::from_slice(&body)
             .unwrap_or_else(|_| json!({ "text": String::from_utf8_lossy(&body) }));
-        run_now(&srv, &id, None, "webhook", input)
+        run_now(&srv, &id, None, "webhook", input).map(Ok)
     })
-    .await?;
+    .await??;
     Ok(Json(out))
 }
 

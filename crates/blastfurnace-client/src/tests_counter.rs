@@ -814,19 +814,22 @@ fn counter_mail_end_to_end() {
     )
     .unwrap();
     m.update(body.as_bytes());
-    let r = http
-        .post(format!("{url}/v1/public/desk/help/email"))
-        .header("content-type", "application/json")
-        .header(
-            "x-blastfurnace-signature",
-            format!("sha256={}", hex::encode(m.finalize().into_bytes())),
-        )
-        .body(body)
-        .send()
-        .unwrap();
-    assert_eq!(r.status(), 200);
-    let v: Value = r.json().unwrap();
+    let sig = format!("sha256={}", hex::encode(m.finalize().into_bytes()));
+    let send = || -> Value {
+        let r = http
+            .post(format!("{url}/v1/public/desk/help/email"))
+            .header("content-type", "application/json")
+            .header("x-blastfurnace-signature", &sig)
+            .body(body.clone())
+            .send()
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        r.json().unwrap()
+    };
+    let v = send();
     assert!(v["number"].as_i64().unwrap() > number);
+    // A copy of the same delivery opens nothing.
+    assert_eq!(send()["duplicate"], true);
 
     // The link to all my tickets, by project mail.
     let desk = Desk::new(&url, "help");

@@ -352,7 +352,7 @@ fn files_go_up_in_pieces_and_only_members_read_them_until_the_post_goes() {
     // Over the server's limit is refused.
     ok(
         &aiko,
-        json!({"action": "set_admin_settings", "values": {"upload_limit_mb": 1}}),
+        json!({"action": "set_admin_settings", "values": {"upload_limit_mb": 1, "file_limit_mb": 1}}),
     );
     let huge = write(dir.path(), "huge.bin", &noise(1_500_000, 9));
     let e = err(&aiko, json!({"action": "file_upload", "local_file": huge}));

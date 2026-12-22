@@ -2356,6 +2356,10 @@
           "method": {
             "description": "merge: merge, squash or rebase.",
             "type": "string"
+          },
+          "on": {
+            "description": "auto_merge: on (the default) or off.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2702,6 +2706,10 @@
       },
       "lib.LoginReq": {
         "properties": {
+          "code": {
+            "description": "The second factor's code (feature `signin.mfa`), when the account has one on.",
+            "type": "string"
+          },
           "device": {
             "$ref": "#/components/schemas/lib.DeviceReg"
           },
@@ -2712,6 +2720,9 @@
           "link": {
             "description": "Links what the ticket proves to the account, once the password was right.",
             "type": "boolean"
+          },
+          "passkey": {
+            "description": "Or a passkey's answer (`signin.passkey`)."
           },
           "password": {
             "type": "string"
@@ -2725,7 +2736,8 @@
           "device",
           "password"
         ],
-        "type": "object"
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
       },
       "lib.MaesterReq": {
         "properties": {
@@ -3145,6 +3157,17 @@
         },
         "type": "object"
       },
+      "mfa.CodeB": {
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "onboarding.LinkB": {
         "properties": {
           "ticket": {
@@ -3451,6 +3474,15 @@
         ],
         "type": "object"
       },
+      "passkey.OptionsB": {
+        "properties": {
+          "handle": {
+            "description": "Before signing in: whose passkeys (the password is checked again at `/v1/login`). Signed in: left out, for a fresh sign-in.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "portfolios.PortfolioB": {
         "properties": {
           "id": {
@@ -3471,6 +3503,32 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "quotas.ReportQ": {
+        "properties": {
+          "subject": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "quotas.SetB": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "subject"
         ],
         "type": "object"
       },
@@ -3915,6 +3973,13 @@
       },
       "sessions.ReauthB": {
         "properties": {
+          "code": {
+            "description": "The second factor's code, when the account has one on.",
+            "type": "string"
+          },
+          "passkey": {
+            "description": "Or a passkey's answer."
+          },
           "password": {
             "type": "string"
           }
@@ -3922,6 +3987,16 @@
         "required": [
           "password"
         ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "signin_code.Code": {
+        "description": "What a `sign_in` call may carry: the code, to finish one.",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "skills.Curate": {
@@ -4957,19 +5032,6 @@
         ],
         "type": "object"
       },
-      "web.TreeQ": {
-        "properties": {
-          "depth": {
-            "description": "How many levels of replies to give (4); deeper ones are counted in `hidden_replies`.",
-            "type": "integer"
-          },
-          "focus": {
-            "description": "Only this comment and what answers it.",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "weld.company.InviteReq": {
         "properties": {
           "company_name": {
@@ -5234,7 +5296,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 643 operations on 515 paths. Of 295 request bodies, 181 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 125 query extractors, 112 are typed. Answers are built with `json!`, so 381 of 576 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 656 operations on 526 paths. Of 303 request bodies, 188 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 125 query extractors, 112 are typed. Answers are built with `json!`, so 393 of 589 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -8896,6 +8958,107 @@
         "x-blastfurnace-handler": "mail::put_settings"
       }
     },
+    "/v1/admin/quotas": {
+      "get": {
+        "externalDocs": {
+          "description": "Resource budgets (quotas)",
+          "url": "../protocol/admin.md#resource-budgets-quotas"
+        },
+        "operationId": "get_v1_admin_quotas",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "key": {},
+                    "set_by": {},
+                    "subject": {},
+                    "value": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "quotas"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "quotas::get_report"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Resource budgets (quotas)",
+          "url": "../protocol/admin.md#resource-budgets-quotas"
+        },
+        "operationId": "put_v1_admin_quotas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/quotas.SetB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "quotas"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "quotas::put"
+      }
+    },
     "/v1/admin/self-serve": {
       "get": {
         "externalDocs": {
@@ -11951,13 +12114,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -20771,6 +20947,69 @@
         "x-blastfurnace-handler": "forge_write::post_action"
       }
     },
+    "/v1/forge/{post}/coderabbit": {
+      "get": {
+        "externalDocs": {
+          "description": "CodeRabbit (coderabbit)",
+          "url": "../protocol/forge.md#coderabbit-coderabbit"
+        },
+        "operationId": "get_v1_forge_post_coderabbit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "post",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "at": {},
+                    "body": {},
+                    "file": {},
+                    "findings": {},
+                    "id": {},
+                    "line": {},
+                    "post": {},
+                    "severity": {},
+                    "state": {},
+                    "suggestion": {},
+                    "summary": {},
+                    "title": {},
+                    "updated_at": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "coderabbit"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "coderabbit::get_report"
+      }
+    },
     "/v1/forms": {
       "get": {
         "externalDocs": {
@@ -24530,13 +24769,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -25065,6 +25317,243 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::memory_write"
+      }
+    },
+    "/v1/mfa": {
+      "get": {
+        "externalDocs": {
+          "description": "A second factor (signin.mfa)",
+          "url": "../protocol/onboarding.md#a-second-factor-signinmfa"
+        },
+        "operationId": "get_v1_mfa",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "on_at": {},
+                    "passkeys": {},
+                    "recovery_left": {},
+                    "required": {},
+                    "totp": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mfa"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mfa::get_status"
+      }
+    },
+    "/v1/mfa/off": {
+      "post": {
+        "externalDocs": {
+          "description": "A second factor (signin.mfa)",
+          "url": "../protocol/onboarding.md#a-second-factor-signinmfa"
+        },
+        "operationId": "post_v1_mfa_off",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mfa.CodeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mfa"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mfa::off"
+      }
+    },
+    "/v1/mfa/recovery": {
+      "post": {
+        "externalDocs": {
+          "description": "A second factor (signin.mfa)",
+          "url": "../protocol/onboarding.md#a-second-factor-signinmfa"
+        },
+        "operationId": "post_v1_mfa_recovery",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "recovery_codes": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mfa"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mfa::recovery_renew"
+      }
+    },
+    "/v1/mfa/totp/confirm": {
+      "post": {
+        "externalDocs": {
+          "description": "A second factor (signin.mfa)",
+          "url": "../protocol/onboarding.md#a-second-factor-signinmfa"
+        },
+        "operationId": "post_v1_mfa_totp_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mfa.CodeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "recovery_codes": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mfa"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mfa::totp_confirm"
+      }
+    },
+    "/v1/mfa/totp/start": {
+      "post": {
+        "externalDocs": {
+          "description": "A second factor (signin.mfa)",
+          "url": "../protocol/onboarding.md#a-second-factor-signinmfa"
+        },
+        "operationId": "post_v1_mfa_totp_start",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "secret": {},
+                    "uri": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mfa"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mfa::totp_start"
       }
     },
     "/v1/mutes": {
@@ -25681,6 +26170,275 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::pairing::r_reveal"
+      }
+    },
+    "/v1/passkeys": {
+      "get": {
+        "externalDocs": {
+          "description": "Passkeys and security keys (signin.passkey)",
+          "url": "../protocol/onboarding.md#passkeys-and-security-keys-signinpasskey"
+        },
+        "operationId": "get_v1_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "created_at": {},
+                    "id": {},
+                    "kind": {},
+                    "last_used": {},
+                    "name": {},
+                    "passkeys": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "passkey"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "passkey::get_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Passkeys and security keys (signin.passkey)",
+          "url": "../protocol/onboarding.md#passkeys-and-security-keys-signinpasskey"
+        },
+        "operationId": "post_v1_passkeys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "name": {},
+                    "verified_user": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "passkey"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "passkey::reg"
+      }
+    },
+    "/v1/passkeys/options": {
+      "post": {
+        "description": "`POST /v1/passkeys/options {handle?}`: a challenge for a sign-in. Asked before signing in, it says nothing about whether the handle exists: an unknown one gets options too, which no passkey will answer.",
+        "externalDocs": {
+          "description": "Passkeys and security keys (signin.passkey)",
+          "url": "../protocol/onboarding.md#passkeys-and-security-keys-signinpasskey"
+        },
+        "operationId": "post_v1_passkeys_options",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/passkey.OptionsB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "allowCredentials": {
+                      "type": "array"
+                    },
+                    "challenge": {},
+                    "rpId": {},
+                    "timeout": {},
+                    "userVerification": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/passkeys/options {handle?}`: a challenge for a sign-in.",
+        "tags": [
+          "passkey"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "passkey::options"
+      }
+    },
+    "/v1/passkeys/register/options": {
+      "post": {
+        "externalDocs": {
+          "description": "Passkeys and security keys (signin.passkey)",
+          "url": "../protocol/onboarding.md#passkeys-and-security-keys-signinpasskey"
+        },
+        "operationId": "post_v1_passkeys_register_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "attestation": {
+                      "type": "string"
+                    },
+                    "authenticatorSelection": {
+                      "type": "object"
+                    },
+                    "challenge": {},
+                    "excludeCredentials": {},
+                    "pubKeyCredParams": {
+                      "type": "array"
+                    },
+                    "rp": {
+                      "type": "object"
+                    },
+                    "timeout": {},
+                    "user": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "passkey"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "passkey::reg_options"
+      }
+    },
+    "/v1/passkeys/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Passkeys and security keys (signin.passkey)",
+          "url": "../protocol/onboarding.md#passkeys-and-security-keys-signinpasskey"
+        },
+        "operationId": "delete_v1_passkeys_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "passkey"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "passkey::remove_one"
       }
     },
     "/v1/password": {
@@ -26595,6 +27353,7 @@
     },
     "/v1/public/desk/{slug}/email": {
       "post": {
+        "description": "Mail in, from Syrup, Butter or any mail system: HMAC-SHA256 of the body with the desk's email secret, in X-Blastfurnace-Signature. The same body is taken once in a month, so a copy of a delivery does nothing.",
         "externalDocs": {
           "description": "The Counter and The Forecourt (counter, forecourt, counter.mail, counter.reports, counter.sdk, counter.sla, counter.widget)",
           "url": "../protocol/counter.md#the-counter-and-the-forecourt-counter-forecourt-countermail-counterreports-countersdk-countersla-counterwidget"
@@ -26626,6 +27385,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "duplicate": {
+                      "type": "boolean"
+                    },
                     "ok": {
                       "type": "boolean"
                     }
@@ -33789,13 +34551,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/signin_code.Code"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
-                    "sign_in": {}
+                    "sign_in": {},
+                    "status": {
+                      "type": "string"
+                    }
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -35688,26 +36463,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "How many levels of replies to give (4); deeper ones are counted in `hidden_replies`.",
-            "in": "query",
-            "name": "depth",
-            "required": false,
-            "schema": {
-              "description": "How many levels of replies to give (4); deeper ones are counted in `hidden_replies`.",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Only this comment and what answers it.",
-            "in": "query",
-            "name": "focus",
-            "required": false,
-            "schema": {
-              "description": "Only this comment and what answers it.",
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -37373,6 +38128,7 @@
     },
     "/v1/workflow-hook/{id}": {
       "post": {
+        "description": "An outside system starts a webhook workflow, signed as a space hook's delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of time, \".\" and body with the workflow's secret in X-Blastfurnace-Signature. Each delivery starts it once.",
         "externalDocs": {
           "description": "9.2 Workflow webhooks",
           "url": "../spec/blastfurnace-protocol-1.0.md#92-workflow-webhooks"
@@ -37428,7 +38184,7 @@
           }
         },
         "security": [],
-        "summary": "An outside system starts a webhook workflow: HMAC-SHA256 of the body with the workflow's secret, in X-Blastfurnace-Signature.",
+        "summary": "An outside system starts a webhook workflow, signed as a space hook's delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of time, \".\" and body with the workflow's secret in X-Blastfurnace-Signature.",
         "tags": [
           "workflow"
         ],
@@ -38121,6 +38877,9 @@
       "name": "chat"
     },
     {
+      "name": "coderabbit"
+    },
+    {
       "name": "commissions"
     },
     {
@@ -38202,10 +38961,19 @@
       "name": "meetings"
     },
     {
+      "name": "mfa"
+    },
+    {
       "name": "onboarding"
     },
     {
+      "name": "passkey"
+    },
+    {
       "name": "portfolios"
+    },
+    {
+      "name": "quotas"
     },
     {
       "name": "radicle"

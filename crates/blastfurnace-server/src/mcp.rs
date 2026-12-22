@@ -20,6 +20,7 @@
 //! `tools/call` is recorded with the run, tool, outcome and time, so a run's
 //! log shows each tool it used (`GET /v1/mcp/calls`).
 
+use crate::signin_code::{self, Code};
 use crate::{auth, blocking, db, ApiError, ApiResult, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::body::Bytes;
@@ -306,7 +307,7 @@ pub struct AddReq {
     pub client_secret: Option<String>,
 }
 
-fn sign_in_link(srv: &Server, s: &Store, id: &str) -> Result<String> {
+fn sign_in_link(srv: &Server, s: &Store, id: &str, by: &str) -> Result<String> {
     let (oauth, secret): (String, String) = s.conn().query_row(
         "SELECT oauth, secret FROM srv_mcp WHERE id = ?1",
         [id],
@@ -319,6 +320,7 @@ fn sign_in_link(srv: &Server, s: &Store, id: &str) -> Result<String> {
     sec["verifier"] = json!(verifier);
     sec["state"] = json!(state);
     sec["state_until"] = json!(now_ms() + 15 * 60_000);
+    signin_code::started(&mut sec, by);
     s.conn().execute(
         "UPDATE srv_mcp SET secret = ?2 WHERE id = ?1",
         params![id, sec.to_string()],
@@ -389,7 +391,7 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
             db::audit(s, &actor, "mcp_added", &format!("{id} {}", req.url))?;
             let mut out = json!({"id": id, "status": status});
             if status == "needs sign-in" {
-                out["sign_in"] = json!(sign_in_link(&srv2, s, &id)?);
+                out["sign_in"] = json!(sign_in_link(&srv2, s, &id, &actor)?);
             }
             Ok(out)
         })
@@ -875,15 +877,13 @@ fn page(msg: &str) -> Html<String> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     Html(format!(
-        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p>{esc}</p></body>"
+        "<!doctype html><meta charset=utf-8><title>Blastfurnace</title><body style=\"font: 16px system-ui; margin: 3em\"><p style=\"white-space: pre-line; max-width: 36em\">{esc}</p></body>"
     ))
 }
 
 async fn oauth_back(State(srv): State<Shared>, Query(q): Query<OAuthQ>) -> Html<String> {
     match finish(&srv, q).await {
-        Ok(name) => page(&format!(
-            "Blastfurnace is signed in to {name}. You can close this window."
-        )),
+        Ok(said) => page(&said),
         Err(e) => page(&format!("Sign-in didn't work: {e}")),
     }
 }
@@ -960,25 +960,12 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     if let Some(e) = v["expires_in"].as_i64() {
         sec["expires_at"] = json!(now_ms() + e * 1000);
     }
-    for k in ["verifier", "state", "state_until"] {
-        if let Some(m) = sec.as_object_mut() {
-            m.remove(k);
-        }
-    }
     let srv2 = srv.clone();
     blocking(move || {
-        srv2.with_store(|s| {
-            s.conn().execute(
-                "UPDATE srv_mcp SET secret = ?2, status = 'connected' WHERE id = ?1",
-                params![id, sec.to_string()],
-            )?;
-            db::audit(s, "oauth", "mcp_signed_in", &id)?;
-            Ok(())
-        })
+        srv2.with_store(|s| signin_code::wait(s, "srv_mcp", &id, sec, Value::Null, &name))
     })
     .await
-    .map_err(|e| anyhow!(e.1))?;
-    Ok(name)
+    .map_err(|e| anyhow!(e.1))
 }
 
 #[derive(Deserialize)]
@@ -1024,9 +1011,11 @@ async fn sign_in_route(
     State(srv): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
+    body: Option<Json<Code>>,
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
+    let code = body.and_then(|b| b.0.code);
     Ok(Json(
         blocking(move || {
             s2.with_store(|s| {
@@ -1035,7 +1024,16 @@ async fn sign_in_route(
                     can_manage(s, &space, &a.account)?,
                     "forbidden: space admins sign in to MCP servers"
                 );
-                Ok(json!({"sign_in": sign_in_link(&s2, s, &id)?}))
+                let Some(code) = &code else {
+                    return Ok(json!({"sign_in": sign_in_link(&s2, s, &id, &a.account)?}));
+                };
+                let (sec, _) = signin_code::take(s, "srv_mcp", &id, &a.account, code)?;
+                s.conn().execute(
+                    "UPDATE srv_mcp SET secret = ?2, status = 'connected' WHERE id = ?1",
+                    params![id, sec.to_string()],
+                )?;
+                db::audit(s, &a.account, "mcp_signed_in", &id)?;
+                Ok(json!({"status": "connected"}))
             })
         })
         .await?,

@@ -4,14 +4,14 @@
 #   brew install richardnorthcott/tap/blastfurnace
 #   brew services start blastfurnace
 #
-# This is the template for the public tap. The url and sha256 are
-# placeholders until the first release; each release sets url and
-# sha256 to that release's source archive.
+# This is the template for the public tap. Each release sets url and
+# sha256 to its source archive, and the web
+# resource to its WebAssembly, then copies this file to the tap.
 class Blastfurnace < Formula
   desc "Open protocol and server for team posts, tasks and agents"
   homepage "https://github.com/richardnorthcott/blastfurnace"
-  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v0.9.0.tar.gz"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v0.9.1.tar.gz"
+  sha256 "7ffb65e4bcb63444d85f367061495dff49b415abf5060cd7633c53370a20930a"
   license all_of: ["AGPL-3.0-or-later", "GPL-3.0-or-later"]
   head "https://github.com/richardnorthcott/blastfurnace.git", branch: "main"
 
@@ -22,11 +22,10 @@ class Blastfurnace < Formula
     depends_on "openssl@3"
   end
 
-  # From the first release that publishes it (see docs/RELEASING.md):
-  # resource "web" do
-  #   url "https://github.com/richardnorthcott/blastfurnace/releases/download/vX.Y.Z/blastfurnace-web-vX.Y.Z.wasm"
-  #   sha256 "…"
-  # end
+  resource "web" do
+    url "https://github.com/richardnorthcott/blastfurnace/releases/download/v0.9.1/blastfurnace-web-v0.9.1.wasm"
+    sha256 "d3f2f9ec8f239bd3e497dd31a15e05d33142cbc47a17cdce92478ae15ef16611"
+  end
 
   def install
     system "cargo", "install", *std_cargo_args(path: "crates/blastfurnace-server")
@@ -85,7 +84,7 @@ class Blastfurnace < Formula
       assert_match "\"protocol\":\"blastfurnace\"", output
       # A fresh server waits for setup, with its token in an owner-only file.
       assert_match "\"needed\":true", output
-      assert_predicate testpath/"data/setup-token", :exist?
+      assert_path_exists testpath/"data/setup-token"
       assert_equal "600", format("%o", File.stat(testpath/"data/setup-token").mode & 0777)
     ensure
       Process.kill("TERM", pid)

@@ -185,3 +185,4 @@ dialog form.row { display: flex; flex-wrap: nowrap; margin-top: .8em; }
 .patch .del { background: var(--critical-bg); }
 .patch .at { color: var(--muted); background: var(--code); padding: 0 .8em; }
 .remarks { list-style: none; padding: 0; margin: 0; display: grid; gap: .4em; }
+.file.risky { color: var(--warn); }

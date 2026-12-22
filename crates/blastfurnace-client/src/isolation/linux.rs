@@ -65,6 +65,15 @@ impl Backend for Bubblewrap {
         )?;
         let offline = plan.policy.network_or_default().is_none();
         let mut prefix = vec![];
+        // Cores first (taskset), then the per-process caps (prlimit).
+        let cores = plan
+            .policy
+            .cpus
+            .and_then(|n| on_path("taskset").map(|t| (t, n)));
+        if let Some((t, n)) = &cores {
+            prefix.extend(taskset(*n, available_cores()).into_iter().skip(1));
+            prefix.insert(0, t.display().to_string());
+        }
         let limiter = on_path("prlimit");
         let has_prlimit = limiter.is_some();
         if let Some(p) = &limiter {
@@ -91,6 +100,13 @@ impl Backend for Bubblewrap {
         ]);
         prefix.extend(args(plan, offline));
         let mut enforced = Enforced::expected(Level::Container, "bubblewrap", &plan.policy);
+        if plan.policy.cpus.is_some() && cores.is_none() {
+            enforced.limits.cpus = None;
+            enforced.gaps.push(Gap::because(
+                "cpus: not capped",
+                "taskset isn't installed on this node (util-linux)",
+            ));
+        }
         if !has_prlimit {
             enforced.limits.memory_gb = None;
             enforced.limits.processes = None;
@@ -123,9 +139,28 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// `prlimit` in front, for the policy's caps.
+/// The cores this machine has.
+fn available_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
+/// `taskset` in front: the run may use only its first `n` cores (of the
+/// `have` this machine has).
+pub fn taskset(n: i64, have: usize) -> Vec<String> {
+    let n = (n.max(1) as usize).min(have.max(1));
+    vec!["taskset".into(), "-c".into(), format!("0-{}", n - 1)]
+}
+
+/// `prlimit` in front, for the policy's caps. With `cpus` and
+/// `max_minutes`, CPU time is capped too: that many cores for that long,
+/// so a run can't spin past its share however its time is spent.
 pub fn prlimit(p: &Policy) -> Vec<String> {
     let mut v = vec!["prlimit".to_string()];
+    if let (Some(c), Some(m)) = (p.cpus, p.max_minutes) {
+        v.push(format!("--cpu={}", c.max(1) * m.max(1) * 60));
+    }
     if let Some(n) = p.processes {
         v.push(format!("--nproc={n}"));
     }

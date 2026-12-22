@@ -374,6 +374,9 @@ pub(crate) struct ActionB {
     /// merge_stack and the swarm actions: the person said yes.
     #[serde(default)]
     pub(crate) confirmed: Option<bool>,
+    /// auto_merge: on (the default) or off.
+    #[serde(default)]
+    pub(crate) on: Option<bool>,
 }
 
 impl ActionB {
@@ -389,6 +392,7 @@ impl ActionB {
             head: None,
             base: None,
             confirmed: None,
+            on: None,
         }
     }
 }
@@ -458,6 +462,11 @@ async fn post_action(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     // Merging and reviewing pull requests (all forges, Radicle too).
+    if b.action == "auto_merge" {
+        return Ok(Json(
+            crate::forge_prs::auto_merge(&srv, &a.account, &post, &b).await?,
+        ));
+    }
     if matches!(b.action.as_str(), "merge" | "review") {
         return Ok(Json(
             crate::forge_prs::act(&srv, &a.account, &post, b).await?,

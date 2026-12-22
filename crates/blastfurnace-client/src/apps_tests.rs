@@ -1042,3 +1042,80 @@ fn directories_across_servers_and_templates() {
     );
     assert_eq!(again["apps_installed"], json!(["kiln"]), "{again}");
 }
+
+/// An agent on another platform (Grok Bot and the like) is an app with no
+/// commands that listens for mentions: an @mention or a direct message
+/// wakes it, it answers in the thread, and nothing it or another bot
+/// writes wakes it again.
+#[test]
+fn an_outside_agent_answers_when_mentioned() {
+    let (url, _sd) = start(true);
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let rin = person(&dir, &url, "rin");
+    let team = space(&aiko, "Team");
+    let quiet = space(&aiko, "Quiet");
+    let thread = post(&aiko, &team, "Launch plan");
+
+    let mut bad = json!({"name": "Grok", "delivery": {"mode": "poll"}, "scopes": ["read", "post"], "events": ["typing"]});
+    let e = err(
+        &rin,
+        json!({"action": "app_create", "manifest": bad.clone()}),
+    );
+    assert!(e.to_string().contains("event"), "{e}");
+    bad["events"] = json!(["mention"]);
+    let grok = ok(&rin, json!({"action": "app_create", "manifest": bad}));
+    let tok = grok["token"].as_str().unwrap().to_string();
+    ok(
+        &aiko,
+        json!({"action": "app_install", "app": "grok", "space": team, "scopes": ["read", "post"]}),
+    );
+
+    // Not installed in Quiet: a mention there wakes nothing.
+    let q = post(&aiko, &quiet, "Private");
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": q, "body": "@grok are you there?"}),
+    );
+    // A quoted line names nobody; a plain comment without the handle neither.
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": thread, "body": "> @grok said hi\nThanks"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": thread, "body": "@grok what's left before launch?"}),
+    );
+
+    let mut got = vec![];
+    for _ in 0..10 {
+        got.extend(poll(&url, &tok));
+        if !got.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(got.len(), 1, "{got:?}");
+    let inv = &got[0];
+    assert_eq!(inv["type"], "mention", "{inv}");
+    assert!(inv["mention"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("left before launch"));
+    assert_eq!(inv["user"]["handle"], "aiko");
+    assert_eq!(inv["post"], json!(thread));
+    let (st, v) = send(
+        &url,
+        &format!("/v1/interactions/{}/reply", inv["id"].as_str().unwrap()),
+        inv["token"].as_str().unwrap(),
+        json!({"text": "Two things: the release notes and @aiko's sign-off.", "final": true}),
+    );
+    assert_eq!(st, 200, "{v}");
+    let ph = inv["placeholder"]["comment"].as_str().unwrap();
+    assert!(comment_body(&aiko, &thread, ph).contains("release notes"));
+
+    // Its own answer, which mentions a person, doesn't wake it again; nor does
+    // anything after, until someone calls it.
+    for _ in 0..2 {
+        assert!(poll(&url, &tok).is_empty());
+    }
+}

@@ -198,7 +198,7 @@ the posts, so it must be in the space (as an agent) first.
 | `POST /v1/basecamp` | `{space, client_id, client_secret, account?, name?}` (`account`: which Basecamp account, when the person has several) | `{id, status: "needs sign-in", sign_in, redirect_uri}`; space admins (`connect_basecamp`) |
 | `GET /v1/basecamp?space=` | | `[{id, space, name, status, last_sync, error}]` in the caller's spaces (`basecamps`) |
 | `GET /v1/basecamp/oauth?code=&state=` | | Where Launchpad sends the browser back; an HTML page that says whether it worked |
-| `POST /v1/basecamp/{id}/sign_in` | | `{sign_in}`: a fresh link; space admins (`basecamp_sign_in`) |
+| `POST /v1/basecamp/{id}/sign_in` | `{code?}` | `{sign_in}`: a fresh link; space admins (`basecamp_sign_in`). With the code the browser showed, by whoever started the sign-in: `{status: "connected"}` (see `signin.code` in ai-mcp.md) |
 | `POST /v1/basecamp/{id}/sync` | | `{ok, events}`: reads what changed now; members of the space (`basecamp_sync`) |
 | `DELETE /v1/basecamp/{id}` | | `{ok: true}`: stops following the account; space admins (`disconnect_basecamp`) |
 | `POST /v1/basecamp/action` | `{post, do: comment\|complete\|reopen, body?}` | Acts in Basecamp on the to-do or message the post came from, with the connection's token; comments go through the secret firewall first (`basecamp_action`, and the card's buttons) |
@@ -398,7 +398,7 @@ unchanged; channels come on top.
 | `matrix` | `homeserver` (https), `access_token`* | `user_id` |
 | `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
 | `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
-| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid` | |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender) | |
 | `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
 
 Every channel also takes `enabled` (the kill switch: off, its webhook
@@ -407,6 +407,17 @@ nothing that comes in is read, receipts still count) and
 `inbound_per_minute` (default 300). `capabilities` is `{inbound: webhook |
 interactions | poll, verified_by, threaded_replies, buttons, receipts:
 [delivered, read…], max_len, window_hours}`.
+
+**RCS** (`sms` with `rcs: true` and a `messaging_service_sid` whose
+sender pool has a Twilio RCS sender). Twilio tries RCS first and falls
+back to SMS by itself. Buttons go as RCS suggested replies (at most 11,
+titles cut at 25 characters) through one quick-reply content template per
+number of buttons, made on first use; a phone without RCS gets the words.
+A tapped reply comes back as `ButtonPayload`, the button's data, like a
+Telegram or LINE button. `rcs:` is taken off the person's number, so one
+person is one address however their phone answered. Receipts include
+`read`. Twilio's RCS countries are listed at
+twilio.com/docs/rcs/regional (Japan isn't one as of 2026-10).
 
 **Delivery.** When the Bellows nudges someone in a thread or fires a
 reminder (outside their quiet hours), and when it sends the daily digest,
@@ -491,6 +502,15 @@ connector's.
 | `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks` |
 | `upload` | the upload routes, `/v1/files/uploads…` |
 | `read` | `GET /v1/posts/{id}` (the post and its comments) |
+
+**Retrying safely.** `POST /v1/spaces/{id}/posts` and
+`POST /v1/posts/{id}/comments` take an `Idempotency-Key` header (1 to 255
+visible ASCII characters, such as a mail's Message-ID). The same key from
+the same token within a day answers what the first request did, with
+`replayed: true`, and writes nothing; with a different body it is `422`;
+while the first is still running, `409 busy`. A refused request isn't
+remembered, so it can be sent again with its key. A post may be only
+`files`, without a title: it is named after the first file.
 
 ```json
 POST /v1/integrations

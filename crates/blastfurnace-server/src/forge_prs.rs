@@ -26,6 +26,21 @@
 //!
 //! The checks, mergeable and review state the forges report in webhooks
 //! are kept per post in `srv_forge_pr_status`, for `GET /v1/forge/pulls`.
+//!
+//! **Priority** (feature `forge.priority`): each pull request in the list
+//! has a priority as tasks do (0 none, 1 urgent, 2 high, 3 medium, 4
+//! low), from its labels (`P0`…`P4`, `priority: high`, `urgent`, …), else
+//! its title (`[P1] …`), else the most urgent task on its post; and its
+//! labels, and whether the person follows it or snoozed it (the `follow`
+//! and `snooze` actions). `sort: "priority"` puts the most urgent first.
+//!
+//! **Merge when ready** (feature `forge.auto_merge`):
+//! `forge_action do: "auto_merge" {on, method?}` asks the server to merge
+//! a pull request, as the person who asked, once its checks have passed,
+//! no review asks for changes and the forge says it can be merged. It
+//! keeps the head commit it was asked for: new commits call it off (the
+//! person asks again for what they've seen). It looks after every delivery
+//! from the forge and once a minute, on every forge alike.
 
 use crate::forge::Ctx;
 use crate::forge_write::{gitlab_project, send, target, ActionB, Call, Target};
@@ -49,7 +64,89 @@ CREATE TABLE IF NOT EXISTS srv_forge_pr_status(
     review TEXT,
     at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS srv_forge_pr_labels(
+    post TEXT PRIMARY KEY,
+    labels TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS srv_forge_auto_merge(
+    post TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    method TEXT NOT NULL,
+    head TEXT NOT NULL,
+    state TEXT NOT NULL,
+    error TEXT,
+    set_at INTEGER NOT NULL
+);
 "#;
+
+/// The labels the forge gave a pull request, as last delivered.
+pub fn set_labels(s: &Store, post: &str, labels: &[String]) -> Result<()> {
+    s.conn().execute(
+        "INSERT INTO srv_forge_pr_labels(post, labels, at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(post) DO UPDATE SET labels = excluded.labels, at = excluded.at",
+        params![post, serde_json::to_string(labels)?, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Label names from a webhook's pull request (GitHub, Gitea: `labels:
+/// [{name}]`; GitLab: `labels: [{title}]` or names).
+pub fn labels_of(v: &Value) -> Option<Vec<String>> {
+    let a = v["labels"].as_array()?;
+    Some(
+        a.iter()
+            .filter_map(|l| {
+                l["name"]
+                    .as_str()
+                    .or(l["title"].as_str())
+                    .or(l.as_str())
+                    .map(|x| x.chars().take(80).collect())
+            })
+            .take(50)
+            .collect(),
+    )
+}
+
+/// A priority as tasks have it (0 none, 1 urgent … 4 low) from labels,
+/// else the title, else the most urgent task on the post.
+pub fn priority_of(labels: &[String], title: &str, task: Option<i64>) -> i64 {
+    fn word(w: &str) -> Option<i64> {
+        let w = w.trim().to_ascii_lowercase();
+        let w = w
+            .trim_start_matches("priority")
+            .trim_start_matches("prio")
+            .trim_start_matches([':', '/', '-', '_', ' ', '='])
+            .trim();
+        Some(match w {
+            "p0" | "0" | "urgent" | "critical" | "blocker" | "highest" => 1,
+            "p1" | "1" | "high" => 2,
+            "p2" | "2" | "medium" | "normal" => 3,
+            "p3" | "p4" | "3" | "4" | "low" | "lowest" | "minor" => 4,
+            _ => return None,
+        })
+    }
+    let from_labels = labels
+        .iter()
+        .filter(|l| {
+            let l = l.to_ascii_lowercase();
+            l.starts_with('p') || matches!(l.as_str(), "urgent" | "critical" | "blocker")
+        })
+        .filter_map(|l| word(l))
+        .min();
+    if let Some(p) = from_labels {
+        return p;
+    }
+    let from_title = title
+        .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '(' | ')' | ':'))
+        .take(6)
+        .filter(|t| t.len() == 2 && t.starts_with(['P', 'p']))
+        .filter_map(word)
+        .min();
+    from_title
+        .or(task.filter(|p| (1..=4).contains(p)))
+        .unwrap_or(0)
+}
 
 fn set(s: &Store, post: &str, column: &str, v: rusqlite::types::Value) -> Result<()> {
     s.conn().execute(
@@ -710,10 +807,11 @@ pub fn list(
     sort: Option<&str>,
     limit: usize,
 ) -> Result<Value> {
-    let by_heat = match sort {
-        None | Some("updated") => false,
-        Some("heat") => true,
-        Some(_) => bail!("invalid: sort is updated or heat"),
+    let (by_heat, by_priority) = match sort {
+        None | Some("updated") => (false, false),
+        Some("heat") => (true, false),
+        Some("priority") => (false, true),
+        Some(_) => bail!("invalid: sort is updated, heat or priority"),
     };
     if let Some(st) = state {
         ensure!(
@@ -723,13 +821,18 @@ pub fn list(
     }
     let mut q = s.conn().prepare(
         "SELECT l.post, p.space, sp.name, h.forge, l.kind, l.key, p.title, p.card, p.activity_at,
-                st.checks, st.mergeable, st.review, coalesce(h.repo, '')
+                st.checks, st.mergeable, st.review, coalesce(h.repo, ''),
+                lb.labels, rm.followed, rm.snoozed_until, am.method, am.state, am.error,
+                (SELECT min(t.priority) FROM tasks t WHERE t.post = l.post AND t.priority > 0)
          FROM srv_forge_links l
          JOIN posts p ON p.id = l.post AND p.deleted = 0
          JOIN srv_hooks h ON h.id = l.hook
          JOIN members m ON m.space = p.space AND m.account = ?1
          JOIN spaces sp ON sp.id = p.space
          LEFT JOIN srv_forge_pr_status st ON st.post = l.post
+         LEFT JOIN srv_forge_pr_labels lb ON lb.post = l.post
+         LEFT JOIN srv_readmarks rm ON rm.post = l.post AND rm.account = ?1
+         LEFT JOIN srv_forge_auto_merge am ON am.post = l.post
          WHERE l.kind IN ('pr', 'rad_patch') AND (?2 IS NULL OR p.space = ?2)
          ORDER BY p.activity_at DESC, p.id",
     )?;
@@ -748,6 +851,15 @@ pub fn list(
             r.get::<_, Option<i64>>(10)?,
             r.get::<_, Option<String>>(11)?,
             r.get::<_, String>(12)?,
+            (
+                r.get::<_, Option<String>>(13)?,
+                r.get::<_, Option<bool>>(14)?,
+                r.get::<_, Option<i64>>(15)?,
+                r.get::<_, Option<String>>(16)?,
+                r.get::<_, Option<String>>(17)?,
+                r.get::<_, Option<String>>(18)?,
+                r.get::<_, Option<i64>>(19)?,
+            ),
         ))
     })?;
     let mut out = vec![];
@@ -766,7 +878,11 @@ pub fn list(
             mergeable,
             review,
             hrepo,
+            (labels, followed, snoozed, am_method, am_state, am_error, task_prio),
         ) = row?;
+        let labels: Vec<String> = labels
+            .and_then(|l| serde_json::from_str(&l).ok())
+            .unwrap_or_default();
         let card: Option<Card> = card.and_then(|c| serde_json::from_str(&c).ok());
         let pr_state = match field(&card, "State").to_ascii_lowercase().as_str() {
             "merged" => "merged",
@@ -792,6 +908,7 @@ pub fn list(
                 .unwrap_or(title.clone());
             (repo.to_string(), json!(n.parse::<i64>().ok()), t)
         };
+        let priority = priority_of(&labels, &title, task_prio);
         out.push(json!({
             "post": post,
             "space": sp,
@@ -807,8 +924,13 @@ pub fn list(
             "review": review,
             "updated_at": at,
             "url": field(&card, "Link"),
+            "priority": priority,
+            "labels": labels,
+            "followed": followed.unwrap_or(false),
+            "snoozed_until": snoozed.filter(|t| *t > now_ms()),
+            "auto_merge": am_method.map(|m| json!({"method": m, "state": am_state, "error": am_error})),
         }));
-        if out.len() >= limit && !by_heat {
+        if out.len() >= limit && !by_heat && !by_priority {
             break;
         }
     }
@@ -835,6 +957,15 @@ pub fn list(
             .remove(r["post"].as_str().unwrap_or_default())
             .unwrap_or_else(|| none.clone());
         r["heat"] = serde_json::to_value(h)?;
+        r["coderabbit"] = crate::coderabbit::brief(s, r["post"].as_str().unwrap_or_default())?;
+    }
+    if by_priority {
+        // Most urgent first, none last; then as they came (most recent).
+        out.sort_by_key(|r| match r["priority"].as_i64().unwrap_or(0) {
+            0 => 9,
+            p => p,
+        });
+        out.truncate(limit);
     }
     if by_heat {
         // Hottest first; at the same score open before merged or closed,
@@ -844,6 +975,162 @@ pub fn list(
         out.truncate(limit);
     }
     Ok(json!(out))
+}
+
+// MARK: merge when ready
+
+/// `forge_action do: "auto_merge" {on, method?}`: asks the server to merge
+/// the pull request when it's ready, as this person, at the head commit it
+/// has now; `on: false` calls it off.
+pub(crate) async fn auto_merge(
+    srv: &Shared,
+    account: &str,
+    post: &str,
+    b: &ActionB,
+) -> Result<Value, ApiError> {
+    let (s2, acct, p) = (srv.clone(), account.to_string(), post.to_string());
+    let t = blocking(move || s2.with_store(|s| target(s, &acct, &p))).await?;
+    if !t.pr {
+        return Err(invalid(format!(
+            "invalid: {} isn't a pull request",
+            t.name()
+        )));
+    }
+    if b.on == Some(false) {
+        let p = post.to_string();
+        srv.with_store(|s| {
+            s.conn()
+                .execute("DELETE FROM srv_forge_auto_merge WHERE post = ?1", [&p])?;
+            Ok(())
+        })?;
+        return Ok(json!({"auto_merge": null}));
+    }
+    let method = b.method.clone().unwrap_or_else(|| "merge".into());
+    // The same checks as a merge, before promising one.
+    merge_plan(&t.forge, &t.api, &t.repo, t.number, &method, false, "").map_err(ApiError::from)?;
+    let info = read_info(&t, "").await?;
+    let name = t.name();
+    if info.state != "open" {
+        return Err(invalid(format!(
+            "invalid: {name} is {} already",
+            info.state
+        )));
+    }
+    let head = match &b.head {
+        Some(h) if !h.is_empty() && *h != info.head_sha => {
+            return Err(invalid(format!(
+                "invalid: {name} has new commits since you looked; look again first"
+            )))
+        }
+        _ => info.head_sha.clone(),
+    };
+    let (acct, p, m2, h2) = (
+        account.to_string(),
+        post.to_string(),
+        method.clone(),
+        head.clone(),
+    );
+    srv.with_store(|s| {
+        s.conn().execute(
+            "INSERT INTO srv_forge_auto_merge(post, account, method, head, state, set_at) VALUES (?1, ?2, ?3, ?4, 'waiting', ?5)
+             ON CONFLICT(post) DO UPDATE SET account = excluded.account, method = excluded.method, head = excluded.head,
+               state = 'waiting', error = NULL, set_at = excluded.set_at",
+            params![p, acct, m2, h2, now_ms()],
+        )?;
+        db::audit(s, &acct, "auto_merge_set", &format!("{p} {m2}"))?;
+        Ok(())
+    })?;
+    auto_tick(srv);
+    Ok(json!({"auto_merge": {"method": method, "state": "waiting", "head": head}}))
+}
+
+/// Whether what the forge last said lets a waiting merge go ahead.
+pub fn ready(checks: Option<&str>, review: Option<&str>, mergeable: Option<bool>) -> bool {
+    checks == Some("passed") && review != Some("changes_requested") && mergeable != Some(false)
+}
+
+/// A waiting merge with what the forge last said about its pull request.
+type WaitingRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
+/// Merges the waiting pull requests that are ready, in the background.
+pub fn auto_tick(srv: &Shared) {
+    let due: Vec<(String, String, String, String)> = srv
+        .with_store(|s| {
+            let mut q = s.conn().prepare(
+                "SELECT a.post, a.account, a.method, a.head, st.checks, st.review, st.mergeable
+                 FROM srv_forge_auto_merge a LEFT JOIN srv_forge_pr_status st ON st.post = a.post
+                 WHERE a.state = 'waiting'",
+            )?;
+            let rows: Vec<WaitingRow> = q
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut due = vec![];
+            for (post, account, method, head, checks, review, m) in rows {
+                if ready(checks.as_deref(), review.as_deref(), m.map(|x| x != 0)) {
+                    s.conn().execute(
+                        "UPDATE srv_forge_auto_merge SET state = 'merging' WHERE post = ?1 AND state = 'waiting'",
+                        [&post],
+                    )?;
+                    due.push((post, account, method, head));
+                }
+            }
+            Ok(due)
+        })
+        .unwrap_or_default();
+    for (post, account, method, head) in due {
+        let srv = srv.clone();
+        tokio::spawn(async move {
+            let r = auto_merge_now(&srv, &account, &post, &method, &head).await;
+            let _ = srv.with_store(|s| {
+                match &r {
+                    Ok(()) => {
+                        s.conn()
+                            .execute("DELETE FROM srv_forge_auto_merge WHERE post = ?1", [&post])?;
+                    }
+                    Err(e) => {
+                        s.conn().execute(
+                            "UPDATE srv_forge_auto_merge SET state = 'failed', error = ?2 WHERE post = ?1",
+                            params![post, e.1],
+                        )?;
+                        db::audit(s, &account, "auto_merge_failed", &format!("{post}: {}", e.1))?;
+                    }
+                }
+                Ok(())
+            });
+        });
+    }
+}
+
+async fn auto_merge_now(
+    srv: &Shared,
+    account: &str,
+    post: &str,
+    method: &str,
+    head: &str,
+) -> Result<(), ApiError> {
+    let (s2, acct, p) = (srv.clone(), account.to_string(), post.to_string());
+    // Still allowed: the person's access is checked again now.
+    let t = blocking(move || s2.with_store(|s| target(s, &acct, &p))).await?;
+    let info = read_info(&t, "").await?;
+    if info.head_sha != head {
+        return Err(invalid(
+            "invalid: new commits came after merging was asked for; ask again".into(),
+        ));
+    }
+    let mut b = ActionB::new("merge");
+    b.method = Some(method.to_string());
+    b.head = Some(head.to_string());
+    act(srv, account, post, b).await.map(|_| ())
 }
 
 async fn list_route(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<ListQ>) -> ApiResult {
@@ -876,6 +1163,38 @@ pub fn routes() -> Router<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn priority_comes_from_labels_title_or_task() {
+        let l = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(priority_of(&l(&["bug", "P1"]), "Fix it", None), 2);
+        assert_eq!(priority_of(&l(&["priority: high"]), "Fix it", Some(4)), 2);
+        assert_eq!(priority_of(&l(&["Priority/Low", "p0"]), "x", None), 1);
+        assert_eq!(priority_of(&l(&["urgent"]), "x", None), 1);
+        assert_eq!(
+            priority_of(&l(&["performance", "parser"]), "[P3] Faster parse", None),
+            4
+        );
+        assert_eq!(priority_of(&[], "Add P2P sync", Some(3)), 3);
+        assert_eq!(priority_of(&[], "Add P2P sync", None), 0);
+        assert_eq!(priority_of(&[], "P0: outage", None), 1);
+        let v = serde_json::json!({"labels": [{"name": "P1"}, {"title": "ui"}, "docs"]});
+        assert_eq!(labels_of(&v).unwrap(), l(&["P1", "ui", "docs"]));
+    }
+
+    #[test]
+    fn merges_wait_for_green_checks_and_no_change_requests() {
+        assert!(ready(Some("passed"), None, None));
+        assert!(ready(Some("passed"), Some("approved"), Some(true)));
+        assert!(!ready(Some("pending"), Some("approved"), Some(true)));
+        assert!(!ready(None, Some("approved"), Some(true)));
+        assert!(!ready(
+            Some("passed"),
+            Some("changes_requested"),
+            Some(true)
+        ));
+        assert!(!ready(Some("passed"), None, Some(false)));
+    }
 
     #[test]
     fn merge_plans() {

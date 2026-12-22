@@ -209,6 +209,8 @@ pub(crate) fn read(c: &Client, r: &Value) -> Result<Value> {
         at.path()?,
         None,
         a["sha256"].as_str(),
+        // Read here as text, never opened.
+        true,
     )?;
     let patch = String::from_utf8_lossy(&std::fs::read(&at.0)?).into_owned();
     let start = patch.find("diff --git ").unwrap_or(patch.len());

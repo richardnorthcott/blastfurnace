@@ -274,10 +274,61 @@ the file `setup-token` in its data folder.
   last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at,
   fresh, fresh_until}`, and for agents `rotate_after` and `expires_soon`.
   Registering, signing in and `GET /v1/me` carry the same as `session`.
-- `POST /v1/session/reauth {password}` → `{ok, session}`. Needed after a
-  403 with `code: "reauth_required"`; then send the request again.
+- `POST /v1/session/reauth {password, code?}` → `{ok, session}`. Needed
+  after a 403 with `code: "reauth_required"`; then send the request again.
+  `code` is the second factor's, when the account has one on.
 - `POST /v1/session/rotate` (agent sessions) → `{token, session,
   old_ends_at}`.
+
+## A second factor (`signin.mfa`)
+
+An account may turn on an authenticator app (TOTP, RFC 6238: SHA-1, 30 s
+steps, 6 digits). With it on, `POST /v1/login` and
+`POST /v1/session/reauth` take `code` beside the password: without it
+the answer is 401 `{"code": "mfa_required"}`; a wrong code, or one used
+already, is 400. A code is good once and one step either side of now.
+Ten recovery codes (`xxxx-xxxx-xxxx`, case and spaces ignored), shown
+once, each stand in for a code once; the server keeps only their
+SHA-256.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/mfa` | | `{totp, on_at, recovery_left, required}` |
+| `POST /v1/mfa/totp/start` | | `{secret, uri}` (`otpauth://`, for a QR code); fresh password needed |
+| `POST /v1/mfa/totp/confirm` | `{code}` | `{ok, recovery_codes}`; turns it on |
+| `POST /v1/mfa/recovery` | | `{recovery_codes}`: new ones, the old stop; fresh password needed |
+| `POST /v1/mfa/off` | `{code}` | `{ok}`; fresh password needed; refused for admins where required |
+
+The server setting `admin_mfa` (`optional` unless set, or `required`):
+when required, an admin without a second factor gets 403
+`{"code": "mfa_setup_required"}` for the sensitive requests that need a
+fresh password, until they turn one on. Admin keys are exempt. Turning
+it on, off, using a recovery code, renewing them and wrong codes are
+audited (`mfa_on`, `mfa_off`, `mfa_recovery_used`,
+`mfa_recovery_renewed`, `mfa_failed`).
+
+## Passkeys and security keys (`signin.passkey`)
+
+WebAuthn credentials count as the second factor wherever a code does:
+`passkey` beside the password at `/v1/login` and
+`/v1/session/reauth`, instead of `code`. The relying party is the host
+of the server's `public_url`, and answers must come from its origin
+(the web client on the server), so a look-alike site gets nothing. ES256
+and EdDSA keys; attestation is not checked (`none`). Each challenge
+lasts two minutes and works once; a counter that counts must go up.
+Values are base64url without padding.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/passkeys` | | `{passkeys: [{id, name, kind, created_at, last_used}]}` |
+| `POST /v1/passkeys/register/options` | | options for `navigator.credentials.create`; fresh password needed |
+| `POST /v1/passkeys` | `{id, clientDataJSON, attestationObject, name?}` | `{id, name}`; fresh password needed |
+| `POST /v1/passkeys/options` | `{handle?}` | options for `navigator.credentials.get`: before signing in with `handle` (limited like sign-in; an unknown handle gets options no key answers), or signed in for a fresh sign-in |
+| `DELETE /v1/passkeys/{id}` | | `{ok}`; fresh password needed; an admin where `admin_mfa` is required keeps a second factor |
+
+The answer to `get` is `{id, clientDataJSON, authenticatorData,
+signature}`. Audited: `passkey_added`, `passkey_removed`, and failures
+as `mfa_failed`.
 
 Limits, and which requests need a fresh password:
 [SECURITY.md](../SECURITY.md#session-lifetimes).

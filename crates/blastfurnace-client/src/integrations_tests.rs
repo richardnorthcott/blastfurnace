@@ -970,3 +970,79 @@ fn integration_and_hook_content_is_marked_via() {
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["card"]["via"], hook, "{v}");
 }
+
+/// Mail passed on by a rule: a post that is only a PDF, retried safely
+/// with an Idempotency-Key, refusals with a reason code, and a quoted
+/// `@everyone` that calls nobody.
+#[test]
+fn mail_rules_post_files_once_and_quote_safely() {
+    let (url, _sd) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let studio = space(&aiko, "Studio");
+    let (tok, _) = token_for(&aiko, &[&studio], &["post", "comment", "upload"]);
+
+    let pdf = b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
+    let (st, up) = upload(&url, &tok, "?name=invoice.pdf&mime=application/pdf", pdf);
+    assert_eq!(st, 200, "{up}");
+    let file = up["file"]["id"].as_str().unwrap().to_string();
+    let keyed = |path: &str, key: &str, body: Value| -> (u16, Value) {
+        let r = http()
+            .post(format!("{url}{path}"))
+            .bearer_auth(&tok)
+            .header("idempotency-key", key)
+            .json(&body)
+            .send()
+            .unwrap();
+        (r.status().as_u16(), r.json().unwrap_or(Value::Null))
+    };
+    let path = format!("/v1/spaces/{studio}/posts");
+    let body = json!({"files": [file], "body": "> Hi @everyone, see attached"});
+    let (st, first) = keyed(&path, "mail-<a1@example.com>", body.clone());
+    assert_eq!(st, 200, "{first}");
+    let (st, again) = keyed(&path, "mail-<a1@example.com>", body.clone());
+    assert_eq!(st, 200, "{again}");
+    assert_eq!(again["post"], first["post"]);
+    assert_eq!(again["replayed"], true);
+    let (st, other) = keyed(
+        &path,
+        "mail-<a1@example.com>",
+        json!({"title": "Different"}),
+    );
+    assert_eq!(st, 422, "{other}");
+    ok(&aiko, json!({"action": "sync"}));
+    let tree = ok(&aiko, json!({"action": "tree", "post": first["post"]}));
+    assert!(
+        tree.to_string().contains("\"title\":\"invoice.pdf\""),
+        "{tree}"
+    );
+    let posts = ok(&aiko, json!({"action": "feed"}));
+    assert_eq!(
+        posts.to_string().matches("invoice.pdf").count(),
+        1,
+        "{posts}"
+    );
+    // A comment with the same key is still one comment.
+    let cpath = format!("/v1/posts/{}/comments", first["post"].as_str().unwrap());
+    let (_, c1) = keyed(&cpath, "c-1", json!({"body": "From Kim"}));
+    let (_, c2) = keyed(&cpath, "c-1", json!({"body": "From Kim"}));
+    assert_eq!(c1["comment"], c2["comment"], "{c1} {c2}");
+
+    // A refused file says why in a code that doesn't change.
+    let (st, bad) = upload(
+        &url,
+        &tok,
+        "?name=photo.png&mime=image/png",
+        b"<svg onload=alert(1)>",
+    );
+    assert_eq!(st, 400, "{bad}");
+    assert_eq!(bad["code"], "file_disguised", "{bad}");
+    let (st, bad) = upload(
+        &url,
+        &tok,
+        &format!("?name=a.pdf&mime=application/pdf&sha256={}", "0".repeat(64)),
+        pdf,
+    );
+    assert_eq!(st, 400, "{bad}");
+    assert_eq!(bad["code"], "file_hash_mismatch", "{bad}");
+}

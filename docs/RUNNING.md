@@ -442,8 +442,9 @@ expired" means step 5 again, then connecting again.
 
 Files go up in pieces and are encrypted as they reach the disk; a request
 body is cut into 1 MiB records as it arrives, so no upload is held in
-memory, however large. Ordinary files are capped by `upload_limit_mb`
-(4 MB unless changed). Videos (MP4, QuickTime and WebM, such as an
+memory, however large. A single request is capped by `upload_limit_mb`
+(4 MB unless changed, and a restart to change it); a file sent in pieces
+by `file_limit_mb` (25 MB unless changed, at once). Videos (MP4, QuickTime and WebM, such as an
 agent's screen recording of a UI check) are capped separately, 500 MB by
 default:
 

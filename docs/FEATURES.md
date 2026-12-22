@@ -337,7 +337,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   - **Forks**: export a community as a signed bundle and import it on
     another server; `forked_from` and `moved_to` show where it went.
     `community_export`, `community_import`, `community_moved`.
-- **Bot apps** (`apps`, `apps.commands`, `apps.queue`): register an app
+- **Bot apps** (`apps`, `apps.commands`, `apps.mentions`, `apps.queue`): register an app
   from a manifest with its own slash commands and typed options; install
   it in a space with scopes; people run `/imagine …` (or `/kiln:imagine`
   when two apps clash) with autocomplete. The app gets each command by a

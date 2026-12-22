@@ -71,7 +71,18 @@ pub struct Manifest {
     /// Reserved for a payment provider's hook; servers ignore it for now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub billing: Option<Value>,
+    /// What else wakes the app beside its commands: `mention`, someone
+    /// @mentions its bot or writes in a direct message with it (feature
+    /// `apps.mentions`). Each arrives as an interaction of kind `mention`
+    /// with `{text}`, answered like a command. An agent on another
+    /// platform (Grok Bot and the like) is an app with this and no
+    /// commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
 }
+
+/// The events an app may ask for.
+pub const APP_EVENTS: &[&str] = &["mention"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Delivery {
@@ -236,6 +247,13 @@ impl Manifest {
                 APP_SCOPES.contains(&s.as_str()),
                 "invalid: manifest: no scope {s:?}; scopes are {}",
                 APP_SCOPES.join(", ")
+            );
+        }
+        for e in &self.events {
+            ensure!(
+                APP_EVENTS.contains(&e.as_str()),
+                "invalid: manifest: no event {e:?}; events are {}",
+                APP_EVENTS.join(", ")
             );
         }
         ensure!(

@@ -642,6 +642,31 @@ fn main() {
         }
         return;
     }
+    if cli.args.first().map(String::as_str) == Some("imessage") {
+        // Your own iMessage conversations, both ways, from this Mac.
+        let run = || -> Result<()> {
+            let req = request(&cli.args)?;
+            let args = req.as_object().context("bad arguments")?;
+            if args.get("list").is_some() {
+                let db = blastfurnace_client::imessage::open_db(
+                    &blastfurnace_client::imessage::default_db(),
+                )?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&blastfurnace_client::imessage::chats(&db)?)?
+                );
+                return Ok(());
+            }
+            let k = key(&home)?;
+            let client = blastfurnace_client::Client::open(&home, &k)?;
+            blastfurnace_client::imessage::run(&client, std::path::Path::new(&home), args)
+        };
+        if let Err(e) = run() {
+            eprintln!("blastfurnace imessage: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if cli.args.first().map(String::as_str) == Some("worker") {
         let run = || -> Result<()> {
             let req = request(&cli.args)?;

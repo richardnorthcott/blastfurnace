@@ -746,6 +746,18 @@ pub fn upload_limit_bytes(s: &Store) -> usize {
     mb as usize * 1024 * 1024
 }
 
+/// The biggest file uploaded in pieces (`file_limit_mb`, 25 MB unless
+/// set, and never less than the request limit): mail attachments and
+/// documents. A single request is still held to `upload_limit_mb`.
+pub fn file_limit_bytes(s: &Store) -> u64 {
+    let mb = saved(s)
+        .get("file_limit_mb")
+        .and_then(Value::as_i64)
+        .unwrap_or(25)
+        .clamp(1, 16_384);
+    (mb as u64 * 1024 * 1024).max(upload_limit_bytes(s) as u64)
+}
+
 /// `--video-limit-mb` given at start (0: none), which wins over the setting.
 static VIDEO_LIMIT_FLAG: AtomicI64 = AtomicI64::new(0);
 
@@ -815,6 +827,14 @@ struct Field {
 const FIELDS: &[Field] = &[
     Field { key: "name", label: "Server name", group: "Server", kind: "text", restart: true, help: "Shown to people signing in and on the local network.", options: &[] },
     Field { key: "public_url", label: "Public address", group: "Server", kind: "text", restart: true, help: "The address people, forges and connectors reach the server at. Empty: worked out at start.", options: &[] },
+    Field { key: "writes_per_minute", label: "Writes a minute (people)", group: "Budgets", kind: "number", restart: false, help: "Events one person may send a minute; 0 for no cap. An admin can set it for one account (quotas).", options: &[] },
+    Field { key: "agent_writes_per_minute", label: "Writes a minute (agents)", group: "Budgets", kind: "number", restart: false, help: "Events one agent may send a minute; 0 for no cap.", options: &[] },
+    Field { key: "integration_writes_per_minute", label: "Writes a minute (integrations)", group: "Budgets", kind: "number", restart: false, help: "Writes one integration token may make a minute; 0 for no cap.", options: &[] },
+    Field { key: "storage_gb", label: "Files each account keeps (GB)", group: "Budgets", kind: "number", restart: false, help: "How much of the files it uploaded one account may keep; 0 for no cap.", options: &[] },
+    Field { key: "server_storage_gb", label: "Files the server keeps (GB)", group: "Budgets", kind: "number", restart: false, help: "All files together; 0: as the disk allows.", options: &[] },
+    Field { key: "agent_runs_per_day", label: "Runs each agent starts a day", group: "Budgets", kind: "number", restart: false, help: "Runs one agent may start in 24 hours; 0 for no cap.", options: &[] },
+    Field { key: "agent_run_minutes_per_day", label: "Minutes each agent runs a day", group: "Budgets", kind: "number", restart: false, help: "Minutes one agent's runs may run in 24 hours; 0 for no cap.", options: &[] },
+    Field { key: "admin_mfa", label: "Admins' second factor", group: "Server", kind: "choice", restart: false, help: "Required: admins need an authenticator app's code (and recovery codes) before sensitive admin changes; until they turn one on, those changes are refused. Admin keys are exempt.", options: &[("optional", "Optional"), ("required", "Required")] },
     Field { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", restart: false, help: "The status page this server shows admins at /dashboard. Off: the page, its links and their sessions stop working; apps still read the same numbers through the API.", options: &[] },
     Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: true, help: "Who can create an account.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
     Field { key: "tailscale", label: "Tailscale", group: "Network", kind: "choice", restart: true, help: "Serve HTTPS on this machine's tailnet with Tailscale's certificate.", options: &[("auto", "When connected"), ("on", "Always (fail if it can't)"), ("off", "Off")] },
@@ -825,7 +845,8 @@ const FIELDS: &[Field] = &[
     Field { key: "outbound_lan_allow", label: "Private hosts webhooks may reach", group: "Network", kind: "text", restart: false, help: "Webhooks, notify addresses and workflow calls reach only the internet unless their host is listed here: names, host:port or address ranges such as 10.0.0.0/8, separated by commas. Listed hosts may also use plain http (not workflow calls). Empty: none.", options: &[] },
     Field { key: "dht_peers", label: "Discovery peers", group: "Discovery", kind: "text", restart: true, help: "Blastfurnace nodes to join the discovery table through, separated by commas.", options: &[] },
     Field { key: "signpost", label: "Publish a DHT signpost", group: "Discovery", kind: "bool", restart: true, help: "Makes this server's address public on BitTorrent's DHT. Off unless you mean it.", options: &[] },
-    Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest file or request the server takes. 1 to 1024.", options: &[] },
+    Field { key: "upload_limit_mb", label: "Largest upload (MB)", group: "Limits", kind: "number", restart: true, help: "The biggest single request the server takes, and so the biggest file sent in one piece. 1 to 1024.", options: &[] },
+    Field { key: "file_limit_mb", label: "Largest file (MB)", group: "Limits", kind: "number", restart: false, help: "The biggest file sent in pieces, such as a mail attachment (videos have their own limit). 1 to 16384; 25 unless set.", options: &[] },
     Field { key: "video_limit_mb", label: "Largest video (MB)", group: "Limits", kind: "number", restart: false, help: "The biggest screen recording (MP4, QuickTime or WebM) an upload may be; uploads stream to disk, so this needs disk, not memory. 1 to 16384.", options: &[] },
     Field { key: "sign_in_attempts", label: "Sign-in attempts per address", group: "Limits", kind: "number", restart: false, help: "Allowed every 5 minutes from one address before it has to wait.", options: &[] },
     Field { key: "ai_asks_per_hour", label: "AI answers per person per hour", group: "Limits", kind: "number", restart: false, help: "For asking the server's AI from an app.", options: &[] },
@@ -854,6 +875,7 @@ fn range(key: &str) -> (i64, i64) {
     match key {
         "tailscale_port" => (1, 65_535),
         "upload_limit_mb" => (1, 1024),
+        "file_limit_mb" => (1, 16_384),
         "video_limit_mb" => (1, 16_384),
         "sign_in_attempts" => (1, 10_000),
         "ai_asks_per_hour" => (1, 100_000),
@@ -861,6 +883,13 @@ fn range(key: &str) -> (i64, i64) {
         "digest_hour" => (0, 23),
         "log_retention_days" => (1, 3650),
         "anchor_every_minutes" => (1, 10_080),
+        k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
+            let b = crate::quotas::BUDGETS
+                .iter()
+                .find(|b| b.0 == k)
+                .expect("found");
+            (0, b.2)
+        }
         k => match crate::sessions::setting(k) {
             Some(st) => (st.min, st.max),
             None => (0, 1_000_000),
@@ -897,8 +926,17 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "outbound_lan_allow" => json!(crate::outbound::Lan::of(s).to_text()),
         "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
         "dashboard_page" => json!(crate::dashboard::page_on(s)),
+        k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
+            json!(crate::quotas::default_of(s, k))
+        }
+        "admin_mfa" => json!(if crate::mfa::required_for_admins(s) {
+            "required"
+        } else {
+            "optional"
+        }),
         "log_retention_days" => json!(crate::logs::retention_days(s)),
         "upload_limit_mb" => pick(key, json!(4)),
+        "file_limit_mb" => json!(file_limit_bytes(s) / (1024 * 1024)),
         "video_limit_mb" => json!(video_limit_bytes(s) / (1024 * 1024)),
         "sign_in_attempts" => json!(sign_in_attempts()),
         "ai_asks_per_hour" => json!(ai_asks_per_hour()),
@@ -1044,6 +1082,14 @@ pub fn set_settings(
                 let n = clean.as_i64().unwrap_or(4);
                 ensure!((1..=1024).contains(&n), "invalid: uploads are 1 to 1024 MB");
             }
+            "file_limit_mb" => {
+                let n = clean.as_i64().context("invalid: a number is needed")?;
+                ensure!(
+                    (1..=16_384).contains(&n),
+                    "invalid: files are 1 to 16384 MB"
+                );
+                saved.insert(k.clone(), json!(n));
+            }
             "video_limit_mb" => {
                 let n = clean.as_i64().context("invalid: a number is needed")?;
                 ensure!(
@@ -1064,7 +1110,10 @@ pub fn set_settings(
                 cell.store(n, Ordering::Relaxed);
                 saved.insert(k.clone(), json!(n));
             }
-            "counter_gravatar_default" | "dashboard_page" => {
+            k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
+                saved.insert(k.to_string(), clean.clone());
+            }
+            "counter_gravatar_default" | "dashboard_page" | "admin_mfa" => {
                 saved.insert(k.clone(), clean.clone());
             }
             k if crate::sessions::setting(k).is_some() => {

@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS srv_hook_seen(
     at INTEGER NOT NULL,
     PRIMARY KEY(hook, sig)
 );
+CREATE TABLE IF NOT EXISTS srv_idempotent(
+    writer TEXT NOT NULL,
+    key TEXT NOT NULL,
+    body TEXT NOT NULL,
+    answer TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(writer, key)
+);
 CREATE TABLE IF NOT EXISTS srv_integration_policy(
     space TEXT PRIMARY KEY,
     who TEXT NOT NULL
@@ -86,9 +94,6 @@ pub const SCOPES: &[&str] = &["comment", "post", "read", "task", "upload"];
 
 /// What a space hook makes.
 pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "post"];
-
-/// Writes per minute for one token, connector or hook.
-const WRITES_PER_MINUTE: u32 = 60;
 
 /// How far a hook delivery's timestamp may be from the server's clock.
 const HOOK_WINDOW_SECS: i64 = 300;
@@ -966,7 +971,10 @@ fn token_path(path: &str) -> bool {
     )
 }
 
-fn rate_ok(id: &str) -> Result<()> {
+/// One write by an integration token, within its budget
+/// (`integration_writes_per_minute`, [`crate::quotas`]).
+fn rate_ok(srv: &Shared, id: &str) -> Result<()> {
+    let cap = srv.with_store(|s| crate::quotas::limit(s, "integration_writes_per_minute", id))?;
     static R: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
     let mut m = R
         .get_or_init(Default::default)
@@ -977,8 +985,8 @@ fn rate_ok(id: &str) -> Result<()> {
     let e = m.entry(id.to_string()).or_insert((now, 0));
     e.1 += 1;
     ensure!(
-        e.1 <= WRITES_PER_MINUTE,
-        "slow down: at most {WRITES_PER_MINUTE} writes a minute for one token"
+        cap <= 0 || e.1 as i64 <= cap,
+        "slow down: quota: at most {cap} writes a minute for one token"
     );
     Ok(())
 }
@@ -1056,6 +1064,118 @@ fn copy(from: &Value, to: &mut Value, keys: &[&str]) {
     }
 }
 
+/// How long an `Idempotency-Key` is remembered.
+const IDEMPOTENT_SECS: i64 = 24 * 3600;
+
+/// The `Idempotency-Key` a write carries, if any.
+fn idempotency_key(h: &HeaderMap) -> Result<Option<String>, ApiError> {
+    let Some(v) = h.get("idempotency-key") else {
+        return Ok(None);
+    };
+    let k = v.to_str().unwrap_or("").trim();
+    if k.is_empty() || k.len() > 255 || !k.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid: Idempotency-Key is 1 to 255 visible ASCII characters".into(),
+        ));
+    }
+    Ok(Some(k.to_string()))
+}
+
+/// Runs a write once for each `Idempotency-Key`: the same key again within
+/// a day answers what the first one did, with `replayed: true`. A key sent
+/// with a different body is refused (422), and one whose first request is
+/// still running answers 409. Without a key the write just runs.
+/// A key whose first request left no answer this long ago (the server
+/// stopped half way) may be used again.
+const IDEMPOTENT_PENDING_SECS: i64 = 120;
+
+async fn once<F, Fut>(srv: &Shared, writer: &str, h: &HeaderMap, b: &Value, f: F) -> ApiResult
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ApiResult> + Send + 'static,
+{
+    let Some(key) = idempotency_key(h)? else {
+        return f().await;
+    };
+    let body = sha(&b.to_string());
+    let (s2, w2, k2, b2) = (srv.clone(), writer.to_string(), key.clone(), body.clone());
+    let before: Option<(String, Option<String>)> = blocking(move || {
+        s2.with_store(|s| {
+            let now = now_ms() / 1000;
+            s.conn().execute(
+                "DELETE FROM srv_idempotent WHERE at < ?1 OR (answer IS NULL AND at < ?2)",
+                [now - IDEMPOTENT_SECS, now - IDEMPOTENT_PENDING_SECS],
+            )?;
+            let had = s
+                .conn()
+                .query_row(
+                    "SELECT body, answer FROM srv_idempotent WHERE writer = ?1 AND key = ?2",
+                    params![w2, k2],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if had.is_none() {
+                s.conn().execute(
+                    "INSERT INTO srv_idempotent(writer, key, body, at) VALUES (?1, ?2, ?3, ?4)",
+                    params![w2, k2, b2, now],
+                )?;
+            }
+            Ok(had)
+        })
+    })
+    .await?;
+    if let Some((was, answer)) = before {
+        if was != body {
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid: that Idempotency-Key was used with a different request".into(),
+            ));
+        }
+        let Some(a) = answer else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "busy: the first request with this Idempotency-Key is still running; try again in a moment".into(),
+            ));
+        };
+        let mut v: Value = serde_json::from_str(&a).unwrap_or_default();
+        v["replayed"] = json!(true);
+        return Ok(Json(v));
+    }
+    // The write and its record run on their own: a caller that hangs up
+    // half way still leaves the answer for its retry.
+    let (s2, w2) = (srv.clone(), writer.to_string());
+    let work = f();
+    let task = tokio::spawn(async move {
+        let out = work.await;
+        let answer = out.as_ref().ok().map(|Json(v)| v.to_string());
+        let _ = blocking(move || {
+            s2.with_store(|s| {
+                match answer {
+                    Some(a) => s.conn().execute(
+                        "UPDATE srv_idempotent SET answer = ?3 WHERE writer = ?1 AND key = ?2",
+                        params![w2, key, a],
+                    )?,
+                    // A refusal isn't remembered: the same key may try again.
+                    None => s.conn().execute(
+                        "DELETE FROM srv_idempotent WHERE writer = ?1 AND key = ?2",
+                        params![w2, key],
+                    )?,
+                };
+                Ok(())
+            })
+        })
+        .await;
+        out
+    });
+    task.await.map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the request stopped half way; send it again with the same Idempotency-Key".into(),
+        )
+    })?
+}
+
 async fn rest_post(
     State(srv): State<Shared>,
     h: HeaderMap,
@@ -1065,11 +1185,22 @@ async fn rest_post(
     let w = writer(&srv, &h).await?;
     w.need("post")?;
     w.space_ok(&space)?;
-    rate_ok(&w.id)?;
+    let id = w.id.clone();
+    once(&srv.clone(), &id, &h.clone(), &b.clone(), || {
+        rest_post_now(srv, w, space, b)
+    })
+    .await
+}
+
+async fn rest_post_now(srv: Shared, w: Writer, space: String, b: Value) -> ApiResult {
+    rate_ok(&srv, &w.id)?;
     let (acct, files) = (w.account.clone(), b["files"].clone());
     let s2 = srv.clone();
     let files = blocking(move || s2.with_store(|s| new_files(s, &acct, &files))).await?;
-    ensure_str(&b, "title")?;
+    // A post may be just files: it is then named after the first.
+    if files.is_empty() {
+        ensure_str(&b, "title")?;
+    }
     let mut req = json!({"action": "post", "space": space});
     copy(&b, &mut req, &["title", "body", "type", "card", "no_bump"]);
     if !files.is_empty() {
@@ -1102,6 +1233,14 @@ async fn rest_comment(
 ) -> ApiResult {
     let w = writer(&srv, &h).await?;
     w.need("comment")?;
+    let id = w.id.clone();
+    once(&srv.clone(), &id, &h.clone(), &b.clone(), || {
+        rest_comment_now(srv, w, post, b)
+    })
+    .await
+}
+
+async fn rest_comment_now(srv: Shared, w: Writer, post: String, b: Value) -> ApiResult {
     let (acct, files, p2) = (w.account.clone(), b["files"].clone(), post.clone());
     let s2 = srv.clone();
     let (space, files) = blocking(move || {
@@ -1109,7 +1248,7 @@ async fn rest_comment(
     })
     .await?;
     w.space_ok(&space)?;
-    rate_ok(&w.id)?;
+    rate_ok(&srv, &w.id)?;
     ensure_str(&b, "body")?;
     let mut req = json!({"action": "comment", "post": post});
     copy(&b, &mut req, &["body", "parent", "card"]);
@@ -1147,7 +1286,7 @@ async fn rest_task(
     let (s2, p2) = (srv.clone(), post.clone());
     let space = blocking(move || s2.with_store(|s| space_of_post(s, &p2))).await?;
     w.space_ok(&space)?;
-    rate_ok(&w.id)?;
+    rate_ok(&srv, &w.id)?;
     ensure_str(&b, "title")?;
     let mut req = json!({"action": "task", "post": post});
     copy(&b, &mut req, TASK_KEYS);
@@ -1168,7 +1307,7 @@ async fn rest_space_task(
     let w = writer(&srv, &h).await?;
     w.need("task")?;
     w.space_ok(&space)?;
-    rate_ok(&w.id)?;
+    rate_ok(&srv, &w.id)?;
     ensure_str(&b, "title")?;
     let mut req = json!({"action": "task", "space": space});
     copy(&b, &mut req, TASK_KEYS);
@@ -1319,7 +1458,8 @@ pub(crate) async fn held(srv: &Shared, row: Row) -> Result<Held, ApiError> {
 }
 
 /// Checks a delivery's signature and time, and that it wasn't taken before.
-fn signed_once(
+/// `id` names the hook, for the deliveries it took.
+pub(crate) fn signed_once(
     s: &Store,
     id: &str,
     secret: &str,
@@ -1458,7 +1598,7 @@ async fn deliver(
             return Err(e);
         }
     };
-    rate_ok(&row.id)?;
+    rate_ok(&srv, &row.id)?;
     let raw: Value = serde_json::from_slice(&body)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("invalid: JSON: {e}")))?;
     if row.scopes.iter().any(|k| k == "dash0") {

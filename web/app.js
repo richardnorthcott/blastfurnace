@@ -9,7 +9,7 @@
 // #p/<post>, #find/<words>. What you're writing lives outside #view, so
 // news can redraw the page without touching it.
 
-import { Device } from "/web/bf.js";
+import { Device, secondFactor } from "/web/bf.js";
 import { ago, el, markdown, plain, size, when } from "/web/text.js";
 import { answerPermission, runView, startForm } from "/web/agents.js";
 
@@ -42,7 +42,7 @@ async function api(method, path, body, { raw, type } = {}) {
   const text = await r.text();
   let v;
   try { v = JSON.parse(text); } catch { v = { error: text }; }
-  if (!r.ok) throw new Error(clean(v.error || r.statusText));
+  if (!r.ok) { const e = new Error(clean(v.error || r.statusText)); e.code = v.code; throw e; }
   return v;
 }
 
@@ -109,8 +109,29 @@ function reactions(target, list, spaceId) {
 
 // Pictures come with the bearer token, so each is fetched and kept as a blob.
 const PICTURE = /^image\/(png|jpeg|gif|webp|avif)$/;
+// Why opening a file could run code on the computer (blastfurnace-proto's
+// runs_code, which every client follows), or null.
+const CODE = [
+  ["a program", "app exe com scr msi msix appx dll so dylib bin run elf out apk ipa jar class wasm"],
+  ["a script", "sh bash zsh fish csh ksh command tool bat cmd ps1 psm1 vbs vbe js jse mjs cjs wsf wsh hta py pyw rb pl php lua applescript scpt scptd workflow action shortcut reg inf"],
+  ["an installer or disk image", "pkg mpkg dmg iso img deb rpm appimage snap flatpak crx xpi vsix prefpane kext plugin mobileconfig terminal"],
+  ["a shortcut", "lnk url webloc inetloc desktop library-ms searchconnector-ms settingcontent-ms scf"],
+  ["a document with macros", "docm dotm xlsm xltm xlam pptm potm ppam ppsm sldm xll"],
+  ["a web page", "html htm xhtml mht mhtml svg svgz xml xsl"],
+];
+function runsCode(f) {
+  const ext = f.name.includes(".") ? f.name.split(".").pop().toLowerCase() : "";
+  const hit = CODE.find(([, list]) => list.split(" ").includes(ext));
+  if (hit) return hit[0];
+  if (/html|xml|javascript|ecmascript|xsl|shockwave|x-mixed-replace/.test(f.mime)) return "a web page";
+  if (/x-msdownload|x-executable|x-mach-binary|x-sh$|x-apple-diskimage|portable-executable/.test(f.mime)) return "a program";
+  return null;
+}
+
 function fileView(f) {
+  const risky = runsCode(f);
   const open = async () => {
+    if (risky && !confirm(`${f.name} is ${risky}. Opening it can run code on your computer. Only save it if you trust who sent it and expected it.\n\nSave it anyway?`)) return;
     // The tab opens at once, or the browser would block it.
     try {
       const { url } = await api("POST", `/v1/files/${enc(f.id)}/url`, {});
@@ -118,7 +139,8 @@ function fileView(f) {
       document.body.append(a); a.click(); a.remove();
     } catch (err) { fail(err); }
   };
-  const label = el("button", { class: "quiet small file", onclick: open }, `${f.name} · ${size(f.size)}`);
+  const label = el("button", { class: `quiet small file${risky ? " risky" : ""}`, onclick: open, title: risky ? `${risky}: can run code when opened` : null },
+    `${risky ? "⚠ " : ""}${f.name} · ${size(f.size)}${risky ? ` · ${risky}` : ""}`);
   if (!PICTURE.test(f.mime) || f.size > 12 << 20) return label;
   const img = el("img", { alt: f.name, class: "picture", width: f.width, height: f.height });
   (async () => {
@@ -292,7 +314,15 @@ $("signin-form").addEventListener("submit", async (e) => {
   try {
     const key = await Device.key();
     const name = `Web browser (${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "unknown"})`;
-    const r = await api("POST", "/v1/login", { handle: f.get("handle").trim().replace(/^@/, ""), password: f.get("password"), device: { public: key.public, name } });
+    const handle = f.get("handle").trim().replace(/^@/, "");
+    const body = { handle, password: f.get("password"), device: { public: key.public, name } };
+    let r;
+    try { r = await api("POST", "/v1/login", body); } catch (err) {
+      if (err.code !== "mfa_required") throw err;
+      const second = await secondFactor(() => api("POST", "/v1/passkeys/options", { handle }));
+      if (!second) throw err;
+      r = await api("POST", "/v1/login", { ...body, ...second });
+    }
     session = { token: r.token, account: r.account, device: r.device };
     await Device.setSession(session);
     e.target.reset();

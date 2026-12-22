@@ -1234,6 +1234,10 @@ post or comment, replies nested 100 deep, and a `branch` that copies more
 than 500 replies or 2 MB of their words. A replica applies such an event
 when the log has one.
 
+A mention is `@` and a handle (letters, digits, `.`, `_`, `-`) not inside
+a word, outside code spans, fenced code and quoted lines (lines that start
+with `>` after spaces). Hosts before 0.9.3 counted quoted lines too.
+
 Every other refusal (a missing post, a bad reference, a broken shape) is
 checked by host and replica alike.
 
@@ -1622,8 +1626,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
-`mail`, `saved`, `scheduled`, `search`, `smelter`, `view` and `voice`
-(version 2).
+`mail`, `saved`, `scheduled`, `search`, `smelter`, `view`, `voice` and
+`workflows` (version 2).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1685,23 +1689,25 @@ These features are specified, for now, only in the protocol reference
 ([docs/protocol/](../protocol/README.md)) and are informative in this
 draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `admin.settings`, `agent_transcripts`, `ai.complete`, `ai.lend`,
-`ai.providers`, `apps.queue`, `automod`, `avatars`, `basecamp`,
-`bellows`, `bellows.digest`, `bellows.when_build`, `budgets`,
-`calendar`, `categories`, `changes`, `channels`, `channels.inbound`,
-`code_workspace`, `community`, `community.directory`,
-`community.templates`, `counter`, `counter.mail`, `counter.reports`,
-`counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`, `epics`,
-`events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
-`forecourt`, `forge.gitcafe`, `forge.merge`, `forge.queue`,
-`forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
-`forge.swarms`, `forge.write`, `forms`, `integrations`, `keywords`,
-`library`, `logs`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
-`noise`, `pairing`, `pins`, `portfolios`, `receipts`, `recurring`,
-`reminders`, `saved`, `scheduled`, `search`, `signin.email`,
-`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
-`status`, `t3code`, `teams`, `time`, `tongs`, `tongs.kintone`, `tools`,
-`translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.simulate` and `workload`.
+`ai.providers`, `apps.mentions`, `apps.queue`, `automod`, `avatars`,
+`basecamp`, `bellows`, `bellows.digest`, `bellows.when_build`,
+`budgets`, `calendar`, `categories`, `changes`, `channels`,
+`channels.inbound`, `code_workspace`, `coderabbit`, `community`,
+`community.directory`, `community.templates`, `counter`, `counter.mail`,
+`counter.reports`, `counter.sdk`, `counter.sla`, `counter.widget`,
+`dashboard`, `epics`, `events.rsvp`, `fields`, `files`, `files.browse`,
+`folders`, `forecourt`, `forge.auto_merge`, `forge.gitcafe`,
+`forge.merge`, `forge.priority`, `forge.queue`, `forge.radicle`,
+`forge.releases`, `forge.review`, `forge.stacks`, `forge.swarms`,
+`forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
+`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
+`pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
+`saved`, `scheduled`, `search`, `signin.code`, `signin.email`,
+`signin.mfa`, `signin.passkey`, `signup.git`, `slack`, `smelter`,
+`space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
+`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
@@ -2004,6 +2010,13 @@ with at most one `Range` (`206`, or `416` outside the file),
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a
 sandboxing `Content-Security-Policy`; a type a browser would run or lay out
 as a page (HTML, SVG, XML, script) is sent as `application/octet-stream`.
+A post MAY be only a file: clients name it after the file. A client MUST
+NOT open, run or mark executable a file whose name or type says it can run
+code (a program, script, installer or disk image, shortcut, document with
+macros or web page: `runs_code` in blastfurnace-proto lists them), MUST
+ask the person before saving one, and SHOULD mark a saved one as
+downloaded (on macOS, `com.apple.quarantine`) so the system checks it
+before it opens.
 With version 2, `POST /v1/files/uploads?name=…&mime=…&sha256=…` takes
 the whole file in one request and finishes it at once, answering `{file,
 url}` (`sha256` is checked when given; without it the server hashes what
@@ -2151,10 +2164,14 @@ merged. Lists MUST NOT include anything from a space the caller isn't in.
 ### 9.2 Workflow webhooks
 
 *Feature: `workflows`.* A workflow whose trigger is `webhook` starts on
-**`POST /v1/workflow-hook/{id}`**. The caller sends
-`X-Blastfurnace-Signature`: the hex HMAC-SHA256 of the raw body with the
-workflow's secret, optionally prefixed `sha256=`. The server MUST refuse a
-missing or wrong signature (401) before acting. The body (at most 256 KiB)
+**`POST /v1/workflow-hook/{id}`**, signed as a space hook's delivery is
+(§9.3): `X-Blastfurnace-Timestamp` (seconds since 1970) and
+`X-Blastfurnace-Signature`, `sha256=` and the hex HMAC-SHA256 of the
+timestamp, `.` and the raw body, keyed with the workflow's secret. The
+server MUST refuse a missing or wrong signature, or a time more than five
+minutes from its clock (401), before acting, and MUST start the workflow
+once for each delivery (the same signature again is 409). Before
+`workflows` 2 the body alone was signed and could be sent again. The body (at most 256 KiB)
 is the trigger's input: JSON, or text taken as `{"text": …}`.
 
 ### 9.3 Space hooks
