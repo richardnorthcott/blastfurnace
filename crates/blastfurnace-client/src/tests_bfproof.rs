@@ -312,3 +312,93 @@ fn the_admin_sees_the_wallet_to_fund() {
     assert_eq!(second.key_file, kf.to_str().unwrap());
     assert_eq!(second.algod, "http://127.0.0.1:9");
 }
+
+/// The whole round trip on Algorand TestNet, by hand only
+/// (BLASTFURNACE_ALGOD, BLASTFURNACE_ALGORAND_KEY_FILE, a funded account):
+/// a thread is published by the built-in provider, found in a block, its
+/// evidence checked, exported and checked offline.
+#[test]
+#[ignore]
+fn live_testnet_round_trip() {
+    let (Ok(algod), Ok(kf)) = (
+        std::env::var("BLASTFURNACE_ALGOD"),
+        std::env::var("BLASTFURNACE_ALGORAND_KEY_FILE"),
+    ) else {
+        return;
+    };
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Decisions"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let post = ok(&aiko, json!({"action": "post", "space": space, "title": "TestNet round trip", "body": "Proved on Algorand TestNet"}))["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": post, "body": "Agreed"}),
+    );
+    let upto = ok(&aiko, json!({"action": "anchor", "post": post}))["upto_seq"]
+        .as_i64()
+        .unwrap();
+    let store = blastfurnace_engine::Store::open(&sd.path().join("server.db"), &[9u8; 32]).unwrap();
+    let cfg = sa::Config {
+        chain: "algorand".into(),
+        network: "testnet".into(),
+        every_minutes: 5,
+        algod,
+        key_file: kf,
+        ..sa::Config::default()
+    };
+    sa::set_config(&store, &cfg).unwrap();
+    println!("wallets: {}", json!(sa::wallets(&cfg)));
+    sa::tick_with(&store, &sa::command_providers, true).unwrap();
+    let mut state = String::new();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        store
+            .conn()
+            .execute("UPDATE srv_anchor_publications SET checked_at = NULL", [])
+            .unwrap();
+        sa::tick_with(&store, &sa::command_providers, false).unwrap();
+        state = store
+            .conn()
+            .query_row("SELECT state || ' ' || COALESCE(txid, '') || ' ' || COALESCE(error, '') FROM srv_anchor_publications", [], |r| r.get(0))
+            .unwrap();
+        if state.starts_with("finalized") {
+            break;
+        }
+    }
+    println!("publication: {state}");
+    assert!(state.starts_with("finalized"), "{state}");
+    drop(store);
+    let a = ok(&aiko, json!({"action": "anchor_verify", "post": post}));
+    println!("verify: {}", a["anchors"][0]["verified"]["summary"]);
+    let pkg = ok(
+        &aiko,
+        json!({"action": "anchor_export", "post": post, "upto_seq": upto, "events": true}),
+    );
+    let path = std::env::temp_dir().join("blastfurnace-testnet-round-trip.bfproof");
+    std::fs::write(&path, serde_json::to_vec_pretty(&pkg).unwrap()).unwrap();
+    let offline = client(&dir, "offline");
+    let c = ok(
+        &offline,
+        json!({"action": "bfproof_check", "file": path.to_str().unwrap()}),
+    );
+    println!(
+        "offline: ok {} receipts {} cannot_check {}",
+        c["ok"], c["verified_receipts"], c["cannot_check"]
+    );
+    println!("receipt: {}", c["receipts"][0]);
+    assert_eq!(c["ok"], true, "{c}");
+}
