@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-22
+
 ### Added
 - **Your devices' log (`devices.log`)**: each account's signed list of the
   devices it trusts, which the server keeps but can't extend:
@@ -1566,7 +1568,8 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.3...v0.9.4
