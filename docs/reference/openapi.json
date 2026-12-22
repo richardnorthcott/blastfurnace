@@ -786,6 +786,158 @@
         },
         "type": "object"
       },
+      "bookings.BookingsQ": {
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "tz": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bookings.FreeAsk": {
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "hours": {
+            "$ref": "#/components/schemas/bookings.Hours"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "people": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "minutes",
+          "to"
+        ],
+        "type": "object"
+      },
+      "bookings.Hours": {
+        "properties": {
+          "end": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "tz": {
+            "type": "string"
+          },
+          "weekdays": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "bookings.KeyQ": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bookings.NewBooking": {
+        "properties": {
+          "end": {
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "post": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "end",
+          "resource",
+          "start",
+          "title"
+        ],
+        "type": "object"
+      },
+      "bookings.ResourceSet": {
+        "properties": {
+          "capacity": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "url": {
+            "description": "Its iCal link elsewhere, if it has one; `\"\"` takes it off.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bookings.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "budgets.SetReq": {
         "properties": {
           "amount": {
@@ -5473,7 +5625,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 694 operations on 553 paths. Of 322 request bodies, 191 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 133 query extractors, 120 are typed. Answers are built with `json!`, so 413 of 619 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 702 operations on 559 paths. Of 325 request bodies, 194 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 136 query extractors, 123 are typed. Answers are built with `json!`, so 416 of 625 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -13537,6 +13689,157 @@
         "x-blastfurnace-handler": "lib::cal_ics"
       }
     },
+    "/v1/calendar/bookings": {
+      "get": {
+        "operationId": "get_v1_calendar_bookings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_bookings"
+      },
+      "post": {
+        "operationId": "post_v1_calendar_bookings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bookings.NewBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_book"
+      }
+    },
+    "/v1/calendar/bookings/{id}": {
+      "delete": {
+        "operationId": "delete_v1_calendar_bookings_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_cancel"
+      }
+    },
     "/v1/calendar/community": {
       "get": {
         "externalDocs": {
@@ -14032,6 +14335,54 @@
         "x-blastfurnace-handler": "lib::cal_add_feed"
       }
     },
+    "/v1/calendar/free": {
+      "post": {
+        "operationId": "post_v1_calendar_free",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bookings.FreeAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "slots": {},
+                    "unknown": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_free"
+      }
+    },
     "/v1/calendar/link": {
       "get": {
         "externalDocs": {
@@ -14072,6 +14423,178 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::cal_link"
+      }
+    },
+    "/v1/calendar/resources": {
+      "get": {
+        "operationId": "get_v1_calendar_resources",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_resources"
+      },
+      "post": {
+        "operationId": "post_v1_calendar_resources",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bookings.ResourceSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_resource_set"
+      }
+    },
+    "/v1/calendar/resources/{id}": {
+      "delete": {
+        "operationId": "delete_v1_calendar_resources_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bookings::r_resource_remove"
+      }
+    },
+    "/v1/calendar/resources/{id}/ics": {
+      "get": {
+        "operationId": "get_v1_calendar_resources_id_ics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "bookings"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "bookings::r_ics"
       }
     },
     "/v1/categories": {
@@ -40953,6 +41476,9 @@
     },
     {
       "name": "bellows"
+    },
+    {
+      "name": "bookings"
     },
     {
       "name": "budgets"

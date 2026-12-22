@@ -8,6 +8,13 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Booking rooms and vehicles, and finding a time** (`calendar.resources`,
+  `calendar.bookings`, `calendar.free`): resources with their own iCal
+  link, bookings that never overlap one another or the resource's own
+  events (409 `conflict` with the clash), bookings in the calendar and in
+  each resource's iCal link, and `free_times` for people and rooms that
+  never counts someone free without a calendar the asker can see. See
+  `docs/protocol/bellows.md`.
 - **Whose or what calendar (`calendar.subjects`)**: `calendar_connect`
   takes `subject: {kind: person|room|vehicle|other, name, account?}` and
   `private: true`, a calendar link only whoever added it sees (anyone may

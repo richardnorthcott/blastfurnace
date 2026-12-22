@@ -22,6 +22,7 @@ pub mod basecamp;
 pub mod bellows;
 mod body;
 pub mod bonjour;
+pub mod bookings;
 mod bridge;
 pub mod budgets;
 pub mod calendar;
@@ -531,6 +532,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(onboarding::routes())
         .merge(sso::routes())
         .merge(device_logs::routes())
+        .merge(bookings::routes())
         .merge(terminals::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
@@ -596,6 +598,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("branching", 1),
     ("budgets", 1),
     ("calendar", 1),
+    ("calendar.bookings", 1),
+    ("calendar.free", 1),
+    ("calendar.resources", 1),
     ("calendar.subjects", 1),
     ("cards", 1),
     ("cards.links", 1),
@@ -1945,6 +1950,7 @@ async fn cal_list(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<CalQ>
         srv.with_store(|s| {
             calendar::list(
                 s,
+                &srv,
                 &a.account,
                 from,
                 q.days.unwrap_or(14),

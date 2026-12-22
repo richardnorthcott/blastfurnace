@@ -223,6 +223,13 @@ don't edit it by hand.
 | `calendars` |  | Calendars brought in from Google, Outlook, iCloud or a CalDAV server | `read` |
 | `calendar_connect` | `{name, kind: ics\|caldav, url, username?, password?, space?, private?, subject?: {kind: person\|room\|vehicle\|other, name, account?}}` | (feature calendar.subjects): private: true is a calendar link only you see, such as a teammate's or an outside person's published iCal (webcal://, https://) link; anyone may add one, with no space. subject says whose or what calendar it is; account links a person's to a teammate. Otherwise: Master Smiths | `credentials` |
 | `calendar_disconnect` | `{id}` |  | `manage_space` |
+| `resources` | `{space?}` | (feature calendar.resources): rooms, vehicles and other things people book: [{id, kind: room\|vehicle\|other, name, space, location, capacity, feed, bookable, ics_url}] | `read` |
+| `resource_set` | `{id?, space?, kind: room\|vehicle\|other, name, location?, capacity?, url?}` | makes or changes one; url is its own iCal link elsewhere (a room's calendar), whose events count as taken. A space's admins, or Master Smiths for everyone's | `manage_space` |
+| `resource_remove` | `{id}` | removes it and its bookings | `manage_space` |
+| `book` | `{resource, start: 2026-12-24T10:00, end, tz?: Asia/Tokyo, title, space?, people?: [account ids], post?}` | (feature calendar.bookings) -> {booking}. Fails with conflict: taken from ... when it overlaps another booking or an event of the resource's own calendar. Only when a person asks | `person` |
+| `booking_cancel` | `{booking}` | whoever booked it, or the space's admins | `person` |
+| `bookings` | `{resource?, from?: 2026-12-24, to?, tz?}` | bookings you can see (the next 31 days unless from/to) | `read` |
+| `free_times` | `{people: [account ids], resources?: [ids], from: 2026-12-24, to, minutes, hours?: {start: 09:00, end: 18:00, tz, weekdays?: [1-5]}}` | (feature calendar.free) -> {slots: [{start, end, tz, resources_free}], unknown: [{id, handle, name}]}: times every person is free and, with resources, at least one is. Busy times come from calendars whose subject is that person (private ones only yours) and their bookings; people with no calendar you can see are in unknown, not counted free | `read` |
 | `calendar_link` |  | Your private link to subscribe to the team's calendar from Apple, Google or Outlook Calendar | `credentials` |
 | `firewall` |  | The team's prompt firewall policy (mode: block\|redact\|warn\|off; exempt_dms) | `read` |
 | `set_firewall` | `{mode, exempt_dms?}` | server admins only | `administrators` |

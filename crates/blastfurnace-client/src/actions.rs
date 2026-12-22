@@ -213,6 +213,13 @@ pub const ACTIONS: &[Action] = &[
     ("calendars", "Calendars brought in from Google, Outlook, iCloud or a CalDAV server", &[Cap::ReadMessages]),
     ("calendar_connect", "{name, kind: ics|caldav, url, username?, password?, space?, private?, subject?: {kind: person|room|vehicle|other, name, account?}} (feature calendar.subjects): private: true is a calendar link only you see, such as a teammate's or an outside person's published iCal (webcal://, https://) link; anyone may add one, with no space. subject says whose or what calendar it is; account links a person's to a teammate. Otherwise: Master Smiths", &[Cap::ManageCredentials]),
     ("calendar_disconnect", "{id}", &[Cap::ManageSpace]),
+    ("resources", "{space?} (feature calendar.resources): rooms, vehicles and other things people book: [{id, kind: room|vehicle|other, name, space, location, capacity, feed, bookable, ics_url}]", &[Cap::ReadMessages]),
+    ("resource_set", "{id?, space?, kind: room|vehicle|other, name, location?, capacity?, url?}: makes or changes one; url is its own iCal link elsewhere (a room's calendar), whose events count as taken. A space's admins, or Master Smiths for everyone's", &[Cap::ManageSpace]),
+    ("resource_remove", "{id}: removes it and its bookings", &[Cap::ManageSpace]),
+    ("book", "{resource, start: 2026-12-24T10:00, end, tz?: Asia/Tokyo, title, space?, people?: [account ids], post?} (feature calendar.bookings) -> {booking}. Fails with conflict: taken from ... when it overlaps another booking or an event of the resource's own calendar. Only when a person asks", &[Cap::PersonsDecision]),
+    ("booking_cancel", "{booking}: whoever booked it, or the space's admins", &[Cap::PersonsDecision]),
+    ("bookings", "{resource?, from?: 2026-12-24, to?, tz?}: bookings you can see (the next 31 days unless from/to)", &[Cap::ReadMessages]),
+    ("free_times", "{people: [account ids], resources?: [ids], from: 2026-12-24, to, minutes, hours?: {start: 09:00, end: 18:00, tz, weekdays?: [1-5]}} (feature calendar.free) -> {slots: [{start, end, tz, resources_free}], unknown: [{id, handle, name}]}: times every person is free and, with resources, at least one is. Busy times come from calendars whose subject is that person (private ones only yours) and their bookings; people with no calendar you can see are in unknown, not counted free", &[Cap::ReadMessages]),
     ("calendar_link", "Your private link to subscribe to the team's calendar from Apple, Google or Outlook Calendar", &[Cap::ManageCredentials]),
     ("firewall", "The team's prompt firewall policy (mode: block|redact|warn|off; exempt_dms)", &[Cap::ReadMessages]),
     ("set_firewall", "{mode, exempt_dms?}: server admins only", &[Cap::ManageAdministrators]),
@@ -3222,6 +3229,36 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 }
                 "calendar_disconnect" => c.delete(&sess, &format!("/v1/calendar/feeds?id={}", pct(s(r, "id")?))),
                 _ => c.get(&sess, "/v1/calendar/link", t),
+            }
+        }
+        "resources" | "resource_set" | "resource_remove" | "book" | "booking_cancel" | "bookings" | "free_times" => {
+            let sess = c.require_session()?;
+            let t = std::time::Duration::from_secs(30);
+            let mut body = r.clone();
+            if let Some(o) = body.as_object_mut() {
+                o.remove("action");
+            }
+            match action {
+                "resources" => c.get(
+                    &sess,
+                    &match os(r, "space") {
+                        Some(sp) => format!("/v1/calendar/resources?space={}", pct(&sp)),
+                        None => "/v1/calendar/resources".into(),
+                    },
+                    t,
+                ),
+                "resource_set" => c.post(&sess, "/v1/calendar/resources", &body),
+                "resource_remove" => c.delete(&sess, &format!("/v1/calendar/resources/{}", pct(s(r, "id")?))),
+                "book" => c.post(&sess, "/v1/calendar/bookings", &body),
+                "booking_cancel" => c.delete(&sess, &format!("/v1/calendar/bookings/{}", pct(s(r, "booking")?))),
+                "bookings" => {
+                    let q: Vec<String> = ["resource", "from", "to", "tz"]
+                        .iter()
+                        .filter_map(|k| os(r, k).map(|v| format!("{k}={}", pct(&v))))
+                        .collect();
+                    c.get(&sess, &format!("/v1/calendar/bookings?{}", q.join("&")), t)
+                }
+                _ => c.post(&sess, "/v1/calendar/free", &body),
             }
         }
         "firewall" => {

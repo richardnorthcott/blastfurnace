@@ -114,6 +114,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
     s.conn().execute_batch(crate::sso::SCHEMA)?;
     s.conn().execute_batch(crate::device_logs::SCHEMA)?;
+    s.conn().execute_batch(crate::bookings::SCHEMA)?;
     s.conn().execute_batch(crate::mfa::SCHEMA)?;
     s.conn().execute_batch(crate::passkey::SCHEMA)?;
     s.conn().execute_batch(crate::quotas::SCHEMA)?;

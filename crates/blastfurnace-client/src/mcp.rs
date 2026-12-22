@@ -210,7 +210,7 @@ pub fn tools_of(access: &Access) -> Vec<Value> {
                 "inputSchema": input,
                 "annotations": {
                     "readOnlyHint": only_reads(caps),
-                    "destructiveHint": matches!(*a, "delete" | "library_delete" | "memory_delete" | "calendar_delete" | "calendar_disconnect" | "remove_member" | "leave" | "ban" | "kick"),
+                    "destructiveHint": matches!(*a, "delete" | "library_delete" | "memory_delete" | "calendar_delete" | "calendar_disconnect" | "resource_remove" | "booking_cancel" | "remove_member" | "leave" | "ban" | "kick"),
                     "openWorldHint": false
                 }
             })

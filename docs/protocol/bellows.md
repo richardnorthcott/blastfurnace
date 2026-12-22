@@ -89,3 +89,34 @@ search or can remove it; the server's dashboard leaves it out.
 | `GET /v1/calendar.ics?key=` | | `text/calendar`. The key in the link is the only credential, as calendar apps can't send a bearer token; a wrong key is 404 |
 | `GET /v1/calendar/community/{id}` | | One community event, as `event {id}` answers it (`events.rsvp`) |
 | `PUT /v1/calendar/community/{id}` | `{post}` | Links the post that announces the event, whose card's buttons RSVP; the event's maker or a space admin |
+
+### Rooms, vehicles and bookings (`calendar.resources`, `calendar.bookings`, `calendar.free`)
+
+Things people book: a meeting room, a car, a projector. A resource may
+have its own iCal link elsewhere (a room's Google or Outlook calendar),
+brought in as a calendar whose subject is the resource; its events count
+as taken. A booking never overlaps another booking of the same resource
+or an event of its own calendar. Times are wall-clock times in a zone
+(`tz`, an IANA name; none is UTC), compared as instants, so 10:30 in
+Tokyo clashes with 01:30 UTC.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/calendar/resources?space=` | | `[{id, kind: room\|vehicle\|other, name, space, location, capacity, feed, bookable, ics_url}]` the caller can see (`resources`) |
+| `POST /v1/calendar/resources` | `{id?, space?, kind, name, location?, capacity?, url?}` | Makes or changes one; `url` brings in its calendar (`""` takes it off). A space's owners and admins; server admins for one of no space (`resource_set`) |
+| `DELETE /v1/calendar/resources/{id}` | | `{ok: true}`, with its bookings (`resource_remove`) |
+| `GET /v1/calendar/resources/{id}/ics?key=` | | `text/calendar`: its bookings, for subscribing; a wrong key is 404 |
+| `POST /v1/calendar/bookings` | `{resource, start: "2026-12-24T10:00", end, tz?, title, space?, people?: [account ids], post?}` | `{booking}` (`book`). 409 `{code: "conflict", clash: {start, end, tz, title}}` when it overlaps; at most 31 days |
+| `GET /v1/calendar/bookings?resource=&from=&to=&tz=` | | Bookings the caller can see; the next 31 days by default (`bookings`) |
+| `DELETE /v1/calendar/bookings/{id}` | | `{ok: true}`; whoever booked it, or the space's admins (`booking_cancel`) |
+| `POST /v1/calendar/free` | `{people: [ids], resources?: [ids], from: "2026-12-24", to, minutes, hours?: {start: "09:00", end: "18:00", tz, weekdays?: [1-5]}}` | `{slots: [{start, end, tz, resources_free}], unknown: [{id, handle, name}]}` (`free_times`) |
+
+Bookings appear in `/v1/calendar` as events with `kind: "booking"`,
+`booking` and `resource {id, kind, name}`. **Free times** are every
+quarter hour within working hours (Monday to Friday unless `weekdays`),
+up to 100, when every person is free and, if resources were named, at
+least one of them is. A person's busy times come from calendars whose
+subject names their account (a private one only for whoever added it)
+and bookings they made or are in. Someone with no calendar the caller can
+see is listed in `unknown`, never counted free. Agents read these; they
+book only when a person asks (`book` needs a person's decision).

@@ -150,7 +150,14 @@ pub fn delete(s: &Store, account: &str, id: &str) -> Result<()> {
 }
 
 /// Every event the account can see that touches the days [from, from + days).
-pub fn list(s: &Store, account: &str, from: i64, days: i64, space: Option<&str>) -> Result<Value> {
+pub fn list(
+    s: &Store,
+    srv: &Server,
+    account: &str,
+    from: i64,
+    days: i64,
+    space: Option<&str>,
+) -> Result<Value> {
     let days = days.clamp(1, 366);
     let (lo, hi) = (
         Civil {
@@ -204,6 +211,8 @@ pub fn list(s: &Store, account: &str, from: i64, days: i64, space: Option<&str>)
         })?
         .collect::<Result<_, _>>()?;
     out.extend(rows);
+    // Bookings of rooms and vehicles (calendar.bookings).
+    out.extend(crate::bookings::as_events(s, srv, account, &lo, &hi)?);
     let mut seen = Vec::new();
     for e in out {
         let sp = e["space"].as_str().unwrap_or("");
@@ -579,7 +588,7 @@ pub fn feed_for(srv: &Server, s: &Store, token: &str) -> Result<String> {
     let account = s
         .meta_get(&format!("cal_account:{token}"))?
         .ok_or_else(|| anyhow!("not found"))?;
-    let v = list(s, &account, today() - PAST_DAYS, 366, None)?;
+    let v = list(s, srv, &account, today() - PAST_DAYS, 366, None)?;
     let evs: Vec<(String, Occurrence, String)> = v
         .as_array()
         .into_iter()

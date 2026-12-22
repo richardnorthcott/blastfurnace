@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 203 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 206 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -61,7 +61,7 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 112 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 114 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 12 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -69,7 +69,7 @@ do what the connection may not do itself.
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 41 |
-| `person` | Answer in a person's place | denied | 31 |
+| `person` | Answer in a person's place | denied | 33 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -207,6 +207,11 @@ don't edit by hand.
 | `calendar_delete` | `{id}` |  |  | destructive | no | yes |
 | `calendars` |  | Calendars brought in from Google, Outlook, iCloud or a CalDAV server |  | read-only | no | yes |
 | `calendar_disconnect` | `{id}` |  | `manage_space` | destructive | no | yes |
+| `resources` | `{space?}` | (feature calendar.resources): rooms, vehicles and other things people book: [{id, kind: room\|vehicle\|other, name, space, location, capacity, feed, bookable, ics_url}] |  | read-only | yes | yes |
+| `resource_set` | `{id?, space?, kind: room\|vehicle\|other, name, location?, capacity?, url?}` | makes or changes one; url is its own iCal link elsewhere (a room's calendar), whose events count as taken. A space's admins, or Master Smiths for everyone's | `manage_space` |  | yes | yes |
+| `resource_remove` | `{id}` | removes it and its bookings | `manage_space` | destructive | no | yes |
+| `bookings` | `{resource?, from?: 2026-12-24, to?, tz?}` | bookings you can see (the next 31 days unless from/to) |  | read-only | no | yes |
+| `free_times` | `{people: [account ids], resources?: [ids], from: 2026-12-24, to, minutes, hours?: {start: 09:00, end: 18:00, tz, weekdays?: [1-5]}}` | (feature calendar.free) -> {slots: [{start, end, tz, resources_free}], unknown: [{id, handle, name}]}: times every person is free and, with resources, at least one is. Busy times come from calendars whose subject is that person (private ones only yours) and their bookings; people with no calendar you can see are in unknown, not counted free |  | read-only | no | yes |
 | `firewall` |  | The team's prompt firewall policy (mode: block\|redact\|warn\|off; exempt_dms) |  | read-only | no | yes |
 | `firewall_scan` | `{text}` | the secrets in a text, and the text with them redacted |  | read-only | no | yes |
 | `memory_context` |  | Your and the team's memory index, for an agent's prompt |  | read-only | no | yes |
@@ -585,25 +590,26 @@ A `tools/call` for one answers "no tool called …".
 `admin_log_segments`, `admin_logs`, `admin_settings`,
 `agent_policy_set`, `agent_transcript_read`, `agent_transcripts`,
 `ai_borrow_answer`, `ai_offer_revoke`, `ai_offer_set`, `app_approve`,
-`app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`,
-`calendar_connect`, `calendar_link`, `category`, `change_password`,
-`channel_adapters`, `channel_link_code`, `code_workspace_read`,
-`commission`, `commission_control`, `commission_review`,
-`commission_run`, `community_approve`, `community_import`,
-`community_join`, `community_verify`, `connect_basecamp`,
-`connect_forge`, `connect_meetings`, `connect_t3`, `connect_tool`,
-`connector_grants`, `create_admin_key`, `dashboard_link`,
-`device_log_start`, `device_recover`, `device_recover_cancel`,
-`device_recovery_code`, `device_trust`, `devices`, `directory_settings`,
-`discard`, `disconnect_connector`, `email_start`, `email_verify`,
-`federation_accept`, `federation_block`, `federation_decline`,
-`federation_requests`, `federation_rotate_key`, `federation_settings`,
-`federation_sync`, `files_browse`, `files_choose`, `files_connect`,
-`files_sign_in`, `flux_identity_finish`, `flux_identity_start`,
-`flux_node`, `flux_rotate`, `forge_connection_token`,
-`forge_hook_secret`, `forge_token`, `git_people`, `git_verify`, `help`,
-`hub_publish`, `hub_push_register`, `hub_settings`, `hub_sync`,
-`hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
+`app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`, `book`,
+`booking_cancel`, `calendar_connect`, `calendar_link`, `category`,
+`change_password`, `channel_adapters`, `channel_link_code`,
+`code_workspace_read`, `commission`, `commission_control`,
+`commission_review`, `commission_run`, `community_approve`,
+`community_import`, `community_join`, `community_verify`,
+`connect_basecamp`, `connect_forge`, `connect_meetings`, `connect_t3`,
+`connect_tool`, `connector_grants`, `create_admin_key`,
+`dashboard_link`, `device_log_start`, `device_recover`,
+`device_recover_cancel`, `device_recovery_code`, `device_trust`,
+`devices`, `directory_settings`, `discard`, `disconnect_connector`,
+`email_start`, `email_verify`, `federation_accept`, `federation_block`,
+`federation_decline`, `federation_requests`, `federation_rotate_key`,
+`federation_settings`, `federation_sync`, `files_browse`,
+`files_choose`, `files_connect`, `files_sign_in`,
+`flux_identity_finish`, `flux_identity_start`, `flux_node`,
+`flux_rotate`, `forge_connection_token`, `forge_hook_secret`,
+`forge_token`, `git_people`, `git_verify`, `help`, `hub_publish`,
+`hub_push_register`, `hub_settings`, `hub_sync`, `hub_verify_domain`,
+`identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,
