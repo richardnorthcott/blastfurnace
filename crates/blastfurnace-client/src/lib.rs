@@ -25,6 +25,7 @@ mod checks;
 mod coderabbit_cli;
 mod commissions;
 mod communities;
+pub mod devicetrust;
 mod diff;
 pub mod discover;
 mod e2ee;
@@ -45,7 +46,6 @@ mod readsync;
 pub mod sandbox;
 pub mod search;
 pub mod skills;
-pub mod devicetrust;
 pub mod terminal;
 mod timework;
 pub mod tools;
@@ -724,6 +724,8 @@ mod tests_counter;
 #[cfg(test)]
 mod tests_dashboard;
 #[cfg(test)]
+mod tests_devicelog;
+#[cfg(test)]
 mod tests_e2ee;
 #[cfg(test)]
 mod tests_floor;
@@ -763,8 +765,6 @@ mod tests_security;
 mod tests_sharepoint;
 #[cfg(test)]
 mod tests_sso;
-#[cfg(test)]
-mod tests_devicelog;
 #[cfg(test)]
 mod tests_teams;
 #[cfg(all(test, unix))]

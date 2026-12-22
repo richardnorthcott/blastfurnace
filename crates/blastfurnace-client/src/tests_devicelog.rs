@@ -58,7 +58,10 @@ fn device_logs_approve_only_what_a_trusted_device_signed() {
     );
     let o = ok(&mac, json!({"action": "pair_status", "wait": 5}));
     assert_eq!(o["state"], "ready", "{o}");
-    let a = ok(&mac, json!({"action": "pair_approve", "number": o["number"]}));
+    let a = ok(
+        &mac,
+        json!({"action": "pair_approve", "number": o["number"]}),
+    );
     assert_eq!(a["approved"], true, "{a}");
     let d = ok(&phone, json!({"action": "pair_status", "wait": 5}));
     assert_eq!(d["state"], "done", "{d}");
@@ -126,7 +129,9 @@ fn device_logs_approve_only_what_a_trusted_device_signed() {
     assert!(e.to_string().contains("already started"), "{e}");
     // The directory carries each log's length and head.
     let sess = mac.require_session().unwrap();
-    let dirv = mac.get(&sess, "/v1/directory", std::time::Duration::from_secs(20)).unwrap();
+    let dirv = mac
+        .get(&sess, "/v1/directory", std::time::Duration::from_secs(20))
+        .unwrap();
     let acct = sess.account.clone();
     assert_eq!(dirv["logs"][&acct]["n"], 7, "{}", dirv["logs"]);
 }

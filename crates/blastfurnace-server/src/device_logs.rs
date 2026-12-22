@@ -57,9 +57,7 @@ pub fn log_of(s: &Store, account: &str, from: i64) -> Result<Vec<Signed>> {
     let v = q
         .query_map(params![account, from, PAGE], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    v.iter()
-        .map(|j| Ok(serde_json::from_str(j)?))
-        .collect()
+    v.iter().map(|j| Ok(serde_json::from_str(j)?)).collect()
 }
 
 fn all_of(s: &Store, account: &str) -> Result<Vec<Signed>> {
@@ -117,7 +115,10 @@ fn append(
     entries: &[Signed],
     publics: &HashMap<String, String>,
 ) -> Result<Value> {
-    ensure!(!entries.is_empty() && entries.len() <= 50, "invalid: 1 to 50 entries");
+    ensure!(
+        !entries.is_empty() && entries.len() <= 50,
+        "invalid: 1 to 50 entries"
+    );
     let mut st = state(s, account)?;
     let tx = s.conn().unchecked_transaction()?;
     for e in entries {
@@ -150,7 +151,13 @@ fn append(
         let head = st.apply(e, signer.as_ref(), subject.as_ref())?;
         s.conn().execute(
             "INSERT INTO srv_device_logs(account, n, gen, head, json) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![account, e.entry.n as i64, e.entry.gen as i64, head, serde_json::to_string(e)?],
+            params![
+                account,
+                e.entry.n as i64,
+                e.entry.gen as i64,
+                head,
+                serde_json::to_string(e)?
+            ],
         )?;
         // A revocation in the log revokes in the directory too.
         if e.entry.kind == Kind::Revoke && e.entry.role == devicelog::Role::Device {
@@ -161,7 +168,12 @@ fn append(
         }
     }
     db::bump_directory(s)?;
-    db::audit(s, account, "device_log", &format!("{} entries, now {}", entries.len(), st.len))?;
+    db::audit(
+        s,
+        account,
+        "device_log",
+        &format!("{} entries, now {}", entries.len(), st.len),
+    )?;
     tx.commit()?;
     Ok(json!({"n": st.len, "head": st.head, "gen": st.gen}))
 }
@@ -181,8 +193,10 @@ fn settle(s: &Store, account: &str) -> Result<()> {
         return Ok(());
     }
     let e: Signed = serde_json::from_str(&j)?;
-    s.conn()
-        .execute("DELETE FROM srv_log_recoveries WHERE account = ?1", [account])?;
+    s.conn().execute(
+        "DELETE FROM srv_log_recoveries WHERE account = ?1",
+        [account],
+    )?;
     let mut st = state(s, account)?;
     let k = key_in_directory(s, account, &e.entry.device)?;
     if let Ok(head) = st.apply(&e, k.as_ref(), k.as_ref()) {
@@ -238,7 +252,10 @@ async fn r_get(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Value>) ->
     let want: HashMap<String, i64> = serde_json::from_value(b["want"].clone())
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid: want".into()))?;
     if want.len() > 500 {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid: at most 500 accounts".into()));
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid: at most 500 accounts".into(),
+        ));
     }
     let out = blocking(move || {
         srv.with_store(|s| {
@@ -303,10 +320,14 @@ async fn r_cancel(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let out = blocking(move || {
         srv.with_store(|s| {
             let st = state(s, &a.account)?;
-            ensure!(st.trusts(&a.device), "forbidden: only a device your log trusts can cancel a recovery");
-            let n = s
-                .conn()
-                .execute("DELETE FROM srv_log_recoveries WHERE account = ?1", [&a.account])?;
+            ensure!(
+                st.trusts(&a.device),
+                "forbidden: only a device your log trusts can cancel a recovery"
+            );
+            let n = s.conn().execute(
+                "DELETE FROM srv_log_recoveries WHERE account = ?1",
+                [&a.account],
+            )?;
             ensure!(n > 0, "not found: no recovery is waiting");
             db::audit(s, &a.account, "device_log_recovery_cancelled", &a.device)?;
             Ok(json!({"cancelled": true}))

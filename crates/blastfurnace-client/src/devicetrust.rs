@@ -24,12 +24,6 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(30);
 
-fn s<'a>(r: &'a Value, k: &str) -> Result<&'a str> {
-    r[k].as_str()
-        .filter(|x| !x.is_empty())
-        .with_context(|| format!("invalid: {k} is required"))
-}
-
 /// Your account's devices: `(id, name, public, revoked)`.
 fn devices(c: &Client, sess: &Session) -> Result<Vec<(String, String, String, bool)>> {
     let me = c.get(sess, "/v1/me", T)?;
@@ -63,12 +57,22 @@ fn mine(c: &Client, sess: &Session) -> Result<(devicelog::State, Vec<Signed>, Op
     Ok((st, log, v["waiting_until"].as_i64()))
 }
 
-fn entry(st: &devicelog::State, kind: Kind, device: &PublicDeviceKey, by: &str, basis: Basis) -> Entry {
+fn entry(
+    st: &devicelog::State,
+    kind: Kind,
+    device: &PublicDeviceKey,
+    by: &str,
+    basis: Basis,
+) -> Entry {
     Entry {
         v: 1,
         account: st.account.clone(),
         n: st.len,
-        gen: if kind == Kind::Recover { st.gen + 1 } else { st.gen },
+        gen: if kind == Kind::Recover {
+            st.gen + 1
+        } else {
+            st.gen
+        },
         prev: st.head.clone(),
         kind,
         role: Role::Device,
@@ -83,7 +87,11 @@ fn entry(st: &devicelog::State, kind: Kind, device: &PublicDeviceKey, by: &str, 
 
 /// Sends entries, applying them to `st` first so the next one follows.
 fn send(c: &Client, sess: &Session, entries: Vec<Signed>, publics: Value) -> Result<Value> {
-    c.post(sess, "/v1/device_logs", &json!({"entries": entries, "publics": publics}))
+    c.post(
+        sess,
+        "/v1/device_logs",
+        &json!({"entries": entries, "publics": publics}),
+    )
 }
 
 pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
@@ -103,8 +111,14 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 .filter_map(|x| x.as_str().map(str::to_string))
                 .collect();
             let first = devs.iter().filter(|d| !d.3).count() <= 1;
-            let root = entry(&st, Kind::Root, &me, &me.id(), if first { Basis::First } else { Basis::Existing })
-                .sign(&key)?;
+            let root = entry(
+                &st,
+                Kind::Root,
+                &me,
+                &me.id(),
+                if first { Basis::First } else { Basis::Existing },
+            )
+            .sign(&key)?;
             st.apply(&root, Some(&me), Some(&me))?;
             let mut out = vec![root];
             for id in &want {
@@ -124,7 +138,10 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let (mut st, _, _) = mine(c, &sess)?;
             let key = c.device_key()?;
             let me = key.public();
-            ensure!(st.trusts(&me.id()), "forbidden: only a device your log trusts can make a recovery code");
+            ensure!(
+                st.trusts(&me.id()),
+                "forbidden: only a device your log trusts can make a recovery code"
+            );
             let mut out = vec![];
             // A new code replaces the old ones.
             let old: Vec<(String, String)> = st
@@ -158,13 +175,20 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let (mut st, _, _) = mine(c, &sess)?;
             let key = c.device_key()?;
             let me = key.public();
-            ensure!(!st.trusts(&me.id()), "invalid: this device is already trusted");
+            ensure!(
+                !st.trusts(&me.id()),
+                "invalid: this device is already trusted"
+            );
             match r["code"].as_str().filter(|x| !x.is_empty()) {
                 Some(code) => {
                     let rk = devicelog::recovery_key(code)?;
                     let rpk = rk.public();
                     ensure!(
-                        st.keys.get(&rpk.id()).is_some_and(|t| t.role == Role::Recovery && !t.revoked && t.gen == st.gen),
+                        st.keys
+                            .get(&rpk.id())
+                            .is_some_and(|t| t.role == Role::Recovery
+                                && !t.revoked
+                                && t.gen == st.gen),
                         "forbidden: that isn't your current recovery code"
                     );
                     let e = entry(&st, Kind::Add, &me, &rpk.id(), Basis::RecoveryCode).sign(&rk)?;
@@ -173,7 +197,10 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     trust(c, &sess)
                 }
                 None => {
-                    ensure!(st.len > 0, "invalid: your log hasn't started; use device_log_start");
+                    ensure!(
+                        st.len > 0,
+                        "invalid: your log hasn't started; use device_log_start"
+                    );
                     let e = entry(&st, Kind::Recover, &me, &me.id(), Basis::None).sign(&key)?;
                     let v = c.post(&sess, "/v1/device_logs/recover", &json!({"entry": e}))?;
                     let mut t = trust(c, &sess)?;
@@ -190,18 +217,35 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 Some(a) => c.account_id(a)?,
                 None => sess.account.clone(),
             };
-            let v = c.post(&sess, "/v1/device_logs/get", &json!({"want": {account.clone(): 0}}))?;
-            let log: Vec<Signed> = serde_json::from_value(v["logs"][&account].clone()).unwrap_or_default();
-            let names: HashMap<String, String> = c
-                .with_store(|st| st.devices_of(&account))?
+            let v = c.post(
+                &sess,
+                "/v1/device_logs/get",
+                &json!({"want": {account.clone(): 0}}),
+            )?;
+            let log: Vec<Signed> =
+                serde_json::from_value(v["logs"][&account].clone()).unwrap_or_default();
+            // Keys and names from the server's directory (the local copy
+            // may not have a device that was just added).
+            let dir = c.get(&sess, "/v1/directory", T)?;
+            let keys: Vec<(String, String, String)> = dir["devices"]
+                .as_array()
                 .into_iter()
-                .map(|d| (d.id, d.name))
+                .flatten()
+                .filter(|d| d["account"] == account.as_str())
+                .map(|d| {
+                    (
+                        d["id"].as_str().unwrap_or("").to_string(),
+                        d["name"].as_str().unwrap_or("").to_string(),
+                        d["public"].as_str().unwrap_or("").to_string(),
+                    )
+                })
                 .collect();
-            let keys = c.with_store(|st| st.devices_of(&account))?;
+            let names: HashMap<String, String> =
+                keys.iter().map(|k| (k.0.clone(), k.1.clone())).collect();
             let key_of = |id: &str| {
                 keys.iter()
-                    .find(|d| d.id == id)
-                    .and_then(|d| PublicDeviceKey::from_b64(&d.public).ok())
+                    .find(|k| k.0 == id)
+                    .and_then(|k| PublicDeviceKey::from_b64(&k.2).ok())
             };
             let valid = devicelog::replay(&account, &log, &key_of).is_ok();
             let entries: Vec<Value> = log
@@ -253,8 +297,10 @@ fn trust(c: &Client, sess: &Session) -> Result<Value> {
         .keys
         .values()
         .any(|t| t.role == Role::Recovery && !t.revoked && t.gen == st.gen);
-    Ok(json!({"state": state, "log": {"gen": st.gen, "n": st.len, "head": st.head},
-              "recovery_code": recovery_code, "waiting_until": waiting, "devices": list}))
+    Ok(
+        json!({"state": state, "log": {"gen": st.gen, "n": st.len, "head": st.head},
+              "recovery_code": recovery_code, "waiting_until": waiting, "devices": list}),
+    )
 }
 
 /// After registering: the log starts with this device. Quietly does
@@ -295,7 +341,10 @@ pub(crate) fn revoke_in_log(c: &Client, sess: &Session, device: &str) -> Result<
         return Ok(false);
     }
     let devs = devices(c, sess)?;
-    let d = devs.iter().find(|d| d.0 == device).context("not found: no such device")?;
+    let d = devs
+        .iter()
+        .find(|d| d.0 == device)
+        .context("not found: no such device")?;
     let pk = PublicDeviceKey::from_b64(&d.2)?;
     let e = entry(&st, Kind::Revoke, &pk, &me.id(), Basis::None).sign(&key)?;
     st.apply(&e, Some(&me), Some(&pk))?;

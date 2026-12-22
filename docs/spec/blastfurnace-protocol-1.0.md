@@ -254,6 +254,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
+| `blastfurnace-device-log-v1` | the canonical bytes of a device log entry | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-pair-v1` | the canonical bytes of a device pairing's approval | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
@@ -286,6 +287,8 @@ received.
 | `blastfurnace-bootstrap-v1` | the BEP 44 salt of a signpost | [§10.5](#105-signposts) |
 | `blastfurnace-signpost-v1` | the HMAC message that derives a signpost key | [§10.5](#105-signposts) |
 | `blastfurnace-thread-v1` | hashed into an anchor's thread hash | [§11.1](#111-thread-hash-and-leaf) |
+| `blastfurnace-device-log-head-v1` | hashed into a device log entry's head | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
+| `blastfurnace-recovery-key-v1` | hashed with a recovery code into its key's seed | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-skill-version-v1` | hashed into a skill version id | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
@@ -1695,22 +1698,22 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `channels`, `channels.inbound`, `code_workspace`, `coderabbit`,
 `coderabbit.cli`, `community`, `community.directory`,
 `community.templates`, `counter`, `counter.mail`, `counter.reports`,
-`counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`, `epics`,
-`events.rsvp`, `fields`, `files`, `files.browse`, `folders`,
-`forecourt`, `forge.auto_merge`, `forge.gitcafe`, `forge.merge`,
-`forge.priority`, `forge.queue`, `forge.radicle`, `forge.releases`,
-`forge.review`, `forge.stacks`, `forge.swarms`, `forge.tasks`,
-`forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
-`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
-`pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
-`run.chat`, `saved`, `scheduled`, `scim`, `search`, `signin.code`,
-`signin.email`, `signin.mfa`, `signin.passkey`, `signin.sso`,
-`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
-`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
-`tasks.subtask_rules`, `tasks.triage`, `tasks.views`, `teams`,
-`terminals`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
-`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
-`workflows.simulate` and `workload`.
+`counter.sdk`, `counter.sla`, `counter.widget`, `dashboard`,
+`devices.log`, `epics`, `events.rsvp`, `fields`, `files`,
+`files.browse`, `folders`, `forecourt`, `forge.auto_merge`,
+`forge.gitcafe`, `forge.merge`, `forge.priority`, `forge.queue`,
+`forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
+`forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `integrations`,
+`keywords`, `library`, `logs`, `mcp`, `mcp.remote`, `meetings`,
+`memory`, `mute`, `noise`, `pairing`, `pins`, `portfolios`, `quotas`,
+`receipts`, `recurring`, `reminders`, `run.chat`, `saved`, `scheduled`,
+`scim`, `search`, `signin.code`, `signin.email`, `signin.mfa`,
+`signin.passkey`, `signin.sso`, `signup.git`, `slack`, `smelter`,
+`space_export`, `spend`, `sprints`, `sprints.schedule`, `status`,
+`t3code`, `tasks.numbers`, `tasks.subtask_rules`, `tasks.triage`,
+`tasks.views`, `teams`, `terminals`, `time`, `tongs`, `tongs.kintone`,
+`tools`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
+`workflows.forms`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

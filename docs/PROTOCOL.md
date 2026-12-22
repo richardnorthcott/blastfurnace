@@ -87,6 +87,7 @@ Where each section of this file went:
   - [Signing up with a Git account (`signup.git`)](protocol/onboarding.md#signing-up-with-a-git-account-signupgit)
   - [Single sign-on (`signin.sso`)](protocol/onboarding.md#single-sign-on-signinsso)
   - [Automatic account set-up (`scim`)](protocol/onboarding.md#automatic-account-set-up-scim)
+  - [Your devices' log (`devices.log`)](protocol/onboarding.md#your-devices-log-deviceslog)
   - [A repository that names its server](protocol/onboarding.md#a-repository-that-names-its-server)
   - [Setting up a new server](protocol/onboarding.md#setting-up-a-new-server)
   - [Sessions](protocol/onboarding.md#sessions)

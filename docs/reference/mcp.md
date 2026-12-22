@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 200 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 201 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -66,10 +66,10 @@ do what the connection may not do itself.
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 10 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 64 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
-| `account` | Sign in or out, change devices and invite people | denied | 33 |
-| `person` | Answer in a person's place | denied | 21 |
+| `account` | Sign in or out, change devices and invite people | denied | 37 |
+| `person` | Answer in a person's place | denied | 25 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -85,6 +85,7 @@ don't edit by hand.
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features |  | read-only | yes | yes |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | read-only | no | yes |
 | `session_info` |  | This device's session: {kind: web\|app\|agent\|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?} |  | read-only | no | yes |
+| `device_history` | `{account?}` | a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]} |  | read-only | no | yes |
 | `sync` | `{wait?}` | send queued changes and fetch new ones |  |  | yes | yes |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused |  | read-only | no | yes |
 | `retry` |  | Try refused changes again |  |  | no | yes |
@@ -589,17 +590,18 @@ A `tools/call` for one answers "no tool called …".
 `commission_run`, `community_approve`, `community_import`,
 `community_join`, `community_verify`, `connect_basecamp`,
 `connect_forge`, `connect_meetings`, `connect_t3`, `connect_tool`,
-`connector_grants`, `create_admin_key`, `dashboard_link`, `devices`,
-`directory_settings`, `discard`, `disconnect_connector`, `email_start`,
-`email_verify`, `federation_accept`, `federation_block`,
-`federation_decline`, `federation_requests`, `federation_rotate_key`,
-`federation_settings`, `federation_sync`, `files_browse`,
-`files_choose`, `files_connect`, `files_sign_in`,
-`flux_identity_finish`, `flux_identity_start`, `flux_node`,
-`flux_rotate`, `forge_connection_token`, `forge_hook_secret`,
-`forge_token`, `git_people`, `git_verify`, `help`, `hub_publish`,
-`hub_push_register`, `hub_settings`, `hub_sync`, `hub_verify_domain`,
-`identity`, `identity_link`, `identity_unlink`,
+`connector_grants`, `create_admin_key`, `dashboard_link`,
+`device_log_start`, `device_recover`, `device_recover_cancel`,
+`device_recovery_code`, `device_trust`, `devices`, `directory_settings`,
+`discard`, `disconnect_connector`, `email_start`, `email_verify`,
+`federation_accept`, `federation_block`, `federation_decline`,
+`federation_requests`, `federation_rotate_key`, `federation_settings`,
+`federation_sync`, `files_browse`, `files_choose`, `files_connect`,
+`files_sign_in`, `flux_identity_finish`, `flux_identity_start`,
+`flux_node`, `flux_rotate`, `forge_connection_token`,
+`forge_hook_secret`, `forge_token`, `git_people`, `git_verify`, `help`,
+`hub_publish`, `hub_push_register`, `hub_settings`, `hub_sync`,
+`hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,

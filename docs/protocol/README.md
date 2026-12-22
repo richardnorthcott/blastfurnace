@@ -93,6 +93,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Signing up with a Git account (`signup.git`)](onboarding.md#signing-up-with-a-git-account-signupgit)
   - [Single sign-on (`signin.sso`)](onboarding.md#single-sign-on-signinsso)
   - [Automatic account set-up (`scim`)](onboarding.md#automatic-account-set-up-scim)
+  - [Your devices' log (`devices.log`)](onboarding.md#your-devices-log-deviceslog)
   - [A repository that names its server](onboarding.md#a-repository-that-names-its-server)
   - [Setting up a new server](onboarding.md#setting-up-a-new-server)
   - [Sessions](onboarding.md#sessions)
