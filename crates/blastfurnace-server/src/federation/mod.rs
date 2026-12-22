@@ -1321,6 +1321,8 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }
         | Op::SprintSet { .. }
+        | Op::SprintScheduleSet { .. }
+        | Op::TaskRulesSet { .. }
         | Op::TriageSet { .. }
         | Op::ViewSet { .. }
         | Op::ViewFollow { .. }

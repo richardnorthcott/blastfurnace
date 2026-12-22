@@ -1158,6 +1158,84 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<i64>,
     },
+    /// A space's sprint schedule (feature `sprints.schedule`), set by a
+    /// space admin. Sprint k starts `anchor` + k × (`length_days` +
+    /// `cooldown_days`) days, at midnight in `time_zone`, and lasts
+    /// `length_days`; while `on`, the server keeps the current and
+    /// `ahead` next sprints made, and closes each as it ends, moving its
+    /// open tasks to the next ([`sprint_window`]).
+    SprintScheduleSet {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        on: bool,
+        length_days: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cooldown_days: Option<u32>,
+        /// The first sprint's start date, `YYYY-MM-DD`; its weekday is
+        /// the start day.
+        anchor: String,
+        /// An IANA name such as `Asia/Tokyo`.
+        time_zone: String,
+        /// Sprints made ahead of the current one: 1 to 4 (1 if absent).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ahead: Option<u8>,
+    },
+    /// How a space's subtasks and their parents close each other
+    /// (feature `tasks.subtask_rules`), set by a space admin.
+    /// `close_parent`: when a task's last open subtask is done, the parent
+    /// is done. `close_subtasks`: when a parent is done or cancelled, its
+    /// open subtasks are too.
+    TaskRulesSet {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        close_parent: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        close_subtasks: bool,
+    },
+}
+
+/// Sprint `k` of a schedule ([`Op::SprintScheduleSet`]): its start and end
+/// in ms. An unknown time zone counts as UTC.
+pub fn sprint_window(
+    anchor: &str,
+    time_zone: &str,
+    length_days: u32,
+    cooldown_days: u32,
+    k: i64,
+) -> Result<(i64, i64)> {
+    let d: jiff::civil::Date = anchor.parse()?;
+    let tz = jiff::tz::TimeZone::get(time_zone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let period = i64::from(length_days + cooldown_days);
+    let start = d.checked_add(jiff::Span::new().days(k * period))?;
+    let end = start.checked_add(jiff::Span::new().days(i64::from(length_days)))?;
+    let ms = |x: jiff::civil::Date| -> Result<i64> {
+        let dt = x.to_datetime(jiff::civil::Time::midnight());
+        Ok(tz.to_ambiguous_timestamp(dt).compatible()?.as_millisecond())
+    };
+    Ok((ms(start)?, ms(end)?))
+}
+
+/// The sprint of a schedule going on at `now`, or the last one before it
+/// (during a cooldown); -1 before the first.
+pub fn sprint_at(
+    anchor: &str,
+    time_zone: &str,
+    length_days: u32,
+    cooldown_days: u32,
+    now: i64,
+) -> Result<i64> {
+    let (s0, _) = sprint_window(anchor, time_zone, length_days, cooldown_days, 0)?;
+    if now < s0 {
+        return Ok(-1);
+    }
+    let period = i64::from(length_days + cooldown_days).max(1) * 86_400_000;
+    let mut k = (now - s0) / period;
+    // Clock changes move a start by an hour: settle on the right one.
+    while k > 0 && sprint_window(anchor, time_zone, length_days, cooldown_days, k)?.0 > now {
+        k -= 1;
+    }
+    while sprint_window(anchor, time_zone, length_days, cooldown_days, k + 1)?.0 <= now {
+        k += 1;
+    }
+    Ok(k)
 }
 
 /// One rule of a space's triage ([`Op::TriageSet`]): when a task arrives
@@ -1584,6 +1662,8 @@ impl Op {
             Op::ViewSet { .. } => "view_set",
             Op::ViewFollow { .. } => "view_follow",
             Op::TriageSet { .. } => "triage_set",
+            Op::SprintScheduleSet { .. } => "sprint_schedule_set",
+            Op::TaskRulesSet { .. } => "task_rules_set",
             Op::TaskTriage { .. } => "task_triage",
         }
     }
@@ -2368,6 +2448,38 @@ impl Op {
                 }
                 Ok(())
             }
+            Op::SprintScheduleSet {
+                length_days,
+                cooldown_days,
+                anchor,
+                time_zone,
+                ahead,
+                ..
+            } => {
+                ensure!((1..=56).contains(length_days), "length_days is 1 to 56");
+                ensure!(
+                    cooldown_days.is_none_or(|d| d <= 28),
+                    "cooldown_days is 0 to 28"
+                );
+                ensure!(
+                    ahead.is_none_or(|a| (1..=4).contains(&a)),
+                    "ahead is 1 to 4"
+                );
+                ensure!(
+                    anchor.len() == 10 && anchor.parse::<jiff::civil::Date>().is_ok(),
+                    "anchor is a date, YYYY-MM-DD"
+                );
+                ensure!(
+                    !time_zone.is_empty()
+                        && time_zone.len() <= 64
+                        && time_zone
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_/+-".contains(c)),
+                    "time_zone is an IANA name such as Asia/Tokyo"
+                );
+                Ok(())
+            }
+            Op::TaskRulesSet { .. } => Ok(()),
             Op::TaskTriage {
                 task,
                 decision,

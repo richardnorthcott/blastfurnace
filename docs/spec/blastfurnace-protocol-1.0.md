@@ -1704,9 +1704,10 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `noise`, `pairing`, `pins`, `portfolios`, `quotas`, `receipts`,
 `recurring`, `reminders`, `saved`, `scheduled`, `search`, `signin.code`,
 `signin.email`, `signin.mfa`, `signin.passkey`, `signup.git`, `slack`,
-`smelter`, `space_export`, `spend`, `sprints`, `status`, `t3code`,
-`tasks.numbers`, `tasks.triage`, `tasks.views`, `teams`, `time`,
-`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`smelter`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
+`status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
+`tasks.triage`, `tasks.views`, `teams`, `time`, `tongs`,
+`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
 `workflows.bellows`, `workflows.forms`, `workflows.simulate` and
 `workload`.
 <!-- generated:features-informative end -->
@@ -1715,8 +1716,9 @@ None of these changes the event format, except `time` (the `time_set`
 and `time_delete` ops), `workload` (`task_set.estimate_minutes`,
 kept when absent like the task plan members) and `tasks.numbers` (the
 `task_link` op and `space_update.task_prefix`), `tasks.views` (the
-`view_set` and `view_follow` ops) and `tasks.triage` (the `triage_set`
-and `task_triage` ops), see
+`view_set` and `view_follow` ops), `tasks.triage` (the `triage_set`
+and `task_triage` ops), `sprints.schedule` (`sprint_schedule_set`) and
+`tasks.subtask_rules` (`task_rules_set`), see
 [docs/protocol/projects.md](../protocol/projects.md)). Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other
 implementations: a server MUST NOT translate, export or hold a scheduled

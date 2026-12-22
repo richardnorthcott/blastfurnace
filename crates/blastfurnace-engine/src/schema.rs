@@ -764,6 +764,27 @@ CREATE TABLE triage_settings(
     seq INTEGER NOT NULL
 );
 "#,
+    // 26: sprint schedules (`sprints.schedule`) and subtask rules
+    // (`tasks.subtask_rules`).
+    r#"
+CREATE TABLE sprint_schedules(
+    space TEXT PRIMARY KEY,
+    on_ INTEGER NOT NULL,
+    length_days INTEGER NOT NULL,
+    cooldown_days INTEGER NOT NULL,
+    anchor TEXT NOT NULL,
+    time_zone TEXT NOT NULL,
+    ahead INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE TABLE task_rules(
+    space TEXT PRIMARY KEY,
+    close_parent INTEGER NOT NULL,
+    close_subtasks INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

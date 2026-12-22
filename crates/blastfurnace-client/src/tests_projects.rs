@@ -1156,3 +1156,100 @@ fn triage_holds_tasks_from_agents() {
     assert_eq!(d["status"], "cancelled", "{d}");
     assert!(d["triage"].is_null(), "{d}");
 }
+
+#[test]
+fn subtask_rules_and_sprint_schedule_settings() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let parent = task(&aiko, &space, "Launch", json!({}));
+    let a = task(&aiko, &space, "Part A", json!({}));
+    let b = task(&aiko, &space, "Part B", json!({}));
+    let c = task(&aiko, &space, "Part C", json!({}));
+    for t in [&a, &b, &c] {
+        ok(
+            &aiko,
+            json!({"action": "task_update", "task": t, "parent": parent}),
+        );
+    }
+    // Off: nothing closes anything.
+    ok(
+        &aiko,
+        json!({"action": "task_status", "task": a, "status": "done"}),
+    );
+    assert_eq!(task_row(&aiko, &space, &parent)["status"], "todo");
+    err(
+        &ken,
+        json!({"action": "task_rules_set", "space": space, "close_parent": true}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_rules_set", "space": space, "close_parent": true, "close_subtasks": true}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    // One cancelled, the last done: the parent is done, on both copies.
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": b, "status": "cancelled"}),
+    );
+    assert_eq!(task_row(&ken, &space, &parent)["status"], "todo");
+    ok(
+        &ken,
+        json!({"action": "task_status", "task": c, "status": "done"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(task_row(&ken, &space, &parent)["status"], "done");
+    assert_eq!(task_row(&aiko, &space, &parent)["status"], "done");
+
+    // A parent cancelled cancels its open subtasks.
+    let p2 = task(&aiko, &space, "Rebrand", json!({}));
+    let d = task(&aiko, &space, "Logo", json!({}));
+    let e = task(&aiko, &space, "Colours", json!({}));
+    ok(
+        &aiko,
+        json!({"action": "task_update", "task": d, "parent": p2}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_update", "task": e, "parent": p2}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_status", "task": e, "status": "done"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "task_status", "task": p2, "status": "cancelled"}),
+    );
+    assert_eq!(task_row(&aiko, &space, &d)["status"], "cancelled");
+    assert_eq!(task_row(&aiko, &space, &e)["status"], "done");
+
+    // The schedule: kept, with its next sprints' times.
+    err(
+        &aiko,
+        json!({"action": "sprint_schedule_set", "space": space, "length_days": 14}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "sprint_schedule_set", "space": space, "length_days": 7, "cooldown_days": 2,
+            "anchor": "2026-01-05", "time_zone": "Asia/Tokyo", "ahead": 2}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let st = ok(&ken, json!({"action": "plan_settings", "space": space}));
+    let sc = &st["schedule"];
+    assert_eq!(
+        (sc["on"].as_bool(), sc["length_days"].as_u64()),
+        (Some(true), Some(7)),
+        "{st}"
+    );
+    assert_eq!(sc["windows"].as_array().unwrap().len(), 3, "{st}");
+    assert_eq!(st["close_parent"], true, "{st}");
+    // @furnace is in the space to make the sprints.
+    let members = ok(&aiko, json!({"action": "members", "space": space}));
+    assert!(members.to_string().contains("furnace"), "{members}");
+    ok(
+        &aiko,
+        json!({"action": "sprint_schedule_set", "space": space, "on": false}),
+    );
+    let st = ok(&aiko, json!({"action": "plan_settings", "space": space}));
+    assert_eq!(st["schedule"]["on"], false, "{st}");
+    assert_eq!(st["schedule"]["cooldown_days"], 2, "{st}");
+}

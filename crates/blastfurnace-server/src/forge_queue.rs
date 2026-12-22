@@ -774,6 +774,7 @@ pub fn spawn(srv: Shared) {
                 kick(&srv, &h);
             }
             crate::forge_prs::auto_tick(&srv);
+            crate::sprint_auto::tick(&srv, blastfurnace_proto::now_ms());
         }
     });
 }

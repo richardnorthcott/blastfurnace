@@ -88,6 +88,9 @@ pub const ACTIONS: &[Action] = &[
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again", &[Cap::ModifyTasks]),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
     ("task_link", "{task, other, link: related|duplicate, remove?}: link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off", &[Cap::ModifyTasks]),
+    ("plan_settings", "{space}: a space's sprint schedule, with the current and next sprints' times, and its subtask rules -> {space, schedule?: {on, length_days, cooldown_days, anchor, time_zone, ahead, current, windows: [{k, start, end}]}, close_parent, close_subtasks}", &[Cap::ReadMessages]),
+    ("sprint_schedule_set", "{space, on?, length_days?, cooldown_days?, anchor?, time_zone?, ahead?}: a space admin sets the sprint schedule (feature sprints.schedule): sprints of length_days (14 unless set) with cooldown_days between, the first starting on anchor (YYYY-MM-DD, its weekday is the start day) at midnight in time_zone (IANA, UTC unless set); while on, the server keeps the current and ahead (1 to 4) next sprints made and moves open tasks on as each ends. Each left out keeps", &[Cap::ManageSpace]),
+    ("task_rules_set", "{space, close_parent?, close_subtasks?}: a space admin sets how subtasks and parents close each other (feature tasks.subtask_rules): close_parent: the last subtask done closes the parent; close_subtasks: a parent done or cancelled closes its open subtasks the same way", &[Cap::ManageSpace]),
     ("triage", "{space?, snoozed?}: tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}}", &[Cap::ReadMessages]),
     ("triage_settings", "{space}: a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty}", &[Cap::ReadMessages]),
     ("triage_set", "{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept|decline, owner?: handle, priority?}]}: a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps", &[Cap::ManageSpace]),
@@ -1696,6 +1699,40 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 out["settings"] = c.with_store(|st| st.triage_settings(&sess.account, &space, now))?;
             }
             Ok(out)
+        }
+        "plan_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            c.with_store(|st| st.plan_settings(&sess.account, space, blastfurnace_proto::now_ms()))
+        }
+        "sprint_schedule_set" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let old = c.with_store(|st| st.plan_settings(&sess.account, space, 0))?["schedule"].clone();
+            let num = |k: &str| r[k].as_u64().or(old[k].as_u64());
+            let text = |k: &str| r[k].as_str().or(old[k].as_str()).map(str::to_string);
+            let op = Op::SprintScheduleSet {
+                on: r["on"].as_bool().or(old["on"].as_bool()).unwrap_or(true),
+                length_days: num("length_days").unwrap_or(14) as u32,
+                cooldown_days: num("cooldown_days").map(|d| d as u32).filter(|d| *d > 0),
+                anchor: text("anchor").context("invalid: anchor (the first sprint's start date, YYYY-MM-DD) is required")?,
+                time_zone: text("time_zone").unwrap_or_else(|| "UTC".into()),
+                ahead: num("ahead").map(|a| a as u8),
+            };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            // The server makes and closes the sprints as @furnace.
+            add_furnace(c, space)?;
+            c.submit_now(space, op)
+        }
+        "task_rules_set" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let old = c.with_store(|st| st.plan_settings(&sess.account, space, 0))?;
+            let op = Op::TaskRulesSet {
+                close_parent: r["close_parent"].as_bool().or(old["close_parent"].as_bool()).unwrap_or(false),
+                close_subtasks: r["close_subtasks"].as_bool().or(old["close_subtasks"].as_bool()).unwrap_or(false),
+            };
+            c.submit_now(space, op)
         }
         "triage_settings" => {
             let sess = c.require_session()?;

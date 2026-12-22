@@ -86,6 +86,7 @@ pub mod skills;
 pub mod slack;
 pub mod smelter;
 pub mod spend;
+pub mod sprint_auto;
 pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
@@ -684,11 +685,13 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("space_hooks.dash0", 1),
     ("spend", 1),
     ("sprints", 1),
+    ("sprints.schedule", 1),
     ("status", 1),
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
     ("tasks.numbers", 1),
+    ("tasks.subtask_rules", 1),
     ("tasks.triage", 1),
     ("tasks.views", 1),
     ("teams", 1),

@@ -149,6 +149,37 @@ it carried on when it closed as **planned**, and its done tasks as
 | `task {…, sprint?}`, `task_update {task, sprint}` | null clears |
 | `tasks`, `tree` | Each task also has `sprint` |
 
+### Sprint schedules (`sprints.schedule`)
+
+A space admin sets one schedule: `sprint_schedule_set {on, length_days,
+cooldown_days?, anchor, time_zone, ahead?}` (op). Sprint *k* (from 0)
+starts at midnight in `time_zone` (an IANA name; an unknown one counts as
+UTC) on `anchor` + *k* × (`length_days` + `cooldown_days`) days, and
+ends `length_days` later, so a cooldown is the gap between two sprints
+and the anchor's weekday is the start day. Days are calendar days in the
+zone, so a sprint across a clock change is an hour shorter or longer.
+
+While `on`, the server, as `@furnace` (the client adds it to the space
+as an agent), checks each minute: it makes the current sprint and the
+`ahead` next ones (1 to 4; 1 unless set) with `sprint_set`, named
+"Sprint *k*+1", and closes each one it made once it has ended, moving
+its open tasks to the next (rollover). Sprints people make, or archive
+or close early, are left alone. `plan_settings {space}` shows the
+schedule with the current *k* and the next windows' times.
+
+### Subtask rules (`tasks.subtask_rules`)
+
+`task_rules_set {close_parent, close_subtasks}` (op, space admins):
+
+- `close_parent`: when a subtask is done and none of its parent's other
+  subtasks is still open (at least one done, the rest done or
+  cancelled), the parent is done; up the tree, five levels at most.
+- `close_subtasks`: when a parent is done or cancelled, its open
+  subtasks become the same; down the tree, five levels at most.
+
+Every copy applies the rules as it applies the `task_set`, so all agree;
+there are no separate events for the tasks they close.
+
 ## Custom fields and statuses (`fields`)
 
 Each space defines its own task fields and statuses.

@@ -1435,6 +1435,7 @@ fn apply(
                 if is_new {
                     triage_arrival(c, space, me, my_role, task, title, labels)?;
                 }
+                subtask_rules(c, space, task, ts, seq)?;
                 if let Some(cid) = comment {
                     c.execute(
                         "UPDATE comments SET kind = 'task' WHERE id = ?1 AND kind = 'comment'",
@@ -3116,6 +3117,48 @@ fn apply(
                 ],
             )?;
         }
+        Op::SprintScheduleSet {
+            on,
+            length_days,
+            cooldown_days,
+            anchor,
+            time_zone,
+            ahead,
+        } => {
+            chk(
+                may("manage.space"),
+                "only space admins set the sprint schedule",
+            )?;
+            ensure!(
+                !e2ee,
+                "e2ee: sprints aren't available in end-to-end encrypted spaces yet"
+            );
+            c.execute(
+                "INSERT OR REPLACE INTO sprint_schedules(space, on_, length_days, cooldown_days, anchor, time_zone, ahead, by, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    space,
+                    on,
+                    length_days,
+                    cooldown_days.unwrap_or(0),
+                    anchor,
+                    time_zone,
+                    ahead.unwrap_or(1),
+                    me,
+                    seq
+                ],
+            )?;
+        }
+        Op::TaskRulesSet {
+            close_parent,
+            close_subtasks,
+        } => {
+            chk(may("manage.space"), "only space admins set task rules")?;
+            c.execute(
+                "INSERT OR REPLACE INTO task_rules(space, close_parent, close_subtasks, seq) VALUES (?1, ?2, ?3, ?4)",
+                params![space, close_parent, close_subtasks, seq],
+            )?;
+        }
         Op::TaskTriage {
             task,
             decision,
@@ -3233,6 +3276,81 @@ fn triage_arrival(
                 "UPDATE tasks SET priority = ?2 WHERE id = ?1",
                 params![task, p],
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// A space's subtask rules (`tasks.subtask_rules`) after a task changes:
+/// a parent whose subtasks are all closed, at least one done, is done;
+/// a parent that closes closes its open subtasks the same way.
+fn subtask_rules(c: &Connection, space: &str, task: &str, ts: i64, seq: i64) -> Result<()> {
+    let rules: Option<(bool, bool)> = c
+        .query_row(
+            "SELECT close_parent, close_subtasks FROM task_rules WHERE space = ?1",
+            [space],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((close_parent, close_subtasks)) = rules else {
+        return Ok(());
+    };
+    let (status, parent): (String, Option<String>) = c.query_row(
+        "SELECT status, parent FROM tasks WHERE id = ?1",
+        [task],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if close_subtasks && matches!(status.as_str(), "done" | "cancelled") {
+        // Down the tree, a few levels at most.
+        let mut level = vec![task.to_string()];
+        for _ in 0..5 {
+            let mut next = vec![];
+            for p in &level {
+                let mut q = c.prepare(
+                    "SELECT id FROM tasks WHERE parent = ?1 AND space = ?2 AND status IN ('todo', 'doing')",
+                )?;
+                let kids: Vec<String> = q
+                    .query_map(params![p, space], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                next.extend(kids);
+            }
+            for k in &next {
+                c.execute(
+                    "UPDATE tasks SET status = ?2, triage = 0, updated_at = ?3, seq = ?4 WHERE id = ?1",
+                    params![k, status, ts, seq],
+                )?;
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+    }
+    if close_parent && status == "done" {
+        let mut child = parent;
+        for _ in 0..5 {
+            let Some(p) = child else { break };
+            let (open, done): (i64, i64) = c.query_row(
+                "SELECT count(*) FILTER (WHERE status IN ('todo', 'doing')), count(*) FILTER (WHERE status = 'done')
+                 FROM tasks WHERE parent = ?1 AND space = ?2",
+                params![p, space],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if open > 0 || done == 0 {
+                break;
+            }
+            let changed = c.execute(
+                "UPDATE tasks SET status = 'done', updated_at = ?2, seq = ?3
+                 WHERE id = ?1 AND space = ?4 AND status IN ('todo', 'doing')",
+                params![p, ts, seq, space],
+            )?;
+            if changed == 0 {
+                break;
+            }
+            child = c
+                .query_row("SELECT parent FROM tasks WHERE id = ?1", [&p], |r| r.get(0))
+                .optional()?
+                .flatten();
         }
     }
     Ok(())

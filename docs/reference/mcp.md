@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 198 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 199 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -61,7 +61,7 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 107 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 109 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 11 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -127,6 +127,9 @@ don't edit by hand.
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |  | no | yes |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence |  | read-only | yes | yes |
 | `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |  | no | yes |
+| `plan_settings` | `{space}` | a space's sprint schedule, with the current and next sprints' times, and its subtask rules -> {space, schedule?: {on, length_days, cooldown_days, anchor, time_zone, ahead, current, windows: [{k, start, end}]}, close_parent, close_subtasks} |  | read-only | yes | yes |
+| `sprint_schedule_set` | `{space, on?, length_days?, cooldown_days?, anchor?, time_zone?, ahead?}` | a space admin sets the sprint schedule (feature sprints.schedule): sprints of length_days (14 unless set) with cooldown_days between, the first starting on anchor (YYYY-MM-DD, its weekday is the start day) at midnight in time_zone (IANA, UTC unless set); while on, the server keeps the current and ahead (1 to 4) next sprints made and moves open tasks on as each ends. Each left out keeps | `manage_space` |  | yes | yes |
+| `task_rules_set` | `{space, close_parent?, close_subtasks?}` | a space admin sets how subtasks and parents close each other (feature tasks.subtask_rules): close_parent: the last subtask done closes the parent; close_subtasks: a parent done or cancelled closes its open subtasks the same way | `manage_space` |  | yes | yes |
 | `triage` | `{space?, snoozed?}` | tasks waiting in triage (feature tasks.triage), snoozed ones only with snoozed: true; with space, also its settings -> {tasks, settings?: {on, rota, rota_days, rules, on_duty}} |  | read-only | yes | yes |
 | `triage_settings` | `{space}` | a space's triage settings, with who is on duty now -> {space, on, rota, rota_days, rules, on_duty} |  | read-only | yes | yes |
 | `triage_set` | `{space, on?, rota?: [handles], rota_days?, rules?: [{labels?, text?, decision?: accept\|decline, owner?: handle, priority?}]}` | a space admin sets up triage; when on, tasks that agents, guests and bridges make wait for a decision, and the first rule a new task matches decides; each left out keeps | `manage_space` |  | yes | yes |

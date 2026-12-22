@@ -335,7 +335,7 @@ fn a_run_from_before_working_copies_is_still_there_after_the_upgrade() {
     // As the version before left it.
     s.conn
         .execute_batch(
-            "DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              ALTER TABLE run_sandboxes DROP COLUMN worktree;

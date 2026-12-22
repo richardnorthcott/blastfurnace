@@ -9,6 +9,13 @@ All notable changes are recorded here. The format follows
 
 ### Added
 
+- **Sprint schedules (`sprints.schedule`)**: a space's sprints on a
+  schedule (length, cooldown, start date, time zone); the server makes the
+  next ones and rolls open tasks over as each ends (`sprint_schedule_set`,
+  a new op).
+- **Subtask rules (`tasks.subtask_rules`)**: the last subtask done closes
+  the parent, and a closed parent closes its open subtasks
+  (`task_rules_set`, a new op).
 - **Triage (`tasks.triage`)**: with triage on, tasks that agents,
   guests and bridges make wait to be accepted, declined, snoozed or
   marked a duplicate (`task_triage`, a new op). Rules decide as tasks

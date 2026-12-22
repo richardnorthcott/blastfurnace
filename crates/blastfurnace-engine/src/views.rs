@@ -161,6 +161,53 @@ impl Store {
         )
     }
 
+    /// A space's sprint schedule (`sprints.schedule`) and subtask rules
+    /// (`tasks.subtask_rules`), with the current and next sprints' times
+    /// at `now`: `{space, schedule?: {on, length_days, cooldown_days,
+    /// anchor, time_zone, ahead, current, windows: [{k, start, end}]},
+    /// close_parent, close_subtasks}`.
+    pub fn plan_settings(&self, viewer: &str, space: &str, now: i64) -> Result<Value> {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM members WHERE space = ?1 AND account = ?2",
+                params![space, viewer],
+                |_| Ok(()),
+            )
+            .optional()?
+            .context("not found: no such space")?;
+        let sched: Option<(bool, u32, u32, String, String, u8)> = self
+            .conn()
+            .query_row(
+                "SELECT on_, length_days, cooldown_days, anchor, time_zone, ahead FROM sprint_schedules WHERE space = ?1",
+                [space],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )
+            .optional()?;
+        let schedule = match sched {
+            None => Value::Null,
+            Some((on, len, cool, anchor, tz, ahead)) => {
+                let k = blastfurnace_proto::sprint_at(&anchor, &tz, len, cool, now)?;
+                let mut windows = vec![];
+                for i in k.max(0)..=k + i64::from(ahead) {
+                    let (s, e) = blastfurnace_proto::sprint_window(&anchor, &tz, len, cool, i)?;
+                    windows.push(json!({"k": i, "start": s, "end": e}));
+                }
+                json!({"on": on, "length_days": len, "cooldown_days": cool, "anchor": anchor,
+                    "time_zone": tz, "ahead": ahead, "current": k, "windows": windows})
+            }
+        };
+        let (cp, cs): (bool, bool) = self
+            .conn()
+            .query_row(
+                "SELECT close_parent, close_subtasks FROM task_rules WHERE space = ?1",
+                [space],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        Ok(json!({"space": space, "schedule": schedule, "close_parent": cp, "close_subtasks": cs}))
+    }
+
     fn view_rows(
         &self,
         viewer: &str,
