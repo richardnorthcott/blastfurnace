@@ -28,8 +28,8 @@ mod diff;
 pub mod discover;
 mod e2ee;
 mod everyday;
-pub mod imessage;
 pub mod git_server;
+pub mod imessage;
 pub mod isolation;
 pub mod jj;
 pub mod locks;
@@ -698,8 +698,6 @@ mod tests_ai_lend;
 #[cfg(test)]
 mod tests_avatars;
 #[cfg(test)]
-mod tests_imessage;
-#[cfg(test)]
 mod tests_checks;
 #[cfg(test)]
 mod tests_commissions;
@@ -717,6 +715,8 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_gitcafe;
+#[cfg(test)]
+mod tests_imessage;
 #[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]

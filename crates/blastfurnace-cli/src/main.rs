@@ -648,8 +648,13 @@ fn main() {
             let req = request(&cli.args)?;
             let args = req.as_object().context("bad arguments")?;
             if args.get("list").is_some() {
-                let db = blastfurnace_client::imessage::open_db(&blastfurnace_client::imessage::default_db())?;
-                println!("{}", serde_json::to_string_pretty(&blastfurnace_client::imessage::chats(&db)?)?);
+                let db = blastfurnace_client::imessage::open_db(
+                    &blastfurnace_client::imessage::default_db(),
+                )?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&blastfurnace_client::imessage::chats(&db)?)?
+                );
                 return Ok(());
             }
             let k = key(&home)?;

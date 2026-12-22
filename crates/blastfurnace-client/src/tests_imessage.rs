@@ -22,7 +22,10 @@ impl Sender for Recorder {
         Ok(())
     }
     fn send_file(&mut self, chat: &str, file: &Path) -> anyhow::Result<()> {
-        self.0.push((chat.into(), format!("file:{}", file.file_name().unwrap().to_string_lossy())));
+        self.0.push((
+            chat.into(),
+            format!("file:{}", file.file_name().unwrap().to_string_lossy()),
+        ));
         Ok(())
     }
 }
@@ -45,7 +48,15 @@ fn messages_db(path: &Path) -> Connection {
     c
 }
 
-fn add(c: &Connection, chat: i64, handle: i64, me: bool, text: Option<&str>, body: Option<Vec<u8>>, kind: i64) -> i64 {
+fn add(
+    c: &Connection,
+    chat: i64,
+    handle: i64,
+    me: bool,
+    text: Option<&str>,
+    body: Option<Vec<u8>>,
+    kind: i64,
+) -> i64 {
     let now_ns = (blastfurnace_proto::now_ms() / 1000 - APPLE_EPOCH) * 1_000_000_000;
     c.execute(
         "INSERT INTO message(guid, text, attributedBody, handle_id, is_from_me, date, associated_message_type) VALUES ('g', ?1, ?2, ?3, ?4, ?5, ?6)",
@@ -53,7 +64,8 @@ fn add(c: &Connection, chat: i64, handle: i64, me: bool, text: Option<&str>, bod
     )
     .unwrap();
     let id = c.last_insert_rowid();
-    c.execute("INSERT INTO chat_message_join VALUES (?1, ?2)", [chat, id]).unwrap();
+    c.execute("INSERT INTO chat_message_join VALUES (?1, ?2)", [chat, id])
+        .unwrap();
     id
 }
 
@@ -74,9 +86,15 @@ fn archived(s: &str) -> Vec<u8> {
 #[test]
 fn words_come_from_text_or_the_archive() {
     assert_eq!(imessage::words(Some("hi".into()), None), "hi");
-    assert_eq!(imessage::words(None, Some(archived("こんにちは @everyone"))), "こんにちは @everyone");
+    assert_eq!(
+        imessage::words(None, Some(archived("こんにちは @everyone"))),
+        "こんにちは @everyone"
+    );
     let long = "x".repeat(300);
-    assert_eq!(imessage::words(Some(String::new()), Some(archived(&long))), long);
+    assert_eq!(
+        imessage::words(Some(String::new()), Some(archived(&long))),
+        long
+    );
     assert_eq!(imessage::words(None, Some(b"garbage".to_vec())), "");
 }
 
@@ -93,37 +111,72 @@ fn imessage_both_ways_only_for_its_owner() {
     let db_path = mdir.path().join("chat.db");
     let w = messages_db(&db_path);
     let photo = mdir.path().join("IMG_0001.jpg");
-    std::fs::write(&photo, blastfurnace_proto::avatar::samples::jpeg(40, 30, "")).unwrap();
+    std::fs::write(
+        &photo,
+        blastfurnace_proto::avatar::samples::jpeg(40, 30, ""),
+    )
+    .unwrap();
     add(&w, 1, 1, false, Some("Dinner at 7? @everyone"), None, 0);
     let pic = add(&w, 1, 1, false, None, Some(archived("\u{fffc}")), 0);
-    w.execute("INSERT INTO attachment VALUES (1, ?1)", [photo.to_string_lossy()]).unwrap();
-    w.execute("INSERT INTO message_attachment_join VALUES (?1, 1)", [pic]).unwrap();
-    add(&w, 1, 1, false, Some("Loved \u{201c}Dinner\u{201d}"), None, 2000);
+    w.execute(
+        "INSERT INTO attachment VALUES (1, ?1)",
+        [photo.to_string_lossy()],
+    )
+    .unwrap();
+    w.execute("INSERT INTO message_attachment_join VALUES (?1, 1)", [pic])
+        .unwrap();
+    add(
+        &w,
+        1,
+        1,
+        false,
+        Some("Loved \u{201c}Dinner\u{201d}"),
+        None,
+        2000,
+    );
     add(&w, 2, 2, false, None, Some(archived("not this chat")), 0);
 
     let db = imessage::open_db(&db_path).unwrap();
     let mut st = State::default();
-    let opts = Options { chats: vec!["+819011112222".into()], since_days: 3, send: true };
+    let opts = Options {
+        chats: vec!["+819011112222".into()],
+        since_days: 3,
+        send: true,
+    };
     let mut out = Recorder::default();
     let p = imessage::pass(&aiko, &db, &mut st, &opts, &mut out).unwrap();
     assert_eq!((p.copied, p.skipped, p.sent), (2, 1, 0), "{p:?}");
     let post = st.posts["iMessage;-;+819011112222"].clone();
     ok(&aiko, json!({"action": "sync"}));
     let tree = ok(&aiko, json!({"action": "tree", "post": post}));
-    let bodies: Vec<String> = tree["comments"].as_array().unwrap().iter().map(|c| c["body"].as_str().unwrap().to_string()).collect();
+    let bodies: Vec<String> = tree["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["body"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(bodies[0], "**+819011112222**\n> Dinner at 7? @everyone");
     let files = ok(&aiko, json!({"action": "attachments", "post": post}));
-    assert_eq!(files[0]["file"]["name"], "IMG_0001.jpg", "{files}");
+    assert_eq!(files["files"][0]["file"]["name"], "IMG_0001.jpg", "{files}");
     // Quoted: nobody was called.
     assert!(!tree.to_string().contains("\"mentions\":[\"everyone\""));
     // Nothing of its own goes back out.
     assert!(out.0.is_empty());
 
     // Aiko answers in Blastfurnace: it goes to that chat, once.
-    ok(&aiko, json!({"action": "comment", "post": post, "body": "Yes, see you then"}));
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": post, "body": "Yes, see you then"}),
+    );
     let p = imessage::pass(&aiko, &db, &mut st, &opts, &mut out).unwrap();
     assert_eq!(p.sent, 1);
-    assert_eq!(out.0, vec![("iMessage;-;+819011112222".to_string(), "Yes, see you then".to_string())]);
+    assert_eq!(
+        out.0,
+        vec![(
+            "iMessage;-;+819011112222".to_string(),
+            "Yes, see you then".to_string()
+        )]
+    );
     // Messages keeps its own copy of what was sent: not copied back.
     add(&w, 1, 0, true, Some("Yes, see you then"), None, 0);
     // What she sends from her iPhone is copied, as hers.

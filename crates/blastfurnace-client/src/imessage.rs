@@ -99,7 +99,9 @@ fn osascript(script: &str, args: &[&str]) -> Result<()> {
 
 /// Where Messages keeps its database.
 pub fn default_db() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join("Library/Messages/chat.db")
 }
 
@@ -128,7 +130,9 @@ pub fn words(text: Option<String>, body: Option<Vec<u8>>) -> String {
     if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
         return t;
     }
-    body.as_deref().and_then(archived_string).unwrap_or_default()
+    body.as_deref()
+        .and_then(archived_string)
+        .unwrap_or_default()
 }
 
 /// The first NSString in a typedstream archive.
@@ -137,7 +141,10 @@ fn archived_string(b: &[u8]) -> Option<String> {
     // A few bytes of class data, then `+` and the length.
     let plus = b[at..].iter().take(16).position(|&x| x == b'+')? + at + 1;
     let (len, start) = match *b.get(plus)? {
-        0x81 => (u16::from_le_bytes([*b.get(plus + 1)?, *b.get(plus + 2)?]) as usize, plus + 3),
+        0x81 => (
+            u16::from_le_bytes([*b.get(plus + 1)?, *b.get(plus + 2)?]) as usize,
+            plus + 3,
+        ),
         0x82 => (
             u32::from_le_bytes([
                 *b.get(plus + 1)?,
@@ -155,7 +162,12 @@ fn archived_string(b: &[u8]) -> Option<String> {
 
 /// Messages after `after` (a ROWID), oldest first, at most `limit`.
 /// Reactions ("Loved …") and other bookkeeping rows are left out.
-pub fn read_since(db: &Connection, after: i64, since_ms: i64, limit: usize) -> Result<Vec<Message>> {
+pub fn read_since(
+    db: &Connection,
+    after: i64,
+    since_ms: i64,
+    limit: usize,
+) -> Result<Vec<Message>> {
     let apple_ns = (since_ms / 1000 - APPLE_EPOCH).max(0) * 1_000_000_000;
     let mut q = db.prepare(
         "SELECT m.ROWID, c.guid, COALESCE(c.display_name, ''), c.chat_identifier,
@@ -169,26 +181,27 @@ pub fn read_since(db: &Connection, after: i64, since_ms: i64, limit: usize) -> R
            AND COALESCE(m.item_type, 0) = 0
          ORDER BY m.ROWID LIMIT ?3",
     )?;
-    let rows = q.query_map(
-        rusqlite::params![after, apple_ns, limit as i64],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, i64>(4)? != 0,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<Vec<u8>>>(7)?,
-                r.get::<_, i64>(8)?,
-            ))
-        },
-    )?;
+    let rows = q.query_map(rusqlite::params![after, apple_ns, limit as i64], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, i64>(4)? != 0,
+            r.get::<_, String>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<Vec<u8>>>(7)?,
+            r.get::<_, i64>(8)?,
+        ))
+    })?;
     let mut out = vec![];
     for row in rows {
         let (rowid, chat, display, ident, from_me, sender, text, body, date) = row?;
-        let secs = if date > 1_000_000_000_000 { date / 1_000_000_000 } else { date };
+        let secs = if date > 1_000_000_000_000 {
+            date / 1_000_000_000
+        } else {
+            date
+        };
         let mut files = vec![];
         let mut fq = db.prepare(
             "SELECT a.filename FROM attachment a
@@ -209,7 +222,11 @@ pub fn read_since(db: &Connection, after: i64, since_ms: i64, limit: usize) -> R
         out.push(Message {
             rowid,
             chat,
-            chat_name: if display.is_empty() { ident.unwrap_or_default() } else { display },
+            chat_name: if display.is_empty() {
+                ident.unwrap_or_default()
+            } else {
+                display
+            },
             from_me,
             sender,
             text,
@@ -292,7 +309,11 @@ pub struct Pass {
 fn call(c: &Client, req: Value) -> Result<Value> {
     let v: Value = serde_json::from_str(&c.call_json(&req.to_string()))?;
     if v["ok"] != true {
-        bail!("{} failed: {}", req["action"], v["error"].as_str().unwrap_or("?"));
+        bail!(
+            "{} failed: {}",
+            req["action"],
+            v["error"].as_str().unwrap_or("?")
+        );
     }
     Ok(v.get("result").cloned().unwrap_or(v))
 }
@@ -321,14 +342,24 @@ fn space(c: &Client, st: &mut State) -> Result<String> {
 }
 
 /// One pass: copy new messages in, then send what the owner wrote.
-pub fn pass(c: &Client, db: &Connection, st: &mut State, opts: &Options, out: &mut dyn Sender) -> Result<Pass> {
+pub fn pass(
+    c: &Client,
+    db: &Connection,
+    st: &mut State,
+    opts: &Options,
+    out: &mut dyn Sender,
+) -> Result<Pass> {
     let mut done = Pass::default();
     let now = blastfurnace_proto::now_ms();
     if st.started_at == 0 {
         st.started_at = now;
     }
     let space = space(c, st)?;
-    let since = if st.last_row == 0 { now - opts.since_days.max(0) * 86_400_000 } else { 0 };
+    let since = if st.last_row == 0 {
+        now - opts.since_days.max(0) * 86_400_000
+    } else {
+        0
+    };
     loop {
         let batch = read_since(db, st.last_row, since, 200)?;
         if batch.is_empty() {
@@ -341,7 +372,11 @@ pub fn pass(c: &Client, db: &Connection, st: &mut State, opts: &Options, out: &m
                 continue;
             }
             if m.from_me {
-                if let Some(i) = st.echo.iter().position(|(ch, t)| *ch == m.chat && *t == m.text) {
+                if let Some(i) = st
+                    .echo
+                    .iter()
+                    .position(|(ch, t)| *ch == m.chat && *t == m.text)
+                {
                     st.echo.remove(i);
                     continue;
                 }
@@ -360,10 +395,17 @@ fn copy_in(c: &Client, st: &mut State, space: &str, m: &Message) -> Result<()> {
     let post = match st.posts.get(&m.chat) {
         Some(p) => p.clone(),
         None => {
-            let title: String = format!("iMessage with {}", if m.chat_name.is_empty() { &m.sender } else { &m.chat_name })
-                .chars()
-                .take(180)
-                .collect();
+            let title: String = format!(
+                "iMessage with {}",
+                if m.chat_name.is_empty() {
+                    &m.sender
+                } else {
+                    &m.chat_name
+                }
+            )
+            .chars()
+            .take(180)
+            .collect();
             let p = call(
                 c,
                 json!({"action": "post", "space": space, "title": title,
@@ -374,7 +416,11 @@ fn copy_in(c: &Client, st: &mut State, space: &str, m: &Message) -> Result<()> {
             id
         }
     };
-    let who = if m.from_me { "You".to_string() } else { m.sender.clone() };
+    let who = if m.from_me {
+        "You".to_string()
+    } else {
+        m.sender.clone()
+    };
     // Quoted, so a message's @words call nobody here.
     let quoted: String = m
         .text
@@ -385,7 +431,11 @@ fn copy_in(c: &Client, st: &mut State, space: &str, m: &Message) -> Result<()> {
         .map(|l| format!("> {l}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let body = if quoted.is_empty() { format!("**{who}**") } else { format!("**{who}**\n{quoted}") };
+    let body = if quoted.is_empty() {
+        format!("**{who}**")
+    } else {
+        format!("**{who}**\n{quoted}")
+    };
     let files: Vec<String> = m
         .files
         .iter()
@@ -401,7 +451,10 @@ fn copy_in(c: &Client, st: &mut State, space: &str, m: &Message) -> Result<()> {
         // A file that can't be attached: the words still come.
         Err(_) if !files.is_empty() => {
             req.as_object_mut().map(|o| o.remove("files"));
-            req["body"] = json!(format!("{body}\n\n_{} attachment(s) left on the Mac_", files.len()));
+            req["body"] = json!(format!(
+                "{body}\n\n_{} attachment(s) left on the Mac_",
+                files.len()
+            ));
             call(c, req)?
         }
         Err(e) => return Err(e),
@@ -420,13 +473,22 @@ fn send_out(c: &Client, st: &mut State, out: &mut dyn Sender) -> Result<usize> {
         .to_string();
     let _ = call(c, json!({"action": "sync"}));
     let mut sent = 0;
-    let chats: Vec<(String, String)> = st.posts.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
+    let chats: Vec<(String, String)> = st
+        .posts
+        .iter()
+        .map(|(a, b)| (a.clone(), b.clone()))
+        .collect();
     for (chat, post) in chats {
         let tree = call(c, json!({"action": "tree", "post": post, "max_depth": 64}))?;
-        let Some(comments) = tree["comments"].as_array() else { continue };
+        let Some(comments) = tree["comments"].as_array() else {
+            continue;
+        };
         for cm in comments {
             let id = cm["id"].as_str().unwrap_or("").to_string();
-            let author = cm["author"]["id"].as_str().or(cm["author"].as_str()).unwrap_or("");
+            let author = cm["author"]["id"]
+                .as_str()
+                .or(cm["author"].as_str())
+                .unwrap_or("");
             if id.is_empty()
                 || author != me
                 || cm["deleted"] == true
@@ -469,11 +531,16 @@ fn files_of(c: &Client, post: &str, comment: &str) -> Result<Vec<PathBuf>> {
         }
         let name = a["file"]["name"].as_str().unwrap_or("file");
         // A program or script isn't passed on from here.
-        if blastfurnace_proto::files::runs_code(name, a["file"]["mime"].as_str().unwrap_or("")).is_some() {
+        if blastfurnace_proto::files::runs_code(name, a["file"]["mime"].as_str().unwrap_or(""))
+            .is_some()
+        {
             continue;
         }
         std::fs::create_dir_all(&dir)?;
-        let got = call(c, json!({"action": "file_download", "file": a["file"]["id"], "to": dir}))?;
+        let got = call(
+            c,
+            json!({"action": "file_download", "file": a["file"]["id"], "to": dir}),
+        )?;
         if let Some(p) = got["path"].as_str() {
             out.push(PathBuf::from(p));
         }
@@ -483,18 +550,37 @@ fn files_of(c: &Client, post: &str, comment: &str) -> Result<Vec<PathBuf>> {
 
 /// `blastfurnace imessage`: passes every `every` seconds until stopped.
 pub fn run(c: &Client, home: &Path, args: &serde_json::Map<String, Value>) -> Result<()> {
-    let db_path = args.get("db").and_then(Value::as_str).map(PathBuf::from).unwrap_or_else(default_db);
+    let db_path = args
+        .get("db")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(default_db);
     let opts = Options {
         chats: args
             .get("chats")
             .and_then(Value::as_str)
-            .map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
             .unwrap_or_default(),
-        since_days: args.get("since_days").and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(3),
-        send: args.get("send").map(|v| v != "false" && v != false).unwrap_or(true),
+        since_days: args
+            .get("since_days")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+            .unwrap_or(3),
+        send: args
+            .get("send")
+            .map(|v| v != "false" && v != false)
+            .unwrap_or(true),
     };
     let once = args.get("once").is_some_and(|v| v == "true" || v == true);
-    let every = args.get("every").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(5).max(2);
+    let every = args
+        .get("every")
+        .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .unwrap_or(5)
+        .max(2);
     let state_path = home.join("imessage.json");
     let mut st = State::load(&state_path)?;
     let db = open_db(&db_path)?;
@@ -521,11 +607,20 @@ pub fn run(c: &Client, home: &Path, args: &serde_json::Map<String, Value>) -> Re
 /// The `imessage_sync` action: one pass, for apps that run the bridge
 /// themselves (the direct-download Smithy and Syrup).
 pub fn sync_action(c: &Client, r: &Value) -> Result<Value> {
-    let db = open_db(&r["db"].as_str().map(PathBuf::from).unwrap_or_else(default_db))?;
+    let db = open_db(
+        &r["db"]
+            .as_str()
+            .map(PathBuf::from)
+            .unwrap_or_else(default_db),
+    )?;
     let opts = Options {
         chats: r["chats"]
             .as_array()
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default(),
         since_days: r["since_days"].as_i64().unwrap_or(3),
         send: r["send"].as_bool().unwrap_or(true),
@@ -547,8 +642,10 @@ pub fn chats(db: &Connection) -> Result<Value> {
     )?;
     let rows = q
         .query_map([], |r| {
-            Ok(json!({"chat": r.get::<_, String>(0)?, "name": r.get::<_, Option<String>>(1)?,
-                      "service": r.get::<_, Option<String>>(2)?}))
+            Ok(
+                json!({"chat": r.get::<_, String>(0)?, "name": r.get::<_, Option<String>>(1)?,
+                      "service": r.get::<_, Option<String>>(2)?}),
+            )
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!(rows))

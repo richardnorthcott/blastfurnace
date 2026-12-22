@@ -51,8 +51,8 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 190 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 55 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 191 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
@@ -60,9 +60,9 @@ do what the connection may not do itself.
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 11 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
-| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 12 |
+| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
 | `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 106 |
-| `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 9 |
+| `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 11 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 1 |
@@ -463,6 +463,8 @@ don't edit by hand.
 | `voice_stage` | `{room, do: request\|cancel\|accept\|decline\|audience}` | on a stage, ask to speak, take up an invitation or step down |  |  | no | yes |
 | `file_upload` | `{local_file, name?, mime?, post? \| comment?}` | send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day | `read_files` |  | no | no (this computer's) |
 | `attach` | `{target \| post \| comment, file \| files, off?}` | attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]} |  |  | no | yes |
+| `imessage_chats` | `{db?}` | macOS only: the conversations in this Mac's Messages, newest first -> [{chat, name, service}]. Needs Full Disk Access for the app | `read_files` |  | no | no (this computer's) |
+| `imessage_sync` | `{chats?: [chat or address], since_days?, send?, db?}` | macOS only: one pass of your own iMessage bridge: copies new messages into your secret "iMessage" space and sends what you wrote there from Messages (only to chats that exist; at most 20 a minute) -> {copied, sent, skipped, space}. Call it every few seconds while it should run. Needs Full Disk Access and permission to control Messages | `read_files` and `outside` |  | no | no (this computer's) |
 | `file_download` | `{file, to, range?, text?, allow_code?}` | save a file you may read to a path or folder on this device (range: "bytes=0-99"), checking its SHA-256 -> {path, size, sha256, mime, verified, runs_code}. A program, script, installer, shortcut, document with macros or web page (runs_code) is refused unless allow_code: true, and is then saved not executable and marked as downloaded; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted} | `write_files` |  | no | no (this computer's) |
 | `attachments` | `{space?, post?}` | files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]} |  | read-only | yes | yes |
 | `file_info` | `{file}` | a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]} |  | read-only | no | yes |
