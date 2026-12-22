@@ -615,6 +615,100 @@ impl Store {
             repeat: repeat.and_then(|r| serde_json::from_str(&r).ok()),
             repeat_of,
             occurrence,
+            number: self.task_number(task)?.map(|(n, _)| n),
+            key: self.task_number(task)?.map(|(_, k)| k),
+            links: self.task_links(task)?,
+        })
+    }
+
+    /// A task's number and key (`WEB-12`), once it has one.
+    pub fn task_number(&self, task: &str) -> Result<Option<(i64, String)>> {
+        let row: Option<(Option<i64>, Option<String>, String)> = self
+            .conn()
+            .query_row(
+                "SELECT t.number, s.task_prefix, s.name FROM tasks t JOIN spaces s ON s.id = t.space WHERE t.id = ?1",
+                [task],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        Ok(row.and_then(|(n, prefix, name)| {
+            let n = n?;
+            let p = prefix.unwrap_or_else(|| blastfurnace_proto::default_task_prefix(&name));
+            Some((n, format!("{p}-{n}")))
+        }))
+    }
+
+    /// The tasks linked to one, each with how.
+    pub fn task_links(&self, task: &str) -> Result<Vec<TaskLinkRow>> {
+        let mut q = self.conn().prepare(
+            "SELECT other, kind FROM task_links WHERE task = ?1
+             UNION ALL
+             SELECT task, CASE kind WHEN 'duplicate' THEN 'duplicated_by' ELSE kind END FROM task_links WHERE other = ?1",
+        )?;
+        let rows: Vec<(String, String)> = q
+            .query_map([task], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = vec![];
+        for (other, link) in rows {
+            let (title, status): (String, String) = self.conn().query_row(
+                "SELECT title, status FROM tasks WHERE id = ?1",
+                [&other],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            out.push(TaskLinkRow {
+                key: self.task_number(&other)?.map(|(_, k)| k),
+                task: other,
+                title,
+                status,
+                link,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The task a key such as `WEB-12` (or `web-12`, or `#12` within
+    /// `space`) names, among the spaces `viewer` is in.
+    pub fn task_by_key(
+        &self,
+        viewer: &str,
+        key: &str,
+        space: Option<&str>,
+    ) -> Result<Option<String>> {
+        let key = key.trim().trim_start_matches('#');
+        let (prefix, n) = match key.rsplit_once('-') {
+            Some((p, n)) => (Some(p.to_ascii_uppercase()), n),
+            None => (None, key),
+        };
+        let Ok(n) = n.parse::<i64>() else {
+            return Ok(None);
+        };
+        let mut q = self.conn().prepare(
+            "SELECT t.id, s.task_prefix, s.name FROM tasks t JOIN spaces s ON s.id = t.space
+             JOIN members m ON m.space = t.space AND m.account = ?1
+             WHERE t.number = ?2 AND (?3 IS NULL OR t.space = ?3)",
+        )?;
+        let rows: Vec<(String, Option<String>, String)> = q
+            .query_map(rusqlite::params![viewer, n, space], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let hits: Vec<String> = rows
+            .into_iter()
+            .filter(|(_, p, name)| match &prefix {
+                None => true,
+                Some(want) => {
+                    *want
+                        == p.clone()
+                            .unwrap_or_else(|| blastfurnace_proto::default_task_prefix(name))
+                }
+            })
+            .map(|(id, _, _)| id)
+            .collect();
+        // Without a prefix the number has to pick one task.
+        Ok(if hits.len() == 1 {
+            hits.into_iter().next()
+        } else {
+            None
         })
     }
 
@@ -674,6 +768,23 @@ pub struct TaskWorkRow {
     /// first task, 1 on the next, …).
     pub repeat_of: Option<String>,
     pub occurrence: u32,
+    /// Its number in the space, and with the space's prefix (`WEB-12`)
+    /// (`tasks.numbers`).
+    pub number: Option<i64>,
+    pub key: Option<String>,
+    /// Tasks linked to it: `related`, `duplicate` (this one repeats the
+    /// other) or `duplicated_by`.
+    pub links: Vec<TaskLinkRow>,
+}
+
+/// One task linked to another (`tasks.numbers`).
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskLinkRow {
+    pub task: String,
+    pub key: Option<String>,
+    pub title: String,
+    pub status: String,
+    pub link: String,
 }
 
 /// The work under an epic.

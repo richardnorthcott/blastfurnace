@@ -697,6 +697,36 @@ CREATE INDEX events_author ON events(space, author, received);
     r#"
 ALTER TABLE run_sandboxes ADD COLUMN worktree TEXT;
 "#,
+    // 23: task numbers and links (`tasks.numbers`). A task's number is its
+    // place among the tasks first made in its space, in the host's order,
+    // so every copy of the space gives the same one; deleted tasks keep
+    // theirs, so numbers are never used twice.
+    r#"
+ALTER TABLE tasks ADD COLUMN number INTEGER;
+ALTER TABLE spaces ADD COLUMN task_prefix TEXT;
+ALTER TABLE spaces ADD COLUMN task_next INTEGER NOT NULL DEFAULT 1;
+CREATE TEMP TABLE task_first AS
+    SELECT space, json_extract(json, '$.event.op.task') AS task, min(seq) AS first
+    FROM events WHERE kind = 'task_set' GROUP BY space, task;
+CREATE TEMP TABLE task_rank AS
+    SELECT space, task, row_number() OVER (PARTITION BY space ORDER BY first) AS n FROM task_first;
+UPDATE tasks SET number = (SELECT n FROM task_rank r WHERE r.task = tasks.id AND r.space = tasks.space);
+UPDATE spaces SET task_next = 1 + coalesce((SELECT max(n) FROM task_rank r WHERE r.space = spaces.id), 0);
+DROP TABLE task_first;
+DROP TABLE task_rank;
+CREATE UNIQUE INDEX tasks_number ON tasks(space, number);
+CREATE TABLE task_links(
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    other TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(task, other)
+);
+CREATE INDEX task_links_other ON task_links(other);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

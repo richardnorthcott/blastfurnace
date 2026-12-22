@@ -89,6 +89,7 @@ Where each section of this file went:
   - [A second factor (`signin.mfa`)](protocol/onboarding.md#a-second-factor-signinmfa)
   - [Passkeys and security keys (`signin.passkey`)](protocol/onboarding.md#passkeys-and-security-keys-signinpasskey)
 - [Projects: sprints, fields, statuses, epics, repeats and budgets](protocol/projects.md)
+  - [Task numbers and links (`tasks.numbers`)](protocol/projects.md#task-numbers-and-links-tasksnumbers)
   - [Sprints (`sprints`)](protocol/projects.md#sprints-sprints)
   - [Custom fields and statuses (`fields`)](protocol/projects.md#custom-fields-and-statuses-fields)
   - [Epics (`epics`)](protocol/projects.md#epics-epics)

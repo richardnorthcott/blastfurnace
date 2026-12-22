@@ -55,7 +55,7 @@ pub const ACTIONS: &[Action] = &[
     ("leave", "{space}", &[Cap::PublishMessages]),
     ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?, e2ee?}: e2ee makes it end-to-end encrypted (MLS); fixed for the space's life", &[Cap::PublishMessages]),
     ("e2ee_status", "{space}: an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit", &[Cap::ReadMessages]),
-    ("update_space", "{space, name?, topic?, archived?}", &[Cap::ManageSpace]),
+    ("update_space", "{space, name?, topic?, archived?, task_prefix?}: task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; \"\" goes back to letters from the space's name", &[Cap::ManageSpace]),
     ("members", "{space}", &[Cap::ReadMessages]),
     ("add_member", "{space, handle, role?: member|admin|guest|agent}", &[Cap::ManageSpace]),
     ("remove_member", "{space, handle}", &[Cap::ManageSpace]),
@@ -87,6 +87,8 @@ pub const ACTIONS: &[Action] = &[
     ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins", &[Cap::ModifyTasks]),
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again", &[Cap::ModifyTasks]),
     ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
+    ("task_link", "{task, other, link: related|duplicate, remove?}: link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off", &[Cap::ModifyTasks]),
+    ("task_find", "{key, space?}: the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found", &[Cap::ReadMessages]),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused", &[Cap::ModifyTasks]),
     ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals", &[Cap::ReadMessages]),
     ("time_start", "{task or post, note?}: start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped)", &[Cap::ModifyTasks]),
@@ -1404,7 +1406,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "e2ee_status" => c.e2ee_status(s(r, "space")?),
         "update_space" => c.submit_now(
             s(r, "space")?,
-            Op::SpaceUpdate { name: os(r, "name"), topic: r["topic"].as_str().map(str::to_string), archived: r["archived"].as_bool() },
+            Op::SpaceUpdate { name: os(r, "name"), topic: r["topic"].as_str().map(str::to_string), archived: r["archived"].as_bool(), task_prefix: r["task_prefix"].as_str().map(|p| p.trim().to_ascii_uppercase()) },
         ),
         "members" => {
             let sess = c.require_session()?;
@@ -1663,6 +1665,45 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 include_closed: r["include_closed"].as_bool().unwrap_or(false),
             };
             c.with_store(|st| Ok(serde_json::to_value(st.tasks(&sess.account, &q, None)?)?))
+        }
+        "task_link" | "task_find" => {
+            use rusqlite::OptionalExtension;
+            let sess = c.require_session()?;
+            let by_key = |k: &str, space: Option<&str>| -> Result<String> {
+                if k.starts_with("t_") {
+                    return Ok(k.to_string());
+                }
+                c.with_store(|st| st.task_by_key(&sess.account, k, space))?
+                    .with_context(|| format!("not found: no task {k}"))
+            };
+            if action == "task_find" {
+                let space = os(r, "space");
+                let id = by_key(s(r, "key")?, space.as_deref())?;
+                let rows = c.with_store(|st| {
+                    st.tasks(
+                        &sess.account,
+                        &blastfurnace_engine::TaskQuery { space: None, owner: None, status: None, include_closed: true },
+                        None,
+                    )
+                })?;
+                let row = rows.into_iter().find(|t| t.id == id).context("not found: no such task")?;
+                return Ok(serde_json::to_value(row)?);
+            }
+            let task = by_key(s(r, "task")?, None)?;
+            let other = by_key(s(r, "other")?, None)?;
+            let space: String = c
+                .with_store(|st| Ok(st.conn().query_row("SELECT space FROM tasks WHERE id = ?1", [&task], |x| x.get::<_, String>(0)).optional()?))?
+                .context("not found: no such task")?;
+            let op = Op::TaskLink {
+                task: task.clone(),
+                other,
+                link: s(r, "link")?.to_string(),
+                remove: r["remove"].as_bool().unwrap_or(false),
+            };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            let mut out = c.submit_now(&space, op)?;
+            out["task"] = json!(task);
+            Ok(out)
         }
         "task_depend" => {
             let task = s(r, "task")?;

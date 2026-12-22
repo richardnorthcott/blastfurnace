@@ -51,12 +51,12 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 191 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 192 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 56 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
-| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 29 |
+| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 30 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 11 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
@@ -94,7 +94,7 @@ don't edit by hand.
 | `leave` | `{space}` |  |  | destructive | yes | yes |
 | `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life |  |  | no | yes |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit |  | read-only | yes | yes |
-| `update_space` | `{space, name?, topic?, archived?}` |  | `manage_space` |  | yes | yes |
+| `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |  | yes | yes |
 | `members` | `{space}` |  |  | read-only | yes | yes |
 | `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  | `manage_space` |  | yes | yes |
 | `remove_member` | `{space, handle}` |  | `manage_space` | destructive | yes | yes |
@@ -126,6 +126,8 @@ don't edit by hand.
 | `sprint_save` | `{id?, space, name, start, end, goal?, archived?}` | make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins | `tasks` |  | yes | yes |
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |  | no | yes |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence |  | read-only | yes | yes |
+| `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |  | no | yes |
+| `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found |  | read-only | yes | yes |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |  | no | yes |
 | `gantt` | `{space}` | what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals |  | read-only | yes | yes |
 | `time_start` | `{task or post, note?}` | start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped) | `tasks` |  | no | yes |

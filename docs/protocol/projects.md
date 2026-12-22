@@ -21,6 +21,41 @@ task's sprint, fields, status, parent and repeat. Budgets are set by space
 admins. None of this is available in end-to-end encrypted spaces yet (the
 names would travel in the clear), and replicas refuse it there.
 
+## Task numbers and links (`tasks.numbers`)
+
+Every task has a number in its space: 1 for the first task made there,
+2 for the next, and so on, in the order the host's log took their first
+`task_set`. Each copy of the space works it out as it applies the log, so
+all agree, and a number is never used again. A database from before this
+feature numbers the tasks it has from its stored log, by the same rule.
+
+The **key** is the space's prefix, a hyphen and the number: `WEB-12`.
+A space admin sets the prefix with `space_update {task_prefix}`: 1 to 8
+capital letters or digits starting with a letter; `""` clears it. Until
+one is set it is made from the space's name: the first letters of up to
+three words (`Web Team` → `WT`), or the first three letters of one word
+(`Kiln` → `KIL`), or `T` when the name has no latin letters. A key is
+found case-blind (`web-12`), and `#12` or `12` finds the task numbered
+12 in a space given with it, or in the only one of the viewer's spaces
+that has one.
+
+**Links**: `task_link {task, other, link: related|duplicate, remove?}`
+(anyone who can make tasks there; both tasks in the space; not a task
+with itself). There is one link between two tasks, whichever way round:
+a new one replaces it. `related` shows on both. `duplicate` says `task`
+repeats `other`, and closes `task` (`cancelled`) if it was open; the
+other shows it as `duplicated_by`. `remove: true` takes the link off; a
+closed duplicate stays closed.
+
+Task rows (client `tasks`, `task_find`) carry `number`, `key` and
+`links: [{task, key, title, status, link: related|duplicate|duplicated_by}]`.
+
+Client actions: `task_find {key, space?}`, `task_link {task, other, link,
+remove?}` (tasks by id or key), and `update_space {task_prefix}`.
+
+A partner linked to a shared space "from now" (federation) has only the
+tasks on posts made since, so its numbers can be lower than the host's.
+
 ## Sprints (`sprints`)
 
 A sprint (a cycle) is a time box in a space that tasks are planned in.

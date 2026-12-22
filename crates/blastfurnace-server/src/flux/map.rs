@@ -377,6 +377,7 @@ fn handle(
                                 name: Some(n.clone()),
                                 topic: None,
                                 archived: None,
+                                task_prefix: None,
                             })?;
                             if let Some(m) = &mode {
                                 s.conn().execute(

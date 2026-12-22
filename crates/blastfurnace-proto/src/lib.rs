@@ -590,6 +590,11 @@ pub enum Op {
         topic: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         archived: Option<bool>,
+        /// The letters before a task's number, as in `WEB-12` (feature
+        /// `tasks.numbers`): 1 to 8 capital letters or digits, starting
+        /// with a letter. `""` goes back to letters from the space's name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_prefix: Option<String>,
     },
     MemberSet {
         account: String,
@@ -1092,6 +1097,50 @@ pub enum Op {
     TimeDelete {
         entry: String,
     },
+    /// Links two tasks of a space (feature `tasks.numbers`): `related`,
+    /// shown on both, or `duplicate`: `task` repeats `other`, and is
+    /// closed (cancelled) pointing at it. `remove` takes the link off (a
+    /// duplicate stays closed).
+    TaskLink {
+        task: String,
+        other: String,
+        link: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+}
+
+/// What [`Op::TaskLink`] may say.
+pub const TASK_LINKS: &[&str] = &["related", "duplicate"];
+
+/// A space's task prefix until one is set: the first letters of up to
+/// three words of its name (`Web Team` → `WT`), or the first three letters
+/// of a one-word name (`Kiln` → `KIL`); `T` when the name has no latin
+/// letters.
+pub fn default_task_prefix(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .map(|w| w.to_ascii_uppercase())
+        .collect();
+    let p: String = match words.len() {
+        0 => "T".into(),
+        1 => words[0].chars().take(3).collect(),
+        _ => words
+            .iter()
+            .take(3)
+            .filter_map(|w| w.chars().next())
+            .collect(),
+    };
+    p
+}
+
+/// Whether `p` is a task prefix a space may set.
+pub fn task_prefix_ok(p: &str) -> bool {
+    (1..=8).contains(&p.len())
+        && p.starts_with(|c: char| c.is_ascii_uppercase())
+        && p.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 /// The longest one time entry may be, in minutes (a day).
@@ -1416,6 +1465,7 @@ impl Op {
             Op::PollVote { .. } => "poll_vote",
             Op::TimeSet { .. } => "time_set",
             Op::TimeDelete { .. } => "time_delete",
+            Op::TaskLink { .. } => "task_link",
         }
     }
 
@@ -1514,9 +1564,20 @@ impl Op {
                 title(name)?;
                 body(topic)
             }
-            Op::SpaceUpdate { name, topic, .. } => {
+            Op::SpaceUpdate {
+                name,
+                topic,
+                task_prefix,
+                ..
+            } => {
                 if let Some(n) = name {
                     title(n)?;
+                }
+                if let Some(p) = task_prefix.as_deref().filter(|p| !p.is_empty()) {
+                    ensure!(
+                        task_prefix_ok(p),
+                        "a task prefix is 1 to 8 capital letters or digits, starting with a letter"
+                    );
                 }
                 body(topic.as_deref().unwrap_or(""))
             }
@@ -2093,6 +2154,18 @@ impl Op {
                 Ok(())
             }
             Op::TimeDelete { entry } => check_id(entry),
+            Op::TaskLink {
+                task, other, link, ..
+            } => {
+                check_id(task)?;
+                check_id(other)?;
+                ensure!(task != other, "a task can't be linked to itself");
+                ensure!(
+                    TASK_LINKS.contains(&link.as_str()),
+                    "link is related or duplicate"
+                );
+                Ok(())
+            }
         }
     }
 }

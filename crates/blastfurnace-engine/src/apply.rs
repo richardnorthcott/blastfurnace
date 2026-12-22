@@ -852,6 +852,7 @@ fn apply(
             name,
             topic,
             archived,
+            task_prefix,
         } => {
             chk(
                 may("manage.space"),
@@ -873,6 +874,12 @@ fn apply(
                 c.execute(
                     "UPDATE spaces SET archived = ?2 WHERE id = ?1",
                     params![space, a],
+                )?;
+            }
+            if let Some(p) = task_prefix {
+                c.execute(
+                    "UPDATE spaces SET task_prefix = ?2 WHERE id = ?1",
+                    params![space, Some(p.as_str()).filter(|p| !p.is_empty())],
                 )?;
             }
         }
@@ -1372,6 +1379,20 @@ fn apply(
                     os.as_deref() == Some(space),
                     "invalid: repeat_of is a task in the same space"
                 );
+            }
+            // A new task takes the space's next number (`tasks.numbers`):
+            // events apply in the host's order, so every copy agrees.
+            if existing.is_none() && !made {
+                let n: i64 = c.query_row(
+                    "UPDATE spaces SET task_next = task_next + 1 WHERE id = ?1 RETURNING task_next - 1",
+                    [space],
+                    |r| r.get(0),
+                )?;
+                c.execute(
+                    "INSERT INTO tasks(id, space, post, title, status, created_by, created_at, updated_at, seq, number)
+                     VALUES (?1, ?2, ?3, '', 'todo', ?4, ?5, ?5, ?6, ?7)",
+                    params![task, space, post, me, ts, seq, n],
+                )?;
             }
             if !made {
                 c.execute(
@@ -2974,6 +2995,41 @@ fn apply(
                 "UPDATE time_entries SET deleted = 1, note = '', seq = ?2 WHERE id = ?1",
                 params![entry, seq],
             )?;
+        }
+        Op::TaskLink {
+            task,
+            other,
+            link,
+            remove,
+        } => {
+            need(can_write, "you can't change tasks in this space")?;
+            for t in [task, other] {
+                let ts: Option<String> = c
+                    .query_row("SELECT space FROM tasks WHERE id = ?1", [t], |r| r.get(0))
+                    .optional()?;
+                ensure!(ts.as_deref() == Some(space), "no such task in this space");
+            }
+            // One link between two tasks, whichever way round it was made.
+            c.execute(
+                "DELETE FROM task_links WHERE (task = ?1 AND other = ?2) OR (task = ?2 AND other = ?1)",
+                params![task, other],
+            )?;
+            if !remove {
+                c.execute(
+                    "INSERT INTO task_links(space, task, other, kind, by, at, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![space, task, other, link, me, ts, seq],
+                )?;
+                if link == "duplicate" {
+                    c.execute(
+                        "UPDATE tasks SET status = 'cancelled', updated_at = ?2, seq = ?3
+                         WHERE id = ?1 AND status IN ('todo', 'doing')",
+                        params![task, ts, seq],
+                    )?;
+                }
+            }
+            out.post = c
+                .query_row("SELECT post FROM tasks WHERE id = ?1", [task], |r| r.get(0))
+                .optional()?;
         }
     }
     let _ = (PostType::Discussion, SpaceKind::Open);

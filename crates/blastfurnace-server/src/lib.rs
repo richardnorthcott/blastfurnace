@@ -685,6 +685,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("tasks.numbers", 1),
     ("teams", 1),
     ("time", 1),
     ("tongs", 1),

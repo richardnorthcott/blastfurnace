@@ -7,6 +7,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Task numbers and links (`tasks.numbers`)**: every task has a number
+  in its space and a key such as `WEB-12` (the prefix a space admin sets,
+  or letters from the space's name), found with `task_find`. Tasks link
+  as `related` or `duplicate` (`task_link`, a new op); a duplicate is
+  closed and points at the task it repeats.
+
 ## [0.9.3] - 2026-12-22
 
 ### Security

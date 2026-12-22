@@ -65,7 +65,7 @@ don't edit it by hand.
 | `leave` | `{space}` |  | `publish` |
 | `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life | `publish` |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit | `read` |
-| `update_space` | `{space, name?, topic?, archived?}` |  | `manage_space` |
+| `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |
 | `members` | `{space}` |  | `read` |
 | `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  | `manage_space` |
 | `remove_member` | `{space, handle}` |  | `manage_space` |
@@ -97,6 +97,8 @@ don't edit it by hand.
 | `sprint_save` | `{id?, space, name, start, end, goal?, archived?}` | make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins | `tasks` |
 | `sprint_close` | `{id, move_open_to?, reopen?}` | close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again | `tasks` |
 | `tasks` | `{space?, mine?, status?, include_closed?}` | each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence | `read` |
+| `task_link` | `{task, other, link: related\|duplicate, remove?}` | link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off | `tasks` |
+| `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found | `read` |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |
 | `gantt` | `{space}` | what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals | `read` |
 | `time_start` | `{task or post, note?}` | start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped) | `tasks` |

@@ -822,3 +822,79 @@ fn jira_sync_fills_sprints_epics_fields_and_statuses() {
         "{statuses}"
     );
 }
+
+#[test]
+fn tasks_have_numbers_keys_and_links() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let a = task(&aiko, &space, "Write the brief", json!({}));
+    let b = task(&ken, &space, "Draw the plan", json!({}));
+    let c = task(&aiko, &space, "Draw the plan again", json!({}));
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "sync"}));
+    // The same numbers on both copies, in the order the server took them.
+    for who in [&aiko, &ken] {
+        assert_eq!(task_row(who, &space, &a)["number"], 1);
+        assert_eq!(task_row(who, &space, &b)["key"], "LAU-2");
+        assert_eq!(task_row(who, &space, &c)["number"], 3);
+    }
+    // A prefix of the space's own; refused when it isn't one.
+    err(
+        &aiko,
+        json!({"action": "update_space", "space": space, "task_prefix": "1x"}),
+    );
+    err(
+        &ken,
+        json!({"action": "update_space", "space": space, "task_prefix": "WEB"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "update_space", "space": space, "task_prefix": "web"}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    assert_eq!(task_row(&ken, &space, &b)["key"], "WEB-2");
+    let found = ok(&ken, json!({"action": "task_find", "key": "web-2"}));
+    assert_eq!(found["id"], b.as_str());
+    assert_eq!(
+        ok(
+            &ken,
+            json!({"action": "task_find", "key": "#3", "space": space})
+        )["id"],
+        c.as_str()
+    );
+    err(&ken, json!({"action": "task_find", "key": "WEB-99"}));
+
+    // Links by key: related on both, duplicate closes the repeat.
+    ok(
+        &ken,
+        json!({"action": "task_link", "task": "WEB-1", "other": "WEB-2", "link": "related"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "task_link", "task": c, "other": "WEB-2", "link": "duplicate"}),
+    );
+    err(
+        &ken,
+        json!({"action": "task_link", "task": c, "other": c, "link": "related"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let rb = task_row(&aiko, &space, &b);
+    let links = rb["links"].as_array().unwrap();
+    assert_eq!(links.len(), 2, "{rb}");
+    assert!(links
+        .iter()
+        .any(|l| l["key"] == "WEB-1" && l["link"] == "related"));
+    assert!(links
+        .iter()
+        .any(|l| l["key"] == "WEB-3" && l["link"] == "duplicated_by"));
+    let rc = task_row(&aiko, &space, &c);
+    assert_eq!(rc["status"], "cancelled");
+    assert_eq!(rc["links"][0]["link"], "duplicate");
+    ok(
+        &aiko,
+        json!({"action": "task_link", "task": "WEB-2", "other": "WEB-1", "link": "related", "remove": true}),
+    );
+    assert_eq!(task_row(&aiko, &space, &a)["links"], json!([]));
+    // A new task after all that still takes the next number.
+    let d = task(&ken, &space, "Ship", json!({}));
+    assert_eq!(task_row(&ken, &space, &d)["key"], "WEB-4");
+}

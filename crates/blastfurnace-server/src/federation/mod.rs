@@ -1228,6 +1228,7 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
         | Op::PollVote { .. }
         | Op::TimeSet { .. }
         | Op::TimeDelete { .. }
+        | Op::TaskLink { .. }
         | Op::CommissionSet { .. }
         | Op::CommissionRun { .. }
         | Op::CommissionReview { .. }
@@ -1377,6 +1378,22 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
                 Some(p) => post_visible(s, &p, from, 0)?,
                 None => false,
             }
+        }
+        Op::TaskLink { task, other, .. } => {
+            let post_of_task = |t: &str| -> Option<String> {
+                s.conn()
+                    .query_row("SELECT post FROM tasks WHERE id = ?1", [t], |r| r.get(0))
+                    .ok()
+            };
+            // Both tasks have to be ones the partner has.
+            let mut both = true;
+            for t in [task, other] {
+                both &= match post_of_task(t) {
+                    Some(p) => post_visible(s, &p, from, 0)?,
+                    None => false,
+                };
+            }
+            both
         }
         Op::TimeDelete { entry } => {
             let post: Option<String> = s

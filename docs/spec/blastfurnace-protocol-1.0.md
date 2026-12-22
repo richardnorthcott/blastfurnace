@@ -1704,15 +1704,17 @@ draft: `acp`, `admin.health`, `admin.keys`, `admin.logs`,
 `pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
 `saved`, `scheduled`, `search`, `signin.code`, `signin.email`,
 `signin.mfa`, `signin.passkey`, `signup.git`, `slack`, `smelter`,
-`space_export`, `spend`, `sprints`, `status`, `t3code`, `teams`, `time`,
-`tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
-`workflows.bellows`, `workflows.forms`, `workflows.simulate` and
-`workload`.
+`space_export`, `spend`, `sprints`, `status`, `t3code`, `tasks.numbers`,
+`teams`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
+`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
-and `time_delete` ops) and `workload` (`task_set.estimate_minutes`,
-kept when absent like the task plan members). Two touch end-to-end encrypted
+and `time_delete` ops), `workload` (`task_set.estimate_minutes`,
+kept when absent like the task plan members) and `tasks.numbers` (the
+`task_link` op and `space_update.task_prefix`, see
+[docs/protocol/projects.md](../protocol/projects.md)). Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other
 implementations: a server MUST NOT translate, export or hold a scheduled
 event for an encrypted space (clients schedule there by keeping the
