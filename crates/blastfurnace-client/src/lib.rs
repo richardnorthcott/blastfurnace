@@ -791,6 +791,8 @@ mod tests_terminals;
 #[cfg(test)]
 mod tests_time;
 #[cfg(test)]
+mod tests_upgrade_050;
+#[cfg(test)]
 mod tests_voice;
 #[cfg(test)]
 mod transcripts_tests;

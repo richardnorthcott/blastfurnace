@@ -24,6 +24,12 @@ path = ["crates/blastfurnace-server/src/desk.html", "crates/blastfurnace-server/
 SPDX-FileCopyrightText = "2026 Enfour, Inc."
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
+# Data written by released builds, kept for upgrade tests.
+[[annotations]]
+path = ["crates/blastfurnace-server/tests/fixtures/*.sqlcipher"]
+SPDX-FileCopyrightText = "2026 Enfour, Inc."
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
 # Built by scripts/build-web.sh from crates/blastfurnace-wasm (not committed).
 [[annotations]]
 path = ["web/blastfurnace.wasm"]

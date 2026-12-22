@@ -179,7 +179,25 @@ pub async fn serve_tls_until(
     cfg: Arc<rustls::ServerConfig>,
     stop: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
-    let acceptor = TlsAcceptor::from(cfg);
+    serve_until(listener, app, Some(TlsAcceptor::from(cfg)), stop).await
+}
+
+/// Plain HTTP with the same limits as HTTPS: open connections capped in
+/// all and per network, and 30 seconds to send a request's headers.
+pub async fn serve_plain_until(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<()> {
+    serve_until(listener, app, None, stop).await
+}
+
+async fn serve_until(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    acceptor: Option<TlsAcceptor>,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<()> {
     let mut stop = std::pin::pin!(stop);
     let open = Connections::default();
     loop {
@@ -204,28 +222,40 @@ pub async fn serve_tls_until(
         let app = app.clone();
         tokio::spawn(async move {
             let _held = held;
-            let Ok(Ok(stream)) =
-                tokio::time::timeout(std::time::Duration::from_secs(15), acceptor.accept(tcp))
+            match acceptor {
+                Some(acceptor) => {
+                    let Ok(Ok(stream)) = tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        acceptor.accept(tcp),
+                    )
                     .await
-            else {
-                return;
-            };
-            let svc = hyper::service::service_fn(
-                move |mut req: hyper::Request<hyper::body::Incoming>| {
-                    req.extensions_mut()
-                        .insert(axum::extract::ConnectInfo(addr));
-                    app.clone().oneshot(req.map(axum::body::Body::new))
-                },
-            );
-            // A client gets 30 seconds to send a request's headers, so
-            // slow, half-sent requests can't hold connections open.
-            let mut http = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
-            http.http1()
-                .timer(TokioTimer::new())
-                .header_read_timeout(std::time::Duration::from_secs(30));
-            let _ = http
-                .serve_connection_with_upgrades(TokioIo::new(stream), svc)
-                .await;
+                    else {
+                        return;
+                    };
+                    serve_connection(stream, app, addr).await;
+                }
+                None => serve_connection(tcp, app, addr).await,
+            }
         });
     }
+}
+
+async fn serve_connection<S>(stream: S, app: Router, addr: SocketAddr)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(addr));
+        app.clone().oneshot(req.map(axum::body::Body::new))
+    });
+    // A client gets 30 seconds to send a request's headers, so slow,
+    // half-sent requests can't hold connections open.
+    let mut http = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+    http.http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(30));
+    let _ = http
+        .serve_connection_with_upgrades(TokioIo::new(stream), svc)
+        .await;
 }

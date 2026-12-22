@@ -1485,7 +1485,7 @@ pub fn export(s: &Store, account: &str, post: &str, upto: i64, events: bool) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};

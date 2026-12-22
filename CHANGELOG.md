@@ -57,6 +57,11 @@ All notable changes are recorded here. The format follows
   finished. `e2ee_status` answers `preview: true`.
 
 ### Security
+- Plain HTTP is served with the same limits as HTTPS: 30 seconds to send
+  a request's headers, and open connections capped in all and per
+  network. Requests without credentials are limited to 600 a minute per
+  network (then 429 with `Retry-After`); signed-in clients and the
+  server's own machine aren't counted.
 - A malformed leaf or root is refused before batching or publishing; it
   was replaced with 32 zero bytes before.
 - The public directory asks each peer server at most 20 times a minute,

@@ -568,8 +568,43 @@ pub fn router(srv: Shared) -> Router {
             integrations::tokens_only_where_allowed,
         ))
         .layer(axum::middleware::from_fn(apps::tokens_only_where_allowed))
+        .layer(axum::middleware::from_fn(anonymous_limit))
         .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
+}
+
+/// Requests with no credentials, from one network (an IPv4 address or an
+/// IPv6 /64, as the proxy on this machine saw it), per minute. Signed-in
+/// clients and this machine itself aren't counted here.
+pub const ANONYMOUS_PER_MINUTE: u32 = 600;
+
+async fn anonymous_limit(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let h = req.headers();
+    let credentials = h.contains_key(axum::http::header::AUTHORIZATION)
+        || h.contains_key(axum::http::header::COOKIE);
+    let addr = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0);
+    if let (false, Some(addr)) = (credentials, addr) {
+        let ip = desk::ip_key(&addr, h);
+        if !ip.is_loopback() {
+            let net = onboarding::network(&SocketAddr::new(ip, 0), &Default::default());
+            if desk::limit(&format!("anon:{net}"), ANONYMOUS_PER_MINUTE, 60_000).is_err() {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(axum::http::header::RETRY_AFTER, "60")],
+                    Json(json!({"error": "slow down: too many requests without signing in; try again in a minute", "code": "rate_limited"})),
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(req).await
 }
 
 /// Features this server offers, each with its version. Raise a feature's
@@ -2461,15 +2496,81 @@ async fn serve_one(
     stop: Stop,
 ) -> Result<()> {
     match tls {
-        None => {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(stop)
-            .await?;
-            Ok(())
-        }
+        None => tls::serve_plain_until(listener, app, stop).await,
         Some(cfg) => tls::serve_tls_until(listener, app, cfg, stop).await,
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use tower::ServiceExt;
+
+    fn req(ip: &str, auth: bool) -> axum::http::Request<axum::body::Body> {
+        let mut r = axum::http::Request::get("/.well-known/blastfurnace");
+        if auth {
+            r = r.header("Authorization", "Bearer not-a-real-token");
+        }
+        let mut r = r.body(axum::body::Body::empty()).unwrap();
+        r.extensions_mut().insert(axum::extract::ConnectInfo(
+            format!("{ip}:5000")
+                .parse::<std::net::SocketAddr>()
+                .unwrap(),
+        ));
+        r
+    }
+
+    /// Requests without credentials are limited per network; this machine
+    /// and signed requests aren't.
+    #[test]
+    fn anonymous_requests_are_limited_per_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = crate::anchor::tests::server(dir.path());
+        let app = crate::router(srv);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut last = 0;
+            for _ in 0..=super::ANONYMOUS_PER_MINUTE {
+                last = app
+                    .clone()
+                    .oneshot(req("198.51.100.7", false))
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16();
+            }
+            assert_eq!(last, 429);
+            // The same /64 counts as one network; another doesn't.
+            let other = app
+                .clone()
+                .oneshot(req("198.51.100.8", false))
+                .await
+                .unwrap()
+                .status()
+                .as_u16();
+            assert_ne!(other, 429);
+            assert_ne!(
+                app.clone()
+                    .oneshot(req("198.51.100.7", true))
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16(),
+                429
+            );
+            for _ in 0..=super::ANONYMOUS_PER_MINUTE {
+                assert_ne!(
+                    app.clone()
+                        .oneshot(req("127.0.0.1", false))
+                        .await
+                        .unwrap()
+                        .status()
+                        .as_u16(),
+                    429
+                );
+            }
+        });
     }
 }

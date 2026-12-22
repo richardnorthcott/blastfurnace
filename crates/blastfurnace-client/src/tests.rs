@@ -7,7 +7,12 @@ use super::*;
 use serde_json::json;
 
 pub(crate) fn start_server() -> (String, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+    start_server_on(tempfile::tempdir().unwrap())
+}
+
+/// A server on a database already in `dir` (`server.db`), as an upgrade
+/// opens it.
+pub(crate) fn start_server_on(dir: tempfile::TempDir) -> (String, tempfile::TempDir) {
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
     let srv = blastfurnace_server::Server::new(

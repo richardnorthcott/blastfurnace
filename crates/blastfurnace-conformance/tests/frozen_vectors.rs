@@ -16,7 +16,8 @@ fn frozen_vectors_from_released_builds_still_check() {
         if !(name.starts_with("vectors-") && name.ends_with(".json")) {
             continue;
         }
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         let count = blastfurnace_conformance::vectors::verify(&v)
             .unwrap_or_else(|e| panic!("{name} no longer checks: {e:#}"));
         println!("{name}: {count:?}");
