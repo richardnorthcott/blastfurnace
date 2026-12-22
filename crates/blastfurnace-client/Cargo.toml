@@ -51,12 +51,12 @@ zstd = { version = "0.14", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls", "form", "query"] }
 tempfile.workspace = true
-blastfurnace-server = { path = "../blastfurnace-server", version = "0.9.4" }
+blastfurnace-server = { path = "../blastfurnace-server", version = "0.9.5" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
-blastfurnace-flux = { path = "../blastfurnace-flux", version = "0.9.4" }
+blastfurnace-flux = { path = "../blastfurnace-flux", version = "0.9.5" }
 encoding_rs = "0.8"
 sha1 = "0.10"
 hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
-blastfurnace-wasm = { path = "../blastfurnace-wasm", version = "0.9.4" }
+blastfurnace-wasm = { path = "../blastfurnace-wasm", version = "0.9.5" }
