@@ -5627,7 +5627,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "Blastfurnace reference server",
-    "version": "0.9.7"
+    "version": "0.9.8"
   },
   "openapi": "3.1.0",
   "paths": {
