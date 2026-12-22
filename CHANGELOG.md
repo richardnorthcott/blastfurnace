@@ -7,27 +7,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.9.8] - 2026-12-23
-
 ### Added
-- **Booking rooms and vehicles, and finding a time** (`calendar.resources`,
-  `calendar.bookings`, `calendar.free`): resources with their own iCal
-  link, bookings that never overlap one another or the resource's own
-  events (409 `conflict` with the clash), bookings in the calendar and in
-  each resource's iCal link, and `free_times` for people and rooms that
-  never counts someone free without a calendar the asker can see. See
-  `docs/protocol/bellows.md`.
-- **Whose or what calendar (`calendar.subjects`)**: `calendar_connect`
-  takes `subject: {kind: person|room|vehicle|other, name, account?}` and
-  `private: true`, a calendar link only whoever added it sees (anyone may
-  add one); calendars and events carry both. See `docs/protocol/bellows.md`.
-- **High-security spaces (`e2ee.high_security`)**: an encrypted space that
-  admits a device only when its owner's device log approves it and a space
-  admin vouched for that member (`member_verify` event, after verifying
-  them). Turned on at creation or with `space_security`; it can't be turned
-  off. New events `space_high_security` and `member_verify`; engine
-  migration 28; client actions `space_security` and `member_verify`;
-  `e2ee_status` answers `high_security`. See `docs/protocol/e2ee.md`.
+- Each release's test vectors are frozen (`docs/spec/vectors-X.Y.Z.json`,
+  from 0.9.8) and checked by every test run, and a server database
+  written by 0.5.0 is opened by today's server in every test run.
+- Protocol reference for the Library, memory, file stores, tools, spend
+  and the server's logs (`docs/protocol/library.md`).
 
 ### Changed
 - **Anchoring: receipts, several networks and exports** (spec §11.3 to
@@ -54,9 +39,6 @@ All notable changes are recorded here. The format follows
   --algorand-new-key FILE` makes the account. `GET /v1/admin/anchor`
   answers `wallets` (address, balance, funded). `bfproof_check {file |
   json}` checks a `.bfproof` on a device with no server.
-- **Encrypted spaces are a preview in 1.0**: they rest on OpenMLS 0.10,
-  still a release candidate, and the outside security review isn't
-  finished. `e2ee_status` answers `preview: true`.
 
 ### Security
 - Plain HTTP is served with the same limits as HTTPS: 30 seconds to send
@@ -66,6 +48,35 @@ All notable changes are recorded here. The format follows
   server's own machine aren't counted.
 - A malformed leaf or root is refused before batching or publishing; it
   was replaced with 32 zero bytes before.
+
+## [0.9.8] - 2026-12-23
+
+### Added
+- **Booking rooms and vehicles, and finding a time** (`calendar.resources`,
+  `calendar.bookings`, `calendar.free`): resources with their own iCal
+  link, bookings that never overlap one another or the resource's own
+  events (409 `conflict` with the clash), bookings in the calendar and in
+  each resource's iCal link, and `free_times` for people and rooms that
+  never counts someone free without a calendar the asker can see. See
+  `docs/protocol/bellows.md`.
+- **Whose or what calendar (`calendar.subjects`)**: `calendar_connect`
+  takes `subject: {kind: person|room|vehicle|other, name, account?}` and
+  `private: true`, a calendar link only whoever added it sees (anyone may
+  add one); calendars and events carry both. See `docs/protocol/bellows.md`.
+- **High-security spaces (`e2ee.high_security`)**: an encrypted space that
+  admits a device only when its owner's device log approves it and a space
+  admin vouched for that member (`member_verify` event, after verifying
+  them). Turned on at creation or with `space_security`; it can't be turned
+  off. New events `space_high_security` and `member_verify`; engine
+  migration 28; client actions `space_security` and `member_verify`;
+  `e2ee_status` answers `high_security`. See `docs/protocol/e2ee.md`.
+
+### Changed
+- **Encrypted spaces are a preview in 1.0**: they rest on OpenMLS 0.10,
+  still a release candidate, and the outside security review isn't
+  finished. `e2ee_status` answers `preview: true`.
+
+### Security
 - The public directory asks each peer server at most 20 times a minute,
   whatever the queries; past that it uses a stale answer or leaves the
   peer out (internal review item 13).
