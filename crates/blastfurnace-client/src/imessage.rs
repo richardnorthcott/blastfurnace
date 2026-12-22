@@ -3,9 +3,11 @@
 
 //! Your own iMessage conversations in Blastfurnace, through your Mac.
 //!
-//!     blastfurnace imessage                       # keep going, every few seconds
-//!     blastfurnace imessage once=true             # one pass, then stop
-//!     blastfurnace imessage since_days=7 chats=+819012345678,kim@example.com
+//! ```text
+//! blastfurnace imessage                       # keep going, every few seconds
+//! blastfurnace imessage once=true             # one pass, then stop
+//! blastfurnace imessage since_days=7 chats=+819012345678,kim@example.com
+//! ```
 //!
 //! Runs on the Mac where Messages is signed in, as the person whose
 //! messages they are. It reads `~/Library/Messages/chat.db` (the folder

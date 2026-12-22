@@ -116,8 +116,8 @@ its own value. 0 is no cap.
 
 | Key | Default | Counts |
 | --- | --- | --- |
-| `writes_per_minute` | 240 | events one person sends (`POST /v1/events`) |
-| `agent_writes_per_minute` | 600 | events one agent account sends |
+| `writes_per_minute` | 3000 | events one person sends (`POST /v1/events`) |
+| `agent_writes_per_minute` | 6000 | events one agent account sends |
 | `integration_writes_per_minute` | 60 | REST writes and hook deliveries of one integration token |
 | `storage_gb` | 50 | files one account uploaded that the server keeps |
 | `server_storage_gb` | 0 | every file on the server (settings only) |
