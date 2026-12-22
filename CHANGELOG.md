@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-22
+
 ### Security
 
 - **Files that could run code stay closed.** A program, script,
@@ -1451,7 +1453,8 @@ All notable changes are recorded here. The format follows
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/richardnorthcott/blastfurnace/compare/v0.5.0...v0.9.1
 [0.5.0]: https://github.com/richardnorthcott/blastfurnace/releases/tag/v0.5.0
