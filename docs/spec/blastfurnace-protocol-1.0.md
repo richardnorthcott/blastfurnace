@@ -257,6 +257,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-device-log-v1` | the canonical bytes of a device log entry | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-verify-v1` | the canonical bytes of a verification statement | [protocol/onboarding.md](../protocol/onboarding.md#verifying-a-person-devicesverify) |
 | `blastfurnace-pair-v1` | the canonical bytes of a device pairing's approval | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
+| `blastfurnace-server-identity-v1` | the canonical bytes of a server's identity record with `sig` empty, by its federation key | [§11.8](#118-server-identity) |
 | `blastfurnace-skill-v1` | the canonical bytes of a skill statement with `sig` empty | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
@@ -287,6 +288,7 @@ received.
 | `blastfurnace-name-v1` | hashed into a name key | [§10.3](#103-names) |
 | `blastfurnace-bootstrap-v1` | the BEP 44 salt of a signpost | [§10.5](#105-signposts) |
 | `blastfurnace-signpost-v1` | the HMAC message that derives a signpost key | [§10.5](#105-signposts) |
+| `blastfurnace-merkle-v1` | names the algorithm of an anchor receipt's proof level | [§11.4](#114-destinations-and-proof-levels) |
 | `blastfurnace-thread-v1` | hashed into an anchor's thread hash | [§11.1](#111-thread-hash-and-leaf) |
 | `blastfurnace-device-log-head-v1` | hashed into a device log entry's head | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-recovery-key-v1` | hashed with a recovery code into its key's seed | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
@@ -1679,6 +1681,11 @@ the core ops whether or not it does.
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
+| `anchoring.receipts` | One receipt per network for each batch, with states and evidence | [§11.5](#115-receipts) |
+| `anchoring.multi_provider` | Publishing to several networks, each on its own schedule | [§11.4](#114-destinations-and-proof-levels) |
+| `anchoring.hierarchical` | Proof levels from a batch's root to a published root | [§11.4](#114-destinations-and-proof-levels) |
+| `anchoring.export` | `.bfproof` packages | [§11.7](#117-exports-bfproof) |
+| `anchoring.verification` | The server's signed identity, for checking exports | [§11.8](#118-server-identity) |
 | `voice` | Voice rooms and huddles: room control, the signalling channel, ICE and TURN credentials; version 2 relays rooms of shared spaces to their home | [§8.8](#88-other-feature-apis), [§14.10](#1410-voice) |
 | `voice.sfu` | SFU room access tokens and SFU webhooks | [§8.8](#88-other-feature-apis) |
 | `voice.stage` | Stages: speakers, audience, request-to-speak and moderation | [§8.8](#88-other-feature-apis) |
@@ -2535,23 +2542,147 @@ leaf and for each step compute SHA-256(`0x01` ‖ sibling ‖ current) if
 `left`, else SHA-256(`0x01` ‖ current ‖ sibling); the result MUST equal
 the root.
 
-### 11.3 On-chain payload
+### 11.3 Batches, proof version and payload
 
-The host writes `BLASTFURNACE1` (13 ASCII bytes) ‖ root (32 bytes), 45
-bytes, to the chain it chose (by default Bitcoin Cash, in an OP_RETURN
-output).
+A host gathers queued snapshots into a **batch**: one Merkle root over
+their leaves (§11.2), fixed when the batch is made and never rewritten,
+with its proof format, `proof_version` 1 (this section and §11.1 to
+§11.2). A later format gets a new number; a verifier MUST NOT read an
+old batch by a newer format's rules. A host MUST refuse a leaf or root
+that isn't exactly 32 bytes (64 hex digits) before it batches or
+publishes it, and MUST NOT replace it with any other value.
 
-### 11.4 API
+To publish a root the host writes `BLASTFURNACE1` (13 ASCII bytes) ‖ root
+(32 bytes), 45 bytes: on Bitcoin Cash (the default) in an OP_RETURN
+output; on Algorand as a transaction's note.
+
+### 11.4 Destinations and proof levels
+
+*Features: `anchoring.multi_provider`, `anchoring.hierarchical`.* A
+**destination** is a provider on a network, named `chain:network` (as
+`bch:mainnet` or `algorand:testnet`). A host publishes to one
+destination, or to several, each on its own schedule (by default Bitcoin
+Cash hourly; Algorand every five minutes when a second destination is
+on). Each publication covers every batch that destination hasn't
+published yet; the host publishes nothing when no batch is new.
+
+When a publication covers several batches, its root is the root of a
+tree (§11.2) whose leaves are their roots, in order, and each batch's
+receipt keeps that **proof level**: `{algorithm: "blastfurnace-merkle-v1",
+input, path, root}`, from the batch's root (`input`) to the published root.
+Levels are ordered and may repeat (a later aggregation of servers' roots
+adds a level above); a verifier folds them in order, each level's
+`input` being the previous level's `root`.
+
+### 11.5 Receipts
+
+*Feature: `anchoring.receipts`.* A **receipt** records what one
+destination did with one batch's root, apart from the proof and apart
+from every other receipt: `{id, receipt_version: 1, request_id,
+provider, chain, network, network_id, root, payload, levels, state,
+confirmation, txid, explorer, block_height, block_hash, confirmations,
+evidence, proof_checked, finality_policy, review, error, attempts,
+created_at, submitted_at, confirmed_at, finalized_at, orphaned_at}`.
+
+| State | Meaning |
+| --- | --- |
+| `pending` | Its provider, network and `request_id` are recorded; not yet accepted by the provider |
+| `submitted` | The provider answered with a transaction id |
+| `confirmed` | The host saw the transaction in a block and checked the evidence itself |
+| `finalized` | Past the network's finality policy, recorded in `finality_policy` (as `bitcoin-confirmations/6/v1` or `algorand-final-in-block/1/v1`) |
+| `failed` | The provider failed too often, or the transaction was never seen in a block within a day; the batch goes into the destination's next publication |
+| `orphaned` | It was in a block and no longer is (a reorganisation); the host checks again before anything is sent anew |
+
+Queued and batched are a snapshot's states before it has receipts.
+`confirmation` says how far the host could check: `pending`, `checked`
+(evidence checked by the host), `node` (the node's word for part of it),
+or `unknown` (the provider can't be asked). A host MUST NOT call a receipt
+`confirmed` on its provider's word, only on evidence it checked; it MUST
+NOT overwrite a successful receipt with a later failure, and it keeps every
+submit and status attempt apart from the receipt. The `request_id` is
+stable for the batch and destination; when the provider's answer was
+unclear (a timeout), the host flags the receipt for `review` and looks
+it up by request id rather than sending it twice.
+
+For Bitcoin's family the evidence is `{raw_tx, header, branch, pos,
+height, confirmations}`: valid when the raw transaction hashes (double
+SHA-256) to the txid, has an OP_RETURN output pushing exactly the
+payload, and the branch, folded from that hash with `pos`, reaches the
+80-byte header's Merkle root (bytes 36 to 68); the block hash is the
+header's double SHA-256, shown byte-reversed. For Algorand it is
+`{round, genesis_hash?, block_hash?, note, confirmations?, proof?}`:
+valid when the note (base64) is the payload and `genesis_hash`, when
+given, is the named network's; its inclusion proof is kept but not yet
+checked (`proof_checked: false`). Evidence naming another network than
+the receipt's is refused.
+
+Evidence proves a transaction is in a block with that header; it can't
+prove the block is on the chain everyone agrees on. A verifier compares
+each block hash and height with an explorer or its own node.
+
+### 11.6 API
 
 - **`POST /v1/anchor`** `{post}`: snapshot the thread now; space managers,
   checkers and server admins. Answer `{post, upto_seq, events, thread}`
   with `thread` the hex thread hash.
 - **`GET /v1/anchor?post=`**: members of the post's space and server
-  admins; others get 404. Answer `{"chain", "anchors": [{upto_seq, thread,
-  leaf, marked_at, proof, batch, root, chain, state, txid, explorer,
-  anchored_at, error}]}`; `state` is `queued` until batched, then
-  `waiting`, `anchored` or `failed`; `proof` and `root` appear once
-  batched.
+  admins; others get 404. Answer `{chain, anchors: [{post, upto_seq,
+  thread, leaf, marked_at, proof, batch, root, chain, state, txid,
+  explorer, anchored_at, error, proof_version, receipts}]}`. `chain`,
+  `state`, `txid`, `explorer`, `anchored_at` and `error` keep their 1.0
+  meaning and come from the batch's **primary** destination, fixed when
+  the batch is made: `state` is `queued`, `waiting`, `anchored` (the
+  provider reported success, whatever its receipt's state) or `failed`.
+  Everything else is in `receipts` (§11.5).
+- **`GET /v1/anchor/export?post=&upto_seq=&events=`**: a `.bfproof`
+  package (§11.7), for the same people.
+- **`GET /v1/server/identity`**: the server's identity record (§11.8);
+  public.
+
+A batch made before receipts gets one receipt, from its old columns,
+when the host upgrades: a transaction id becomes `submitted` (never
+more), and its network, which wasn't recorded, `unknown`, flagged for
+review. The old columns aren't rewritten.
+
+### 11.7 Exports (`.bfproof`)
+
+*Features: `anchoring.export`, `anchoring.verification`.* A `.bfproof`
+is a JSON object: `{bfproof: 1, manifest: {version, proof_version,
+receipt_version, algorithms, made_at, not_included}, origin (§11.8),
+snapshot: {post, upto_seq, thread, leaf, event_ids, boundary}, batch:
+{id, root, format}, proof, receipts, events?, keys?, redactions?}`.
+`events` are the thread's signed events (§4.4); `keys` maps each device
+that signed one to `{account, public, revoked}`.
+
+A verifier, without the origin server:
+
+1. hashes `event_ids` to the thread hash (§11.1) and checks the leaf;
+2. folds `proof` to the batch's root;
+3. checks each receipt on its own: its levels to its published root, its
+   payload, its network, and its evidence (§11.5);
+4. when `events` are present, checks each event's id and signature
+   against `keys`. An event whose words were deleted no longer matches its
+   id and is reported as redacted, with its signed delete; its id still
+   counts in the thread hash;
+5. checks `origin` (§11.8);
+6. reports what it couldn't check: block hashes against the chain,
+   proofs not checked offline, redactions, and that the device keys and
+   key history are the origin's own record.
+
+A verifier MUST NOT infer who wrote a thread from a root or a receipt:
+authorship comes only from signatures that check.
+
+### 11.8 Server identity
+
+A server's identity record, signed with context
+`blastfurnace-server-identity-v1` by its current federation key (§14.4)
+over its canonical bytes with `sig` empty: `{v: 1, server_id,
+first_key, key, key_id, keys: [{key_id, key?, since, until?}],
+rotations, revocations: [{key_id, at, reason}], domain, at, sig}`.
+`server_id` is `srv_` and the hex of its first key's id (`fk_` dropped),
+so it survives domain changes, restores from backup and key rotations;
+the rotations (§14.4, every one kept) lead from `first_key` to `key`.
+Retired and revoked keys stay listed.
 
 ## 12. Security considerations
 

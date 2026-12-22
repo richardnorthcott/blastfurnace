@@ -352,8 +352,9 @@ pub const ACTIONS: &[Action] = &[
     ("company", "This server's company id (a hash of its post-quantum key) and its signed record", &[Cap::ReadMessages]),
     ("find_company", "{id: c_…}: find a company's servers through Blastfurnace's discovery table, checked against its key", &[Cap::ReadMessages]),
     ("anchor", "{post}: snapshot an important thread for anchoring on the host's blockchain (space admins and checkers)", &[Cap::ActOutside]),
-    ("anchors", "{post}: a thread's anchors: batch, Merkle proof, chain and transaction", &[Cap::ReadMessages]),
+    ("anchors", "{post}: a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending|submitted|confirmed|finalized|failed|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network", &[Cap::ReadMessages]),
     ("anchor_verify", "{post}: check the anchored snapshots against this device's own copy of the thread", &[Cap::ReadMessages]),
+    ("anchor_export", "{post, upto_seq, events?}: a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them", &[Cap::ReadMessages]),
     ("mark_read", "{post}", &[Cap::OwnSettings]),
     ("mark_unread", "{post}", &[Cap::OwnSettings]),
     ("mark_space_read", "{space}", &[Cap::OwnSettings]),
@@ -3161,6 +3162,17 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let _ = c.sync_if_idle();
             c.post(&sess, "/v1/anchor", &json!({"post": s(r, "post")?}))
         }
+        "anchor_export" => {
+            let sess = c.require_session()?;
+            let post = s(r, "post")?;
+            let upto = r.get("upto_seq").and_then(Value::as_i64).context("invalid: upto_seq")?;
+            let events = r.get("events").and_then(Value::as_bool).unwrap_or(false);
+            c.get(
+                &sess,
+                &format!("/v1/anchor/export?post={}&upto_seq={upto}&events={events}", pct(post)),
+                std::time::Duration::from_secs(60),
+            )
+        }
         "anchors" | "anchor_verify" => {
             let sess = c.require_session()?;
             let post = s(r, "post")?;
@@ -3174,22 +3186,13 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                     let th = blastfurnace_proto::anchor::thread_hash(&ids);
                     let leaf = blastfurnace_proto::anchor::leaf(post, upto, &th);
                     let thread_ok = hex::encode(th) == a["thread"].as_str().unwrap_or("");
-                    let proof: Vec<blastfurnace_proto::anchor::Step> = serde_json::from_value(a["proof"].clone()).unwrap_or_default();
-                    let root: Option<[u8; 32]> = a["root"].as_str().and_then(|r| hex::decode(r).ok()).and_then(|b| b.try_into().ok());
-                    let proof_ok = root.is_some_and(|r| blastfurnace_proto::anchor::verify(&leaf, &proof, &r));
-                    a["verified"] = json!({
-                        "thread_matches": thread_ok,
-                        "proof_reaches_root": proof_ok,
-                        "on_chain": a["state"] == "anchored",
-                        "summary": match (thread_ok, proof_ok, a["state"].as_str()) {
-                            (false, _, _) => "This device's copy of the thread differs from what was anchored.".to_string(),
-                            (true, false, Some("queued")) => "Matches; waiting for the next batch.".to_string(),
-                            (true, false, _) => "The proof doesn't reach the root.".to_string(),
-                            (true, true, Some("anchored")) => format!("Matches the root written on {} in transaction {}. Check the transaction carries BLASTFURNACE1{}.",
-                                a["chain"].as_str().unwrap_or("the chain"), a["txid"].as_str().unwrap_or(""), a["root"].as_str().unwrap_or("")),
-                            (true, true, _) => "Matches the batch's root; not yet written on chain.".to_string(),
-                        },
-                    });
+                    let mut checked = blastfurnace_proto::anchor::check_snapshot(a, Some(leaf));
+                    if !thread_ok {
+                        checked["summary"] = json!("This device's copy of the thread differs from what was anchored.");
+                    }
+                    checked["thread_matches"] = json!(thread_ok);
+                    checked["on_chain"] = json!(checked["verified_receipts"].as_u64().unwrap_or(0) > 0);
+                    a["verified"] = checked;
                 }
             }
             Ok(v)

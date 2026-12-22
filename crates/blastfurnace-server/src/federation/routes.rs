@@ -429,7 +429,7 @@ async fn admin_get(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
             "enabled": st.enabled, "domain": st.domain, "url": st.url, "hosts": st.hosts,
             "rate_per_5min": st.rate_per_5min, "key_id": key_id(&k), "fingerprint": k.fingerprint(),
             "agent": if st.enabled { Some(agent(s)?.0) } else { None },
-            "peers": peers, "blocks": blocks, "rotations": super::rotations(s),
+            "peers": peers, "blocks": blocks, "rotations": super::recent_rotations(s),
         }))
     })
     .await?;

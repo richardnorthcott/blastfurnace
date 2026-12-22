@@ -28,11 +28,32 @@ All notable changes are recorded here. The format follows
   `e2ee_status` answers `high_security`. See `docs/protocol/e2ee.md`.
 
 ### Changed
+- **Anchoring: receipts, several networks and exports** (spec §11.3 to
+  §11.8; features `anchoring.receipts`, `anchoring.multi_provider`,
+  `anchoring.hierarchical`, `anchoring.export`,
+  `anchoring.verification`). A batch's root and proof format
+  (`proof_version` 1) are fixed when it is made. Each network it is
+  published to gets its own receipt (`pending`, `submitted`,
+  `confirmed`, `finalized`, `failed`, `orphaned`), with its network, block
+  and evidence, confirmed only on evidence the server checked itself;
+  every submit and check is kept apart, with a stable request id, and an
+  unclear send is flagged instead of sent twice. Algorand is offered as
+  the fast, inexpensive network beside BCH (off by default; BCH hourly
+  stays the default), through an extra proof level. `GET /v1/anchor`
+  keeps its 1.0 fields from each batch's primary network and adds
+  `proof_version` and `receipts`. `GET /v1/anchor/export` makes a
+  `.bfproof` package with the thread's signed events and the server's
+  signed identity (`GET /v1/server/identity`, an id that survives domain
+  changes, restores and key rotations), and `blastfurnace anchor-check
+  FILE` checks it without the server. Older batches get a receipt each
+  when the server upgrades, from a copy of the database made first.
 - **Encrypted spaces are a preview in 1.0**: they rest on OpenMLS 0.10,
   still a release candidate, and the outside security review isn't
   finished. `e2ee_status` answers `preview: true`.
 
 ### Security
+- A malformed leaf or root is refused before batching or publishing; it
+  was replaced with 32 zero bytes before.
 - The public directory asks each peer server at most 20 times a minute,
   whatever the queries; past that it uses a stale answer or leaves the
   peer out (internal review item 13).

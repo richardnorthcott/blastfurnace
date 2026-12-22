@@ -472,7 +472,7 @@ fn profile(srv: &Server, s: &Store) -> Result<Profile> {
         endpoint: format!("{}/v1/federation", f.url.trim_end_matches('/')),
         key: String::new(),
         key_id: String::new(),
-        rotations: fed::rotations(s),
+        rotations: fed::recent_rotations(s),
         relay_key,
         services: st.services.names(),
         listed: st.services.directory,

@@ -524,3 +524,21 @@ Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed
 `BLASTFURNACE1`, is written to a chain by the host's own command. Proofs are kept,
 so any device can recheck a thread against the root on chain.
 
+A batch's root is fixed when it is made. Each network it is published to
+gets its own receipt (`anchoring.receipts`): `pending`, `submitted`,
+`confirmed`, `finalized`, `failed` or `orphaned`, confirmed only on
+evidence the server checked itself (spec §11.5). A server can publish to
+two networks, each on its own schedule (`anchoring.multi_provider`):
+Bitcoin Cash hourly by default, and Algorand every five minutes as the
+fast option; the hourly one covers every batch since its last through an
+extra proof level (`anchoring.hierarchical`). `GET /v1/anchor` keeps its
+1.0 fields and adds `proof_version` and `receipts`.
+`GET /v1/anchor/export` makes a `.bfproof` package (`anchoring.export`)
+with the thread's signed events, every receipt and the server's signed
+identity, which `blastfurnace anchor-check FILE` checks without the
+server (`anchoring.verification`); then look up the block hashes it
+lists on an explorer or your own node. Records like these help show what
+a team, its code and its agents did and when; they prove that a thread
+existed unchanged at a time, not who was right, and authorship comes only
+from the events' signatures.
+

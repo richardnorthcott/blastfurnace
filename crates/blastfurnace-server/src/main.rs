@@ -110,24 +110,61 @@ enum Cmd {
         video_limit_mb: Option<i64>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
-    /// The command gets BLASTFURNACE_ANCHOR_HEX (the 39 bytes to write) and prints a
-    /// transaction id; for BCH, a wallet's OP_RETURN payment.
+    /// The command gets BLASTFURNACE_ANCHOR_HEX (the 45 bytes to write) and prints a
+    /// transaction id; for BCH, a wallet's OP_RETURN payment; for Algorand, a
+    /// payment to itself with the bytes as its note. The check command also gets
+    /// BLASTFURNACE_ANCHOR_TXID and prints the evidence that it is in a block.
     Anchor {
-        /// The chain's name: bch (default), btc, eth…
+        /// The chain's name: bch (default), btc, algorand…
         #[arg(long)]
         chain: Option<String>,
+        /// mainnet (default), testnet…
+        #[arg(long)]
+        network: Option<String>,
         /// The program that writes the root on chain.
         #[arg(long)]
         command: Option<String>,
-        /// Minutes between batches.
+        /// The program that prints the evidence a transaction is in a block.
+        #[arg(long)]
+        check_command: Option<String>,
+        /// Minutes between anchors.
         #[arg(long)]
         every: Option<u64>,
+        /// Confirmations after which an anchor is final (default: 6 on BCH, 1 on Algorand).
+        #[arg(long)]
+        finality: Option<u32>,
+        /// Write to a second chain as well: on or off.
+        #[arg(long)]
+        multi_chain: Option<String>,
+        /// The second chain's name (algorand unless set).
+        #[arg(long)]
+        second_chain: Option<String>,
+        #[arg(long)]
+        second_network: Option<String>,
+        #[arg(long)]
+        second_command: Option<String>,
+        #[arg(long)]
+        second_check_command: Option<String>,
+        #[arg(long)]
+        second_every: Option<u64>,
         /// A transaction link with {txid}, for chains without a built-in one.
         #[arg(long)]
         explorer: Option<String>,
         /// Batch the waiting threads and run the command now.
         #[arg(long)]
         now: bool,
+        /// A publication flagged after an unclear send: send it again, or,
+        /// with --txid, take the transaction id you found.
+        #[arg(long)]
+        resolve: Option<String>,
+        #[arg(long)]
+        txid: Option<String>,
+        /// Mark one of the server's past keys (a key id) revoked in its
+        /// identity record.
+        #[arg(long)]
+        revoke_key: Option<String>,
+        #[arg(long, default_value = "compromised")]
+        reason: String,
     },
     /// The server's encrypted logs: list, read one, add a FrontierStack
     /// escrow holder, or set how many days they're kept.
@@ -884,15 +921,86 @@ fn main() -> Result<()> {
         }
         Cmd::Anchor {
             chain,
+            network,
             command,
+            check_command,
             every,
+            finality,
+            multi_chain,
+            second_chain,
+            second_network,
+            second_command,
+            second_check_command,
+            second_every,
             explorer,
             now,
+            resolve,
+            txid,
+            revoke_key,
+            reason,
         } => {
             let store = open(&at)?;
+            if let Some(r) = resolve {
+                blastfurnace_server::anchor::resolve(&store, &r, txid.as_deref())?;
+                db::audit(&store, "cli", "anchor_resolved", &r)?;
+                println!(
+                    "{r}: {}",
+                    if txid.is_some() {
+                        "transaction id recorded"
+                    } else {
+                        "will be sent again"
+                    }
+                );
+                return Ok(());
+            }
+            if let Some(k) = revoke_key {
+                blastfurnace_server::federation::revoke_key(&store, &k, &reason)?;
+                db::audit(&store, "cli", "server_key_revoked", &k)?;
+                println!("{k} revoked");
+                return Ok(());
+            }
             let mut c = blastfurnace_server::anchor::config(&store)?;
             if let Some(x) = chain {
                 c.chain = x;
+            }
+            if let Some(x) = network {
+                c.network = x;
+            }
+            if let Some(x) = check_command {
+                c.check_command = x;
+            }
+            if let Some(x) = finality {
+                c.finality = x;
+            }
+            if let Some(x) = multi_chain {
+                c.multi_chain = matches!(x.as_str(), "on" | "true" | "yes" | "1");
+            }
+            let mut second = c
+                .second
+                .clone()
+                .unwrap_or_else(blastfurnace_server::anchor::algorand);
+            let touched = second_chain.is_some()
+                || second_network.is_some()
+                || second_command.is_some()
+                || second_check_command.is_some()
+                || second_every.is_some();
+            if let Some(x) = second_chain {
+                second.chain = x;
+            }
+            if let Some(x) = second_network {
+                second.network = x;
+            }
+            if let Some(x) = second_command {
+                second.command = x;
+            }
+            if let Some(x) = second_check_command {
+                second.check_command = x;
+            }
+            if let Some(x) = second_every {
+                second.every_minutes = x;
+            }
+            if touched {
+                c.second = Some(second);
             }
             if let Some(x) = command {
                 c.command = x;
@@ -926,15 +1034,13 @@ fn main() -> Result<()> {
                         signpost_keys: vec![],
                     },
                 )?;
-                let b = srv.with_store(|s| blastfurnace_server::anchor::batch(s))?;
-                blastfurnace_server::anchor::send_waiting(&srv)?;
-                println!(
-                    "{}",
-                    match b {
-                        Some((id, _)) => format!("batch {id}"),
-                        None => "nothing new to batch".into(),
-                    }
-                );
+                let made = blastfurnace_server::anchor::tick(&srv, true)?;
+                if made.is_empty() {
+                    println!("nothing new to anchor");
+                }
+                for m in made {
+                    println!("anchor {m}");
+                }
             }
             Ok(())
         }

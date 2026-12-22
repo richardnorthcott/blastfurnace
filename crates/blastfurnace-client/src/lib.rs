@@ -92,6 +92,11 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("ai.lend", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
+    ("anchoring.export", 1),
+    ("anchoring.hierarchical", 1),
+    ("anchoring.multi_provider", 1),
+    ("anchoring.receipts", 1),
+    ("anchoring.verification", 1),
     ("apps", 1),
     ("apps.commands", 1),
     ("apps.mentions", 1),
@@ -721,6 +726,8 @@ mod tests_acp;
 mod tests_ai_lend;
 #[cfg(test)]
 mod tests_avatars;
+#[cfg(test)]
+mod tests_bfproof;
 #[cfg(test)]
 mod tests_bookings;
 #[cfg(test)]

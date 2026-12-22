@@ -112,6 +112,7 @@ pub const BOT_HANDLE: &str = "furnace";
 pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
+    crate::anchor::upgrade(s)?;
     s.conn().execute_batch(crate::sso::SCHEMA)?;
     s.conn().execute_batch(crate::device_logs::SCHEMA)?;
     s.conn().execute_batch(crate::bookings::SCHEMA)?;

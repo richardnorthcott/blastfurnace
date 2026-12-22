@@ -868,6 +868,9 @@ const FIELDS: &[Field] = &[
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
     Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
     Field { key: "anchor_explorer", label: "Transaction link", group: "Anchoring", kind: "text", restart: false, help: "For chains without a built-in one, with {txid}.", options: &[] },
+    Field { key: "anchor_multi_chain", label: "Anchor on a second chain as well", group: "Anchoring", kind: "bool", restart: false, help: "Writes to both chains, each on its own schedule (Algorand every 5 minutes, BCH every hour, unless set). Its programs are set on the server's machine.", options: &[] },
+    Field { key: "anchor_second_chain", label: "Second chain", group: "Anchoring", kind: "text", restart: false, help: "algorand (the fast, inexpensive option) unless set.", options: &[] },
+    Field { key: "anchor_second_every_minutes", label: "Minutes between anchors on the second chain", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
 ];
 
 /// The allowed range of a number setting (inclusive).
@@ -882,7 +885,7 @@ fn range(key: &str) -> (i64, i64) {
         "unfurls_per_hour" => (1, 100_000),
         "digest_hour" => (0, 23),
         "log_retention_days" => (1, 3650),
-        "anchor_every_minutes" => (1, 10_080),
+        "anchor_every_minutes" | "anchor_second_every_minutes" => (1, 10_080),
         k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
             let b = crate::quotas::BUDGETS
                 .iter()
@@ -945,6 +948,19 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "anchor_chain" => json!(crate::anchor::config(s)?.chain),
         "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
         "anchor_explorer" => json!(crate::anchor::config(s)?.explorer),
+        "anchor_multi_chain" => json!(crate::anchor::config(s)?.multi_chain),
+        "anchor_second_chain" => json!(
+            crate::anchor::config(s)?
+                .second
+                .unwrap_or_else(crate::anchor::algorand)
+                .chain
+        ),
+        "anchor_second_every_minutes" => json!(
+            crate::anchor::config(s)?
+                .second
+                .unwrap_or_else(crate::anchor::algorand)
+                .every_minutes
+        ),
         k if crate::sessions::setting(k).is_some() => crate::sessions::current(s, k),
         _ => Value::Null,
     })
@@ -1129,6 +1145,28 @@ pub fn set_settings(
             }
             "anchor_explorer" => {
                 anchor.explorer = clean.as_str().unwrap_or("").to_string();
+                anchor_changed = true;
+            }
+            "anchor_multi_chain" => {
+                anchor.multi_chain = clean.as_bool().unwrap_or(false);
+                anchor_changed = true;
+            }
+            "anchor_second_chain" => {
+                let mut c = anchor
+                    .second
+                    .clone()
+                    .unwrap_or_else(crate::anchor::algorand);
+                c.chain = clean.as_str().unwrap_or("algorand").to_string();
+                anchor.second = Some(c);
+                anchor_changed = true;
+            }
+            "anchor_second_every_minutes" => {
+                let mut c = anchor
+                    .second
+                    .clone()
+                    .unwrap_or_else(crate::anchor::algorand);
+                c.every_minutes = clean.as_i64().unwrap_or(5).max(1) as u64;
+                anchor.second = Some(c);
                 anchor_changed = true;
             }
             _ => {}

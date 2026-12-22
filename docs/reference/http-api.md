@@ -124,7 +124,8 @@ doc comment, if it has one.
 | `/v1/ai/providers` | GET: `ai_providers` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/ai/tool_ask` | POST: `post_tool_ask` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
 | `/v1/ai/usage` | GET: `get_usage` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
-| `/v1/anchor` | GET: `get_anchor`<br>POST: `post_anchor` | [11.4 API](../spec/blastfurnace-protocol-1.0.md#114-api)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/anchor` | GET: `get_anchor`<br>POST: `post_anchor` | [11.6 API](../spec/blastfurnace-protocol-1.0.md#116-api)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/anchor/export` | GET: `get_anchor_export` | [11.6 API](../spec/blastfurnace-protocol-1.0.md#116-api)<br>[Anchoring](../protocol/basics.md#anchoring) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/app` | GET: `r_me` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/app/interactions` | GET: `r_poll` | [9.5 App webhooks and interaction tokens](../spec/blastfurnace-protocol-1.0.md#95-app-webhooks-and-interaction-tokens)<br>[Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/app/manifest` | PUT: `r_app_manifest` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
@@ -439,6 +440,7 @@ doc comment, if it has one.
 | `/v1/scheduled` | GET: `list_route`<br>POST: `post_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [scheduled.rs](../../crates/blastfurnace-server/src/scheduled.rs) |
 | `/v1/scheduled/{id}` | DELETE: `cancel_route` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [scheduled.rs](../../crates/blastfurnace-server/src/scheduled.rs) |
 | `/v1/search` | GET: `team_search` | [HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/server/identity` | GET: `get_server_identity` | [11.6 API](../spec/blastfurnace-protocol-1.0.md#116-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/session` | GET: `get_session` | [8.4 Accounts, sessions and devices](../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices)<br>[Sessions](../protocol/onboarding.md#sessions) | [sessions.rs](../../crates/blastfurnace-server/src/sessions.rs) |
 | `/v1/session/reauth` | POST: `reauth` | [8.4 Accounts, sessions and devices](../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices)<br>[Sessions](../protocol/onboarding.md#sessions) | [sessions.rs](../../crates/blastfurnace-server/src/sessions.rs) |
 | `/v1/session/rotate` | POST: `rotate` | [8.4 Accounts, sessions and devices](../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices)<br>[Sessions](../protocol/onboarding.md#sessions) | [sessions.rs](../../crates/blastfurnace-server/src/sessions.rs) |

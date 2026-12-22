@@ -172,6 +172,47 @@ blastfurnace-server --data /var/lib/blastfurnace anchor --chain bch --command /u
 `--explorer` gives a transaction link (with `{txid}`) for a chain without
 a built-in one.
 
+The command gets `BLASTFURNACE_ANCHOR_HEX` (45 bytes: `BLASTFURNACE1` and
+the root), `BLASTFURNACE_ANCHOR_ROOT`, `BLASTFURNACE_ANCHOR_CHAIN`,
+`BLASTFURNACE_ANCHOR_NETWORK` and `BLASTFURNACE_ANCHOR_REQUEST_ID` (the
+same for every try of one publication), and prints the transaction id;
+the receipt is then `submitted`. It may run for 2 minutes; when it runs
+over or prints no id, nothing is sent again until you look:
+`anchor --resolve REQUEST_ID` sends it again, or `--resolve REQUEST_ID
+--txid TXID` records the transaction you found. A failure is retried
+after 1, 2, 4… minutes, and after 8 tries the receipt is `failed` and the
+batches go into the next publication. A `--check-command` gets
+`BLASTFURNACE_ANCHOR_TXID` too and prints the evidence that the
+transaction is in a block (spec §11.5), exits 1 while it isn't, or 2
+when it can't tell. The server checks that evidence itself before
+calling a receipt `confirmed`, then `finalized` after `--finality`
+confirmations (6 on BCH, 1 on Algorand unless set). Without a check
+command, receipts stay `submitted` with confirmation `unknown`.
+
+Before its first start after an upgrade from 0.9, the server copies its
+database beside itself (`server.db.pre-receipts`) and gives each older
+batch a receipt from its old columns; its network wasn't recorded, so
+it is `unknown` and flagged for review.
+
+`anchor --revoke-key KEY_ID --reason compromised` marks one of the
+server's past federation keys revoked in its identity record
+(`GET /v1/server/identity`); every key and rotation stays listed.
+
+Bitcoin Cash, hourly, is the default. Algorand is the fast, inexpensive
+option (every 5 minutes), alone (`--chain algorand --every 5`) or as a
+second chain beside BCH:
+
+```bash
+blastfurnace-server --data /var/lib/blastfurnace anchor --multi-chain on \
+  --second-chain algorand --second-every 5 \
+  --second-command /usr/local/bin/algorand-note --second-check-command /usr/local/bin/algorand-proof
+```
+
+Each chain writes on its own schedule, and only when something is new;
+the hourly BCH anchor covers every batch since its last one. The wallet
+for each chain is yours to fund: at the minimum fees, Algorand every 5
+minutes is about 8.6 ALGO a month and BCH hourly about 0.002 BCH.
+
 ```bash
 blastfurnace-server --data /var/lib/blastfurnace logs --retention 90 --escrow frontierstack-escrow.json
 ```

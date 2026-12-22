@@ -456,6 +456,8 @@ pub fn router(srv: Shared) -> Router {
         .route("/v1/company", get(get_company))
         .route("/v1/resolve", get(resolve_company))
         .route("/v1/anchor", get(get_anchor).post(post_anchor))
+        .route("/v1/anchor/export", get(get_anchor_export))
+        .route("/v1/server/identity", get(get_server_identity))
         .route(
             "/v1/admin/anchor",
             get(get_anchor_config).put(put_anchor_config),
@@ -584,6 +586,11 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("ai.lend", 1),
     ("ai.providers", 1),
     ("anchoring", 1),
+    ("anchoring.export", 1),
+    ("anchoring.hierarchical", 1),
+    ("anchoring.multi_provider", 1),
+    ("anchoring.receipts", 1),
+    ("anchoring.verification", 1),
     ("apps", 1),
     ("apps.commands", 1),
     ("apps.mentions", 1),
@@ -1801,6 +1808,36 @@ async fn get_anchor(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<Pos
     ))
 }
 
+#[derive(Deserialize)]
+struct ExportQ {
+    post: String,
+    upto_seq: i64,
+    #[serde(default)]
+    events: bool,
+}
+
+/// A `.bfproof` package for one snapshot (spec §11.7).
+async fn get_anchor_export(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<ExportQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| anchor::export(s, &a.account, &q.post, q.upto_seq, q.events))
+        })
+        .await?,
+    ))
+}
+
+/// The server's signed identity record (spec §11.8); public.
+async fn get_server_identity(State(srv): State<Shared>) -> ApiResult {
+    Ok(Json(
+        blocking(move || srv.with_store(|s| federation::identity(s))).await?,
+    ))
+}
+
 async fn post_anchor(State(srv): State<Shared>, h: HeaderMap, Json(q): Json<Value>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let post = q["post"].as_str().unwrap_or("").to_string();
@@ -1839,7 +1876,14 @@ async fn put_anchor_config(
             // The program that writes to the chain runs on the server's
             // machine, so it's only set there (blastfurnace-server anchor).
             let mut c = c;
-            c.command = anchor::config(s)?.command;
+            let was = anchor::config(s)?;
+            c.command = was.command;
+            c.check_command = was.check_command;
+            if let Some(x) = c.second.as_mut() {
+                let old = was.second.unwrap_or_else(anchor::algorand);
+                x.command = old.command;
+                x.check_command = old.check_command;
+            }
             anchor::set_config(s, &c)?;
             db::audit(
                 s,

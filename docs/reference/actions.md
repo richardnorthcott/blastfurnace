@@ -362,8 +362,9 @@ don't edit it by hand.
 | `company` |  | This server's company id (a hash of its post-quantum key) and its signed record | `read` |
 | `find_company` | `{id: c_…}` | find a company's servers through Blastfurnace's discovery table, checked against its key | `read` |
 | `anchor` | `{post}` | snapshot an important thread for anchoring on the host's blockchain (space admins and checkers) | `outside` |
-| `anchors` | `{post}` | a thread's anchors: batch, Merkle proof, chain and transaction | `read` |
+| `anchors` | `{post}` | a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending\|submitted\|confirmed\|finalized\|failed\|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network | `read` |
 | `anchor_verify` | `{post}` | check the anchored snapshots against this device's own copy of the thread | `read` |
+| `anchor_export` | `{post, upto_seq, events?}` | a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them | `read` |
 | `mark_read` | `{post}` |  | `own_settings` |
 | `mark_unread` | `{post}` |  | `own_settings` |
 | `mark_space_read` | `{space}` |  | `own_settings` |

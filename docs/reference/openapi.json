@@ -332,10 +332,15 @@
         },
         "type": "object"
       },
-      "anchor.Config": {
+      "anchor.Chain": {
+        "description": "One chain the host writes to.",
         "properties": {
           "chain": {
-            "description": "The chain's name, for people and explorers: bch, btc, eth…",
+            "description": "bch, btc, algorand…",
+            "type": "string"
+          },
+          "check_command": {
+            "description": "The program that prints the evidence a transaction is in a block.",
             "type": "string"
           },
           "command": {
@@ -343,13 +348,70 @@
             "type": "string"
           },
           "every_minutes": {
-            "description": "Minutes between batches.",
+            "description": "Minutes between anchors.",
             "minimum": 0,
             "type": "integer"
           },
           "explorer": {
             "description": "A transaction link, with {txid}.",
             "type": "string"
+          },
+          "finality": {
+            "description": "Confirmations after which an anchor is final; 0 is the chain's default.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "network": {
+            "description": "mainnet, testnet…",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain",
+          "every_minutes"
+        ],
+        "type": "object"
+      },
+      "anchor.Config": {
+        "properties": {
+          "chain": {
+            "description": "The main chain's name, for people and explorers: bch, btc, algorand…",
+            "type": "string"
+          },
+          "check_command": {
+            "type": "string"
+          },
+          "command": {
+            "description": "The program that writes a root on chain; empty keeps batches waiting.",
+            "type": "string"
+          },
+          "every_minutes": {
+            "description": "Minutes between anchors on the main chain.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "explorer": {
+            "description": "A transaction link, with {txid}.",
+            "type": "string"
+          },
+          "finality": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "multi_chain": {
+            "description": "Writes to a second chain as well (off by default).",
+            "type": "boolean"
+          },
+          "network": {
+            "type": "string"
+          },
+          "second": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/anchor.Chain"
+              }
+            ],
+            "description": "The second chain; Algorand every 5 minutes unless set."
           }
         },
         "type": "object"
@@ -2860,6 +2922,24 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "lib.ExportQ": {
+        "properties": {
+          "events": {
+            "type": "boolean"
+          },
+          "post": {
+            "type": "string"
+          },
+          "upto_seq": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "post",
+          "upto_seq"
+        ],
         "type": "object"
       },
       "lib.HookReq": {
@@ -5625,7 +5705,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 702 operations on 559 paths. Of 325 request bodies, 194 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 136 query extractors, 123 are typed. Answers are built with `json!`, so 416 of 625 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 704 operations on 561 paths. Of 325 request bodies, 194 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 416 of 627 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -11299,8 +11379,8 @@
     "/v1/anchor": {
       "get": {
         "externalDocs": {
-          "description": "11.4 API",
-          "url": "../spec/blastfurnace-protocol-1.0.md#114-api"
+          "description": "11.6 API",
+          "url": "../spec/blastfurnace-protocol-1.0.md#116-api"
         },
         "operationId": "get_v1_anchor",
         "parameters": [
@@ -11349,8 +11429,8 @@
       },
       "post": {
         "externalDocs": {
-          "description": "11.4 API",
-          "url": "../spec/blastfurnace-protocol-1.0.md#114-api"
+          "description": "11.6 API",
+          "url": "../spec/blastfurnace-protocol-1.0.md#116-api"
         },
         "operationId": "post_v1_anchor",
         "requestBody": {
@@ -11398,6 +11478,71 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::post_anchor"
+      }
+    },
+    "/v1/anchor/export": {
+      "get": {
+        "externalDocs": {
+          "description": "11.6 API",
+          "url": "../spec/blastfurnace-protocol-1.0.md#116-api"
+        },
+        "operationId": "get_v1_anchor_export",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "events",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "post",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "upto_seq",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A `.bfproof` package for one snapshot (spec §11.7).",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_anchor_export"
       }
     },
     "/v1/app": {
@@ -13691,6 +13836,10 @@
     },
     "/v1/calendar/bookings": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_bookings",
         "parameters": [
           {
@@ -13757,6 +13906,10 @@
         "x-blastfurnace-handler": "bookings::r_bookings"
       },
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_bookings",
         "requestBody": {
           "content": {
@@ -13793,6 +13946,10 @@
     },
     "/v1/calendar/bookings/{id}": {
       "delete": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "delete_v1_calendar_bookings_id",
         "parameters": [
           {
@@ -14337,6 +14494,10 @@
     },
     "/v1/calendar/free": {
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_free",
         "requestBody": {
           "content": {
@@ -14427,6 +14588,10 @@
     },
     "/v1/calendar/resources": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_resources",
         "parameters": [
           {
@@ -14469,6 +14634,10 @@
         "x-blastfurnace-handler": "bookings::r_resources"
       },
       "post": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "post_v1_calendar_resources",
         "requestBody": {
           "content": {
@@ -14513,6 +14682,10 @@
     },
     "/v1/calendar/resources/{id}": {
       "delete": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "delete_v1_calendar_resources_id",
         "parameters": [
           {
@@ -14562,6 +14735,10 @@
     },
     "/v1/calendar/resources/{id}/ics": {
       "get": {
+        "externalDocs": {
+          "description": "Rooms, vehicles and bookings (calendar.resources, calendar.bookings, calendar.free)",
+          "url": "../protocol/bellows.md#rooms-vehicles-and-bookings-calendarresources-calendarbookings-calendarfree"
+        },
         "operationId": "get_v1_calendar_resources_id_ics",
         "parameters": [
           {
@@ -31764,6 +31941,38 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::team_search"
+      }
+    },
+    "/v1/server/identity": {
+      "get": {
+        "externalDocs": {
+          "description": "11.6 API",
+          "url": "../spec/blastfurnace-protocol-1.0.md#116-api"
+        },
+        "operationId": "get_v1_server_identity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "The server's signed identity record (spec §11.8); public.",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "lib::get_server_identity"
       }
     },
     "/v1/session": {

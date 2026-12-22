@@ -578,6 +578,43 @@ fn main() {
         }
         return;
     }
+    // `blastfurnace anchor-check FILE`: checks a `.bfproof` package (GET
+    // /v1/anchor/export) or a saved GET /v1/anchor answer without its
+    // server or an account. Exit 0: verified; 1: not; 2: unreadable.
+    if cli.args.first().map(String::as_str) == Some("anchor-check") {
+        let run = || -> Result<i32> {
+            let path = cli.args.get(1).context(
+                "usage: blastfurnace anchor-check FILE (a .bfproof, or a saved GET /v1/anchor?post=)",
+            )?;
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+            if v.get("bfproof").is_some() {
+                let c = blastfurnace_proto::anchor::check_bfproof(&v);
+                println!("{}", serde_json::to_string_pretty(&c)?);
+                return Ok(if c["ok"] == true { 0 } else { 1 });
+            }
+            let mut out = vec![];
+            let mut all_good = true;
+            for snap in v["anchors"].as_array().into_iter().flatten() {
+                let c = blastfurnace_proto::anchor::check_snapshot(snap, None);
+                all_good &=
+                    c["verified_receipts"].as_u64().unwrap_or(0) > 0 && c["leaf_matches"] == true;
+                out.push(json!({"post": snap["post"], "upto_seq": snap["upto_seq"], "check": c}));
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({"snapshots": out,
+                "note": "This answer doesn't carry the thread's events, so the leaf is taken as given; export a .bfproof to check the thread itself. Look up each block hash on an explorer or your own node: an export can't prove a block is on the chain."}))?
+            );
+            Ok(if all_good && !out.is_empty() { 0 } else { 1 })
+        };
+        match run() {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("blastfurnace: {e:#}");
+                std::process::exit(2);
+            }
+        }
+    }
     if cli.args.first().map(String::as_str) == Some("tui-snapshot") {
         let run = || -> Result<String> {
             let req = request(&cli.args[1..].iter().map(String::as_str).fold(

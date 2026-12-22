@@ -219,7 +219,95 @@ pub fn key(s: &Store) -> Result<DeviceKey> {
     }
     let k = DeviceKey::generate();
     s.meta_set("fed_key", &b64(&k.to_secret_bytes()))?;
+    s.meta_set("server_first_key", &k.public().to_b64())?;
     Ok(k)
+}
+
+/// Rotations announced to peers: the latest 16 (all are kept, for the
+/// server's identity record).
+pub(crate) fn recent_rotations(s: &Store) -> Vec<Rotation> {
+    let all = rotations(s);
+    all[all.len().saturating_sub(16)..].to_vec()
+}
+
+/// The server's first federation key, recorded once. A server that rotated
+/// before this was recorded doesn't know it.
+pub fn first_key(s: &Store) -> Result<Option<String>> {
+    if let Some(k) = s.meta_get("server_first_key")? {
+        return Ok(Some(k));
+    }
+    if rotations(s).is_empty() {
+        let k = key(s)?.public().to_b64();
+        s.meta_set("server_first_key", &k)?;
+        return Ok(Some(k));
+    }
+    Ok(None)
+}
+
+/// Marks one of the server's keys revoked (compromised or retired): kept in
+/// its identity record, never removed.
+pub fn revoke_key(s: &Store, key: &str, reason: &str) -> Result<()> {
+    let id = identity(s)?;
+    let known = id["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|k| k["key_id"] == key);
+    ensure!(known, "not found: {key} isn't one of this server's keys");
+    ensure!(
+        id["key_id"] != key,
+        "invalid: rotate away from the current key before revoking it"
+    );
+    let mut all: Vec<Value> = s
+        .meta_get("server_key_revocations")?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    ensure!(
+        !all.iter().any(|r| r["key_id"] == key),
+        "conflict: {key} is already revoked"
+    );
+    all.push(json!({"key_id": key, "at": blastfurnace_proto::now_ms(), "reason": reason.chars().take(200).collect::<String>()}));
+    s.meta_set("server_key_revocations", &serde_json::to_string(&all)?)
+}
+
+/// The server's identity record (spec §11.8), signed by its current key: an
+/// id that comes from its first key, so it survives domain changes,
+/// restores and rotations; every rotation since; every key it has used;
+/// and revocations.
+pub fn identity(s: &Store) -> Result<Value> {
+    let cur = key(s)?;
+    let first = first_key(s)?;
+    let rots = rotations(s);
+    let first_id = match (&first, rots.first()) {
+        (Some(k), _) => key_id(&PublicDeviceKey::from_b64(k)?),
+        (None, Some(r)) => r.old.clone(),
+        (None, None) => key_id(&cur.public()),
+    };
+    let revocations: Vec<Value> = s
+        .meta_get("server_key_revocations")?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    let mut keys = vec![json!({"key_id": first_id, "since": Value::Null})];
+    for r in &rots {
+        if let Some(last) = keys.last_mut() {
+            last["until"] = json!(r.at);
+        }
+        keys.push(json!({"key_id": r.new, "key": r.key, "since": r.at}));
+    }
+    let st = settings(s);
+    let mut v = json!({
+        "v": 1,
+        "server_id": blastfurnace_proto::anchor::server_id_of(&first_id),
+        "first_key": first, "key": cur.public().to_b64(), "key_id": key_id(&cur.public()),
+        "keys": keys, "rotations": rots, "revocations": revocations,
+        "domain": if st.domain.is_empty() { Value::Null } else { json!(st.domain) },
+        "at": blastfurnace_proto::now_ms(), "sig": "",
+    });
+    v["sig"] = json!(b64(&cur.sign(
+        blastfurnace_proto::anchor::IDENTITY_CTX,
+        &blastfurnace_proto::anchor::identity_bytes(&v)
+    )));
+    Ok(v)
 }
 
 pub(crate) fn rotations(s: &Store) -> Vec<Rotation> {
@@ -241,10 +329,11 @@ pub fn rotate(s: &Store) -> Result<Rotation> {
     let old = key(s)?;
     let new = DeviceKey::generate();
     let r = Rotation::new(&st.domain, &old, &new.public(), now_ms());
+    // The first key is recorded before it is replaced.
+    first_key(s)?;
     let mut all = rotations(s);
     all.push(r.clone());
-    let keep = all.len().saturating_sub(16);
-    s.meta_set("fed_rotations", &serde_json::to_string(&all[keep..])?)?;
+    s.meta_set("fed_rotations", &serde_json::to_string(&all)?)?;
     s.meta_set("fed_key", &b64(&new.to_secret_bytes()))?;
     Ok(r)
 }
@@ -284,7 +373,7 @@ pub fn well_known(s: &Store) -> Option<Value> {
         "key": k.to_b64(),
         "key_id": key_id(&k),
         "company": crate::dht::company_id(s).ok(),
-        "rotations": rotations(s),
+        "rotations": recent_rotations(s),
     }))
 }
 
