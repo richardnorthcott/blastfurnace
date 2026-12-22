@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS srv_hook_seen(
     at INTEGER NOT NULL,
     PRIMARY KEY(hook, sig)
 );
+CREATE TABLE IF NOT EXISTS srv_idempotent(
+    writer TEXT NOT NULL,
+    key TEXT NOT NULL,
+    body TEXT NOT NULL,
+    answer TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(writer, key)
+);
 CREATE TABLE IF NOT EXISTS srv_integration_policy(
     space TEXT PRIMARY KEY,
     who TEXT NOT NULL
@@ -1056,6 +1064,100 @@ fn copy(from: &Value, to: &mut Value, keys: &[&str]) {
     }
 }
 
+/// How long an `Idempotency-Key` is remembered.
+const IDEMPOTENT_SECS: i64 = 24 * 3600;
+
+/// The `Idempotency-Key` a write carries, if any.
+fn idempotency_key(h: &HeaderMap) -> Result<Option<String>, ApiError> {
+    let Some(v) = h.get("idempotency-key") else {
+        return Ok(None);
+    };
+    let k = v.to_str().unwrap_or("").trim();
+    if k.is_empty() || k.len() > 255 || !k.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid: Idempotency-Key is 1 to 255 visible ASCII characters".into(),
+        ));
+    }
+    Ok(Some(k.to_string()))
+}
+
+/// Runs a write once for each `Idempotency-Key`: the same key again within
+/// a day answers what the first one did, with `replayed: true`. A key sent
+/// with a different body is refused (422), and one whose first request is
+/// still running answers 409. Without a key the write just runs.
+async fn once<F, Fut>(srv: &Shared, writer: &str, h: &HeaderMap, b: &Value, f: F) -> ApiResult
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ApiResult>,
+{
+    let Some(key) = idempotency_key(h)? else {
+        return f().await;
+    };
+    let body = sha(&b.to_string());
+    let (s2, w2, k2, b2) = (srv.clone(), writer.to_string(), key.clone(), body.clone());
+    let before: Option<(String, Option<String>)> = blocking(move || {
+        s2.with_store(|s| {
+            let now = now_ms() / 1000;
+            s.conn().execute("DELETE FROM srv_idempotent WHERE at < ?1", [now - IDEMPOTENT_SECS])?;
+            let had = s
+                .conn()
+                .query_row(
+                    "SELECT body, answer FROM srv_idempotent WHERE writer = ?1 AND key = ?2",
+                    params![w2, k2],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if had.is_none() {
+                s.conn().execute(
+                    "INSERT INTO srv_idempotent(writer, key, body, at) VALUES (?1, ?2, ?3, ?4)",
+                    params![w2, k2, b2, now],
+                )?;
+            }
+            Ok(had)
+        })
+    })
+    .await?;
+    if let Some((was, answer)) = before {
+        if was != body {
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid: that Idempotency-Key was used with a different request".into(),
+            ));
+        }
+        let Some(a) = answer else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "busy: the first request with this Idempotency-Key is still running; try again in a moment".into(),
+            ));
+        };
+        let mut v: Value = serde_json::from_str(&a).unwrap_or_default();
+        v["replayed"] = json!(true);
+        return Ok(Json(v));
+    }
+    let out = f().await;
+    let (s2, w2) = (srv.clone(), writer.to_string());
+    let answer = out.as_ref().ok().map(|Json(v)| v.to_string());
+    let _ = blocking(move || {
+        s2.with_store(|s| {
+            match answer {
+                Some(a) => s.conn().execute(
+                    "UPDATE srv_idempotent SET answer = ?3 WHERE writer = ?1 AND key = ?2",
+                    params![w2, key, a],
+                )?,
+                // A refusal isn't remembered: the same key may try again.
+                None => s.conn().execute(
+                    "DELETE FROM srv_idempotent WHERE writer = ?1 AND key = ?2",
+                    params![w2, key],
+                )?,
+            };
+            Ok(())
+        })
+    })
+    .await;
+    out
+}
+
 async fn rest_post(
     State(srv): State<Shared>,
     h: HeaderMap,
@@ -1065,11 +1167,19 @@ async fn rest_post(
     let w = writer(&srv, &h).await?;
     w.need("post")?;
     w.space_ok(&space)?;
+    let id = w.id.clone();
+    once(&srv.clone(), &id, &h.clone(), &b.clone(), || rest_post_now(srv, w, space, b)).await
+}
+
+async fn rest_post_now(srv: Shared, w: Writer, space: String, b: Value) -> ApiResult {
     rate_ok(&w.id)?;
     let (acct, files) = (w.account.clone(), b["files"].clone());
     let s2 = srv.clone();
     let files = blocking(move || s2.with_store(|s| new_files(s, &acct, &files))).await?;
-    ensure_str(&b, "title")?;
+    // A post may be just files: it is then named after the first.
+    if files.is_empty() {
+        ensure_str(&b, "title")?;
+    }
     let mut req = json!({"action": "post", "space": space});
     copy(&b, &mut req, &["title", "body", "type", "card", "no_bump"]);
     if !files.is_empty() {
@@ -1102,6 +1212,11 @@ async fn rest_comment(
 ) -> ApiResult {
     let w = writer(&srv, &h).await?;
     w.need("comment")?;
+    let id = w.id.clone();
+    once(&srv.clone(), &id, &h.clone(), &b.clone(), || rest_comment_now(srv, w, post, b)).await
+}
+
+async fn rest_comment_now(srv: Shared, w: Writer, post: String, b: Value) -> ApiResult {
     let (acct, files, p2) = (w.account.clone(), b["files"].clone(), post.clone());
     let s2 = srv.clone();
     let (space, files) = blocking(move || {

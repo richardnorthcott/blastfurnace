@@ -243,6 +243,7 @@ impl Client {
         to: &str,
         range: Option<&str>,
         expect: Option<&str>,
+        allow_code: bool,
     ) -> Result<Value> {
         if let Some(e) = expect {
             ensure!(
@@ -300,6 +301,17 @@ impl Client {
         if dest.is_dir() {
             dest = dest.join(&name);
         }
+        // A file that would run code when opened is saved only when asked
+        // for by name, never executable, and marked as downloaded.
+        let saved_as = dest
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let runs = blastfurnace_proto::files::runs_code(&name, mime.as_deref().unwrap_or(""))
+            .or_else(|| blastfurnace_proto::files::runs_code(&saved_as, ""));
+        if let (Some(why), false) = (runs, allow_code) {
+            bail!("forbidden: {name} is {why}, which can run code on this computer when opened; send allow_code: true to save it anyway (it is saved as downloaded, not executable)");
+        }
         let tmp = dest.with_file_name(format!(
             "{}.part",
             dest.file_name()
@@ -336,8 +348,17 @@ impl Client {
                 }
             }
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+        }
         std::fs::rename(&tmp, &dest)?;
+        if runs.is_some() {
+            quarantine(&dest);
+        }
         Ok(json!({
+            "runs_code": runs,
             "path": dest.display().to_string(),
             "size": total,
             "sha256": sha,
@@ -489,6 +510,7 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
                 s(r, "to")?,
                 r["range"].as_str(),
                 r["sha256"].as_str(),
+                r["allow_code"].as_bool().unwrap_or(false),
             )
         }
         "attachments" => {
@@ -528,4 +550,24 @@ pub(crate) fn action(c: &Client, name: &str, r: &Value) -> Result<Value> {
         }
         _ => bail!("unknown action {name}"),
     }
+}
+
+/// Marks a saved file as downloaded, so macOS checks it (Gatekeeper)
+/// before it opens. Elsewhere there is nothing to mark.
+fn quarantine(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = std::process::Command::new("/usr/bin/xattr")
+            .arg("-w")
+            .arg("com.apple.quarantine")
+            .arg(format!("0081;{secs:x};Blastfurnace;"))
+            .arg(path)
+            .status();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
 }

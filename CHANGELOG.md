@@ -9,6 +9,13 @@ All notable changes are recorded here. The format follows
 
 ### Security
 
+- **Files that could run code stay closed.** A program, script,
+  installer, disk image, shortcut, document with macros or web page is
+  marked in the web client and saved only after asking; `file_download`
+  refuses one unless `allow_code: true`, then saves it not executable and
+  marked as downloaded, so macOS checks it before it opens. The rule is
+  `runs_code` in blastfurnace-proto, for every client.
+
 - **A sign-in at an MCP server, Basecamp or T3 Code is finished by whoever
   started it** (`signin.code`): the browser shows a code to send with
   `mcp_sign_in`, `basecamp_sign_in` or `t3_sign_in`, so a link passed to
@@ -17,6 +24,21 @@ All notable changes are recorded here. The format follows
   over `X-Blastfurnace-Timestamp` and the body, like space hooks, within
   five minutes. Callers that signed the body alone must add the time. The
   desk's signed mail-in takes the same body once in a month.
+
+### Added
+
+- **A post can be just a file**, such as a PDF: `post` and
+  `POST /v1/spaces/{id}/posts` take `files` without a title and name the
+  post after the first file.
+- **`Idempotency-Key` on REST posts and comments**, so a mail rule or
+  other program can retry a timeout without posting twice.
+- **Refused uploads carry `code`** (`file_disguised`,
+  `file_hash_mismatch`, `file_too_large`…), which doesn't change.
+
+### Changed
+
+- **Quoted lines mention nobody**: `@handle`, `@everyone` and `@here`
+  after `>` don't call anyone, so passing on mail can't ping the team.
 
 ## [0.9.2] - 2026-12-22
 

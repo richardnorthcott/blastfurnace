@@ -1234,6 +1234,10 @@ post or comment, replies nested 100 deep, and a `branch` that copies more
 than 500 replies or 2 MB of their words. A replica applies such an event
 when the log has one.
 
+A mention is `@` and a handle (letters, digits, `.`, `_`, `-`) not inside
+a word, outside code spans, fenced code and quoted lines (lines that start
+with `>` after spaces). Hosts before 0.9.3 counted quoted lines too.
+
 Every other refusal (a missing post, a bad reference, a broken shape) is
 checked by host and replica alike.
 
@@ -2005,6 +2009,13 @@ with at most one `Range` (`206`, or `416` outside the file),
 `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a
 sandboxing `Content-Security-Policy`; a type a browser would run or lay out
 as a page (HTML, SVG, XML, script) is sent as `application/octet-stream`.
+A post MAY be only a file: clients name it after the file. A client MUST
+NOT open, run or mark executable a file whose name or type says it can run
+code (a program, script, installer or disk image, shortcut, document with
+macros or web page: `runs_code` in blastfurnace-proto lists them), MUST
+ask the person before saving one, and SHOULD mark a saved one as
+downloaded (on macOS, `com.apple.quarantine`) so the system checks it
+before it opens.
 With version 2, `POST /v1/files/uploads?name=…&mime=…&sha256=…` takes
 the whole file in one request and finishes it at once, answering `{file,
 url}` (`sha256` is checked when given; without it the server hashes what

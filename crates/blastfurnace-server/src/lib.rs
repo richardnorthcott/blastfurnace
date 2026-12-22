@@ -271,14 +271,38 @@ impl Server {
 
 pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
+/// A stable reason for a refused file, beside `error`, for programs that
+/// act on it (spec §5.14). The words in `error` may change; these don't.
+pub(crate) fn file_reason(msg: &str) -> Option<&'static str> {
+    const REASONS: &[(&str, &str)] = &[
+        ("but it is a web page, SVG or XML", "file_disguised"),
+        ("this file says it is", "file_type_mismatch"),
+        ("SHA-256 is", "file_hash_mismatch"),
+        ("SHA-256 isn't", "file_hash_mismatch"),
+        ("too big: ", "file_too_large"),
+        ("uploads open", "too_many_uploads"),
+        ("uploaded but not attached", "unattached_limit"),
+        ("disk is almost full", "server_disk_full"),
+        ("e2ee: files can't be attached", "encrypted_space"),
+    ];
+    REASONS
+        .iter()
+        .find(|(m, _)| msg.contains(m))
+        .map(|(_, c)| *c)
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         if self.0 == StatusCode::TOO_MANY_REQUESTS {
             // Every limit here counts over minutes; a minute is a fair wait.
+            let mut body = json!({ "error": self.1 });
+            if let Some(c) = file_reason(&self.1) {
+                body["code"] = json!(c);
+            }
             return (
                 self.0,
                 [(axum::http::header::RETRY_AFTER, "60")],
-                Json(json!({ "error": self.1 })),
+                Json(body),
             )
                 .into_response();
         }
@@ -289,6 +313,9 @@ impl IntoResponse for ApiError {
             if msg.starts_with(code) {
                 return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
             }
+        }
+        if let Some(code) = file_reason(msg).filter(|_| self.0.is_client_error() || self.0.is_server_error()) {
+            return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
         }
         (self.0, Json(json!({ "error": self.1 }))).into_response()
     }

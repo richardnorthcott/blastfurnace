@@ -52,6 +52,34 @@ HTML, SVG or XML but that says it is an image, plain text, CSV, JSON or
 PDF is refused. `width` and `height` are read from PNG, GIF and JPEG
 headers. A finished file nobody attaches is deleted after a day.
 
+**A post that is just a file.** A post can be only a file, such as a PDF:
+the `post` action and `POST /v1/spaces/{id}/posts` take `files` without a
+title and name the post after the first file (the web client does the
+same).
+
+**Why a file was refused.** Beside `error`, a refused upload (in one
+request, or at `finish`; by a person or an integration token) carries
+`code`, which doesn't change between versions: `file_disguised` (says it
+is a picture, text or PDF but is a web page, SVG or XML),
+`file_type_mismatch`, `file_hash_mismatch`, `file_too_large`,
+`too_many_uploads`, `unattached_limit`, `server_disk_full` (503-like
+`busy`), and `encrypted_space` from clients.
+
+**Quotes call nobody.** `@handle`, `@everyone` and `@here` on a quoted
+line (one starting with `>`) are not mentions, as in code: passing on
+someone's mail doesn't let its sender call the team.
+
+**Files that would run code.** Nothing uploaded ever runs from the server:
+every file is a download, active types are sent as
+`application/octet-stream`, under a sandbox. On the person's computer,
+clients go further: a program, script, installer or disk image, shortcut,
+document with macros or web page (`runs_code(name, mime)` in
+blastfurnace-proto, which says why) is never opened or made executable by
+a client. The web client marks it and asks before saving it;
+`file_download` refuses it unless `allow_code: true`, then saves it not
+executable and, on macOS, marked as downloaded so Gatekeeper checks it
+before it opens. Its answer carries `runs_code`.
+
 **In one request** (`files.attachments` 2): `POST
 /v1/files/uploads?name=report.pdf&mime=application/pdf&sha256=<hex>`
 with the whole file as the body (under the request limit) finishes it at

@@ -492,6 +492,15 @@ connector's.
 | `upload` | the upload routes, `/v1/files/uploads…` |
 | `read` | `GET /v1/posts/{id}` (the post and its comments) |
 
+**Retrying safely.** `POST /v1/spaces/{id}/posts` and
+`POST /v1/posts/{id}/comments` take an `Idempotency-Key` header (1 to 255
+visible ASCII characters, such as a mail's Message-ID). The same key from
+the same token within a day answers what the first request did, with
+`replayed: true`, and writes nothing; with a different body it is `422`;
+while the first is still running, `409 busy`. A refused request isn't
+remembered, so it can be sent again with its key. A post may be only
+`files`, without a title: it is named after the first file.
+
 ```json
 POST /v1/integrations
 {"name": "Butter", "spaces": ["s_…"], "scopes": ["post", "comment", "task", "upload"], "expires": 1830000000000}

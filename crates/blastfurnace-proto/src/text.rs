@@ -7,7 +7,9 @@ use serde::Serialize;
 
 /// Handles mentioned with `@handle` (letters, digits, `.`, `_`, `-`), lowercased,
 /// without duplicates, in order of first appearance. An `@` inside a word
-/// (an email address) is not a mention, and code is skipped.
+/// (an email address) is not a mention, and code and quoted lines (`> `,
+/// such as mail being passed on) are skipped: quoting someone doesn't
+/// call anyone.
 pub fn mentions(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -17,7 +19,7 @@ pub fn mentions(body: &str) -> Vec<String> {
             in_fence = !in_fence;
             continue;
         }
-        if in_fence {
+        if in_fence || line.trim_start().starts_with('>') {
             continue;
         }
         let mut in_code = false;
@@ -278,6 +280,14 @@ mod tests {
                 "@Ken see `@not` and mail ken@example.com, @claude.\n```\n@nope\n```\n@aiko-k"
             ),
             vec!["ken", "claude", "aiko-k"]
+        );
+    }
+
+    #[test]
+    fn quoted_lines_mention_nobody() {
+        assert_eq!(
+            mentions("@aiko this came in:\n> Hi @everyone, ping @ken\n  >> @here\nthanks"),
+            vec!["aiko"]
         );
     }
 

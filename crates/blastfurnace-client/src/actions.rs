@@ -57,7 +57,7 @@ pub const ACTIONS: &[Action] = &[
     ("feed", "{space?, before?, limit?, unread_only?}", &[Cap::ReadMessages]),
     ("lanes", "Home: needs you, agent reports, following, everything else, my tasks", &[Cap::ReadMessages]),
     ("tree", "{post, focus?, max_depth?}: a post with its comment tree", &[Cap::ReadMessages]),
-    ("post", "{space, title, body?, type?, no_bump?, card?, files?}: card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post", &[Cap::PublishMessages]),
+    ("post", "{space, title?, body?, type?, no_bump?, card?, files?}: title may be left out when files are given (the post is then named after the first file); card is {kind, title, fields?: [{label, value}], actions?: [{id, label, action, params?}]}, shown with the post; files are file objects from file_upload, f_ ids or paths on this device (uploaded first), attached after the post", &[Cap::PublishMessages]),
     ("comment", "{post, parent?, body, kind?, anchor?, card?, files?}: files as for post", &[Cap::PublishMessages]),
     ("edit_post", "{post, title?, body?, card?}: card replaces the post's card", &[Cap::PublishMessages]),
     ("edit_comment", "{comment, body}", &[Cap::PublishMessages]),
@@ -515,7 +515,7 @@ pub const ACTIONS: &[Action] = &[
     ("voice_settings", "{mesh_max?, signal_rate?, sfu_url?, sfu_api_key?, sfu_api_secret?, stun?, turn?, turn_secret?, turn_ttl?, token_ttl?}: server admins: the SFU, STUN and TURN; no fields reads them", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
     ("file_upload", "{local_file, name?, mime?, post? | comment?}: send a file on this device to the server in pieces (the whole at most the server's upload limit) and check its SHA-256 -> {file: {id, name, mime, size, sha256, width?, height?}}; with post or comment it is attached too. Unattached files go after a day", &[Cap::PublishMessages, Cap::ReadLocalFiles]),
     ("attach", "{target | post | comment, file | files, off?}: attach files (objects from file_upload, f_ ids or local paths) to your post or comment with a signed event; off takes one off (the author or a space admin) -> {target, files: [{file, event}]}", &[Cap::PublishMessages]),
-    ("file_download", "{file, to, range?, text?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified}; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}", &[Cap::ReadMessages, Cap::WriteLocalFiles]),
+    ("file_download", "{file, to, range?, text?, allow_code?}: save a file you may read to a path or folder on this device (range: \"bytes=0-99\"), checking its SHA-256 -> {path, size, sha256, mime, verified, runs_code}. A program, script, installer, shortcut, document with macros or web page (runs_code) is refused unless allow_code: true, and is then saved not executable and marked as downloaded; text: true answers the start of a text file instead, secrets redacted -> {file, text, truncated, untrusted}", &[Cap::ReadMessages, Cap::WriteLocalFiles]),
     ("attachments", "{space?, post?}: files on posts and comments in your spaces, newest first -> {files: [{file, space, target, post, by, at}], unattached: [{file, created_at}]}", &[Cap::ReadMessages]),
     ("file_info", "{file}: a file you may read -> {file, uploader, created_at, on: [{space, target, post, by, at}], library: [path]}", &[Cap::ReadMessages]),
     ("library_file", "{file | local_file, path, note?}: put a file in the Library as a document at path that links to it; whoever may read the document may read the file -> {file, path}", &[Cap::WriteNotes]),
@@ -1395,9 +1395,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "post" => {
             let files = c.files_from_request(s(r, "space")?, r)?;
             let post = new_id("p");
+            // A post may be just a file: it is then named after it.
+            let title = match (r["title"].as_str().map(str::trim), files.first()) {
+                (Some(t), _) if !t.is_empty() => t.to_string(),
+                (_, Some(f)) => f["name"].as_str().unwrap_or("File").to_string(),
+                _ => s(r, "title")?.trim().to_string(),
+            };
             let op = Op::PostCreate {
                 post: post.clone(),
-                title: s(r, "title")?.trim().to_string(),
+                title,
                 body: r["body"].as_str().unwrap_or("").to_string(),
                 post_type: enum_from(r, "type")?.unwrap_or_default(),
                 no_bump: r["no_bump"].as_bool().unwrap_or(false),

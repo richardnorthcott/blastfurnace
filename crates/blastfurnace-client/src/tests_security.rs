@@ -384,3 +384,56 @@ fn a_workflow_webhook_runs_once() {
     assert_eq!(send(now, body, &format!("{now}.{body}")), 409);
     assert_eq!(send(now + 1, body, &format!("{}.{body}", now + 1)), 200);
 }
+
+/// A post can be just a file, and a file that would run code when opened
+/// is saved only when asked for, never executable.
+#[test]
+fn a_post_can_be_a_file_and_scripts_dont_run() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": PW}),
+    );
+    let space = ok(&aiko, json!({"action": "create_space", "name": "Papers"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    let files = tempfile::tempdir().unwrap();
+    let pdf = files.path().join("Q4 report.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n").unwrap();
+    let posted = ok(&aiko, json!({"action": "post", "space": space, "files": [pdf]}));
+    let post = posted["post"].as_str().unwrap().to_string();
+    assert_eq!(posted["files"][0]["mime"], "application/pdf", "{posted}");
+    ok(&aiko, json!({"action": "sync"}));
+    let shown = ok(&aiko, json!({"action": "tree", "post": post}));
+    assert!(shown.to_string().contains("\"title\":\"Q4 report.pdf\""), "{shown}");
+    // A title or a file is still needed.
+    let _ = err(&aiko, json!({"action": "post", "space": space}));
+
+    let script = files.path().join("setup.command");
+    std::fs::write(&script, b"#!/bin/sh\necho hi\n").unwrap();
+    let up = ok(&aiko, json!({"action": "file_upload", "local_file": script}));
+    let id = up["file"]["id"].clone();
+    let out = tempfile::tempdir().unwrap();
+    let refused = err(&aiko, json!({"action": "file_download", "file": id, "to": out.path()}));
+    assert!(refused["error"].as_str().unwrap().contains("can run code"), "{refused}");
+    assert!(std::fs::read_dir(out.path()).unwrap().next().is_none());
+    let saved = ok(
+        &aiko,
+        json!({"action": "file_download", "file": id, "to": out.path(), "allow_code": true}),
+    );
+    assert_eq!(saved["runs_code"], "a script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(saved["path"].as_str().unwrap()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0, "saved executable: {mode:o}");
+    }
+    // A PDF is just saved.
+    let pdf_id = posted["files"][0]["id"].clone();
+    let got = ok(&aiko, json!({"action": "file_download", "file": pdf_id, "to": out.path()}));
+    assert!(got["runs_code"].is_null());
+}
