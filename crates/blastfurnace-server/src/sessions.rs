@@ -615,6 +615,7 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("PUT", "/v1/admin/maesters", true),
     // Settings: sign-up, network, limits, session lifetimes.
     ("PUT", "/v1/admin/settings", true),
+    ("PUT", "/v1/admin/quotas", true),
     ("PUT", "/v1/admin/signup", true),
     ("PUT", "/v1/admin/directory", true),
     ("PUT", "/v1/admin/firewall", true),
@@ -697,12 +698,32 @@ pub async fn fresh_for_sensitive(State(srv): State<Shared>, req: Request, next: 
     let Some(token) = crate::bearer(req.headers()) else {
         return next.run(req).await;
     };
-    let r =
-        blocking(move || srv.with_store(|s| needs_reauth(s, &token, admin_only, now_ms()))).await;
+    let r = blocking(move || {
+        srv.with_store(|s| {
+            let now = now_ms();
+            if needs_mfa_setup(s, &token, now)? {
+                anyhow::bail!("{}", crate::mfa::SETUP_REQUIRED);
+            }
+            needs_reauth(s, &token, admin_only, now)
+        })
+    })
+    .await;
     match r {
         Ok(false) => next.run(req).await,
         Ok(true) => reauth_response(),
         Err(e) => e.into_response(),
+    }
+}
+
+/// Whether a session's admin has to turn a second factor on before this
+/// sensitive request (`admin_mfa: required`).
+fn needs_mfa_setup(s: &Store, token: &str, now: i64) -> Result<bool> {
+    if prefixed(token) {
+        return Ok(false);
+    }
+    match live_hash_at(s, &sha(token), now)? {
+        Some(r) => crate::mfa::needs_setup(s, &r.account),
+        None => Ok(false),
     }
 }
 
@@ -721,7 +742,7 @@ pub async fn require_fresh(srv: &Shared, h: &HeaderMap) -> Result<(), ApiError> 
 
 /// A token of another kind than a session (admin key, integration or app
 /// token, dashboard session, app interaction).
-fn prefixed(token: &str) -> bool {
+pub(crate) fn prefixed(token: &str) -> bool {
     [
         crate::admin::KEY_PREFIX,
         crate::integrations::TOKEN_PREFIX,
@@ -763,6 +784,12 @@ async fn get_session(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 #[derive(Deserialize)]
 struct ReauthB {
     password: String,
+    /// The second factor's code, when the account has one on.
+    #[serde(default)]
+    code: Option<String>,
+    /// Or a passkey's answer.
+    #[serde(default)]
+    passkey: Option<Value>,
 }
 
 /// `POST /v1/session/reauth {password}`: the password typed again, for
@@ -802,6 +829,16 @@ async fn reauth(
                     )?;
                     anyhow::bail!("invalid: the password is wrong");
                 }
+                crate::mfa::verify_for(
+                    s,
+                    &r.account,
+                    crate::mfa::Proof {
+                        code: b.code.as_deref(),
+                        passkey: b.passkey.as_ref(),
+                        public_url: &srv.config.public_url,
+                    },
+                    &format!("fresh sign-in from {}", addr.ip()),
+                )?;
                 mark_fresh_at(s, &token, now)?;
                 db::audit(
                     s,

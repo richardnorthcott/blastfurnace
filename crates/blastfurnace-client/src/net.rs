@@ -48,7 +48,12 @@ impl Client {
             .unwrap_or("the server refused")
             .to_string();
         // Refusals with a code the app acts on keep it at the front.
-        for code in ["reauth_required", "setup_required"] {
+        for code in [
+            "reauth_required",
+            "mfa_setup_required",
+            "mfa_required",
+            "setup_required",
+        ] {
             if body["code"] == code {
                 let rest = msg
                     .trim_start_matches("forbidden: ")
@@ -191,6 +196,19 @@ impl Client {
             }
         }
         Ok(last)
+    }
+
+    /// A request before signing in (no session), to a server this client
+    /// has checked.
+    pub(crate) fn post_anon(&self, server: &str, path: &str, body: &Value) -> Result<Value> {
+        let server = normalize_server(server)?;
+        self.check_server(&server)?;
+        self.send(
+            self.http
+                .post(self.url(&server, path))
+                .json(body)
+                .timeout(patient(Duration::from_secs(30))),
+        )
     }
 
     pub(crate) fn post(&self, sess: &Session, path: &str, body: &Value) -> Result<Value> {

@@ -1004,13 +1004,24 @@ fn mail_rules_post_files_once_and_quote_safely() {
     assert_eq!(st, 200, "{again}");
     assert_eq!(again["post"], first["post"]);
     assert_eq!(again["replayed"], true);
-    let (st, other) = keyed(&path, "mail-<a1@example.com>", json!({"title": "Different"}));
+    let (st, other) = keyed(
+        &path,
+        "mail-<a1@example.com>",
+        json!({"title": "Different"}),
+    );
     assert_eq!(st, 422, "{other}");
     ok(&aiko, json!({"action": "sync"}));
     let tree = ok(&aiko, json!({"action": "tree", "post": first["post"]}));
-    assert!(tree.to_string().contains("\"title\":\"invoice.pdf\""), "{tree}");
+    assert!(
+        tree.to_string().contains("\"title\":\"invoice.pdf\""),
+        "{tree}"
+    );
     let posts = ok(&aiko, json!({"action": "feed"}));
-    assert_eq!(posts.to_string().matches("invoice.pdf").count(), 1, "{posts}");
+    assert_eq!(
+        posts.to_string().matches("invoice.pdf").count(),
+        1,
+        "{posts}"
+    );
     // A comment with the same key is still one comment.
     let cpath = format!("/v1/posts/{}/comments", first["post"].as_str().unwrap());
     let (_, c1) = keyed(&cpath, "c-1", json!({"body": "From Kim"}));
@@ -1018,7 +1029,12 @@ fn mail_rules_post_files_once_and_quote_safely() {
     assert_eq!(c1["comment"], c2["comment"], "{c1} {c2}");
 
     // A refused file says why in a code that doesn't change.
-    let (st, bad) = upload(&url, &tok, "?name=photo.png&mime=image/png", b"<svg onload=alert(1)>");
+    let (st, bad) = upload(
+        &url,
+        &tok,
+        "?name=photo.png&mime=image/png",
+        b"<svg onload=alert(1)>",
+    );
     assert_eq!(st, 400, "{bad}");
     assert_eq!(bad["code"], "file_disguised", "{bad}");
     let (st, bad) = upload(

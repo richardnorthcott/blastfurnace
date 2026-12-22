@@ -3,7 +3,7 @@
 Community spaces, directories, templates and bot apps.
 Part of the [protocol reference](README.md).
 
-## Communities and bot apps (`community`, `community.directory`, `community.templates`, `apps`, `apps.commands`, `apps.queue`)
+## Communities and bot apps (`community`, `community.directory`, `community.templates`, `apps`, `apps.commands`, `apps.mentions`, `apps.queue`)
 
 Public community spaces that people join by link, and bot apps whose
 owners define their own slash commands. [docs/COMMUNITIES.md](../COMMUNITIES.md)
@@ -226,13 +226,29 @@ How replies behave:
 **Payload.** An invocation reaches the app as:
 
 ```json
-{"type": "command|component", "id", "token", "app": {"id", "handle"},
+{"type": "command|component|mention", "id", "token", "app": {"id", "handle"},
  "user": {"id", "handle", "name", "role"},
  "space": {"id", "name"}, "post", "parent",
  "placeholder": {"post", "comment"},
- "command": {"name", "options"}  | "component": {"custom_id", "message", "button"},
+ "command": {"name", "options"}  | "component": {"custom_id", "message", "button"}
+   | "mention": {"text", "message"},
  "expires_at", "created_at", "server", "reply_url", "followup_url"}
 ```
+
+**Mentions (feature `apps.mentions`).** A manifest with
+`"events": ["mention"]` also wakes the app when someone @mentions its
+bot in a post or comment in a space it's installed in (quoted lines,
+starting with `>`, name nobody), or writes in a direct message with it.
+It gets an interaction of type `mention` with the words written
+(`text`, at most 4000 characters) and the post or comment they came
+from (`message`), answered like a command: the placeholder sits under
+that post, in its thread. What a bot writes (its own answers or another
+bot's) never wakes an app, so two agents can't wake each other in a
+loop. The person's quotas with the app apply. This is how an agent on
+another platform takes part: an app with no commands whose webhook
+starts a run there (a Grok Bot routine, say) and whose answer comes
+back over `reply_url`, or which reads and writes through the MCP
+connector of the account that made it.
 
 **The queue.** The server keeps at most `concurrency` invocations
 running for each app (and no more than the server's `max_concurrency`).

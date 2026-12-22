@@ -535,6 +535,9 @@ fn handle_delivery(
             if let Some(m) = pr["mergeable"].as_bool() {
                 crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
             }
+            if let Some(l) = crate::forge_prs::labels_of(pr) {
+                crate::forge_prs::set_labels(cx.store, &post, &l)?;
+            }
             match action.as_str() {
                 "closed" if pr["merged"].as_bool().unwrap_or(false) => {
                     // Merged from Blastfurnace: the post already says so.
@@ -630,6 +633,26 @@ fn handle_delivery(
                     crate::forge_heat::review_kind(&state)
                 };
                 crate::forge_heat::seen(cx.store, &post, kind, &sender, &p["sender"])?;
+                if d.event == "pull_request_review_comment" {
+                    let c = &p["comment"];
+                    let line = c["line"].as_i64().or(c["original_line"].as_i64());
+                    let id = n(c, &["id"]).to_string();
+                    crate::coderabbit::seen(
+                        cx.store,
+                        &post,
+                        &sender,
+                        s(c, &["body"]),
+                        Some((&id, s(c, &["path"]), line)),
+                    )?;
+                } else {
+                    crate::coderabbit::seen(
+                        cx.store,
+                        &post,
+                        &sender,
+                        s(&p, &["review", "body"]),
+                        None,
+                    )?;
+                }
                 let body = s(&p, &["review", "body"]);
                 let text = if body.is_empty() {
                     format!("{sender} {state}")
@@ -712,12 +735,24 @@ fn handle_delivery(
                 if let Some(post) = cx.link(kind, &key)? {
                     if kind == "pr" {
                         crate::forge_heat::seen(cx.store, &post, "comment", &sender, &p["sender"])?;
+                        crate::coderabbit::seen(
+                            cx.store,
+                            &post,
+                            &sender,
+                            s(&p, &["comment", "body"]),
+                            None,
+                        )?;
                     }
+                    let bot = if crate::forge_heat::forge_bot(&sender, &p["sender"]) {
+                        " (bot)"
+                    } else {
+                        ""
+                    };
                     cx.note(
                         &post,
                         clip(
                             &format!(
-                                "**{sender}** on {forge}:\n\n{}",
+                                "**{sender}**{bot} on {forge}:\n\n{}",
                                 s(&p, &["comment", "body"])
                             ),
                             60_000,
@@ -928,6 +963,10 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
             if let Some(m) = crate::forge_prs::gitlab_mergeable(status) {
                 crate::forge_prs::set_mergeable(cx.store, &post, Some(m))?;
             }
+            // GitLab puts the labels beside the merge request.
+            if let Some(l) = crate::forge_prs::labels_of(p) {
+                crate::forge_prs::set_labels(cx.store, &post, &l)?;
+            }
             match action {
                 "merge" if cx.card_label(&post)?.as_deref() == Some("Merged") => {}
                 "merge" => {
@@ -1038,6 +1077,16 @@ fn gitlab(cx: &mut Ctx, hook: &str, event: &str, p: &Value) -> Result<()> {
                 if let Some(post) = cx.link(kind, &key)? {
                     if kind == "pr" {
                         crate::forge_heat::seen(cx.store, &post, "comment", &sender, &p["user"])?;
+                        let pos = &o["position"];
+                        let id = n(o, &["id"]).to_string();
+                        let inline = pos["new_path"].as_str().map(|f| {
+                            (
+                                id.as_str(),
+                                f,
+                                pos["new_line"].as_i64().or(pos["old_line"].as_i64()),
+                            )
+                        });
+                        crate::coderabbit::seen(cx.store, &post, &sender, s(o, &["note"]), inline)?;
                     }
                     cx.note(
                         &post,

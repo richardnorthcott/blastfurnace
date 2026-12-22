@@ -29,7 +29,8 @@ SHA-256.
 
 **Uploading.** Each request stays under the server's request limit (the
 `upload_limit_mb` setting, 4 MB unless changed), and the whole file under
-the same limit. The client sends 900 KiB pieces.
+the file limit (`file_limit_mb`, 25 MB unless changed, and never less than
+the request limit). The client sends 900 KiB pieces.
 
 | Route | |
 |---|---|

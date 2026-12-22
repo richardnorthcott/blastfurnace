@@ -124,3 +124,48 @@ export const Device = {
     return call({ fn: "new_id", prefix }).id;
   },
 };
+
+// Passkeys and security keys (WebAuthn) as the second factor: turns the
+// server's options into what the browser takes, and the browser's answer
+// into base64url JSON for the server.
+const b64u = {
+  dec: (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
+  enc: (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+};
+const creds = (list) => (list || []).map((c) => ({ ...c, id: b64u.dec(c.id) }));
+
+export const Passkey = {
+  available: () => !!window.PublicKeyCredential,
+
+  // Answers `navigator.credentials.get` for options from /v1/passkeys/options.
+  async get(o) {
+    const c = await navigator.credentials.get({ publicKey: { ...o, challenge: b64u.dec(o.challenge), allowCredentials: creds(o.allowCredentials) } });
+    return {
+      id: b64u.enc(c.rawId), clientDataJSON: b64u.enc(c.response.clientDataJSON),
+      authenticatorData: b64u.enc(c.response.authenticatorData), signature: b64u.enc(c.response.signature),
+    };
+  },
+
+  // Answers `navigator.credentials.create` for options from
+  // /v1/passkeys/register/options.
+  async create(o) {
+    const c = await navigator.credentials.create({
+      publicKey: { ...o, challenge: b64u.dec(o.challenge), user: { ...o.user, id: b64u.dec(o.user.id) }, excludeCredentials: creds(o.excludeCredentials) },
+    });
+    return { id: b64u.enc(c.rawId), clientDataJSON: b64u.enc(c.response.clientDataJSON), attestationObject: b64u.enc(c.response.attestationObject) };
+  },
+};
+
+// The second factor, when the server asks for one (`mfa_required`):
+// a passkey if the browser has one for the account, else a typed code.
+// `options` fetches passkey options; answers {passkey} or {code}, or null.
+export async function secondFactor(options) {
+  if (Passkey.available()) {
+    try {
+      const o = await options();
+      if (o.allowCredentials?.length) return { passkey: await Passkey.get(o) };
+    } catch { /* no passkey here, or the person cancelled: ask for a code */ }
+  }
+  const code = window.prompt("Enter the code from your authenticator app (or a recovery code).");
+  return code ? { code: code.trim() } : null;
+}

@@ -106,3 +106,31 @@ role, signs out where the link was made, changes their password or turns
 the page off, or when the server restarts. The page then says the view has
 ended: the app asks for a new link. Only a person makes links: admin keys
 and agents are refused, and `dashboard_link` isn't offered over MCP.
+
+## Resource budgets (`quotas`)
+
+Each account, agent and integration token, and the server as a whole,
+has budgets, so one of them can't crowd out the rest. Server settings
+(group Budgets) hold the defaults; a server admin can give one subject
+its own value. 0 is no cap.
+
+| Key | Default | Counts |
+| --- | --- | --- |
+| `writes_per_minute` | 240 | events one person sends (`POST /v1/events`) |
+| `agent_writes_per_minute` | 600 | events one agent account sends |
+| `integration_writes_per_minute` | 60 | REST writes and hook deliveries of one integration token |
+| `storage_gb` | 50 | files one account uploaded that the server keeps |
+| `server_storage_gb` | 0 | every file on the server (settings only) |
+| `agent_runs_per_day` | 0 | runs one agent starts in 24 hours (a `run_set` for a new run) |
+| `agent_run_minutes_per_day` | 0 | minutes one agent's runs ran in 24 hours |
+
+- `GET /v1/admin/quotas?subject=` → `{defaults, set, limits, used,
+  server_storage_bytes}`: anyone for themselves, server admins for any
+  subject.
+- `PUT /v1/admin/quotas {subject, key, value}` (server admins, fresh
+  password): `value: null` goes back to the default. Audited as
+  `quota_set`.
+
+Over a budget the answer is 429 (`slow down: quota: …`), or 413 for
+files (`too large: quota: …`), with `code: "quota_exceeded"`. A batch of
+events counts as many writes as it holds and is refused whole.

@@ -8,7 +8,7 @@
 // set as text, never as HTML, and every request carries its own
 // Authorization header: there is no cookie another site could ride on.
 
-import { Device } from "/web/bf.js";
+import { Device, secondFactor } from "/web/bf.js";
 
 const EVERY = 10_000; // how often the numbers are fetched
 const STALE = 30_000; // after this long without an answer they are stale
@@ -132,11 +132,18 @@ async function api(method, path, body, token = session?.token) {
   if (r.status === 403 && v.code === "reauth_required" && token && path !== "/v1/session/reauth") {
     const password = window.prompt("This change needs your password again.");
     if (password) {
-      await api("POST", "/v1/session/reauth", { password }, token);
+      try {
+        await api("POST", "/v1/session/reauth", { password }, token);
+      } catch (err) {
+        if (err.code !== "mfa_required") throw err;
+        const second = await secondFactor(() => api("POST", "/v1/passkeys/options", {}, token));
+        if (!second) throw err;
+        await api("POST", "/v1/session/reauth", { password, ...second }, token);
+      }
       return api(method, path, body, token);
     }
   }
-  if (!r.ok) throw new HttpError(r.status, v.error || r.statusText);
+  if (!r.ok) { const e = new HttpError(r.status, v.error || r.statusText); e.code = v.code; throw e; }
   return v;
 }
 
@@ -193,10 +200,15 @@ $("signin-form").addEventListener("submit", async (e) => {
   try {
     const key = await Device.key();
     const name = `Web browser (${navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/)?.[0] || "unknown"})`;
-    const r = await api("POST", "/v1/login", {
-      handle: f.get("handle"), password: f.get("password"),
-      device: { public: key.public, name },
-    }, null);
+    const handle = f.get("handle");
+    const body = { handle, password: f.get("password"), device: { public: key.public, name } };
+    let r;
+    try { r = await api("POST", "/v1/login", body, null); } catch (err) {
+      if (err.code !== "mfa_required") throw err;
+      const second = await secondFactor(() => api("POST", "/v1/passkeys/options", { handle }, null));
+      if (!second) throw err;
+      r = await api("POST", "/v1/login", { ...body, ...second }, null);
+    }
     await Device.setSession({ token: r.token, account: r.account, device: r.device });
     e.target.reset();
     open({ token: r.token, readOnly: false });

@@ -30,11 +30,56 @@ All notable changes are recorded here. The format follows
 - **Your own iMessage in Blastfurnace** (`blastfurnace imessage`): a
   Mac copies your conversations into a space only you are in, and sends
   what you write there from Messages. See docs/INTEGRATIONS.md.
+- **A second factor for signing in (`signin.mfa`)**: authenticator app
+  codes and ten single-use recovery codes, asked for at sign-in and at
+  the fresh sign-in sensitive admin work needs (step-up). The setting
+  `admin_mfa: required` keeps admins without one from sensitive changes
+  until they turn it on. Client actions `mfa_status`, `mfa_totp_start`,
+  `mfa_totp_confirm`, `mfa_recovery_renew`, `mfa_off`; `sign_in` and
+  `reauthenticate` take `code`.
+- **Passkeys and security keys (`signin.passkey`)**: WebAuthn (ES256,
+  EdDSA) as the second factor at sign-in and fresh sign-in, bound to the
+  server's own address. The web client and dashboard ask for a passkey,
+  else a code, when the server answers `mfa_required`. Client actions
+  `passkeys`, `passkey_register_options`, `passkey_register`,
+  `passkey_options`, `passkey_remove`.
+- **CodeRabbit (`coderabbit`)**: CodeRabbit's state, summary and findings
+  (file, line, severity, suggested change) are read from its comments on
+  GitHub and GitLab pull requests, shown in the pull request list and by
+  `GET /v1/forge/{post}/coderabbit`; actions ask it for a review, make a
+  finding a task, or ask an agent to fix it. Bot comments say `(bot)`.
+- **Pull request priority and merge when ready (`forge.priority`,
+  `forge.auto_merge`)**: the pull request list gives each a priority
+  (from P0–P4 or `priority:` labels, the title, or its tasks), its
+  labels, and whether you follow or snoozed it, and sorts by priority.
+  `forge_action do: auto_merge` merges a pull request when its checks
+  pass and no review asks for changes, at the commit you saw.
+- **Resource budgets (`quotas`)**: writes a minute for each person,
+  agent and integration token, files each account (and the whole
+  server) keeps, and runs and run minutes each agent gets a day. Server
+  settings hold the defaults; `quota_set` gives one account, agent or
+  integration its own. Over a budget: 429 (or 413 for files) with
+  `code: quota_exceeded`.
+- **Agents from other platforms (`apps.mentions`)**: an app whose
+  manifest asks for `"events": ["mention"]` is woken when someone
+  @mentions its bot or writes in a direct message with it, and answers
+  in the thread like a command. Bots never wake each other. This is how
+  Grok Bot and other outside agents join a space.
+- **CPU limits for agent runs**: on Linux a run is held to its `cpus`
+  cores (`taskset`) and, with `max_minutes`, to that much CPU time
+  (`prlimit --cpu`); on macOS to that much CPU time (`ulimit -t`), as
+  cores can't be held there. The signed report says which.
+- **RCS through Twilio** (`sms` channel, `rcs: true`): buttons as
+  suggested replies, taps answered like other channels' buttons, read
+  receipts, SMS when the phone can't do RCS.
 - **A post can be just a file**, such as a PDF: `post` and
   `POST /v1/spaces/{id}/posts` take `files` without a title and name the
   post after the first file.
 - **`Idempotency-Key` on REST posts and comments**, so a mail rule or
   other program can retry a timeout without posting twice.
+- **Files sent in pieces may be up to 25 MB** (`file_limit_mb`, changed
+  without a restart), apart from the request limit (`upload_limit_mb`,
+  4 MB), so ordinary mail attachments get through.
 - **Refused uploads carry `code`** (`file_disguised`,
   `file_hash_mismatch`, `file_too_large`…), which doesn't change.
 

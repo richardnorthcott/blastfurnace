@@ -112,6 +112,9 @@ pub const BOT_HANDLE: &str = "furnace";
 pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(SCHEMA)?;
     s.conn().execute_batch(crate::anchor::SCHEMA)?;
+    s.conn().execute_batch(crate::mfa::SCHEMA)?;
+    s.conn().execute_batch(crate::passkey::SCHEMA)?;
+    s.conn().execute_batch(crate::quotas::SCHEMA)?;
     s.conn().execute_batch(crate::chat::SCHEMA)?;
     s.conn().execute_batch(&crate::everyday::schema())?;
     s.conn().execute_batch(crate::scheduled::SCHEMA)?;
@@ -132,6 +135,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
     s.conn().execute_batch(crate::forge_heat::SCHEMA)?;
+    s.conn().execute_batch(crate::coderabbit::SCHEMA)?;
     s.conn().execute_batch(crate::forge_flow::SCHEMA)?;
     s.conn().execute_batch(crate::forge_queue::SCHEMA)?;
     s.conn().execute_batch(crate::forge_gitcafe::SCHEMA)?;

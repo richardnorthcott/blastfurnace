@@ -273,7 +273,7 @@ pub const INLINE_VIDEO: &[&str] = &["video/mp4", "video/quicktime", "video/webm"
 /// The most an upload may grow to: the larger of the upload limit and
 /// the video limit (which file it is is known only when it finishes).
 fn total_limit(s: &Store) -> u64 {
-    (crate::admin::upload_limit_bytes(s) as u64).max(crate::admin::video_limit_bytes(s))
+    crate::admin::file_limit_bytes(s).max(crate::admin::video_limit_bytes(s))
 }
 
 /// An open upload as it stands.
@@ -324,6 +324,7 @@ fn upload_open(srv: &Shared, account: &str) -> Result<String> {
             n < MAX_UPLOADS,
             "slow down: you have {n} uploads open; finish or cancel one"
         );
+        crate::quotas::check_storage(s, account, 0)?;
         let waiting: i64 = s.conn().query_row(
             "SELECT coalesce((SELECT sum(size) FROM srv_att_uploads WHERE account = ?1), 0)
                   + coalesce((SELECT sum(f.size) FROM srv_att_files f WHERE f.uploader = ?1 AND f.held = 0
@@ -547,6 +548,10 @@ pub struct Finish {
     pub name: String,
     #[serde(default)]
     pub mime: Option<String>,
+    /// Sent in one request (`?name=`): held to `upload_limit_mb`, not the
+    /// larger limit for files sent in pieces.
+    #[serde(skip)]
+    pub one_request: bool,
 }
 
 /// Writes a blob: chunks of [`CHUNK`] bytes, each sealed with the blob key.
@@ -807,6 +812,7 @@ pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Res
         Ok((owner, size, pieces, disk, unwrap(s, id, &wrapped)?))
     })?;
     ensure!(owner == account, "not found: no such upload");
+    srv.with_store(|s| crate::quotas::check_storage(s, account, size as i64))?;
 
     let blobs = dir(srv).join("blobs");
     make_dir(&blobs)?;
@@ -874,7 +880,11 @@ pub fn upload_finish(srv: &Shared, account: &str, id: &str, req: &Finish) -> Res
     // Videos go up to the video limit, everything else the upload limit.
     let (upload_limit, video_limit) = srv.with_store(|s| {
         Ok((
-            crate::admin::upload_limit_bytes(s) as u64,
+            if req.one_request {
+                crate::admin::upload_limit_bytes(s) as u64
+            } else {
+                crate::admin::file_limit_bytes(s)
+            },
             crate::admin::video_limit_bytes(s),
         ))
     })?;
@@ -2049,7 +2059,17 @@ async fn upload_route(
                 // No hash given: the server's own, read back from the upload.
                 None => upload_sha256(&s2, &account, &id)?,
             };
-            let mut out = upload_finish(&s2, &account, &id, &Finish { sha256, name, mime })?;
+            let mut out = upload_finish(
+                &s2,
+                &account,
+                &id,
+                &Finish {
+                    sha256,
+                    name,
+                    mime,
+                    one_request: true,
+                },
+            )?;
             let base = s2.config.public_url.trim_end_matches('/').to_string();
             out["url"] = json!(format!(
                 "{base}/v1/files/{}",
