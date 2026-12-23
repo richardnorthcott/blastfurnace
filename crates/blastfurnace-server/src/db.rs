@@ -215,6 +215,9 @@ pub fn migrate(s: &Store) -> Result<()> {
         // A person's own calendar link (calendar.personal): only they see it.
         ("srv_cal_feeds", "private", "INTEGER NOT NULL DEFAULT 0"),
         ("srv_cal_feeds", "person", "TEXT"),
+        // Why a workflow was turned off by the server, and when.
+        ("srv_workflows", "paused_reason", "TEXT"),
+        ("srv_workflows", "paused_at", "INTEGER"),
     ]
     .iter()
     .chain(crate::onboarding::invites::COLUMNS)

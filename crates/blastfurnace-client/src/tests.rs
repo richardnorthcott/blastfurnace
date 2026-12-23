@@ -6246,3 +6246,174 @@ fn coderabbit_review_sends_the_tools_findings() {
     );
     assert!(e.to_string().contains("git checkout"), "{e}");
 }
+
+/// A workflow acts on its owner's say. Whoever saves it becomes its owner,
+/// and it is turned off before it acts once its owner can no longer manage
+/// the space; the space's admins hear from @furnace.
+#[test]
+fn workflows_act_only_for_an_owner_who_still_runs_the_space() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    // The first account is the server's admin, who may run any space.
+    let root = client(&dir, "root");
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&root, "root"), (&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
+        );
+    }
+    let space = |c: &Client, name: &str| {
+        let id = ok(
+            c,
+            json!({"action": "create_space", "name": name, "kind": "closed"}),
+        )["space"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ok(
+            c,
+            json!({"action": "add_member", "space": id, "handle": "furnace", "role": "agent"}),
+        );
+        id
+    };
+    let a = space(&aiko, "Shop floor");
+    let b = space(&ken, "Board");
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": a, "handle": "ken", "role": "admin"}),
+    );
+    // Ken runs both spaces; his workflow in A may post into B.
+    let step = |sp: &str| json!({"trigger": {"on": "manual"}, "steps": [{"do": "create_post", "space": sp, "title": "From the shop floor"}]});
+    let wf = ok(
+        &ken,
+        json!({"action": "workflow_save", "space": a, "name": "Report", "workflow": step(&b)}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = ok(&ken, json!({"action": "workflow_run", "id": wf}));
+    assert_eq!(r["ok"], true, "{r}");
+    // Aiko runs only A. Editing Ken's workflow makes it hers, so it can't
+    // reach into B on Ken's say.
+    ok(
+        &aiko,
+        json!({"action": "workflow_save", "id": wf, "space": a, "name": "Report", "workflow": step(&b)}),
+    );
+    let r = ok(&aiko, json!({"action": "workflow_run", "id": wf}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r.to_string().contains("doesn't run that space"), "{r}");
+    ok(&ken, json!({"action": "sync"}));
+    let board = ok(&ken, json!({"action": "feed", "space": b}));
+    assert_eq!(
+        board.to_string().matches("From the shop floor").count(),
+        1,
+        "only Ken's own run reached the board: {board}"
+    );
+
+    // Ken saves it again (his once more), then loses admin in A: it turns
+    // off before acting, and Aiko hears why.
+    ok(
+        &ken,
+        json!({"action": "workflow_save", "id": wf, "space": a, "name": "Report", "workflow": step(&a)}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": a, "handle": "ken", "role": "member"}),
+    );
+    let r = ok(&aiko, json!({"action": "workflow_run", "id": wf}));
+    assert_eq!(r["turned_off"], true, "{r}");
+    let list = ok(&aiko, json!({"action": "workflows", "space": a}));
+    assert_eq!(list[0]["enabled"], false, "{list}");
+    assert_eq!(list[0]["paused_reason"], "author_cannot_manage", "{list}");
+    assert_eq!(list[0]["author"]["handle"], "ken", "{list}");
+    let runs = ok(&aiko, json!({"action": "workflow_runs", "id": wf}));
+    assert!(
+        runs.to_string().contains("can no longer manage the space"),
+        "{runs}"
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let floor = ok(&aiko, json!({"action": "feed", "space": a}));
+    assert!(
+        !floor.to_string().contains("From the shop floor"),
+        "{floor}"
+    );
+    let mut told = false;
+    for _ in 0..40 {
+        ok(&aiko, json!({"action": "sync"}));
+        let f = ok(&aiko, json!({"action": "feed"}));
+        if f.to_string().contains("was turned off") {
+            told = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(told, "Aiko heard from @furnace");
+    // Aiko can take it over by saving it.
+    ok(
+        &aiko,
+        json!({"action": "workflow_save", "id": wf, "space": a, "name": "Report", "workflow": step(&a)}),
+    );
+    let r = ok(&aiko, json!({"action": "workflow_run", "id": wf}));
+    assert_eq!(r["ok"], true, "{r}");
+}
+
+/// A workflow with no post in its event (a schedule, a run by hand) starts
+/// one for the agent it asks, rather than failing with "no post".
+#[test]
+fn ask_agent_starts_a_post_when_there_is_none() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let scout = client(&dir, "scout");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &scout,
+        json!({"action": "register", "server": url, "handle": "scout", "name": "Scout", "password": "an agent's long password", "agent": true}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Ops", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (h, role) in [("furnace", "agent"), ("scout", "agent")] {
+        ok(
+            &aiko,
+            json!({"action": "add_member", "space": space, "handle": h, "role": role}),
+        );
+    }
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "offer_node", "name": "Aiko's Mac", "runners": []}),
+    );
+    let wf = ok(
+        &aiko,
+        json!({"action": "workflow_save", "space": space, "name": "Morning summary",
+               "workflow": {"trigger": {"on": "manual"}, "steps": [{"do": "ask_agent", "agent": "scout", "prompt": "summarise yesterday", "title": "Morning summary"}]}}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = ok(&aiko, json!({"action": "workflow_run", "id": wf}));
+    assert_eq!(r["ok"], true, "{r}");
+    ok(&aiko, json!({"action": "sync"}));
+    let feed = ok(&aiko, json!({"action": "feed", "space": space}));
+    let post = feed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"] == "Morning summary")
+        .unwrap_or_else(|| panic!("{feed}"));
+    let tree = ok(&aiko, json!({"action": "tree", "post": post["id"]}));
+    assert!(
+        tree.to_string().contains("@scout summarise yesterday"),
+        "{tree}"
+    );
+}

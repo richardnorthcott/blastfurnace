@@ -217,10 +217,55 @@ impl Workflow {
     }
 }
 
+/// Whether a schedule is due now. A daily one that hasn't run yet first
+/// runs at its next time after it was saved, not at once when today's
+/// time has already gone.
+fn schedule_due(tr: &Trigger, last: Option<i64>, saved: i64, now: i64) -> bool {
+    match (&tr.every_minutes, &tr.at) {
+        (Some(m), _) => last.is_none_or(|l| now - l >= *m as i64 * 60_000),
+        (None, Some(t)) => {
+            let mins = hhmm(t).unwrap_or(0);
+            let today = now - now.rem_euclid(86_400_000) + mins * 60_000;
+            now >= today && last.unwrap_or(saved) < today
+        }
+        _ => false,
+    }
+}
+
 fn hhmm(t: &str) -> Option<i64> {
     let (h, m) = t.split_once(':')?;
     let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+}
+
+/// Why a workflow's owner may no longer have it act for them, if so.
+fn owner_lapsed(s: &Store, space: &str, owner: &str) -> Result<Option<String>> {
+    let who: String = s
+        .conn()
+        .query_row("SELECT handle FROM accounts WHERE id = ?1", [owner], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .map(|h: String| format!("@{h}"))
+        .unwrap_or_else(|| "Its owner".into());
+    let off: bool = s
+        .conn()
+        .query_row(
+            "SELECT disabled FROM srv_accounts WHERE id = ?1",
+            [owner],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .is_none_or(|d| d != 0);
+    if off {
+        return Ok(Some(format!("{who}'s account is turned off or gone")));
+    }
+    if !can_manage(s, space, owner)? {
+        return Ok(Some(format!(
+            "{who}, who owns it, can no longer manage the space"
+        )));
+    }
+    Ok(None)
 }
 
 fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
@@ -278,8 +323,10 @@ pub fn save(
                 .context("not found")?;
             ensure!(sp == space, "a workflow stays in its space");
             s.conn().execute(
-                "UPDATE srv_workflows SET name = ?2, json = ?3, enabled = ?4, updated_at = ?5 WHERE id = ?1",
-                params![id, name, serde_json::to_string(w)?, enabled, now],
+                // Whoever saves it owns it from now on: it acts on their
+                // say, and stops when they can no longer manage the space.
+                "UPDATE srv_workflows SET name = ?2, json = ?3, enabled = ?4, updated_at = ?5, created_by = ?6, paused_reason = NULL, paused_at = NULL WHERE id = ?1",
+                params![id, name, serde_json::to_string(w)?, enabled, now, actor],
             )?;
             id.to_string()
         }
@@ -337,7 +384,22 @@ pub fn list(s: &Store, viewer: &str, space: Option<&str>) -> Result<Value> {
     let mut out = vec![];
     for (id, sp, spn, name, j, en, up, last, secret, failed) in rows {
         let admin = can_manage(s, &sp, viewer)?;
+        let (by, reason, paused_at): (String, Option<String>, Option<i64>) = s.conn().query_row(
+            "SELECT created_by, paused_reason, paused_at FROM srv_workflows WHERE id = ?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let author = s
+            .conn()
+            .query_row(
+                "SELECT handle, name FROM accounts WHERE id = ?1",
+                [&by],
+                |r| Ok(json!({"id": by, "handle": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?})),
+            )
+            .optional()?
+            .unwrap_or_else(|| json!({"id": by}));
         out.push(json!({
+            "author": author, "paused_reason": reason, "paused_at": paused_at,
             "id": id, "space": sp, "space_name": spn, "name": name, "workflow": serde_json::from_str::<Value>(&j)?, "enabled": en,
             "updated_at": up, "last_run_at": last, "failed_today": failed, "can_edit": admin,
             "hook_secret": if admin { Some(secret) } else { None },
@@ -797,7 +859,6 @@ impl Server {
                     Ok("task made".into())
                 }
                 "ask_agent" => {
-                    let post = post_of(ev).context("no post to work on")?;
                     let handle = f("agent").trim_start_matches('@').to_string();
                     let (agent, node) = self.with_store(|s| {
                             let a = s.account_by_handle(&handle)?.context("no such agent")?;
@@ -812,6 +873,35 @@ impl Server {
                     let comment = new_id("c");
                     let prompt =
                         self.with_store(|s| Ok(crate::guard::outbound(s, &f("prompt"))))?;
+                    // With no post in the event (a schedule, a webhook), the
+                    // workflow starts one for the agent to work in.
+                    let post = match post_of(ev) {
+                        Some(p) => p,
+                        None => {
+                            let p = new_id("p");
+                            let title = match f("title") {
+                                t if t.trim().is_empty() => row.name.clone(),
+                                t => t,
+                            };
+                            let title =
+                                self.with_store(|s| Ok(crate::guard::outbound(s, &title)))?;
+                            self.with_store(|s| {
+                                self.wf_apply(
+                                    s,
+                                    &row.space,
+                                    Op::PostCreate {
+                                        post: p.clone(),
+                                        title,
+                                        body: String::new(),
+                                        post_type: PostType::Request,
+                                        no_bump: false,
+                                        card: None,
+                                    },
+                                )
+                            })?;
+                            p
+                        }
+                    };
                     self.with_store(|s| {
                         self.wf_apply(
                             s,
@@ -884,6 +974,13 @@ impl Server {
     }
 
     fn fire(self: &Shared, row: &Row, trigger: &str, ev: &Value) -> Result<Value> {
+        // A workflow acts on its owner's say: when they can no longer
+        // manage the space (demoted, removed, account turned off), it is
+        // turned off before it does anything, and the space's admins hear.
+        if let Some(why) = self.with_store(|s| owner_lapsed(s, &row.space, &row.created_by))? {
+            self.stop_lapsed(row, trigger, &why)?;
+            return Ok(json!({ "skipped": why, "turned_off": true }));
+        }
         let recent: i64 = self.with_store(|s| {
             Ok(s.conn().query_row(
                 "SELECT count(*) FROM srv_workflow_runs WHERE workflow = ?1 AND at > ?2",
@@ -905,6 +1002,53 @@ impl Server {
         })?;
         self.notify_pub();
         Ok(json!({ "ok": ok, "log": log }))
+    }
+
+    fn stop_lapsed(self: &Shared, row: &Row, trigger: &str, why: &str) -> Result<()> {
+        let log = json!([{ "step": "owner", "ok": false, "error": why }]);
+        self.with_store(|s| {
+            let changed = s.conn().execute(
+                "UPDATE srv_workflows SET enabled = 0, updated_at = ?2, paused_reason = 'author_cannot_manage', paused_at = ?2 WHERE id = ?1 AND enabled = 1",
+                params![row.id, now_ms()],
+            )?;
+            s.conn().execute(
+                "INSERT INTO srv_workflow_runs(id, workflow, at, trigger, ok, log) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                params![new_id("wr"), row.id, now_ms(), trigger, serde_json::to_string(&log)?],
+            )?;
+            if changed == 0 {
+                return Ok(());
+            }
+            db::audit(s, &row.created_by, "workflow_owner_lapsed", &format!("{} {}", row.id, row.name))?;
+            let admins: Vec<String> = s
+                .conn()
+                .prepare("SELECT account FROM members WHERE space = ?1 AND role IN ('owner', 'admin')")?
+                .query_map([&row.space], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            let space: String = s
+                .conn()
+                .query_row("SELECT name FROM spaces WHERE id = ?1", [&row.space], |r| r.get(0))
+                .unwrap_or_default();
+            for a in admins.iter().filter(|a| **a != self.bot.account) {
+                let dm = self.bot_dm(s, a)?;
+                self.wf_apply(
+                    s,
+                    &dm,
+                    blastfurnace_proto::Op::PostCreate {
+                        post: new_id("p"),
+                        title: format!("Workflow \"{}\" in {space} was turned off", row.name),
+                        body: format!(
+                            "{why}, so it no longer runs on their say. An admin of the space can look it over and save it again to run it as themselves."
+                        ),
+                        post_type: blastfurnace_proto::PostType::Discussion,
+                        no_bump: false,
+                        card: None,
+                    },
+                )?;
+            }
+            Ok(())
+        })?;
+        self.notify_pub();
+        Ok(())
     }
 
     /// Looks at new events and fires matching workflows.
@@ -990,22 +1134,14 @@ impl Server {
         let flows = self.with_store(|s| enabled(s, None, "schedule"))?;
         let now = now_ms();
         for row in flows {
-            let last: Option<i64> = self.with_store(|s| {
+            let (last, saved): (Option<i64>, i64) = self.with_store(|s| {
                 Ok(s.conn().query_row(
-                    "SELECT last_run_at FROM srv_workflows WHERE id = ?1",
+                    "SELECT last_run_at, updated_at FROM srv_workflows WHERE id = ?1",
                     [&row.id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )?)
             })?;
-            let due = match (&row.w.trigger.every_minutes, &row.w.trigger.at) {
-                (Some(m), _) => last.is_none_or(|l| now - l >= *m as i64 * 60_000),
-                (None, Some(t)) => {
-                    let mins = hhmm(t).unwrap_or(0);
-                    let today = now - now.rem_euclid(86_400_000) + mins * 60_000;
-                    now >= today && last.is_none_or(|l| l < today)
-                }
-                _ => false,
-            };
+            let due = schedule_due(&row.w.trigger, last, saved, now);
             if due {
                 let ev = self.with_store(|s| {
                     let name: String = s
@@ -1234,7 +1370,7 @@ fn preview(
             }
         }
         "ask_agent" => {
-            let p = post()?;
+            let p = post().unwrap_or_else(|_| "a new post".into());
             let handle = f("agent").trim_start_matches('@').to_string();
             let a = s.account_by_handle(&handle)?.context("no such agent")?;
             ensure!(a.agent, "@{handle} isn't an agent");
@@ -1583,6 +1719,26 @@ async fn hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daily_schedule_waits_for_its_next_time() {
+        let tr: Trigger = serde_json::from_value(json!({"on": "schedule", "at": "00:00"})).unwrap();
+        let day = 86_400_000;
+        let midnight = 20_000 * day;
+        // Saved at 09:00 UTC, after today's 00:00: not today.
+        let saved = midnight + 9 * 3_600_000;
+        assert!(!schedule_due(&tr, None, saved, saved + 60_000));
+        // Tomorrow's 00:00 comes: due, then not again that day.
+        assert!(schedule_due(&tr, None, saved, midnight + day + 1));
+        assert!(!schedule_due(&tr, Some(midnight + day + 1), saved, midnight + day + 3_600_000));
+        // Saved before today's time: due today.
+        let tr9: Trigger = serde_json::from_value(json!({"on": "schedule", "at": "09:00"})).unwrap();
+        assert!(schedule_due(&tr9, None, midnight + 3_600_000, midnight + 9 * 3_600_000 + 1));
+        // Every N minutes is unchanged: the first run is at once.
+        let every: Trigger = serde_json::from_value(json!({"on": "schedule", "every_minutes": 30})).unwrap();
+        assert!(schedule_due(&every, None, saved, saved));
+        assert!(!schedule_due(&every, Some(saved), saved, saved + 29 * 60_000));
+    }
 
     #[test]
     fn conditions_and_templates() {
