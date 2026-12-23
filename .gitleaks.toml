@@ -8,5 +8,5 @@ useDefault = true
 
 [allowlist]
 description = "Fake secrets in tests"
-paths = ['''crates/(blastfurnace|smithy)-proto/src/firewall\.rs''', '''docs/spec/vectors\.json''']
+paths = ['''crates/(blastfurnace|smithy)-proto/src/firewall\.rs''', '''docs/spec/vectors(-[0-9.]+)?\.json''']
 regexes = ['''s3cr3tSigningSecret0123456789ab''', '''8f742231b10e8888abcd99yyyzzz85a5''', '''AKIAIOSFODNN7EXAMPL[A-Z]''']
