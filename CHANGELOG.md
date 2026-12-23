@@ -7,6 +7,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Automatic web certificates: the server looks again when a renewal or a
+  retry is due, not only every 10 minutes, so a certificate that lives
+  less than about 15 minutes (as a test authority's may) no longer runs
+  out between looks. Found trying 1.0.0 against Pebble.
+
 ## [1.0.0] - 2026-12-26
 
 Blastfurnace 1.0 is the first stable release of the protocol. The event

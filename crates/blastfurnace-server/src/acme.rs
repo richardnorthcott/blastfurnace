@@ -136,6 +136,18 @@ impl State {
         !same || self.renew_at().is_none_or(|t| now >= t)
     }
 
+    /// How long to sleep before looking again: `every`, or less when the
+    /// renewal or the next retry comes sooner (a short-lived certificate
+    /// then doesn't run out between looks). At least 5 seconds.
+    pub fn sleep_for(&self, now: i64, every: Duration) -> Duration {
+        let every_ms = every.as_millis() as i64;
+        let next = match self.next_attempt {
+            Some(t) => t,
+            None => self.renew_at().unwrap_or(now + every_ms),
+        };
+        Duration::from_millis((next - now).clamp(5_000, every_ms) as u64)
+    }
+
     /// After a failed attempt: 1, 2, 4 … hours, at most 12.
     pub fn failed(&mut self, error: String, now: i64) {
         self.failures += 1;
@@ -480,7 +492,11 @@ pub fn spawn(srv: Shared, cfg: Config, live: Arc<Reloading>) {
         tokio::time::sleep(Duration::from_secs(5)).await;
         loop {
             let _ = tick(&srv, &cfg, &live).await;
-            tokio::time::sleep(LOOK_EVERY).await;
+            let wait = srv
+                .with_store(|s| state(s))
+                .map(|st| st.sleep_for(now_ms(), LOOK_EVERY))
+                .unwrap_or(LOOK_EVERY);
+            tokio::time::sleep(wait).await;
         }
     });
 }
@@ -488,6 +504,28 @@ pub fn spawn(srv: Shared, cfg: Config, live: Arc<Reloading>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A short-lived certificate is looked at when it's due, not 10
+    /// minutes later; a retry waits for its time; never a busy loop.
+    #[test]
+    fn looks_again_when_due() {
+        let every = Duration::from_secs(600);
+        let now = 1_000_000_000;
+        let mut st = State {
+            not_before: Some(now),
+            not_after: Some(now + 300_000),
+            ..Default::default()
+        };
+        assert_eq!(st.sleep_for(now, every), Duration::from_secs(200));
+        assert_eq!(st.sleep_for(now + 199_000, every), Duration::from_secs(5));
+        st.not_after = Some(now + 90 * DAY);
+        assert_eq!(st.sleep_for(now, every), every);
+        st.next_attempt = Some(now + 30_000);
+        assert_eq!(st.sleep_for(now, every), Duration::from_secs(30));
+        st.next_attempt = Some(now + HOUR);
+        assert_eq!(st.sleep_for(now, every), every);
+        assert_eq!(State::default().sleep_for(now, every), every);
+    }
 
     #[test]
     fn names_are_checked() {
