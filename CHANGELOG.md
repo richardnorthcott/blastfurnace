@@ -7,16 +7,6 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
-### Added
-- **Automatic web certificates**: `serve --https-listen 0.0.0.0:443
-  --acme-domain NAME --acme-agree-tos` gets a certificate from Let's
-  Encrypt (or another ACME authority, `--acme-directory`), proving the
-  name with TLS-ALPN-01 on the HTTPS port, keeps it in the encrypted
-  database and renews it two thirds into its life without a restart.
-  Server admins hear from @furnace when a renewal fails;
-  `GET /v1/admin/certificate` shows where it stands. Off unless asked
-  for. See `docs/RUNNING.md`.
-
 ## [1.0.0] - 2026-12-26
 
 Blastfurnace 1.0 is the first stable release of the protocol. The event
@@ -37,6 +27,14 @@ their receipts. Encrypted spaces are a preview in 1.0 (OpenMLS is still a
 release candidate, and the outside security review is in progress).
 
 ### Added
+- **Automatic web certificates**: `serve --https-listen 0.0.0.0:443
+  --acme-domain NAME --acme-agree-tos` gets a certificate from Let's
+  Encrypt (or another ACME authority, `--acme-directory`), proving the
+  name with TLS-ALPN-01 on the HTTPS port, keeps it in the encrypted
+  database and renews it two thirds into its life without a restart.
+  Server admins hear from @furnace when a renewal fails;
+  `GET /v1/admin/certificate` shows where it stands. Off unless asked
+  for. See `docs/RUNNING.md`.
 - Each release's test vectors are frozen (`docs/spec/vectors-X.Y.Z.json`,
   from 0.9.8) and checked by every test run, and a server database
   written by 0.5.0 is opened by today's server in every test run.
