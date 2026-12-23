@@ -20,6 +20,7 @@ item.
 | `GET /v1/admin/logs/segments[?path=]` | `admin.logs` | encrypted (PLE1) segments, or one opened (audited) |
 | `GET`/`POST /v1/admin/keys`, `DELETE /v1/admin/keys/{id}` | `admin.keys` | admin keys |
 | `GET /v1/admin/audit`, `GET`/`PUT /v1/admin/anchor` | | as before; the anchor command is only set on the server's machine |
+| `GET /v1/admin/certificate` | | the web certificate the server keeps itself (`--acme-domain`): `{on, domains, directory, names, issuer, not_before, not_after, renew_at, renewed_at, last_attempt, last_error, next_attempt, serving: issued\|stand-in}`, or `{on: false}` |
 | `GET`/`PUT /v1/admin/firewall`, `GET /v1/admin/ai/providers` | | the prompt firewall and the AI provider list, reachable with an admin key |
 
 Settings marked `restart` are saved in the encrypted database and used at
