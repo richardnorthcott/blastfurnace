@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Everyday chat conveniences kept by the server, outside the event log:
-//! pins (`pins`), saved items (`saved`), custom status, presence and do
+//! pins (`pins`), personal pins (`pins.mine`), saved items (`saved`), custom status, presence and do
 //! not disturb (`status`), user groups for `@team` mentions
 //! (`usergroups`), and keyword notifications (`keywords`).
 //!
@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS srv_pins(
     by_account TEXT NOT NULL,
     at INTEGER NOT NULL,
     PRIMARY KEY(space, target)
+);
+CREATE TABLE IF NOT EXISTS srv_my_pins(
+    account TEXT NOT NULL,
+    target TEXT NOT NULL,
+    post TEXT NOT NULL,
+    space TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(account, target)
 );
 CREATE TABLE IF NOT EXISTS srv_saved(
     account TEXT NOT NULL,
@@ -84,6 +92,8 @@ CREATE TABLE IF NOT EXISTS srv_keywords(
 pub const SPACE_WIDE: &[&str] = &["here", "channel", "everyone"];
 /// Pins in one space, at most.
 const MAX_PINS: i64 = 100;
+/// Personal pins per person, at most.
+const MAX_MY_PINS: i64 = 200;
 /// Saved items per person, at most.
 const MAX_SAVED: i64 = 2_000;
 /// Keywords per person, at most.
@@ -234,6 +244,74 @@ pub fn pins(s: &Store, account: &str, space: &str) -> Result<Value> {
         v["target"] = json!(target);
         v["post"] = json!(post);
         v["pinned_by"] = json!(by);
+        v["pinned_at"] = json!(at);
+        out.push(v);
+    }
+    Ok(json!(out))
+}
+
+// MARK: personal pins
+
+/// Pins or unpins a post or comment for `account` alone (feature
+/// `pins.mine`). Anyone who can read it may; nobody else sees the pin.
+pub fn pin_mine(s: &Store, account: &str, target: &str, on: bool) -> Result<Value> {
+    if !on {
+        s.conn().execute(
+            "DELETE FROM srv_my_pins WHERE account = ?1 AND target = ?2",
+            params![account, target],
+        )?;
+        let space = target_of(s, target)?.map(|t| t.0);
+        return Ok(json!({"space": space, "target": target, "pinned": false, "mine": true}));
+    }
+    let (space, post) = visible(s, account, target)?;
+    let n: i64 = s.conn().query_row(
+        "SELECT count(*) FROM srv_my_pins WHERE account = ?1",
+        [account],
+        |r| r.get(0),
+    )?;
+    let exists = s
+        .conn()
+        .prepare("SELECT 1 FROM srv_my_pins WHERE account = ?1 AND target = ?2")?
+        .exists(params![account, target])?;
+    ensure!(
+        exists || n < MAX_MY_PINS,
+        "invalid: you have {MAX_MY_PINS} pins of your own; unpin one first"
+    );
+    s.conn().execute(
+        "INSERT OR IGNORE INTO srv_my_pins(account, target, post, space, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![account, target, post, space, now_ms()],
+    )?;
+    Ok(json!({"space": space, "target": target, "pinned": true, "mine": true}))
+}
+
+/// `account`'s own pins, newest first, in one space or all of them. A pin
+/// on something the person can no longer read (deleted, or they left or
+/// were removed from its space) is left out, so its title and snippet
+/// never show; it comes back if they can read it again.
+pub fn my_pins(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
+    let rows: Vec<(String, String, String, i64)> = s
+        .conn()
+        .prepare(
+            "SELECT target, post, space, at FROM srv_my_pins WHERE account = ?1 AND (?2 IS NULL OR space = ?2)
+             ORDER BY at DESC, target",
+        )?
+        .query_map(params![account, space], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for (target, post, _pinned_in, at) in rows {
+        // Where it is now (a post can move), and whether they may read it.
+        let Some((now_space, _)) = target_of(s, &target)? else {
+            continue;
+        };
+        if s.role(&now_space, account)?.is_none() {
+            continue;
+        }
+        let mut v = glance(s, &target)?;
+        v["target"] = json!(target);
+        v["post"] = json!(post);
+        v["space"] = json!(now_space);
         v["pinned_at"] = json!(at);
         out.push(v);
     }
@@ -816,6 +894,15 @@ struct PinReq {
     target: String,
     #[serde(default = "yes")]
     on: bool,
+    /// A pin only this person sees (feature `pins.mine`).
+    #[serde(default)]
+    mine: bool,
+}
+
+#[derive(Deserialize)]
+struct MyPinsQ {
+    #[serde(default)]
+    space: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -861,7 +948,30 @@ struct KeywordsReq {
 async fn pin_route(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<PinReq>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| pin(s, &a.account, &b.target, b.on))).await?,
+        blocking(move || {
+            srv.with_store(|s| {
+                if b.mine {
+                    pin_mine(s, &a.account, &b.target, b.on)
+                } else {
+                    pin(s, &a.account, &b.target, b.on)
+                }
+            })
+        })
+        .await?,
+    ))
+}
+
+async fn my_pins_route(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<MyPinsQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || {
+            srv.with_store(|s| my_pins(s, &a.account, q.space.as_deref().filter(|x| !x.is_empty())))
+        })
+        .await?,
     ))
 }
 
@@ -990,6 +1100,7 @@ async fn mine_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/v1/pins", post(pin_route))
+        .route("/v1/pins/mine", get(my_pins_route))
         .route("/v1/spaces/{id}/pins", get(pins_route))
         .route("/v1/saved", get(saved_route).post(save_route))
         .route("/v1/status", get(status_get).put(status_put))

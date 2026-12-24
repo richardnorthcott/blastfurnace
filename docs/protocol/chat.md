@@ -162,6 +162,21 @@ usual prefixes (`forbidden:`, `not found:`, `invalid:`).
 | `POST /v1/pins {target, on?}` | pin (default) or unpin a post or comment; members and above (not guests or agents) → `{space, target, pinned}` |
 | `GET /v1/spaces/{id}/pins` | members → `[{target, post, kind: post\|comment, title, snippet, author, pinned_by, pinned_at}]`, newest first; deleted ones drop out |
 
+**Personal pins** (`pins.mine`). Posts and comments a person pins for
+themself alone, at most 200, kept per account so they show on every device.
+Anyone who can read a post or comment may pin it this way, guests and
+agents too; nobody else sees the pin, and the space's own pins don't change.
+A personal pin on something its owner can no longer read (deleted, or
+they left or were removed from its space) is left out of the list, so its
+title and snippet don't show; it comes back if they can read it again.
+
+| Route | |
+|---|---|
+| `POST /v1/pins {target, on?, mine: true}` | pin (default) or unpin for yourself → `{space, target, pinned, mine: true}` |
+| `GET /v1/pins/mine?space=` | your own pins, in `space` or in every space when it's left out → `[{target, post, kind, title, snippet, author, space, pinned_at}]`, newest first |
+
+`is:pinned` and `has:pin` in search mean the space's pins.
+
 **Saved items** (`saved`). Your own bookmarks of posts and comments you
 can see, at most 2,000, with a note and a done mark.
 

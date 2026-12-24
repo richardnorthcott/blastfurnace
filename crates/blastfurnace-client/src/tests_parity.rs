@@ -656,3 +656,114 @@ fn a_discord_export_becomes_spaces_posts_and_pins_once() {
     pv["action"] = json!("smelter_preview");
     assert_eq!(ok(&aiko, pv)["counts"]["already_imported"], 3);
 }
+
+#[test]
+fn personal_pins_are_yours_on_every_device_and_vanish_with_access() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, ken, mia, sp) = team(&url, &dir);
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": sp, "title": "Roadmap", "body": "What ships when"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = ok(&aiko, json!({"action": "create_space", "name": "design"}))["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": other, "handle": "ken"}),
+    );
+    let sketch = ok(
+        &aiko,
+        json!({"action": "post", "space": other, "title": "Sketches", "body": "First drafts"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&ken, json!({"action": "sync"}));
+
+    // Ken pins both for himself; the space's own pins don't change.
+    let r = ok(&ken, json!({"action": "pin", "target": post, "mine": true}));
+    assert_eq!(r["mine"], true, "{r}");
+    assert_eq!(r["space"], sp.as_str());
+    ok(
+        &ken,
+        json!({"action": "pin", "target": sketch, "mine": true}),
+    );
+    assert_eq!(ok(&ken, json!({"action": "pins", "space": sp})), json!([]));
+    assert_eq!(
+        ok(&aiko, json!({"action": "pins", "mine": true})),
+        json!([]),
+        "Aiko doesn't see Ken's pins"
+    );
+
+    // Every space, newest first; or one space.
+    let all = ok(&ken, json!({"action": "pins", "mine": true}));
+    let all = all.as_array().unwrap();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[0]["target"], sketch.as_str());
+    assert_eq!(all[0]["space"], other.as_str());
+    assert_eq!(all[1]["title"], "Roadmap");
+    assert_eq!(all[1]["kind"], "post");
+    assert!(all[1]["pinned_at"].is_i64());
+    let one = ok(&ken, json!({"action": "pins", "mine": true, "space": sp}));
+    assert_eq!(one.as_array().unwrap().len(), 1, "{one}");
+
+    // They follow him to another device.
+    let laptop = client(&dir, "ken-laptop");
+    ok(
+        &laptop,
+        json!({"action": "sign_in", "server": url, "handle": "ken", "password": "correct horse battery"}),
+    );
+    assert_eq!(
+        ok(&laptop, json!({"action": "pins", "mine": true}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Not on what you can't read.
+    err(&mia, json!({"action": "pin", "target": post, "mine": true}));
+
+    // Removed from the space: the pin stops showing its title and snippet.
+    ok(
+        &aiko,
+        json!({"action": "remove_member", "space": other, "handle": "ken"}),
+    );
+    let left = ok(&ken, json!({"action": "pins", "mine": true}));
+    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
+    assert!(!left.to_string().contains("Sketches"), "{left}");
+    assert_eq!(
+        ok(
+            &ken,
+            json!({"action": "pins", "mine": true, "space": other})
+        ),
+        json!([])
+    );
+    // Back in, it shows again.
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": other, "handle": "ken"}),
+    );
+    assert_eq!(
+        ok(&ken, json!({"action": "pins", "mine": true}))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Unpinned.
+    ok(
+        &laptop,
+        json!({"action": "pin", "target": post, "on": false, "mine": true}),
+    );
+    let rest = ok(&ken, json!({"action": "pins", "mine": true}));
+    assert_eq!(rest.as_array().unwrap().len(), 1, "{rest}");
+    assert_eq!(rest[0]["target"], sketch.as_str());
+}

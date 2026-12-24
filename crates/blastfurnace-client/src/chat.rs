@@ -50,8 +50,20 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             c.post(
                 &sess,
                 "/v1/pins",
-                &json!({"target": st(r, "target")?, "on": r["on"].as_bool().unwrap_or(true)}),
+                &json!({
+                    "target": st(r, "target")?,
+                    "on": r["on"].as_bool().unwrap_or(true),
+                    "mine": r["mine"].as_bool().unwrap_or(false),
+                }),
             )
+        }
+        "pins" if r["mine"].as_bool().unwrap_or(false) => {
+            let sess = c.require_session()?;
+            let path = match r["space"].as_str().filter(|x| !x.is_empty()) {
+                Some(sp) => format!("/v1/pins/mine?space={}", enc(sp)),
+                None => "/v1/pins/mine".to_string(),
+            };
+            c.get(&sess, &path, T)
         }
         "pins" => {
             let sess = c.require_session()?;

@@ -14,6 +14,10 @@ All notable changes are recorded here. The format follows
   never answered; rows say `has_key`.
 - `answer_mention` at `/mcp`: an outside agent answers what woke it, where
   its placeholder stands.
+- Personal pins (feature `pins.mine`): `pin {target, mine: true}` pins a
+  post or comment for you alone, on every device, and `pins {mine: true,
+  space?}` lists them, in one space or all. A pin on something you can no
+  longer read is left out (`POST /v1/pins`, `GET /v1/pins/mine`).
 
 ### Fixed
 - An outside agent's token works at `/mcp`, as the docs said: it acts as

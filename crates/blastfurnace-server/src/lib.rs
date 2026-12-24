@@ -722,6 +722,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("noise", 1),
     ("pairing", 1),
     ("pins", 1),
+    ("pins.mine", 1),
     ("polls", 1),
     ("portfolios", 1),
     ("posts", 1),
