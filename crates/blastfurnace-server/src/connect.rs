@@ -538,6 +538,7 @@ fn access_of(s: &Store, id: &str) -> Result<Access> {
             Ok(Access {
                 space: r.get(0)?,
                 grants: grants_of(&r.get::<_, String>(1)?),
+                only: None,
             })
         },
     )?)
@@ -851,9 +852,20 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
     else {
         return unauthorized(&srv);
     };
+    // An outside agent's own token: it acts as its bot (`apps::mcp_access`).
+    let agent = tok
+        .starts_with(crate::apps::APP_TOKEN_PREFIX)
+        .then(|| tok.clone());
     let s2 = srv.clone();
     let found = blocking(move || {
         s2.with_store(|s| {
+            if tok.starts_with(crate::apps::APP_TOKEN_PREFIX) {
+                let Some((id, client, access)) = crate::apps::mcp_access(&s2, s, &tok)? else {
+                    return Ok(None);
+                };
+                crate::desk::limit(&format!("am:{id}"), 120, 60_000)?;
+                return Ok(Some((client, access)));
+            }
             let id: Option<String> = s
                 .conn()
                 .query_row(
@@ -874,11 +886,11 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
         Ok(Some(x)) => x,
         Ok(None) => return unauthorized(&srv),
         Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.1})),
-            )
-                .into_response()
+            let code = match e.0 {
+                StatusCode::TOO_MANY_REQUESTS => e.0,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            return (code, Json(json!({"error": e.1}))).into_response();
         }
     };
     let msg: Value = match serde_json::from_str(&body) {
@@ -888,6 +900,7 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
                 .into_response()
         }
     };
+    let s2 = srv.clone();
     let out = tokio::task::spawn_blocking(move || {
         let calls = |m: &Value| m["method"] == "tools/call";
         let any_call = match &msg {
@@ -897,7 +910,10 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
         if any_call {
             let _ = client.call(&json!({"action": "sync"}));
         }
-        let handle = |m: &Value| blastfurnace_client::mcp::handle(&client, m, &access);
+        let handle = |m: &Value| match &agent {
+            Some(tok) => agent_handle(&s2, tok, &client, m, &access),
+            None => blastfurnace_client::mcp::handle(&client, m, &access),
+        };
         let out = match &msg {
             Value::Array(a) => {
                 let r: Vec<Value> = a.iter().filter_map(handle).collect();
@@ -917,6 +933,40 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
         Some(v) => Json(v).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
+}
+
+/// One message from an outside agent: the usual tools, and one to answer
+/// what woke it.
+fn agent_handle(
+    srv: &Shared,
+    tok: &str,
+    client: &Client,
+    m: &Value,
+    access: &Access,
+) -> Option<Value> {
+    use crate::apps::{answer_over_mcp, answer_tool, ANSWER_TOOL};
+    let can_post = access
+        .only
+        .as_ref()
+        .is_none_or(|o| o.contains(&Cap::PublishMessages));
+    if can_post && m["method"] == "tools/call" && m["params"]["name"] == ANSWER_TOOL {
+        let id = m.get("id").cloned()?;
+        let r = answer_over_mcp(srv, tok, &m["params"]["arguments"]);
+        srv.notify_pub();
+        let (text, bad) = match r {
+            Ok(v) => (v.to_string(), false),
+            Err(e) => (e.to_string(), true),
+        };
+        return Some(json!({"jsonrpc": "2.0", "id": id,
+            "result": {"content": [{"type": "text", "text": text}], "isError": bad}}));
+    }
+    let mut out = blastfurnace_client::mcp::handle(client, m, access)?;
+    if can_post && m["method"] == "tools/list" {
+        if let Some(t) = out["result"]["tools"].as_array_mut() {
+            t.insert(0, answer_tool());
+        }
+    }
+    Some(out)
 }
 
 async fn mcp_get() -> Response {

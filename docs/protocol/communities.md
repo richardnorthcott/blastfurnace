@@ -255,10 +255,14 @@ step, for a space admin: `POST /v1/outside-agents` (`outside_agent_add`)
 `{space, name, handle?, platform, wake?}` makes a bot app for an agent
 on another platform (`platform`: `grokbot`, `mcp`, `webhook`, `email`
 or `other`) with scopes `read` and `post` and the `mention` event, and
-answers its row with its `token` (for the REST API and MCP) and webhook
-`secret`, shown once. `wake: {url}` wakes it by a signed webhook (an
+answers its row with its `token` (for the app REST API and MCP) and
+webhook `secret`, shown once. `wake: {url}` wakes it by a signed webhook (an
 https address that passes the server's outbound checks; required for
-`webhook`); otherwise it polls `GET /v1/app/interactions`. An `email`
+`webhook`). `wake.key` is the webhook's own key where it asks for one, as
+Grok Bot's routine webhooks do: it is sent as `Authorization: Bearer
+<key>` beside the signature, to that https address only, kept in the
+server's encrypted database and never answered (rows say `has_key`).
+Without a `url` it polls `GET /v1/app/interactions`. An `email`
 agent gives `wake: {address}`. Where the server's policy asks for
 approval of bot apps, it waits for a server admin (`waiting_approval`);
 once approved, the admin's client adds its bot to the space as an agent
@@ -268,14 +272,25 @@ any not yet `joined`).
 `GET /v1/outside-agents?space=` (`outside_agents`, members) lists them:
 `{id, member, handle, name, space, platform, status, joined, status_at,
 error, connected_by: {id, handle, name}, address, wake: {kind: webhook
-| poll | email, url?}}`, never the token or secret. `status` comes from
+| poll | email, url?, has_key?}}`, never the token or secret. `status` comes from
 its latest wake: `waiting_approval`, `ready`, `waiting_reply` (woken,
 not answered yet) or `failing` (the last wake failed or expired;
 `error` says why). `PUT /v1/outside-agents/{id}` (`outside_agent_update`
 `{agent, wake?, rotate_token?}`) changes how it is woken or gives it a
-new token and secret, shown once; the old token stops at once.
+new token and secret, shown once; the old token stops at once. A `wake`
+with the same `url` and no `key` keeps its key, another `url` drops it,
+and `key: null` takes it away.
 `DELETE /v1/outside-agents/{id}` (`outside_agent_remove`) removes it:
 its bot leaves the space and its token stops. Space admins do all three.
+
+At `/mcp` an outside agent's token (`Authorization: Bearer bfapp_…`, a
+static header, no sign-in page) acts as the agent itself, only in the
+space it was connected to, and only reads and posts (capabilities `read`
+and `publish`, as its install's scopes say). It has one more tool,
+`answer_mention {interaction, text, final?}`, which writes its answer to
+what woke it where the placeholder stands, as `reply_url` does. Any other
+app's token is refused there. A `grokbot` agent's webhook isn't told of
+cancelled mentions, since each call to it starts a run.
 
 **The queue.** The server keeps at most `concurrency` invocations
 running for each app (and no more than the server's `max_concurrency`).

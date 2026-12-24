@@ -44,6 +44,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use blastfurnace_client::capability::Cap;
 use blastfurnace_client::Client;
 use blastfurnace_engine::Store;
 use blastfurnace_proto::apps::{self, Command, Manifest};
@@ -177,18 +178,34 @@ pub async fn send_signed(
     body: &Value,
     lan: &crate::outbound::Lan,
 ) -> Result<u16> {
+    send_signed_as(url, secret, None, body, lan).await
+}
+
+/// [`send_signed`], also signed in with the receiver's own key
+/// (`Authorization: Bearer`), for a webhook that asks for one.
+async fn send_signed_as(
+    url: &str,
+    secret: &str,
+    bearer: Option<&str>,
+    body: &Value,
+    lan: &crate::outbound::Lan,
+) -> Result<u16> {
     let text = body.to_string();
     let ts = (now_ms() / 1000).to_string();
     let mut m = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
     m.update(format!("{ts}.{text}").as_bytes());
     let sig = format!("sha256={}", hex::encode(m.finalize().into_bytes()));
+    let mut headers = vec![
+        ("content-type", "application/json".to_string()),
+        ("x-blastfurnace-timestamp", ts),
+        ("x-blastfurnace-signature", sig),
+    ];
+    if let Some(k) = bearer {
+        headers.push(("authorization", format!("Bearer {k}")));
+    }
     crate::outbound::post(
         url,
-        &[
-            ("content-type", "application/json".into()),
-            ("x-blastfurnace-timestamp", ts),
-            ("x-blastfurnace-signature", sig),
-        ],
+        &headers,
         text.into_bytes(),
         Duration::from_secs(10),
         lan,
@@ -1089,6 +1106,9 @@ enum Effect {
         inv: String,
         url: String,
         secret: String,
+        /// The receiver's own key, for an outside agent whose webhook
+        /// asks for one.
+        bearer: Option<String>,
         body: Value,
         notice: bool,
     },
@@ -1322,6 +1342,7 @@ fn pump(srv: &crate::Server, s: &Store, app: &str) -> Result<Vec<Effect>> {
     let a = get_app(s, app)?;
     if a.manifest.delivery.mode == "webhook" && a.state == "active" {
         let cap = a.manifest.concurrency().min(max_concurrency(srv, s)?) as i64;
+        let bearer = crate::outside::wake_key(s, app)?;
         while running(s, app)? < cap {
             let Some(p) = take_next(srv, s, &a)? else {
                 break;
@@ -1335,6 +1356,7 @@ fn pump(srv: &crate::Server, s: &Store, app: &str) -> Result<Vec<Effect>> {
                 inv,
                 url: a.manifest.delivery.url.clone().unwrap_or_default(),
                 secret: a.secret.clone(),
+                bearer: bearer.clone(),
                 body: p,
                 notice: false,
             });
@@ -1371,6 +1393,7 @@ fn run_effects(srv: &Shared, fx: Vec<Effect>) {
                 inv,
                 url,
                 secret,
+                bearer,
                 body,
                 notice,
             } => {
@@ -1380,22 +1403,33 @@ fn run_effects(srv: &Shared, fx: Vec<Effect>) {
                         let lan = srv
                             .with_store(|s| Ok(crate::outbound::Lan::of(s)))
                             .unwrap_or_default();
-                        let mut ok = false;
+                        let mut failed = Some("it couldn't be reached".to_string());
                         for attempt in 0..2 {
                             if attempt > 0 {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                             }
-                            if let Ok(st) = send_signed(&url, &secret, &body, &lan).await {
-                                if (200..300).contains(&st) {
-                                    ok = true;
-                                    break;
-                                }
+                            failed =
+                                match send_signed_as(&url, &secret, bearer.as_deref(), &body, &lan)
+                                    .await
+                                {
+                                    Ok(st) if (200..300).contains(&st) => None,
+                                    Ok(st @ (401 | 403)) if bearer.is_some() => {
+                                        Some(format!("its webhook refused the wake key ({st})"))
+                                    }
+                                    Ok(st @ (401 | 403)) => {
+                                        Some(format!("its webhook asks for a key ({st})"))
+                                    }
+                                    Ok(st) => Some(format!("its webhook answered {st}")),
+                                    Err(_) => Some("it couldn't be reached".into()),
+                                };
+                            if failed.is_none() {
+                                break;
                             }
                         }
-                        if !ok && !notice {
+                        if let (Some(why), false) = (failed, notice) {
                             let s2 = srv.clone();
                             let _ = blocking(move || {
-                                let fx = s2.with_store(|s| delivery_failed(&s2, s, &inv))?;
+                                let fx = s2.with_store(|s| delivery_failed(&s2, s, &inv, &why))?;
                                 run_effects(&s2, fx);
                                 Ok(())
                             })
@@ -1408,7 +1442,7 @@ fn run_effects(srv: &Shared, fx: Vec<Effect>) {
     }
 }
 
-fn delivery_failed(srv: &crate::Server, s: &Store, inv: &str) -> Result<Vec<Effect>> {
+fn delivery_failed(srv: &crate::Server, s: &Store, inv: &str, why: &str) -> Result<Vec<Effect>> {
     let app: Option<String> = s
         .conn()
         .query_row(
@@ -1419,8 +1453,8 @@ fn delivery_failed(srv: &crate::Server, s: &Store, inv: &str) -> Result<Vec<Effe
         .optional()?;
     let Some(app) = app else { return Ok(vec![]) };
     s.conn().execute(
-        "UPDATE srv_app_invocations SET state = 'failed', error = 'delivery failed', finished_at = ?2 WHERE id = ?1",
-        params![inv, now_ms()],
+        "UPDATE srv_app_invocations SET state = 'failed', error = ?3, finished_at = ?2 WHERE id = ?1",
+        params![inv, now_ms(), format!("delivery failed: {why}")],
     )?;
     refund_inv(s, inv)?;
     let mut fx = vec![Effect::Edit {
@@ -1922,7 +1956,10 @@ fn cancel(srv: &crate::Server, s: &Store, actor: &str, id: &str) -> Result<(Valu
         text: format!("Cancelled by @{who}."),
     }];
     let a = get_app(s, &app)?;
-    if dispatched.is_some() && a.manifest.delivery.mode == "webhook" {
+    if dispatched.is_some()
+        && a.manifest.delivery.mode == "webhook"
+        && crate::outside::hears_cancels(s, &a.id)?
+    {
         s.conn().execute(
             "UPDATE srv_app_invocations SET cancel_sent = 1 WHERE id = ?1",
             [id],
@@ -1931,6 +1968,7 @@ fn cancel(srv: &crate::Server, s: &Store, actor: &str, id: &str) -> Result<(Valu
             inv: id.into(),
             url: a.manifest.delivery.url.clone().unwrap_or_default(),
             secret: a.secret.clone(),
+            bearer: crate::outside::wake_key(s, &a.id)?,
             body: json!({"type": "cancel", "id": id, "app": {"id": a.id, "handle": a.handle}}),
             notice: true,
         });
@@ -1997,6 +2035,73 @@ async fn app_auth(srv: &Shared, h: &HeaderMap) -> Result<App, ApiError> {
         })
 }
 
+/// What an outside agent's token opens at `/mcp`: its own client (it acts
+/// as its bot, never as whoever connected it), and reading and posting in
+/// the one space it was connected to. `None` for any other token, app or
+/// not, and while it waits for approval or hasn't joined.
+pub(crate) fn mcp_access(
+    srv: &crate::Server,
+    s: &Store,
+    tok: &str,
+) -> Result<Option<(String, Arc<Client>, blastfurnace_client::mcp::Access)>> {
+    let Some(a) = app_by_token(s, tok)?.filter(|a| a.state == "active") else {
+        return Ok(None);
+    };
+    let Some(space) = crate::outside::space_of(s, &a.id)? else {
+        return Ok(None);
+    };
+    let Some(i) = install_of(s, &a.id, &space)? else {
+        return Ok(None);
+    };
+    let mut only = vec![];
+    if i.scopes.iter().any(|x| x == "read") {
+        only.push(Cap::ReadMessages);
+    }
+    if i.scopes.iter().any(|x| x == "post") {
+        only.push(Cap::PublishMessages);
+    }
+    let access = blastfurnace_client::mcp::Access {
+        space: Some(space),
+        only: Some(only),
+        ..Default::default()
+    };
+    Ok(Some((a.id.clone(), app_client(srv, s, &a)?, access)))
+}
+
+/// The tool an outside agent has at `/mcp` beside the usual ones: answering
+/// what woke it, where its placeholder stands.
+pub(crate) fn answer_tool() -> Value {
+    json!({
+        "name": ANSWER_TOOL,
+        "description": "Answer the mention or message that woke you: writes your answer in its thread, in place of \"Working on it…\". `interaction` is the `id` you were woken with. Leave `final` out for the finished answer; `final: false` shows progress and keeps it open. It ends 15 minutes after you were woken.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "interaction": {"type": "string", "description": "the id in what woke you"},
+                "text": {"type": "string", "description": "the answer, in Markdown"},
+                "final": {"type": "boolean", "description": "false while still working; true (the default) finishes it"}
+            },
+            "required": ["interaction", "text"]
+        },
+        "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
+    })
+}
+
+pub(crate) const ANSWER_TOOL: &str = "answer_mention";
+
+/// Runs [`answer_tool`] with the agent's own token.
+pub(crate) fn answer_over_mcp(srv: &Shared, tok: &str, args: &Value) -> Result<Value> {
+    let id = args["interaction"]
+        .as_str()
+        .context("invalid: interaction is required")?;
+    let text = args["text"]
+        .as_str()
+        .filter(|t| !t.trim().is_empty())
+        .context("invalid: text is required")?;
+    let fin = args["final"].as_bool().unwrap_or(true);
+    reply(srv, tok, id, &json!({"text": text, "final": fin}), false)
+}
+
 /// The account an app token uploads as: the app's bot.
 pub(crate) async fn upload_account(srv: &Shared, tok: &str) -> Result<String, ApiError> {
     let t = tok.to_string();
@@ -2023,12 +2128,14 @@ pub async fn tokens_only_where_allowed(req: Request, next: Next) -> Response {
         let ok = match p.as_slice() {
             ["", "v1", "interactions", _, ..] => true,
             ["", "v1", "app", ..] | ["", "v1", "files", "uploads", ..] => app,
+            // Outside agents only: `connect` refuses any other app's token.
+            ["", "mcp"] => app,
             _ => false,
         };
         if !ok {
             return (
                 StatusCode::FORBIDDEN,
-                Json(json!({"error": "forbidden: app tokens reach /v1/app…, /v1/interactions… and the upload routes only"})),
+                Json(json!({"error": "forbidden: app tokens reach /v1/app…, /v1/interactions…, the upload routes and (an outside agent's) /mcp only"})),
             )
                 .into_response();
         }
