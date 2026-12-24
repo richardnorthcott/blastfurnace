@@ -15,6 +15,9 @@ All notable changes are recorded here. The format follows
   someone who also runs another space and have it post there as @furnace.
   Saving now makes the editor the author, and every run checks again (see
   below). Servers running 1.0.0 should update.
+- serde_bencode 0.2.5 (RUSTSEC-2026-0715: deeply nested bencode could
+  overflow the stack). Used only by the Signpost DHT, which is off by
+  default.
 
 ### Added
 - **Automatic routing** (`routing`): off unless a space's admins turn it
