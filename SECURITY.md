@@ -30,12 +30,13 @@ If you don't hear back in time, write again; mail does get lost.
 
 ## Supported versions
 
-Until 1.0, only the latest release and `main` get security fixes. After
-1.0, the latest minor version of each supported major version does.
+The latest minor version of each supported major version gets security
+fixes, and so does `main`. 0.x releases no longer do: update to 1.x.
 
 | Version | Supported |
 | --- | --- |
-| latest 0.x release | yes |
+| latest 1.x release | yes |
+| 0.x | no |
 | `main` | yes |
 | older | no |
 

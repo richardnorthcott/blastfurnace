@@ -4,10 +4,11 @@ Blastfurnace has no release dates: each version ships when it is ready.
 What's planned can change; follow the issues labelled `roadmap` for the
 latest.
 
-## 1.0: the protocol, the server and the CLI
+## 1.0: the protocol, the server and the CLI (released)
 
-1.0 is the first version whose protocol and HTTP API we promise to keep
-compatible. Before it:
+1.0.0 came out on 23 December 2026, and 1.0.1 on 24 December. It is the
+first version whose protocol and HTTP API we promise to keep compatible.
+It brought:
 
 - The protocol specification as its own versioned document, with a
   conformance suite any client or server can run.

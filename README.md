@@ -12,9 +12,11 @@ shares, the reference server, the client core and the `blastfurnace` command lin
 client. Smithy is Enfour's app for it; any app
 can be built on the client core here.
 
-> **Status: pre-release (0.x).** The protocol and the HTTP API can still
-> change between versions. Don't run it for anything you can't afford to
-> lose yet. See [ROADMAP.md](ROADMAP.md) for what 1.0 will hold.
+> **Status: 1.0.** The protocol and the HTTP API are stable: 1.x servers
+> and apps keep working together, and changes within 1.x only add. Some
+> features are still marked preview, such as end-to-end encrypted spaces.
+> See [CHANGELOG.md](CHANGELOG.md) for each release and
+> [ROADMAP.md](ROADMAP.md) for what comes next.
 
 ## What is here
 

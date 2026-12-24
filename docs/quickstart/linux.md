@@ -184,6 +184,6 @@ sudo systemctl restart blastfurnace
 ```
 
 Rebuild the WebAssembly too (`scripts/build-web.sh`, then install it as
-in step 1). The server updates its database when it starts. Before 1.0 a
-new version can change the protocol or the HTTP API; read
+in step 1). The server updates its database when it starts. Within 1.x a new version
+only adds to the protocol and the HTTP API; read
 [CHANGELOG.md](../../CHANGELOG.md) before upgrading.

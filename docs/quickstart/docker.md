@@ -124,5 +124,6 @@ git pull && docker compose up -d --build
 ```
 
 The data stays in the volume, and the server updates its database when
-it starts. Before 1.0 a new version can change the protocol or the HTTP
-API; read [CHANGELOG.md](../../CHANGELOG.md) before upgrading.
+it starts. Within 1.x a new version
+only adds to the protocol and the HTTP API; read
+[CHANGELOG.md](../../CHANGELOG.md) before upgrading.
