@@ -363,7 +363,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -453,7 +453,7 @@ dependencies = [
  "blastfurnace-wasm",
  "encoding_rs",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "ignore",
  "libc",
  "mdns-sd",
@@ -485,7 +485,7 @@ dependencies = [
  "blastfurnace-proto",
  "blastfurnace-server",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
@@ -588,7 +588,7 @@ dependencies = [
  "ed25519-dalek",
  "encoding_rs",
  "hex",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "http-body",
  "hyper",
  "hyper-util",
