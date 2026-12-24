@@ -33,6 +33,15 @@ pub struct Access {
     pub space: Option<String>,
     /// What a person opened to it beyond the defaults.
     pub grants: Grants,
+    /// Only these capabilities, even of the defaults (an outside agent's
+    /// token reads and posts, no more).
+    pub only: Option<Vec<Cap>>,
+}
+
+impl Access {
+    fn allow(&self, c: Cap) -> bool {
+        self.grants.allow(c) && self.only.as_ref().is_none_or(|o| o.contains(&c))
+    }
 }
 
 /// Whether the action only reads, for the tool's hint.
@@ -44,7 +53,7 @@ fn only_reads(caps: &[Cap]) -> bool {
 /// Why this connection may not send this request, if it may not.
 fn refusal(c: &Client, access: &Access, action: &str, req: &Value) -> Option<String> {
     for (cap, param) in capability::of_request(action, req) {
-        if access.grants.allow(cap) && !(cap.local() && c.is_server_side()) {
+        if access.allow(cap) && !(cap.local() && c.is_server_side()) {
             continue;
         }
         let what = match &param {
@@ -52,6 +61,11 @@ fn refusal(c: &Client, access: &Access, action: &str, req: &Value) -> Option<Str
             None => action.to_string(),
         };
         let words = cap.words();
+        if access.only.as_ref().is_some_and(|o| !o.contains(&cap)) {
+            return Some(format!(
+                "forbidden: {what} isn't open to this connection ({words})"
+            ));
+        }
         return Some(
             if c.is_server_side() && cap.permission() == Permission::Grant {
                 format!(
@@ -186,6 +200,7 @@ pub fn tools_for(scope: Option<&str>) -> Vec<Value> {
     tools_of(&Access {
         space: scope.map(str::to_string),
         grants: Grants::all(true),
+        only: None,
     })
 }
 
@@ -193,12 +208,12 @@ pub fn tools_for(scope: Option<&str>) -> Vec<Value> {
 pub fn tools_of(access: &Access) -> Vec<Value> {
     ACTIONS
         .iter()
-        .filter(|(_, _, caps)| caps.iter().all(|c| access.grants.allow(*c)))
+        .filter(|(_, _, caps)| caps.iter().all(|c| access.allow(*c)))
         .filter(|(a, about, _)| access.space.is_none() || in_scope(a, about))
         .map(|(a, about, caps)| {
             let mut input = schema(about);
             for (_, p, cap) in capability::PARAMS.iter().filter(|(n, _, _)| n == a) {
-                if !access.grants.allow(*cap) {
+                if !access.allow(*cap) {
                     if let Some(o) = input["properties"].as_object_mut() {
                         o.remove(*p);
                     }

@@ -1214,3 +1214,273 @@ fn outside_agents_are_connected_listed_and_removed() {
     let (st, _) = get(&url, "/v1/app/interactions?wait=0", &tok2);
     assert_eq!(st, 401);
 }
+
+/// Not a real key: what the stand-in for Grok's webhook accepts.
+const FAKE_KEY: &str = "crsr_fake_key_for_tests_only";
+
+/// A stand-in for a Grok Bot routine's webhook: 200 with a run id when the
+/// request carries `Authorization: Bearer <key>`, 401 otherwise, as xAI
+/// documents it. Hands on what it was sent either way.
+fn grok_stand_in() -> (String, mpsc::Receiver<(u16, Delivery)>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut headers, mut len, mut line) = (vec![], 0usize, String::new());
+            r.read_line(&mut line).unwrap();
+            loop {
+                line.clear();
+                if r.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.trim_end().split_once(':') {
+                    let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    if k == "content-length" {
+                        len = v.parse().unwrap();
+                    }
+                    headers.push((k, v));
+                }
+            }
+            let mut body = vec![0u8; len];
+            r.read_exact(&mut body).unwrap();
+            let good = headers
+                .iter()
+                .any(|(k, v)| k == "authorization" && *v == format!("Bearer {FAKE_KEY}"));
+            let (st, out) = if good {
+                (200, r#"{"success":true,"runUuid":"run-1"}"#)
+            } else {
+                (401, r#"{"code":"error","message":"Invalid API key"}"#)
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {st} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                out.len()
+            );
+            let _ = tx.send((st, (headers, String::from_utf8(body).unwrap())));
+        }
+    });
+    (format!("http://{addr}/automations/webhook/r1"), rx)
+}
+
+/// One MCP call with a static bearer token, as Grok's custom connectors send.
+fn mcp(url: &str, token: &str, method: &str, params: Value) -> (u16, Value) {
+    send(
+        url,
+        "/mcp",
+        token,
+        json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+    )
+}
+
+fn tool(url: &str, token: &str, name: &str, args: Value) -> Value {
+    let (st, v) = mcp(
+        url,
+        token,
+        "tools/call",
+        json!({"name": name, "arguments": args}),
+    );
+    assert_eq!(st, 200, "{v}");
+    v["result"].clone()
+}
+
+/// A Grok Bot routine, end to end against a stand-in: woken with its key,
+/// answering over MCP as itself, and nothing more than that.
+#[test]
+fn a_grok_bot_is_woken_with_its_key_and_answers_over_mcp() {
+    let (url, _sd) = start(true);
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = person(&dir, &url, "aiko");
+    let rin = person(&dir, &url, "rin");
+    let team = space(&aiko, "Team");
+    let other = space(&aiko, "Back office");
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": team, "handle": "rin"}),
+    );
+    ok(&rin, json!({"action": "sync"}));
+    let thread = post(&aiko, &team, "Launch plan");
+    let salaries = post(&aiko, &other, "Salaries");
+    let (hook, calls) = grok_stand_in();
+    let wait = Duration::from_secs(20);
+
+    // A key needs an address that keeps it private, and is one word.
+    for wake in [
+        json!({"key": FAKE_KEY}),
+        json!({"url": "http://hook.example.com/", "key": FAKE_KEY}),
+        json!({"url": hook, "key": "two words"}),
+    ] {
+        err(
+            &aiko,
+            json!({"action": "outside_agent_add", "space": team, "name": "Bad", "platform": "grokbot", "wake": wake}),
+        );
+    }
+
+    // Without the key, Grok refuses the call and the row says what to do.
+    let g = ok(
+        &aiko,
+        json!({"action": "outside_agent_add", "space": team, "name": "Grok Bot", "handle": "grok", "platform": "grokbot", "wake": {"url": hook}}),
+    );
+    let id = g["id"].as_str().unwrap().to_string();
+    let tok = g["token"].as_str().unwrap().to_string();
+    assert_eq!(g["wake"]["has_key"], false, "{g}");
+    let ask = |text: &str| {
+        ok(&rin, json!({"action": "sync"}));
+        ok(
+            &rin,
+            json!({"action": "comment", "post": thread, "body": text}),
+        );
+    };
+    let row = || ok(&aiko, json!({"action": "outside_agents", "space": team}))[0].clone();
+    ask("@grok are you there?");
+    assert_eq!(calls.recv_timeout(wait).unwrap().0, 401);
+    assert_eq!(calls.recv_timeout(wait).unwrap().0, 401);
+    let mut r = row();
+    for _ in 0..50 {
+        if r["status"] == "failing" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        r = row();
+    }
+    assert!(
+        r["error"].as_str().unwrap_or("").contains("asks for a key"),
+        "{r}"
+    );
+
+    // The key, pasted as the whole header Grok shows. Nobody reads it back.
+    let u = ok(
+        &aiko,
+        json!({"action": "outside_agent_update", "agent": id, "wake": {"url": hook, "key": format!("Authorization: Bearer {FAKE_KEY}")}}),
+    );
+    assert_eq!(u["wake"]["has_key"], true, "{u}");
+    assert!(!u.to_string().contains(FAKE_KEY), "{u}");
+    for v in [
+        row(),
+        ok(&aiko, json!({"action": "app", "app": id})),
+        ok(&aiko, json!({"action": "admin_audit"})),
+    ] {
+        assert!(!v.to_string().contains(FAKE_KEY), "{v}");
+    }
+    // The same address again keeps it.
+    let u = ok(
+        &aiko,
+        json!({"action": "outside_agent_update", "agent": id, "wake": {"url": hook}}),
+    );
+    assert_eq!(u["wake"]["has_key"], true, "{u}");
+
+    ask("@grok what's left before launch?");
+    let (st, (headers, body)) = calls.recv_timeout(wait).unwrap();
+    assert_eq!(st, 200, "{headers:?}");
+    assert!(headers.iter().any(|(k, _)| k == "x-blastfurnace-signature"));
+    assert!(!body.contains(FAKE_KEY));
+    let woke: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(woke["type"], "mention", "{woke}");
+
+    // The bot's side: its token alone, at /mcp.
+    let (st, v) = mcp(&url, &tok, "initialize", json!({}));
+    assert_eq!(st, 200, "{v}");
+    let (_, v) = mcp(&url, &tok, "tools/list", json!({}));
+    let names: Vec<&str> = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for n in ["answer_mention", "tree", "comment"] {
+        assert!(names.contains(&n), "{n} missing: {names:?}");
+    }
+    for n in ["memory_write", "library_write", "agent_start", "add_member"] {
+        assert!(!names.contains(&n), "{n} offered");
+    }
+    let r = tool(&url, &tok, "tree", json!({"post": thread}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(r.to_string().contains("before launch"), "{r}");
+    // Nothing outside its space, and nothing beyond reading and posting.
+    let r = tool(&url, &tok, "tree", json!({"post": salaries}));
+    assert_eq!(r["isError"], true, "{r}");
+    let r = tool(
+        &url,
+        &tok,
+        "post",
+        json!({"space": other, "title": "Hi", "body": "x"}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    let r = tool(&url, &tok, "mark_read", json!({"post": thread}));
+    assert_eq!(r["isError"], true, "{r}");
+
+    // Its answer takes the placeholder's place, by the bot, not a person.
+    let r = tool(
+        &url,
+        &tok,
+        "answer_mention",
+        json!({"interaction": woke["id"], "text": "The release notes."}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    let ph = woke["placeholder"]["comment"].as_str().unwrap();
+    assert!(comment_body(&rin, &thread, ph).contains("release notes"));
+    let t = ok(&rin, json!({"action": "tree", "post": thread}));
+    let c = find(&t, ph).unwrap();
+    assert_eq!(c["author"]["id"], g["member"], "{c}");
+    assert_eq!(row()["status"], "ready");
+    let r = tool(
+        &url,
+        &tok,
+        "answer_mention",
+        json!({"interaction": woke["id"], "text": "Again"}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    // A comment of its own through MCP is its too, and wakes nobody.
+    let r = tool(
+        &url,
+        &tok,
+        "comment",
+        json!({"post": thread, "body": "One more thing, @grok"}),
+    );
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(calls.recv_timeout(Duration::from_secs(4)).is_err());
+
+    // Cancelling doesn't start another Grok run.
+    ask("@grok and after that?");
+    let (_, (_, body)) = calls.recv_timeout(wait).unwrap();
+    let woke: Value = serde_json::from_str(&body).unwrap();
+    ok(
+        &rin,
+        json!({"action": "command_cancel", "invocation": woke["id"]}),
+    );
+    assert!(calls.recv_timeout(Duration::from_secs(4)).is_err());
+
+    // Another address drops the key: it never goes where it wasn't meant to.
+    let (elsewhere, theirs) = webhook_stand_in();
+    let u = ok(
+        &aiko,
+        json!({"action": "outside_agent_update", "agent": id, "wake": {"url": elsewhere}}),
+    );
+    assert_eq!(u["wake"]["has_key"], false, "{u}");
+    ask("@grok hello?");
+    let (headers, _) = theirs.recv_timeout(wait).unwrap();
+    assert!(!headers.iter().any(|(k, _)| k == "authorization"));
+
+    // A new token: the old one stops at /mcp too. So does an app's token
+    // that isn't an outside agent's, and a removed agent's.
+    let r = ok(
+        &aiko,
+        json!({"action": "outside_agent_update", "agent": id, "rotate_token": true}),
+    );
+    let tok2 = r["token"].as_str().unwrap().to_string();
+    assert_eq!(mcp(&url, &tok, "ping", json!({})).0, 401);
+    assert_eq!(mcp(&url, &tok2, "ping", json!({})).0, 200);
+    let kiln = ok(
+        &aiko,
+        json!({"action": "app_create", "manifest": kiln_manifest()}),
+    );
+    let ktok = kiln["token"].as_str().unwrap();
+    assert_eq!(mcp(&url, ktok, "ping", json!({})).0, 401);
+    ok(
+        &aiko,
+        json!({"action": "outside_agent_remove", "agent": id}),
+    );
+    assert_eq!(mcp(&url, &tok2, "ping", json!({})).0, 401);
+}

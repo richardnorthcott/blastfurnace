@@ -12,6 +12,11 @@
 //! `email` agents a waiting interaction it picks up by polling. What it
 //! writes back shows as comments by it.
 //!
+//! A platform whose webhooks ask for a key of their own (Grok Bot's
+//! routines do: `Authorization: Bearer`) gives it as `wake.key`. It is kept
+//! in the server's encrypted database, sent only to `wake.url`, and never
+//! answered: rows say only `wake.has_key`.
+//!
 //! A space admin connects one; it waits for a server admin's approval
 //! where the server asks for that for bot apps. Joining the space is the
 //! admin's client's part (it signs the agent in, then installs the app,
@@ -39,10 +44,91 @@ CREATE TABLE IF NOT EXISTS srv_outside_agents(
     wake TEXT NOT NULL,
     address TEXT,
     connected_by TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    wake_key TEXT
 );
 CREATE INDEX IF NOT EXISTS srv_outside_agents_space ON srv_outside_agents(space);
 "#;
+
+/// Adds what tables made before wake keys lack.
+pub(crate) fn upgrade(s: &Store) -> Result<()> {
+    let has: i64 = s.conn().query_row(
+        "SELECT count(*) FROM pragma_table_info('srv_outside_agents') WHERE name = 'wake_key'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has == 0 {
+        s.conn()
+            .execute_batch("ALTER TABLE srv_outside_agents ADD COLUMN wake_key TEXT")?;
+    }
+    Ok(())
+}
+
+/// The key an outside agent's webhook asks for, if it has one.
+pub(crate) fn wake_key(s: &Store, app: &str) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT wake_key FROM srv_outside_agents WHERE app = ?1",
+            [app],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The space an app was connected to as an outside agent.
+pub(crate) fn space_of(s: &Store, app: &str) -> Result<Option<String>> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT space FROM srv_outside_agents WHERE app = ?1",
+            [app],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Whether an app's webhook is told of cancelled mentions. Every call to a
+/// Grok Bot routine's webhook starts a run, so there one would only wake it
+/// again.
+pub(crate) fn hears_cancels(s: &Store, app: &str) -> Result<bool> {
+    let platform: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT platform FROM srv_outside_agents WHERE app = ?1",
+            [app],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(platform.as_deref() != Some("grokbot"))
+}
+
+/// Takes `key` out of `wake`, checked: the key itself, or the whole
+/// `Authorization: Bearer …` header it is often copied as.
+fn take_key(wake: &mut Value) -> Result<Option<String>> {
+    let Some(v) = wake.as_object_mut().and_then(|o| o.remove("key")) else {
+        return Ok(None);
+    };
+    if v.is_null() {
+        return Ok(None);
+    }
+    let mut k = v.as_str().context("invalid: wake.key is text")?.trim();
+    for p in ["authorization:", "bearer "] {
+        if k.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)) {
+            k = k[p.len()..].trim_start();
+        }
+    }
+    ensure!(
+        !k.is_empty() && k.len() <= 1000 && k.bytes().all(|b| b.is_ascii_graphic()),
+        "invalid: wake.key is the webhook's key, up to 1000 characters with no spaces"
+    );
+    let url = wake["url"].as_str().unwrap_or("");
+    ensure!(
+        url.starts_with("https://")
+            || (cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:")),
+        "invalid: wake.key goes with an https wake.url"
+    );
+    Ok(Some(k.to_string()))
+}
 
 /// The platforms an outside agent may be on.
 pub const PLATFORMS: &[&str] = &["grokbot", "mcp", "webhook", "email", "other"];
@@ -104,7 +190,8 @@ pub fn add(srv: &crate::Server, s: &Store, actor: &str, device: &str, b: &Value)
             .trim_matches('_')
             .to_string(),
     };
-    let wake = b.get("wake").cloned().unwrap_or(json!({}));
+    let mut wake = b.get("wake").cloned().unwrap_or(json!({}));
+    let key = take_key(&mut wake)?;
     let address = wake["address"].as_str().map(str::trim).map(str::to_string);
     if platform == "email" {
         let a = address.as_deref().unwrap_or("");
@@ -129,9 +216,9 @@ pub fn add(srv: &crate::Server, s: &Store, actor: &str, device: &str, b: &Value)
     )?;
     let app = made["app"]["id"].as_str().context("no app id")?.to_string();
     s.conn().execute(
-        "INSERT INTO srv_outside_agents(app, space, platform, wake, address, connected_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![app, space, platform, wake.to_string(), address, actor, now_ms()],
+        "INSERT INTO srv_outside_agents(app, space, platform, wake, address, connected_by, created_at, wake_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![app, space, platform, wake.to_string(), address, actor, now_ms(), key],
     )?;
     db::audit(
         s,
@@ -220,7 +307,7 @@ fn row(s: &Store, app: &str) -> Result<Value> {
     let wake: Value = serde_json::from_str(&wake).unwrap_or(json!({}));
     // The URL is the agent's own; the secret is never shown again.
     let wake_out = match wake["url"].as_str() {
-        Some(u) => json!({"kind": "webhook", "url": u}),
+        Some(u) => json!({"kind": "webhook", "url": u, "has_key": wake_key(s, app)?.is_some()}),
         None if platform == "email" => json!({"kind": "email"}),
         None => json!({"kind": "poll"}),
     };
@@ -274,18 +361,32 @@ fn owned(s: &Store, actor: &str, app: &str) -> Result<String> {
     Ok(space)
 }
 
-/// `outside_agent_update {agent, rotate_token?, wake?}`.
+/// `outside_agent_update {agent, rotate_token?, wake?}`. A `wake` with the
+/// same `url` and no `key` keeps the key it has; another `url` drops it, so
+/// a key never goes to an address it wasn't given for. `key: null` takes it
+/// away.
 pub fn update(srv: &crate::Server, s: &Store, actor: &str, app: &str, b: &Value) -> Result<Value> {
     owned(s, actor, app)?;
     let mut out = json!({});
     if let Some(wake) = b.get("wake") {
+        let mut wake = wake.clone();
+        let kept = wake.get("key").is_none();
+        let key = take_key(&mut wake)?;
+        let old: String = s.conn().query_row(
+            "SELECT wake FROM srv_outside_agents WHERE app = ?1",
+            [app],
+            |r| r.get(0),
+        )?;
+        let old: Value = serde_json::from_str(&old).unwrap_or(json!({}));
+        let same = wake["url"].is_string() && wake["url"] == old["url"];
+        let key = if kept && same { wake_key(s, app)? } else { key };
         let (name, handle, platform): (String, String, String) = s.conn().query_row(
             "SELECT a.name, a.handle, o.platform FROM srv_apps a JOIN srv_outside_agents o ON o.app = a.id
              WHERE a.id = ?1",
             [app],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let delivery = delivery_of(s, wake)?;
+        let delivery = delivery_of(s, &wake)?;
         apps::update(
             srv,
             s,
@@ -294,8 +395,8 @@ pub fn update(srv: &crate::Server, s: &Store, actor: &str, app: &str, b: &Value)
             &json!({"manifest": manifest(&name, &handle, &platform, delivery)}),
         )?;
         s.conn().execute(
-            "UPDATE srv_outside_agents SET wake = ?2, address = coalesce(?3, address) WHERE app = ?1",
-            params![app, wake.to_string(), wake["address"].as_str()],
+            "UPDATE srv_outside_agents SET wake = ?2, address = coalesce(?3, address), wake_key = ?4 WHERE app = ?1",
+            params![app, wake.to_string(), wake["address"].as_str(), key],
         )?;
     }
     if b["rotate_token"].as_bool().unwrap_or(false) {

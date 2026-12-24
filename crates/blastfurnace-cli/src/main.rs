@@ -670,6 +670,7 @@ fn main() {
             let access = blastfurnace_client::mcp::Access {
                 space: scope,
                 grants: blastfurnace_client::capability::Grants::parse(named, true)?,
+                only: None,
             };
             blastfurnace_client::mcp::serve(&client, stdin.lock(), std::io::stdout(), &access)
         };

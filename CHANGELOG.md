@@ -7,6 +7,22 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Outside agents can be woken by a webhook that asks for a key of its own
+  (`wake.key` in `outside_agent_add` and `outside_agent_update`), sent as
+  `Authorization: Bearer`. Grok Bot's routine webhooks need one. The key is
+  never answered; rows say `has_key`.
+- `answer_mention` at `/mcp`: an outside agent answers what woke it, where
+  its placeholder stands.
+
+### Fixed
+- An outside agent's token works at `/mcp`, as the docs said: it acts as
+  the agent, in its own space, and only reads and posts. Before, the server
+  refused it.
+- An app whose webhook fails says why (its key was refused, the status it
+  answered, or that it couldn't be reached).
+- Cancelling a mention no longer calls a Grok Bot routine again.
+
 ## [1.0.1] - 2026-12-24
 
 ### Security
