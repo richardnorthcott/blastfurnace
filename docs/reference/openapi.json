@@ -3895,6 +3895,68 @@
         },
         "type": "object"
       },
+      "routing.Message": {
+        "description": "A message routing may look at.",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "post",
+          "space",
+          "text"
+        ],
+        "type": "object"
+      },
+      "routing.PutRouting": {
+        "properties": {
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "space"
+        ],
+        "type": "object"
+      },
+      "routing.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
       "sandboxes.ChangeB": {
         "properties": {
           "content": {
@@ -5621,13 +5683,13 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 705 operations on 562 paths. Of 325 request bodies, 193 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 137 query extractors, 124 are typed. Answers are built with `json!`, so 441 of 628 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 708 operations on 564 paths. Of 326 request bodies, 195 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 139 query extractors, 126 are typed. Answers are built with `json!`, so 445 of 631 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
     },
     "title": "Blastfurnace reference server",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -18541,8 +18603,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "description": "Rust type `blastfurnace_proto::dht::Message`, not described here",
-                "x-blastfurnace-shape": "loose"
+                "$ref": "#/components/schemas/routing.Message"
               }
             }
           },
@@ -30892,6 +30953,173 @@
         "x-blastfurnace-handler": "floor::inbox"
       }
     },
+    "/v1/routing": {
+      "get": {
+        "externalDocs": {
+          "description": "Automatic routing (routing)",
+          "url": "../protocol/workflows.md#automatic-routing-routing"
+        },
+        "operationId": "get_v1_routing",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agents": {},
+                    "candidates": {},
+                    "mode": {},
+                    "model": {},
+                    "notice": {},
+                    "ready": {},
+                    "reason": {},
+                    "threshold": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "routing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "routing::get_settings"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Automatic routing (routing)",
+          "url": "../protocol/workflows.md#automatic-routing-routing"
+        },
+        "operationId": "put_v1_routing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/routing.PutRouting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agents": {},
+                    "mode": {},
+                    "threshold": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "routing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "routing::put_settings"
+      }
+    },
+    "/v1/routing/decisions": {
+      "get": {
+        "externalDocs": {
+          "description": "Automatic routing (routing)",
+          "url": "../protocol/workflows.md#automatic-routing-routing"
+        },
+        "operationId": "get_v1_routing_decisions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agent": {},
+                    "at": {},
+                    "comment": {},
+                    "confidence": {},
+                    "id": {},
+                    "outcome": {},
+                    "post": {},
+                    "run": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "routing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "routing::get_decisions"
+      }
+    },
     "/v1/runs": {
       "get": {
         "externalDocs": {
@@ -41328,8 +41556,13 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "properties": {
+                    "handle": {},
+                    "id": {},
+                    "name": {}
+                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "loose"
+                  "x-blastfurnace-shape": "keys"
                 }
               }
             },
@@ -42109,6 +42342,9 @@
     },
     {
       "name": "roles"
+    },
+    {
+      "name": "routing"
     },
     {
       "name": "sandboxes"

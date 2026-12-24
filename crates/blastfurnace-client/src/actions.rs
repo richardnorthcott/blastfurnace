@@ -324,6 +324,9 @@ pub const ACTIONS: &[Action] = &[
     ("workflow_runs", "{id}: the last 50 runs and what each step did", &[Cap::ReadMessages]),
     ("workflow_run", "{id, post?, input?}: run it now (space admins)", &[Cap::StartAgents]),
     ("workflow_simulate", "{id?, space?, workflow?, event?, post?}: try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins)", &[Cap::ReadMessages]),
+    ("routing_settings", "{space}: automatic routing in a space (feature routing): members get {mode}; space admins {mode: off|auto, threshold, agents, candidates: [{handle, name}], ready, reason?, model?, notice}", &[Cap::ReadMessages]),
+    ("routing_set", "{space, mode: off|auto, threshold?: 0..1 (0.6), agents?: [handle]}: space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space)", &[Cap::ManageSpace]),
+    ("routing_decisions", "{space}: the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked|none|timeout|error|limit|not_ready|no_node|refused}]", &[Cap::ReadMessages]),
     ("forms", "{space?}: intake forms in your spaces, with their links and how many responses; with a space, also its open posts (for a task form) and whether it's a Counter", &[Cap::ReadMessages]),
     ("form_create", "{space, title, description?, fields: [{id?, label, kind: short_text|long_text|choice|multi_choice|email|date|number|checkbox|file_link, required?, options?, help?}], target: {kind: task|post|ticket, post?, owner?, title?, ticket_kind?}, public?, open?, pow_bits?, confirmation?}: make an intake form (space admins); each response becomes a task on a post, a Request post or a Counter ticket, written by @furnace with a form_submission card", &[Cap::ManageSpace]),
     ("form_update", "{form, title?, description?, fields?, target?, public?, open?, pow_bits?, confirmation?}: change a form (space admins); open false stops responses", &[Cap::ManageSpace]),
@@ -2952,6 +2955,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             let input = r.get("input").cloned().unwrap_or_else(|| json!({"post": os(r, "post")}));
             c.post(&sess, &format!("/v1/workflows/{}", s(r, "id")?), &input)
+        }
+        "routing_settings" | "routing_decisions" => {
+            let sess = c.require_session()?;
+            let path = if action == "routing_settings" { "/v1/routing" } else { "/v1/routing/decisions" };
+            c.get(&sess, &format!("{path}?space={}", s(r, "space")?), std::time::Duration::from_secs(20))
+        }
+        "routing_set" => {
+            let sess = c.require_session()?;
+            c.put(&sess, "/v1/routing", &json!({"space": s(r, "space")?, "mode": s(r, "mode")?, "threshold": r.get("threshold").and_then(Value::as_f64), "agents": r.get("agents").filter(|v| !v.is_null())}))
         }
         "workflow_simulate" => {
             let sess = c.require_session()?;

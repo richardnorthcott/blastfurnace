@@ -1717,14 +1717,14 @@ These features are specified, for now, only in the protocol reference
 `forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
 `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
 `pins`, `portfolios`, `quotas`, `receipts`, `recurring`, `reminders`,
-`run.chat`, `saved`, `scheduled`, `scim`, `search`, `signin.code`,
-`signin.email`, `signin.mfa`, `signin.passkey`, `signin.sso`,
-`signup.git`, `slack`, `smelter`, `space_export`, `spend`, `sprints`,
-`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
+`routing`, `run.chat`, `saved`, `scheduled`, `scim`, `search`,
+`signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
+`signin.sso`, `signup.git`, `slack`, `smelter`, `space_export`, `spend`,
+`sprints`, `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
 `tasks.subtask_rules`, `tasks.triage`, `tasks.views`, `teams`,
 `terminals`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
 `unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
-`workflows.simulate` and `workload`.
+`workflows.owner_check`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

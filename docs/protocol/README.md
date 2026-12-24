@@ -125,4 +125,6 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 - [Intake forms and workflows](workflows.md)
   - [Intake forms (`forms`)](workflows.md#intake-forms-forms)
   - [Workflow triggers and simulating (`workflows.bellows`, `workflows.forms`, `workflows.simulate`)](workflows.md#workflow-triggers-and-simulating-workflowsbellows-workflowsforms-workflowssimulate)
+  - [Who a workflow acts for (`workflows.owner_check`)](workflows.md#who-a-workflow-acts-for-workflowsowner_check)
+  - [Automatic routing (`routing`)](workflows.md#automatic-routing-routing)
 <!-- generated:protocol-index end -->

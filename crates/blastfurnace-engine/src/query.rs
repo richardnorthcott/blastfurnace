@@ -255,6 +255,10 @@ pub struct RunRow {
     /// It hasn't started, and waits because its commission is stopped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// Started by automatic routing (feature `routing`): @furnace queued it
+    /// on someone else's message that tagged nobody.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub routed: bool,
 }
 
 /// A machine offering to run agents in a space.
@@ -1274,6 +1278,34 @@ impl Store {
             .collect()
     }
 
+    /// Whether @furnace started a run on a message it didn't write: what
+    /// automatic routing does (workflows' `ask_agent` asks in @furnace's own
+    /// words).
+    fn run_routed(&self, by: &str, request_comment: Option<&str>) -> Result<bool> {
+        let furnace: bool = self
+            .conn
+            .query_row(
+                "SELECT handle = 'furnace' AND agent = 1 FROM accounts WHERE id = ?1",
+                [by],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !furnace {
+            return Ok(false);
+        }
+        Ok(match request_comment {
+            None => true,
+            Some(c) => self
+                .conn
+                .query_row("SELECT author FROM comments WHERE id = ?1", [c], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?
+                .is_some_and(|a| a != by),
+        })
+    }
+
     fn run_rows(&self, filter: &str, arg: &str) -> Result<Vec<RunRow>> {
         let mut st = self.conn.prepare(&format!(
             "SELECT id, post, agent, state, steps, summary, request_comment, result_comment, requested_by, updated_at, node
@@ -1326,7 +1358,9 @@ impl Store {
                 )| {
                     let commission = self.run_commission(&id)?;
                     let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
+                    let routed = self.run_routed(&by, request_comment.as_deref())?;
                     Ok(RunRow {
+                        routed,
                         work: self.run_work(&id)?,
                         commission,
                         held,

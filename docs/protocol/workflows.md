@@ -82,3 +82,56 @@ empty one was tried). A step that would fail has `would_run: false` and
 match, have `would_run: false` and a `note`. Resolved text has passed the
 prompt firewall, as it would when sent.
 
+
+## Who a workflow acts for (`workflows.owner_check`)
+
+A workflow acts on its author's say. Its author is whoever last saved it:
+saving a changed workflow makes the person saving it the author. Before
+every run, whatever the trigger, the server checks that the author can
+still manage the space (its owner or an admin, or a server admin) and
+that their account is on. If not, the workflow is turned off before it
+does anything (`enabled: false`, `paused_reason: "author_cannot_manage"`,
+`paused_at`), the run is logged with the reason, and @furnace tells the
+space's admins. An admin who saves it again becomes its author and turns
+it back on. Steps that reach another space (`create_post` with `space`)
+need the author to manage that space too.
+
+`GET /v1/workflows` rows add `author: {id, handle, name}`,
+`paused_reason` (null or `"author_cannot_manage"`) and `paused_at`.
+
+Schedules: a daily one (`at`, UTC) that hasn't run yet first runs at its
+next time after it was saved, not at once when today's time has passed.
+`ask_agent` in an event with no post (a schedule, a webhook, a run by
+hand) starts a Request post titled with the step's `title`, or the
+workflow's name, and asks the agent there.
+
+## Automatic routing (`routing`)
+
+Off unless a space's admins turn it on. When it is on, a person's new
+post or comment that tags nobody (no `@handle` of an account, no `@here`,
+`@channel`, `@everyone` or `@all`) goes to the server's AI with up to 8
+earlier messages in its thread and the handle and name of each agent it
+may pick (the space's `agents`, or every agent in the space but
+@furnace). The AI names one agent, or none, with a confidence. Only a
+handle from that list is taken, and only at or above the space's
+`threshold` (default 0.6). Below it, when the AI takes more than 6
+seconds or fails, or after 60 decisions in an hour in the space, nobody
+is asked and nothing arrives late. An agent's message, @furnace's, a
+scheduled one and anything in an encrypted space are never looked at, so
+agents can't set each other off.
+
+A pick is one ordinary queued run on the message (its post, and its
+comment as `request_comment`), made by @furnace on a node taking work in
+the space, if the author and the agent are still in the space. Its
+`summary` starts `Chosen automatically`, so apps can say so and offer
+Stop.
+
+| Route | Who | |
+|---|---|---|
+| `GET /v1/routing?space=` | members get `{mode}`; space admins all | `{mode: off\|auto, threshold, agents, candidates: [{handle, name}], ready, reason?, model?, notice}` |
+| `PUT /v1/routing {space, mode, threshold?, agents?}` | space admins | `{mode, threshold, agents}`; `auto` is refused in encrypted spaces |
+| `GET /v1/routing/decisions?space=` | space admins | the last 100: `[{id, post, comment?, at, agent?, confidence?, run?, outcome: picked\|none\|timeout\|error\|limit\|not_ready\|no_node\|refused}]` |
+
+`notice` says that untagged messages go to the server's AI provider; show
+it where routing is turned on. Client actions: `routing_settings`,
+`routing_set`, `routing_decisions`.

@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 208 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 210 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -61,7 +61,7 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 114 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 115 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 12 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -296,6 +296,9 @@ don't edit by hand.
 | `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | read-only | no | yes |
 | `workflow_run` | `{id, post?, input?}` | run it now (space admins) | `agents` |  | yes | yes |
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
+| `routing_settings` | `{space}` | automatic routing in a space (feature routing): members get {mode}; space admins {mode: off\|auto, threshold, agents, candidates: [{handle, name}], ready, reason?, model?, notice} |  | read-only | yes | yes |
+| `routing_set` | `{space, mode: off\|auto, threshold?: 0..1 (0.6), agents?: [handle]}` | space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space) | `manage_space` |  | yes | yes |
+| `routing_decisions` | `{space}` | the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked\|none\|timeout\|error\|limit\|not_ready\|no_node\|refused}] |  | read-only | yes | yes |
 | `forms` | `{space?}` | intake forms in your spaces, with their links and how many responses; with a space, also its open posts (for a task form) and whether it's a Counter |  | read-only | yes | yes |
 | `form_create` | `{space, title, description?, fields: [{id?, label, kind: short_text\|long_text\|choice\|multi_choice\|email\|date\|number\|checkbox\|file_link, required?, options?, help?}], target: {kind: task\|post\|ticket, post?, owner?, title?, ticket_kind?}, public?, open?, pow_bits?, confirmation?}` | make an intake form (space admins); each response becomes a task on a post, a Request post or a Counter ticket, written by @furnace with a form_submission card | `manage_space` |  | yes | yes |
 | `form_update` | `{form, title?, description?, fields?, target?, public?, open?, pow_bits?, confirmation?}` | change a form (space admins); open false stops responses | `manage_space` |  | no | yes |

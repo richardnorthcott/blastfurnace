@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 # Client-side crates: GPL-3.0-or-later with the app store permission in
 # LICENSES/AdditionRef-Blastfurnace-app-store-exception.txt.
@@ -40,10 +40,10 @@ ml-dsa = "0.1.2"
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 argon2 = { version = "0.5", features = ["std"] }
 tempfile = "3"
-blastfurnace-proto = { path = "crates/blastfurnace-proto", version = "1.0.0" }
-blastfurnace-engine = { path = "crates/blastfurnace-engine", version = "1.0.0" }
-blastfurnace-search = { path = "crates/blastfurnace-search", version = "1.0.0" }
-blastfurnace-client = { path = "crates/blastfurnace-client", version = "1.0.0" }
+blastfurnace-proto = { path = "crates/blastfurnace-proto", version = "1.0.1" }
+blastfurnace-engine = { path = "crates/blastfurnace-engine", version = "1.0.1" }
+blastfurnace-search = { path = "crates/blastfurnace-search", version = "1.0.1" }
+blastfurnace-client = { path = "crates/blastfurnace-client", version = "1.0.1" }
 
 [profile.release]
 lto = "thin"

@@ -80,6 +80,7 @@ pub mod quotas;
 pub mod radicle;
 pub mod readstate;
 pub mod roles;
+pub mod routing;
 pub mod sandboxes;
 pub mod scheduled;
 pub mod search;
@@ -490,6 +491,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(budgets::routes())
         .merge(ai_lend::routes())
         .merge(workflow::routes())
+        .merge(routing::routes())
         .merge(forms::routes())
         .merge(files::routes())
         .merge(attachments::routes())
@@ -730,6 +732,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
+    ("routing", 1),
     ("run.chat", 1),
     ("run.checks", 1),
     ("run.diff", 1),
@@ -779,6 +782,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("workflows", 2),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
+    ("workflows.owner_check", 1),
     ("workflows.simulate", 1),
     ("workload", 1),
     ("worktrees", 1),
@@ -2410,6 +2414,7 @@ pub async fn serve_staged(
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
+    routing::spawn(srv.clone());
     files::spawn(srv.clone());
     attachments::spawn(srv.clone());
     avatars::spawn(srv.clone());

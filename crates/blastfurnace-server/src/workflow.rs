@@ -1730,14 +1730,31 @@ mod tests {
         assert!(!schedule_due(&tr, None, saved, saved + 60_000));
         // Tomorrow's 00:00 comes: due, then not again that day.
         assert!(schedule_due(&tr, None, saved, midnight + day + 1));
-        assert!(!schedule_due(&tr, Some(midnight + day + 1), saved, midnight + day + 3_600_000));
+        assert!(!schedule_due(
+            &tr,
+            Some(midnight + day + 1),
+            saved,
+            midnight + day + 3_600_000
+        ));
         // Saved before today's time: due today.
-        let tr9: Trigger = serde_json::from_value(json!({"on": "schedule", "at": "09:00"})).unwrap();
-        assert!(schedule_due(&tr9, None, midnight + 3_600_000, midnight + 9 * 3_600_000 + 1));
+        let tr9: Trigger =
+            serde_json::from_value(json!({"on": "schedule", "at": "09:00"})).unwrap();
+        assert!(schedule_due(
+            &tr9,
+            None,
+            midnight + 3_600_000,
+            midnight + 9 * 3_600_000 + 1
+        ));
         // Every N minutes is unchanged: the first run is at once.
-        let every: Trigger = serde_json::from_value(json!({"on": "schedule", "every_minutes": 30})).unwrap();
+        let every: Trigger =
+            serde_json::from_value(json!({"on": "schedule", "every_minutes": 30})).unwrap();
         assert!(schedule_due(&every, None, saved, saved));
-        assert!(!schedule_due(&every, Some(saved), saved, saved + 29 * 60_000));
+        assert!(!schedule_due(
+            &every,
+            Some(saved),
+            saved,
+            saved + 29 * 60_000
+        ));
     }
 
     #[test]

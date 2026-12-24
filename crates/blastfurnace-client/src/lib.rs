@@ -198,6 +198,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("reminders", 1),
     ("rest.writes", 1),
     ("roles", 1),
+    ("routing", 1),
     ("run.chat", 1),
     ("run.checks", 1),
     ("run.diff", 1),
@@ -247,6 +248,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("workflows", 2),
     ("workflows.bellows", 1),
     ("workflows.forms", 1),
+    ("workflows.owner_check", 1),
     ("workflows.simulate", 1),
     ("workload", 1),
     ("worktrees", 1),
@@ -776,6 +778,8 @@ mod tests_prheat;
 mod tests_projects;
 #[cfg(test)]
 mod tests_roles;
+#[cfg(test)]
+mod tests_routing;
 #[cfg(test)]
 mod tests_sandboxes;
 #[cfg(test)]

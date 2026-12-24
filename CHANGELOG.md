@@ -7,7 +7,31 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+### Security
+- A workflow acts for whoever last saved it. Before, editing kept the
+  original author, so an admin of one space could edit a workflow made by
+  someone who also runs another space and have it post there as @furnace.
+  Saving now makes the editor the author, and every run checks again (see
+  below). Servers running 1.0.0 should update.
+
+### Added
+- **Automatic routing** (`routing`): off unless a space's admins turn it
+  on; a person's message that tags nobody goes to the one agent the
+  server's AI names for it, or to none. Quiet below the threshold, when
+  the AI is slow or fails, and for agents' own messages. Actions
+  `routing_settings`, `routing_set`, `routing_decisions`.
+- **Workflows stop when their author can't manage the space**
+  (`workflows.owner_check`): checked before every run; the workflow is
+  turned off and the space's admins are told. Rows show `author`,
+  `paused_reason` and `paused_at`.
+- `ask_agent` with no post in the event starts one, so schedules can start
+  agents.
+
 ### Fixed
+- A daily schedule saved after today's time no longer runs at once; it
+  first runs at its next time.
 - Automatic web certificates: the server looks again when a renewal or a
   retry is due, not only every 10 minutes, so a certificate that lives
   less than about 15 minutes (as a test authority's may) no longer runs
@@ -1681,7 +1705,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.8...v1.0.0
 [0.9.8]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.6...v0.9.7
