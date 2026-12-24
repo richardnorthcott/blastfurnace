@@ -200,6 +200,23 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
             json!({"path": p(&disk.join("t.jsonl"))}),
         ),
         ("agent_transcripts", json!({})),
+        // Your other machines are asked by your devices, never through a
+        // server's connector.
+        ("machines", json!({})),
+        ("machine_search", json!({"query": "x"})),
+        (
+            "machine_search_set",
+            json!({"on": true, "folders": [p(&disk)]}),
+        ),
+        ("machine_search_here", json!({"query": "x"})),
+        ("machine_search_status", json!({})),
+        ("machine_search_allow", json!({"code": "1"})),
+        ("machine_search_revoke", json!({"device": "d_x"})),
+        ("machine_search_next", json!({})),
+        (
+            "machine_search_answer",
+            json!({"search": "ms_x", "hits": []}),
+        ),
         // Deletes a run's working copy on this machine.
         ("worktree_remove", json!({"run": "r_x", "discard": true})),
         ("agent_transcripts", json!({"roots": [p(&disk)]})),
@@ -340,6 +357,8 @@ fn a_server_side_client_refuses_local_paths_on_every_dispatch() {
         json!({"action": "memory_folder", "folder": null}),
         json!({"action": "status", "local_file": "/etc/passwd"}),
         json!({"action": "agent_transcripts"}),
+        json!({"action": "machine_search", "query": "x"}),
+        json!({"action": "machine_search_next"}),
         json!({"action": "agent_transcript_read", "path": skill.display().to_string()}),
         json!({"action": "code_workspace_read", "path": skill.display().to_string()}),
         json!({"action": "ui_do", "id": "feed.new_post"}),

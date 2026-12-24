@@ -719,6 +719,16 @@ impl crate::Server {
             if !memory.trim().is_empty() {
                 prompt = format!("# Team memory\n{memory}\n\n{prompt}");
             }
+            // What the asker's own machines know, where they let the server's
+            // jobs ask (feature `machines.search`).
+            let ask = run
+                .request_comment
+                .as_deref()
+                .and_then(|id| detail.comments.iter().find(|c| c.id == id))
+                .map(|c| c.body.clone())
+                .unwrap_or_else(|| format!("{}\n{}", detail.card.title, detail.body));
+            let found = crate::machines::for_run(self, &run.requested_by.id, &run.id, &ask).await;
+            prompt = format!("{found}{prompt}");
             let key = self
                 .with_store(|s| s.meta_get("ai_key"))?
                 .unwrap_or_default();

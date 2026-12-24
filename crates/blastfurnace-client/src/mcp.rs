@@ -314,6 +314,10 @@ pub fn handle(c: &Client, msg: &Value, access: &Access) -> Option<Value> {
                 req = json!({});
             }
             req["action"] = json!(name);
+            if name == "machine_search" {
+                // The other machines decide what an agent may search.
+                req["agent"] = json!(true);
+            }
             let no = refusal(c, access, name, &req).or_else(|| {
                 // A card's button runs another action: that one is judged
                 // too, with what the card and the press give it.

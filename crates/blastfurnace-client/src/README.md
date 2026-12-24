@@ -16,7 +16,7 @@ Flat files, by area:
   `chat.rs`, `everyday.rs`, `communities.rs`, `moderation.rs`,
   `attach.rs`, `voice.rs`, `e2ee.rs`.
 - **Agents:** `acp/` (own README), `sandbox/` (own README), `isolation/` (own README), `worktree/` (own README), `ai_lend.rs`, `skills.rs`,
-  `tools.rs`, `transcripts.rs`, `jj.rs`, `mcp.rs` (`blastfurnace mcp`
+  `tools.rs`, `transcripts.rs`, `machines.rs` (searching your other machines), `jj.rs`, `mcp.rs` (`blastfurnace mcp`
   and the server's `/mcp`), `uimap.rs`.
 - **Tests** (all `#[cfg(test)]`): `tests.rs` (the big end-to-end file:
   a real server on loopback, two clients) and `tests_*.rs`,

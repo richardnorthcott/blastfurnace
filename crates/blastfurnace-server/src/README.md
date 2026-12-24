@@ -20,6 +20,7 @@ Flat files, by area (folders have their own README):
   `forge_prs.rs`, `forge_flow.rs`, `forge_stacks.rs`, `forge_queue.rs`,
   `forge_releases.rs`, `radicle.rs`, `changes.rs` (jj).
 - **Agents and AI:** `floor.rs`, `commissions.rs`, `ai.rs`, `ai_lend.rs`,
+  `machines.rs` (searches between a person's machines),
   `t3code.rs`, `t3_groups.rs`,
   `skills.rs`, `isolation.rs` (the isolation setting and agents' floors),
   `tools.rs`, `mcp.rs` (remote MCP servers), `connect.rs`

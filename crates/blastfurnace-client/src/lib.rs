@@ -37,6 +37,7 @@ pub mod jj;
 mod keys;
 pub mod locks;
 pub mod logs;
+pub mod machines;
 pub mod mcp;
 mod moderation;
 mod net;
@@ -177,6 +178,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
     ("mcp.remote", 1),
@@ -281,6 +283,9 @@ pub struct Client {
     /// Leaves of encrypted groups whose credential was checked against the
     /// key their device has in the directory, by a hash of all three.
     pub(crate) good_leaves: Mutex<std::collections::HashSet<[u8; 32]>>,
+    /// Searches from other machines that this one took (feature
+    /// `machines.search`).
+    pub(crate) machine_asks: Mutex<machines::Held>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
     /// [`capability::local_only`]).
@@ -360,6 +365,7 @@ impl Client {
             unlocked_at: Mutex::new(None),
             mls: Mutex::new(None),
             good_leaves: Default::default(),
+            machine_asks: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             older: Mutex::new(None),
@@ -761,6 +767,8 @@ mod tests_imessage;
 mod tests_kintone;
 #[cfg(test)]
 mod tests_linear;
+#[cfg(all(test, unix))]
+mod tests_machines;
 #[cfg(test)]
 mod tests_mail;
 #[cfg(test)]

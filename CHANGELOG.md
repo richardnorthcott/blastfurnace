@@ -8,6 +8,16 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Searching your other machines** (`machines.search`): files in folders
+  you share, and your conversations with coding agents, on your own other
+  machines, for what the server doesn't have. Off until you turn it on at
+  each machine (`machine_search_set`), and each device is allowed there once
+  by a code. Questions and answers are sealed between the two machines. Agent
+  runs you asked for can use it too, where the machine allows jobs: on your
+  nodes, and with a separate choice (`jobs: server`) those the server's own
+  AI answers. `machine_search` says for each machine what it found, or that
+  it's asleep, waits for approval or refused. Where you keep a device log,
+  only machines it approves are asked.
 - Outside agents can be woken by a webhook that asks for a key of its own
   (`wake.key` in `outside_agent_add` and `outside_agent_update`), sent as
   `Authorization: Bearer`. Grok Bot's routine webhooks need one. The key is

@@ -262,6 +262,9 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
 | `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
+| `blastfurnace-machine-offer-v1` | the canonical bytes of a machine's search offer with `sig` empty, by that device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-machine-ask-v1` | the canonical bytes of a question to another of your machines with `sig` empty, by the asking device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-machine-answer-v1` | the canonical bytes of that machine's answer with `sig` empty, by the answering device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 
 A key MUST NOT sign data for one context with another context's string.
 The reference implementation's encrypted logs sign with two contexts of
@@ -296,6 +299,9 @@ received.
 | `blastfurnace-skill-version-v1` | hashed into a skill version id | [§8.8](#88-other-feature-apis) |
 | `blastfurnace-federation-code-v1` | hashed into a federation verification code | [§14.5](#145-invites) |
 | `blastfurnace-weld-code-v1` | hashed into a Weld invite code's hash | [§15.1](#151-terms) |
+| `blastfurnace-machine-ask-seal-v1` | the HPKE `info` of a sealed question to another machine | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-machine-answer-seal-v1` | the HPKE `info` of its sealed answer | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-machine-code-v1` | hashed into the code that allows a device to search a machine | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
 | `blastfurnace-pair-commit-v1` | hashed into the old device's pairing commitment | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-pair-number-v1` | hashed into the number both devices show | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
@@ -1715,16 +1721,17 @@ These features are specified, for now, only in the protocol reference
 `forge.priority`, `forge.queue`, `forge.radicle`, `forge.releases`,
 `forge.review`, `forge.stacks`, `forge.swarms`, `forge.tasks`,
 `forge.write`, `forms`, `integrations`, `keywords`, `library`, `logs`,
-`mcp`, `mcp.remote`, `meetings`, `memory`, `mute`, `noise`, `pairing`,
-`pins`, `pins.mine`, `portfolios`, `quotas`, `receipts`, `recurring`,
-`reminders`, `routing`, `run.chat`, `saved`, `scheduled`, `scim`,
-`search`, `signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
-`signin.sso`, `signup.git`, `slack`, `smelter`, `space_export`, `spend`,
-`sprints`, `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
-`tasks.subtask_rules`, `tasks.triage`, `tasks.views`, `teams`,
-`terminals`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
-`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
-`workflows.owner_check`, `workflows.simulate` and `workload`.
+`machines.search`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
+`noise`, `pairing`, `pins`, `pins.mine`, `portfolios`, `quotas`,
+`receipts`, `recurring`, `reminders`, `routing`, `run.chat`, `saved`,
+`scheduled`, `scim`, `search`, `signin.code`, `signin.email`,
+`signin.mfa`, `signin.passkey`, `signin.sso`, `signup.git`, `slack`,
+`smelter`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
+`status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
+`tasks.triage`, `tasks.views`, `teams`, `terminals`, `time`, `tongs`,
+`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
+`workflows.bellows`, `workflows.forms`, `workflows.owner_check`,
+`workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

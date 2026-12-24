@@ -47,6 +47,9 @@ openmls_traits = "=0.7.0-rc.3"
 # BSD-3-Clause (the bundled zstd library is BSD-3-Clause too).
 zstd = { version = "0.14", default-features = false }
 
+# Walking a shared folder as Git sees it (feature `machines.search`).
+ignore = "0.4"
+
 [target.'cfg(unix)'.dependencies]
 # Terminals: pseudo-terminals for a machine's shells (feature `terminals`).
 libc = "0.2"

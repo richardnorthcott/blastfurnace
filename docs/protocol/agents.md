@@ -1459,6 +1459,140 @@ Client actions: `terminals {node?}`, `terminal_open`, `terminal_read
 `terminal_resize`, `terminal_close`; on the machine `terminal_allow`,
 `terminal_revoke`, `terminal_devices`.
 
+## Searching your other machines (`machines.search`)
+
+The server answers `find` for what it and your devices hold: posts, tasks,
+runs, the Library. This is for what it doesn't have: **files in folders you
+share** on your other machines, and **your conversations with coding
+agents** (Claude Code, Codex) there. Your own machines only, never another
+member's.
+
+**Turning it on.** A machine shares nothing until a person says so, at the
+machine:
+
+```sh
+blastfurnace machine_search_set on=true name="Studio" folders='["/Users/aiko/src/osaka"]' conversations=true jobs=own
+blastfurnace worker          # answers searches; so can an app
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `on` | Whether it answers at all (default off) |
+| `name` | What the others call it (default the device's name) |
+| `folders` | The folders whose files may be searched |
+| `conversations` | Also conversations with coding agents that were held in those folders (default off) |
+| `all_conversations` | Those held anywhere on the machine (default off) |
+| `jobs` | Which agent runs may search it: `none` (default), `own` (runs you asked for, on your own machines) or `server` (also runs you asked for that the server's own AI answers) |
+
+Left out of every search: hidden files, what `.gitignore` names, what
+symbolic links point to, files over 2 MB, binary files, and files that hold
+keys or passwords by their name (`.pem`, `.key`, `id_…`, `credential`, …).
+Secrets the firewall knows are redacted from what is answered.
+
+**Allowing a device.** The first search from each of your devices gets
+`needs_approval` and a code of 16 digits; the machine shows the same code
+(`machine_search_status`, and in the worker's output). Allow it there with
+`machine_search_allow code=…`; `machine_search_revoke device=…` takes it
+back. `machine_search {device_name}` says what the asking device calls
+itself (such as "Aiko's iPhone"), shown there in `pending`; without it, the
+name it signed in with. The asking device chose that name, so it is a label
+and not proof: the code is what to compare. Each side makes the code from both device ids, which are hashes of
+their keys, so a server that put a device of its own in between would show
+another code.
+
+The asking side checks the other way too: where you keep a device log
+(`devices.log`, [onboarding.md](onboarding.md)), a machine it doesn't
+approve is not sent the question, and its row is `refused` with the reason.
+So a device the server added to your account on its own never learns what
+you searched for. A machine signed in with only the password is unapproved
+until you pair it from a trusted device.
+
+**Searching.** `machine_search {query, kinds?, machines?, any?, limit?,
+wait?}`; every word must be there, or with `any` at least two of a
+sentence's telling words:
+
+```json
+{"hits": [{"machine": "d_…", "machine_name": "Studio", "kind": "code", "title": "thermostat.rs",
+           "path": "osaka/src/thermostat.rs", "line": 3, "snippet": "…", "at": 1798000000000, "score": 1.0}],
+ "machines": [
+   {"machine": "d_…", "name": "Studio", "state": "answered", "hits": 1, "partial": false, "seen_at": 1798000000000},
+   {"machine": "d_…", "name": "Mini", "state": "asleep", "hits": 0, "seen_at": 1797990000000}]}
+```
+
+A `conversation` hit has `source` (`claude_code` or `codex`), `session`,
+`branch?`, and the folder it was held in as `path`. Each machine that shares
+its search has a row, so an app can say why one is missing:
+
+| `state` | Meaning |
+| --- | --- |
+| `answered` | With `hits`; `partial` when it didn't look everywhere: it stopped after 6 seconds, or a shared folder couldn't be read |
+| `asleep` | It hasn't been heard from for 45 seconds (asleep, off, or nothing is answering there); not waited for. `seen_at` says when it last was |
+| `no_answer` | It took the question but gave no answer within `wait` seconds (10; 30 at most) |
+| `needs_approval` | This device must be allowed there; `code` to compare |
+| `refused` | `reason` says why |
+
+Nothing wakes a sleeping machine, and nothing is queued for it: search
+again when it's up.
+
+**Agents' jobs.** Three ways, each only for a run its machine's owner asked
+for that is still under way, and only machines whose `jobs` allows it:
+
+- A run that starts on one of your nodes (`blastfurnace worker`, a command
+  or an ACP agent) has the ask searched for on your other machines, and up
+  to 5 hits put in its prompt, fenced as untrusted text.
+- So does a run the server's own AI answers, on machines with `jobs:
+  server`. **The server reads those hits** (and its AI provider, if it isn't
+  local): that is why it's a choice of its own.
+- An agent on your computer can call `machine_search` itself: in its run, or
+  over `blastfurnace mcp grant=read_files`.
+
+Runs asked for by someone else, borrowed runs (`ai.lend`), runs asked for by
+an agent account and cloud sandboxes get nothing. A run's answer is
+posted where the run is, so others there may read what it quotes.
+
+**An app that answers itself** (Smithy, with its own index) calls
+`machine_search_next {wait?}` in a loop and `machine_search_answer {search,
+hits, partial?}` for each; the checks above are done before it sees a
+search. `machine_search_here` runs the built-in search, to merge with. The
+app may add hits of its own; conversations held outside the shared folders
+(by `path`), or any when conversations aren't shared, are dropped and
+counted in `dropped`. It answers only while it runs; run no worker with
+sharing on beside it on the same library, or either may take a search.
+
+**In a sandbox** (a Mac app) the built-in search reads a folder only while
+the app holds it open, and says `partial` when it can't; it finds no
+conversations, because the agents' own folders are out of reach, so those
+come from the app's index. It reads the files under `folders` and follows no
+link out of them. For what to ignore it also reads the `.gitignore` files
+above a shared folder, where it can: share a whole repository rather than a
+folder inside one.
+
+**Asking.** `find` never asks other machines: only `machine_search` does,
+once each time an app or agent calls it. There is no cancel: drop the answer.
+On a phone or tablet `machine_search` refuses a call with `agent: true`, as
+MCP always sets it; an app with an agent of its own must set it too.
+
+**On the wire.** Everything between two machines is signed by the device
+that sends it (Ed25519 and ML-DSA-65) and sealed to the other (HPKE:
+X-Wing, HKDF-SHA-256, AES-256-GCM), so the server passes on what it can't
+read. A machine's offer `{v, device, name, key, jobs, at, sig}` carries the
+key questions are sealed to, new every day. A question holds `{v, id, from,
+to, question, reply_key, at, sig}`; its answer is sealed to `reply_key`,
+made for that question. A machine refuses a question more than 5 minutes
+off its clock, and one it has seen. Signatures cover the canonical JSON with
+`sig` empty; the seal's associated data is `{from, id, to}`. The server
+keeps the offers and when each machine last asked, and holds questions and
+answers in memory for 2 minutes at most.
+
+| Method and path | Who | Purpose |
+| --- | --- | --- |
+| `GET /v1/machines` | device | `[{device, name, offer, online, seen_at}]`, your own |
+| `POST /v1/machines/node` | machine | `{offer, wait?}` → `{asks: [{id, from, enc, ct}]}`; waits up to 20 seconds |
+| `DELETE /v1/machines/node` | machine | Stops sharing |
+| `POST /v1/machines/search` | device | `{id: ms_…, to: [{device, enc, ct}]}` → `{sent: [device]}` |
+| `GET /v1/machines/search/{id}?wait=` | device | `{answers: [{device, enc, ct}], waiting: [device]}`; each answer once |
+| `POST /v1/machines/search/{id}/answer` | machine | `{enc, ct}`, 1 MB at most |
+
 ## Sandboxes (`sandboxes`)
 
 An agent run can work in a **sandbox**: a machine of its own for that one

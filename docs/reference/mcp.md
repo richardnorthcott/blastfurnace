@@ -62,14 +62,14 @@ do what the connection may not do itself.
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
 | `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 115 |
-| `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 12 |
+| `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 41 |
-| `person` | Answer in a person's place | denied | 33 |
+| `person` | Answer in a person's place | denied | 39 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -85,6 +85,9 @@ don't edit by hand.
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features |  | read-only | yes | yes |
 | `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | read-only | no | yes |
 | `session_info` |  | This device's session: {kind: web\|app\|agent\|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?} |  | read-only | no | yes |
+| `machines` | `{}` | your machines that share their search (feature machines.search) -> [{machine, name, online, seen_at, jobs, this}] | `read_files` |  | no | no (this computer's) |
+| `machine_search` | `{query, kinds?, machines?, any?, limit?, wait?, device_name?, agent?}` | search your other machines for what the server doesn't have: files in the folders they share (kind code) and your conversations with coding agents (kind conversation) -> {hits: [{machine, machine_name, kind, title, path, line?, snippet, at, score}], machines: [{machine, name, state: answered\|asleep\|no_answer\|needs_approval\|refused, code?, reason?, hits, partial?}]}. Try it when find has no answer; any: match most words of a sentence; agent: true when an agent asks (refused on a phone or tablet) | `read_files` |  | no | no (this computer's) |
+| `machine_search_here` | `{query, kinds?, any?, limit?}` | search this machine as your other machines would, within what it shares -> {hits, partial} | `read_files` |  | no | no (this computer's) |
 | `device_history` | `{account?}` | a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]} |  | read-only | no | yes |
 | `people_keys` | `{account? or space?}` | people's device logs as this device pinned them (feature devices.log) -> [{account, handle, state: none\|ok\|changed\|conflict, log?: {gen, n, head}, unapproved: [device], note?}]. Only approved devices go into encrypted spaces; changed (they started again) and conflict (the server showed a log that isn't an extension of the one here) keep all their devices out |  | read-only | no | yes |
 | `verify_show` | `{account}` | what to compare with a person to verify them (feature devices.verify) -> {url: your own blastfurnace://verify link for a QR code, number: the safety number of you two (60 digits), person: as people_keys} |  | read-only | no | yes |
@@ -619,18 +622,20 @@ A `tools/call` for one answers "no tool called …".
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,
 `keys_accept`, `lock_remove`, `lock_settings`, `lock_setup`,
-`log_escrow`, `mail_settings`, `mcp_add`, `mcp_config`, `mcp_sign_in`,
-`member_verify`, `memory_folder`, `mfa_off`, `mfa_recovery_renew`,
-`mfa_status`, `mfa_totp_confirm`, `mfa_totp_start`, `noise_apply`,
-`noise_undo`, `offer_node`, `outside_agent_add`, `outside_agent_update`,
-`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
-`pair_status`, `passkey_options`, `passkey_register`,
-`passkey_register_options`, `passkey_remove`, `passkeys`, `quota_set`,
-`reauthenticate`, `register`, `remove_forge`, `revoke_admin_key`,
-`revoke_device`, `rotate_admin_key`, `run_permission`,
-`sandbox_connect`, `sandbox_disconnect`, `sandbox_update`,
-`scim_token_create`, `scim_token_remove`, `scim_tokens`,
-`self_serve_policy`, `server_ai`, `server_ai_models`,
+`log_escrow`, `machine_search_allow`, `machine_search_answer`,
+`machine_search_next`, `machine_search_revoke`, `machine_search_set`,
+`machine_search_status`, `mail_settings`, `mcp_add`, `mcp_config`,
+`mcp_sign_in`, `member_verify`, `memory_folder`, `mfa_off`,
+`mfa_recovery_renew`, `mfa_status`, `mfa_totp_confirm`,
+`mfa_totp_start`, `noise_apply`, `noise_undo`, `offer_node`,
+`outside_agent_add`, `outside_agent_update`, `pair_approve`,
+`pair_claim`, `pair_reject`, `pair_start`, `pair_status`,
+`passkey_options`, `passkey_register`, `passkey_register_options`,
+`passkey_remove`, `passkeys`, `quota_set`, `reauthenticate`, `register`,
+`remove_forge`, `revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
+`run_permission`, `sandbox_connect`, `sandbox_disconnect`,
+`sandbox_update`, `scim_token_create`, `scim_token_remove`,
+`scim_tokens`, `self_serve_policy`, `server_ai`, `server_ai_models`,
 `server_emoji_add`, `set_admin_anchor`, `set_admin_settings`,
 `set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
 `sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,

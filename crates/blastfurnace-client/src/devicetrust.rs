@@ -303,6 +303,25 @@ fn trust(c: &Client, sess: &Session) -> Result<Value> {
     )
 }
 
+/// Devices of yours that your log doesn't approve, when you keep one; `None`
+/// when there's no log (or the server has no device logs), so nothing can be
+/// told apart. A device the server added on its own is in this list.
+pub(crate) fn unapproved(c: &Client, sess: &Session) -> Result<Option<Vec<String>>> {
+    let Ok((st, _, _)) = mine(c, sess) else {
+        return Ok(None);
+    };
+    if st.len == 0 {
+        return Ok(None);
+    }
+    Ok(Some(
+        devices(c, sess)?
+            .into_iter()
+            .filter(|d| !st.trusts(&d.0) || st.revoked(&d.0))
+            .map(|d| d.0)
+            .collect(),
+    ))
+}
+
 /// After registering: the log starts with this device. Quietly does
 /// nothing on a server without the feature.
 pub(crate) fn start_after_register(c: &Client) {
