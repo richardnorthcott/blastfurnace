@@ -22,6 +22,7 @@ Where each section of this file went:
   - [Isolation (`isolation`)](protocol/agents.md#isolation-isolation)
   - [Working copies (`worktrees`)](protocol/agents.md#working-copies-worktrees)
   - [Terminals (`terminals`)](protocol/agents.md#terminals-terminals)
+  - [Searching your other machines (`machines.search`)](protocol/agents.md#searching-your-other-machines-machinessearch)
   - [Sandboxes (`sandboxes`)](protocol/agents.md#sandboxes-sandboxes)
 - [The server's AI and MCP](protocol/ai-mcp.md)
   - [The server's AI (`ai.providers`, `ai.complete`)](protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete)

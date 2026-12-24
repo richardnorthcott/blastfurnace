@@ -222,6 +222,67 @@
         },
         "type": "object"
       },
+      "ai_lend.Offer": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "approve": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "exclusive": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "lender": {
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ai_lend.Limits"
+          },
+          "node": {
+            "type": "string"
+          },
+          "runner": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/ai_lend.To"
+          },
+          "updated_at": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "approve",
+          "created_at",
+          "exclusive",
+          "id",
+          "label",
+          "lender",
+          "limits",
+          "node",
+          "runner",
+          "status",
+          "to",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "ai_lend.OfferB": {
         "properties": {
           "agent": {
@@ -3085,6 +3146,61 @@
         ],
         "type": "object"
       },
+      "machines.AskB": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/machines.To"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "to"
+        ],
+        "type": "object"
+      },
+      "machines.NodeB": {
+        "properties": {
+          "offer": {
+            "$ref": "#/components/schemas/ai_lend.Offer"
+          },
+          "wait": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offer"
+        ],
+        "type": "object"
+      },
+      "machines.To": {
+        "additionalProperties": true,
+        "properties": {
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "machines.WaitQ": {
+        "properties": {
+          "wait": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "mail.ActB": {
         "properties": {
           "answer": {
@@ -5695,7 +5811,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 709 operations on 565 paths. Of 326 request bodies, 195 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 140 query extractors, 127 are typed. Answers are built with `json!`, so 444 of 632 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 715 operations on 570 paths. Of 329 request bodies, 197 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 141 query extractors, 128 are typed. Answers are built with `json!`, so 449 of 638 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -25368,6 +25484,319 @@
         "x-blastfurnace-handler": "lib::logout"
       }
     },
+    "/v1/machines": {
+      "get": {
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "get_v1_machines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/machines`: your machines that share their search.",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_list"
+      }
+    },
+    "/v1/machines/node": {
+      "delete": {
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "delete_v1_machines_node",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`DELETE /v1/machines/node` (the machine): stops sharing its search.",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_off"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "post_v1_machines_node",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/machines.NodeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asks": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/machines/node {offer, wait?}` (the machine): shares its search and answers the questions waiting for it, `{asks: [{id, from, enc, ct}]}`; waits up to `wait` seconds (20 at most).",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_node"
+      }
+    },
+    "/v1/machines/search": {
+      "post": {
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "post_v1_machines_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/machines.AskB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "sent": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/machines/search {id, to: [{device, enc, ct}]}`: sends a sealed question to machines of yours that are awake.",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_ask"
+      }
+    },
+    "/v1/machines/search/{id}": {
+      "get": {
+        "description": "`GET /v1/machines/search/{id}?wait=` → `{answers: [{device, enc, ct}], waiting: [device]}`; waits up to `wait` seconds (20 at most) for more. Each answer comes once.",
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "get_v1_machines_search_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "answers": {},
+                    "waiting": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/machines/search/{id}?wait=` → `{answers: [{device, enc, ct}], waiting: [device]}`; waits up to `wait` seconds (20 at most) for more.",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_answers"
+      }
+    },
+    "/v1/machines/search/{id}/answer": {
+      "post": {
+        "externalDocs": {
+          "description": "Searching your other machines (machines.search)",
+          "url": "../protocol/agents.md#searching-your-other-machines-machinessearch"
+        },
+        "operationId": "post_v1_machines_search_id_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Rust type `Sealed`, not described here",
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/machines/search/{id}/answer {enc, ct}` (the machine).",
+        "tags": [
+          "machines"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "machines::r_answer"
+      }
+    },
     "/v1/mail/act/{token}": {
       "get": {
         "description": "The link in an approval mail. Opening it changes nothing (mail scanners open links); the button posts the answer.",
@@ -42361,6 +42790,9 @@
     },
     {
       "name": "isolation"
+    },
+    {
+      "name": "machines"
     },
     {
       "name": "mail"

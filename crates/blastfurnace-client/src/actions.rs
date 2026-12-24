@@ -48,6 +48,15 @@ pub const ACTIONS: &[Action] = &[
     ("terminal_close", "{terminal}: end the program", &[Cap::ExecuteCommands]),
     ("terminal_allow", "{code}: on the machine itself, let the device that was shown this code open terminals here (codes work for 10 minutes)", &[Cap::ExecuteCommands]),
     ("terminal_revoke", "{device}: on the machine itself, stop a device opening terminals here", &[Cap::ExecuteCommands]),
+    ("machines", "{}: your machines that share their search (feature machines.search) -> [{machine, name, online, seen_at, jobs, this}]", &[Cap::ReadLocalFiles]),
+    ("machine_search", "{query, kinds?, machines?, any?, limit?, wait?, device_name?, agent?}: search your other machines for what the server doesn't have: files in the folders they share (kind code) and your conversations with coding agents (kind conversation) -> {hits: [{machine, machine_name, kind, title, path, line?, snippet, at, score}], machines: [{machine, name, state: answered|asleep|no_answer|needs_approval|refused, code?, reason?, hits, partial?}]}. Try it when find has no answer; any: match most words of a sentence; agent: true when an agent asks (refused on a phone or tablet)", &[Cap::ReadLocalFiles]),
+    ("machine_search_status", "{}: what this machine shares with your other machines' searches -> {on, name, folders, conversations, all_conversations, jobs, allowed: [{device, name, at}], pending: [{device, name, at, code}]}", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
+    ("machine_search_set", "{on?, name?, folders?, conversations?, all_conversations?, jobs?: none|own|server}: on the machine itself, share its search with your other machines: these folders' files, and with conversations your coding-agent conversations held in them (all_conversations: everywhere). jobs: which agent runs you asked for may search it (own: on your machines; server: the server's AI too, which then reads what was found)", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
+    ("machine_search_allow", "{code}: on the machine itself, let the device that shows this code search it", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
+    ("machine_search_revoke", "{device}: on the machine itself, stop a device searching it", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
+    ("machine_search_here", "{query, kinds?, any?, limit?}: search this machine as your other machines would, within what it shares -> {hits, partial}", &[Cap::ReadLocalFiles]),
+    ("machine_search_next", "{wait?}: (an app that answers searches itself) wait for searches of this machine -> {searches: [{id, from, query, any, kinds, limit, agent, run?}]}; refusals are answered already", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
+    ("machine_search_answer", "{search, hits, partial?}: answer one of them, hits as machine_search_here gives them or from the app's own index; conversations this machine doesn't share are dropped -> {answered, dropped}", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
     ("terminal_devices", "{}: on the machine itself, the devices allowed to open terminals here -> [{device, name, at}]", &[Cap::ExecuteCommands]),
     ("device_trust", "{}: your device log (feature devices.log) -> {state: none|ok|unapproved|recovering, log: {gen, n, head}, recovery_code: bool, waiting_until?, devices: [{device, name, fingerprint, state: approved|unapproved|revoked, this}]}. A device the log doesn't name is unapproved: approve it by pairing from a trusted device", &[Cap::ManageAccount]),
     ("device_log_start", "{approve?: [device]}: start your device log on an account made before it, with this device, and the other devices named (only those that are really yours) -> as device_trust", &[Cap::ManageAccount, Cap::PersonsDecision]),
@@ -4571,6 +4580,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         | "invite_revoke" | "invite_accept" | "pair_start" | "pair_claim" | "pair_status" | "pair_approve"
         | "pair_reject" | "sso_providers" | "sso_start" | "sso_finish" | "sso_settings" | "scim_token_create"
         | "scim_tokens" | "scim_token_remove") => crate::onboarding::action(c, a, r),
+        a @ ("machines" | "machine_search" | "machine_search_status" | "machine_search_set" | "machine_search_allow"
+        | "machine_search_revoke" | "machine_search_here" | "machine_search_next" | "machine_search_answer") => crate::machines::action(c, a, r),
         a @ ("terminals" | "terminal_open" | "terminal_read" | "terminal_write" | "terminal_resize"
         | "terminal_close" | "terminal_allow" | "terminal_revoke" | "terminal_devices") => crate::terminal::action(c, a, r),
         "devices" => {

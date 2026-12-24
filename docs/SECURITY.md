@@ -878,6 +878,33 @@ confirming), and each is audited. Nothing approves a request from here:
 T3 Code itself refuses outside approvals, which keeps a stolen
 Blastfurnace session from widening what an agent may do.
 
+## Searching your other machines
+
+`machines.search` ([protocol](protocol/agents.md#searching-your-other-machines-machinessearch))
+lets a person's devices search files and agent conversations on their other
+machines.
+
+- **Only machines your device log approves are asked.** Where you keep a
+  device log, the asking device skips any machine the log doesn't approve,
+  so a device the server adds to your account can't read your questions.
+- **The machine decides.** It answers nothing until its owner turns it on
+  there, only within the folders named, and only to devices allowed there by
+  a code. Those settings are in its own folder (`machine_search.json`), not
+  on the server, and no agent can change them over MCP.
+- **The server passes on what it can't read**, except answers for runs its
+  own AI works on, where the owner chose `jobs: server`. It sees which
+  machines ask each other, when, and how much. It could drop a message. It
+  can't make up a question or an answer from a device already allowed. If it
+  added a device of its own to your account, that device would need to be
+  allowed at the machine like any other; and a false *machine* could get
+  the words of a search, though not what your machines hold.
+- **An agent is only as contained as its isolation.** A run at isolation
+  level `none` can use everything the machine's account can, so also this
+  device's right to search the others. The checks on whose run it is hold
+  for agents that go through `blastfurnace`; use isolation for runs you
+  don't trust, and leave `jobs` at `none` to keep them out.
+- Runs that find something may quote it in a post others read.
+
 ## ACP agents on nodes
 
 An ACP agent edits files and runs commands on the machine it runs on, so

@@ -16,6 +16,8 @@
 //! `PersonsDecision`: never offered to agents over MCP, refused in a client
 //! that runs inside a server (connectors), and absent from the web client.
 //! Nothing here is uploaded; the app keeps what it indexes on the device.
+//! `machines.rs` reads them to answer the person's other machines, where they
+//! turned that on.
 
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};

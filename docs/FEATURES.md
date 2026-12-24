@@ -249,6 +249,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   search your Claude Code and Codex conversations and link them to the
   code they worked on; nothing is sent to the server, and agents can't
   call it. `agent_transcripts`, `agent_transcript_read`, `code_workspace_read`.
+- **Search your other machines.** For what the server doesn't have: files
+  in folders you share, and those conversations, on your own other
+  machines, for you and for agent runs you asked for. Off until you turn it
+  on at each machine; sealed between them, so the server can't read it.
+  `machine_search`, `machine_search_set`, `machines`.
 
 ## Knowledge
 

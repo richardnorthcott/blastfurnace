@@ -91,7 +91,11 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
     // Containers for runs given a sandbox (feature `sandboxes`).
     let sandbox = blastfurnace_client::sandbox::local::Config::from_args(&get)?;
     let terminals_only = args.get("terminals").is_some();
-    if command.is_none() && acp.is_none() && sandbox.is_none() && !terminals_only {
+    // Searches from the owner's other machines (feature `machines.search`):
+    // on when `machine_search_set` turned them on here.
+    let searches = blastfurnace_client::machines::is_on(c)
+        && !args.get("once").and_then(|v| v.as_bool()).unwrap_or(false);
+    if command.is_none() && acp.is_none() && sandbox.is_none() && !terminals_only && !searches {
         bail!("worker needs command='…' (what to run for each job), acp=<agents>|all (ACP agents from acp.json) or sandbox=docker|container|auto with sandbox_image=… and sandbox_command=…")
     }
     let name = get("name").unwrap_or_else(|| "Worker".into());
@@ -173,6 +177,16 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             scope.spawn(|| {
                 if let Err(e) = blastfurnace_client::terminal::serve(c) {
                     eprintln!("blastfurnace worker: terminals stopped: {e:#}");
+                }
+            });
+        }
+        if searches {
+            eprintln!(
+                "blastfurnace worker: devices you allow here can search what this machine shares"
+            );
+            scope.spawn(|| {
+                if let Err(e) = blastfurnace_client::machines::serve(c) {
+                    eprintln!("blastfurnace worker: searches stopped: {e:#}");
                 }
             });
         }
@@ -532,6 +546,16 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         }
         if let Some(t) = &gone.copy {
             p.push_str(&format!("# Your folder\n{}\n\n", t.note()));
+        }
+        // What the asker's other machines know about it (`machines.search`).
+        if lent.is_none() {
+            let found = blastfurnace_client::machines::for_run(c, r, &detail);
+            if !found.is_empty() {
+                p.push_str(&format!(
+                    "{}\n\n{found}\n",
+                    blastfurnace_proto::untrusted::NOTE
+                ));
+            }
         }
         p.push_str(&prompt(&detail, r["request_comment"].as_str()));
         // The firewall: no secret from the thread reaches the agent's command.

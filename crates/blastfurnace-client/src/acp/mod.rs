@@ -826,6 +826,7 @@ pub(crate) fn prompt(
             ));
         }
     }
+    p.push_str(&crate::machines::for_run(c, run, detail));
     let ask_id = run["request_comment"].as_str();
     let handle = run["agent"]["handle"].as_str().unwrap_or("apprentice");
     p.push_str(&format!(

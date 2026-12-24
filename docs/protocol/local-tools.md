@@ -92,7 +92,8 @@ they answer `invalid: … only on macOS`; inside a server (connectors,
 Client-core actions, local only: they read files on the person's own
 computer so an app (Smithy on the Mac) can index their own Claude Code
 and Codex conversations, search them, and link them to the code they work
-on. Nothing is sent to a server. Their capabilities are
+on. Nothing is sent to a server. (Searching them from another machine of
+yours is a separate choice, made at this one: [machines.search](agents.md#searching-your-other-machines-machinessearch).) Their capabilities are
 `read_files` and `person`: a connector's client (inside a server) refuses them with
 `forbidden:`, MCP never offers them to agents (`no tool called …`, also
 over a local `blastfurnace mcp`), and the web client has no such request.
