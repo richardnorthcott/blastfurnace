@@ -484,6 +484,64 @@ fn chat(c: &mut Ctx) {
         },
     );
     c.check(
+        "pins.mine",
+        "8.8",
+        "A personal pin is seen only by the one who pinned it, and drops out when they lose access",
+        Some("pins.mine"),
+        |c| {
+            let (a, b, space) = space_with_b(c, Role::Member)?;
+            let post = post_by(c, &a, &space, "Mine to keep")?;
+            let r = c
+                .http
+                .post(
+                    "/v1/pins",
+                    Some(&b.token),
+                    &json!({"target": post, "mine": true}),
+                )?
+                .ok()?;
+            ensure!(
+                r["pinned"] == true && r["mine"] == true && r["space"] == space.as_str(),
+                "a personal pin answers {{space, target, pinned, mine}}: {r}"
+            );
+            let list = c.http.get("/v1/pins/mine", Some(&b.token))?.ok()?;
+            ensure!(
+                list.as_array().is_some_and(|l| l
+                    .iter()
+                    .any(|p| p["target"] == post.as_str() && p["space"] == space.as_str())),
+                "B's own pins list it: {list}"
+            );
+            let theirs = c.http.get("/v1/pins/mine", Some(&a.token))?.ok()?;
+            ensure!(theirs == json!([]), "A doesn't see B's pin: {theirs}");
+            let shared = c
+                .http
+                .get(&format!("/v1/spaces/{space}/pins"), Some(&a.token))?
+                .ok()?;
+            ensure!(
+                shared == json!([]),
+                "the space's pins don't change: {shared}"
+            );
+            c.accept(
+                &a,
+                &a.ev(
+                    &space,
+                    Op::MemberRemove {
+                        account: b.account.clone(),
+                    },
+                ),
+                "removing B",
+            )?;
+            let gone = c
+                .http
+                .get(&format!("/v1/pins/mine?space={space}"), Some(&b.token))?
+                .ok()?;
+            ensure!(
+                gone == json!([]),
+                "a pin B can no longer read is left out: {gone}"
+            );
+            pass()
+        },
+    );
+    c.check(
         "status.set",
         "8.8",
         "PUT /v1/status sets a status others read; do not disturb shows as presence dnd",

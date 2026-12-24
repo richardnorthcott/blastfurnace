@@ -336,8 +336,8 @@ don't edit by hand.
 | `follow` | `{post, on?}` |  |  |  | yes | yes |
 | `snooze` | `{post, until?}` | until is ms since 1970, null to wake |  |  | yes | yes |
 | `versions` | `{target}` | earlier versions of a post or comment |  | read-only | no | yes |
-| `pin` | `{target, on?}` | pin a post or comment in its space (members), or unpin it with on: false (feature pins) |  |  | no | yes |
-| `pins` | `{space}` | the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}] |  | read-only | yes | yes |
+| `pin` | `{target, on?, mine?}` | pin a post or comment in its space (members), or unpin it with on: false (feature pins); mine: true pins it for you alone, on anything you can read, and it follows you to every device (feature pins.mine) |  |  | no | yes |
+| `pins` | `{space?, mine?}` | the space's pinned posts and comments, newest first: [{target, post, kind, title, snippet, author, pinned_by, pinned_at}]; mine: true gives your own pins instead, in space or in every space when it's left out: [{target, post, kind, title, snippet, author, space, pinned_at}], leaving out anything you can no longer read (feature pins.mine) |  | read-only | yes | yes |
 | `save` | `{target, on?, note?, done?, remind_at? (ms or RFC 3339; null takes it away) \| remind_in_minutes?}` | save a post or comment for later (only you see it), or take it off with on: false; remind_at sets a Bellows reminder about it then (feature saved) |  |  | no | yes |
 | `saved` | `{done?}` | your saved items, newest first; done ones too with done: true |  | read-only | no | yes |
 | `set_status` | `{emoji?, text?, until? (ms) \| in_minutes?, clear?, dnd_minutes? \| dnd_until?}` | your custom status, and do not disturb (quiet like quiet hours until it ends; dnd_minutes: 0 ends it) (feature status) |  |  | no | yes |
