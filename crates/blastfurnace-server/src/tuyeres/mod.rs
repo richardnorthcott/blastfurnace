@@ -56,6 +56,7 @@ pub mod discord;
 pub mod email;
 pub mod line;
 pub mod matrix;
+pub mod ntt;
 pub mod telegram;
 pub mod twilio;
 pub mod whatsapp;
@@ -120,6 +121,15 @@ CREATE TABLE IF NOT EXISTS srv_tuyere_outbox(
 CREATE INDEX IF NOT EXISTS srv_tuyere_outbox_due ON srv_tuyere_outbox(status, not_before);
 CREATE INDEX IF NOT EXISTS srv_tuyere_outbox_who ON srv_tuyere_outbox(account, created_at);
 CREATE INDEX IF NOT EXISTS srv_tuyere_outbox_platform ON srv_tuyere_outbox(kind, platform_id);
+CREATE TABLE IF NOT EXISTS srv_sms_spend(
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    month TEXT NOT NULL,
+    parts INTEGER NOT NULL,
+    yen INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS srv_sms_spend_month ON srv_sms_spend(provider, month);
 CREATE TABLE IF NOT EXISTS srv_tuyere_seen(
     kind TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -146,17 +156,19 @@ pub enum Kind {
     Email,
     Line,
     Matrix,
+    NttCpaas,
     Sms,
     Telegram,
     WhatsApp,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Discord,
         Kind::Email,
         Kind::Line,
         Kind::Matrix,
+        Kind::NttCpaas,
         Kind::Sms,
         Kind::Telegram,
         Kind::WhatsApp,
@@ -167,6 +179,7 @@ impl Kind {
         let s = match s.as_str() {
             "twilio" => "sms",
             "mail" => "email",
+            "ntt" => "ntt_cpaas",
             other => other,
         };
         Kind::ALL.into_iter().find(|k| k.id() == s)
@@ -178,6 +191,7 @@ impl Kind {
             Kind::Email => "email",
             Kind::Line => "line",
             Kind::Matrix => "matrix",
+            Kind::NttCpaas => "ntt_cpaas",
             Kind::Sms => "sms",
             Kind::Telegram => "telegram",
             Kind::WhatsApp => "whatsapp",
@@ -190,6 +204,7 @@ impl Kind {
             Kind::Email => "Email",
             Kind::Line => "LINE",
             Kind::Matrix => "Matrix",
+            Kind::NttCpaas => "SMS (NTT CPaaS, urgent alerts)",
             Kind::Sms => "SMS",
             Kind::Telegram => "Telegram",
             Kind::WhatsApp => "WhatsApp",
@@ -205,6 +220,7 @@ impl Kind {
             Kind::WhatsApp => &["access_token", "app_secret", "verify_token"],
             Kind::Line => &["channel_access_token", "channel_secret"],
             Kind::Sms => &["auth_token"],
+            Kind::NttCpaas => &["api_key", "webhook_password"],
             Kind::Email => &["send_token", "inbound_secret"],
         }
     }
@@ -223,7 +239,14 @@ impl Kind {
                 "template_language",
             ],
             Kind::Line => &["basic_id"],
-            Kind::Sms => &["account_sid", "from", "messaging_service_sid", "rcs"],
+            Kind::Sms => &[
+                "account_sid",
+                "from",
+                "messaging_service_sid",
+                "rcs",
+                "api_send",
+            ],
+            Kind::NttCpaas => &["api_host", "sender", "monthly_cap_yen", "yen_per_message"],
             Kind::Email => &["send_url", "from", "inbound_address"],
         }
     }
@@ -234,6 +257,7 @@ impl Kind {
             Kind::Telegram => &["webhook_secret"],
             Kind::WhatsApp => &["verify_token"],
             Kind::Email => &["inbound_secret"],
+            Kind::NttCpaas => &["webhook_password"],
             _ => &[],
         }
     }
@@ -247,6 +271,7 @@ impl Kind {
             Kind::WhatsApp => &["access_token", "app_secret", "phone_number_id"],
             Kind::Line => &["channel_access_token", "channel_secret"],
             Kind::Sms => &["auth_token", "account_sid"],
+            Kind::NttCpaas => &["api_key", "api_host", "sender"],
             Kind::Email => &["send_url", "from"],
         }
     }
@@ -545,6 +570,10 @@ pub fn adapter(kind: Kind, cfg: Value, sec: Value, webhook_url: &str) -> Box<dyn
             twilio::BASE,
             webhook_url,
         ))),
+        Kind::NttCpaas => {
+            let base = ntt::base_for(cfg["api_host"].as_str().unwrap_or(""));
+            Box::new(ntt::Ntt(Conf::new(kind, cfg, sec, &base, webhook_url)))
+        }
         Kind::Email => {
             let u = cfg["send_url"].as_str().unwrap_or("").to_string();
             Box::new(email::Email(Conf::new(kind, cfg, sec, &u, webhook_url)))
@@ -627,6 +656,11 @@ impl DeliveryEngine for Tuyeres {
 
     fn queue(&self, s: &Store, d: &Delivery) -> Result<usize> {
         let p = prefs(s, &d.account)?;
+        // Urgent alerts (an app's urgent send, an SLA breach on a ticket
+        // you own) skip the noise settings and quiet hours, and are the
+        // only thing that may go out by NTT CPaaS SMS.
+        let urgent = d.purpose == "urgent"
+            || d.signal == Some(blastfurnace_proto::noise::Signal::SlaBreach);
         let want = match d.purpose {
             "nudge" => "nudges",
             "reminder" => "reminders",
@@ -634,12 +668,12 @@ impl DeliveryEngine for Tuyeres {
             "mention" => "mentions",
             _ => "",
         };
-        if !want.is_empty() && p["kinds"][want].as_bool() == Some(false) {
+        if !urgent && !want.is_empty() && p["kinds"][want].as_bool() == Some(false) {
             return Ok(0);
         }
         // Reduce noise: what the person's level folds or hides stays in
         // the app (and in their digest).
-        if let Some(sig) = d.signal {
+        if let Some(sig) = d.signal.filter(|_| !urgent) {
             if !crate::everyday::noise::notifies(
                 s,
                 &d.account,
@@ -650,7 +684,7 @@ impl DeliveryEngine for Tuyeres {
                 return Ok(0);
             }
         }
-        let chain = chain_for(s, &d.account, &p)?;
+        let chain = chain_for(s, &d.account, &p, urgent)?;
         let Some((first, rest)) = chain.split_first() else {
             return Ok(0);
         };
@@ -661,7 +695,7 @@ impl DeliveryEngine for Tuyeres {
         };
         let now = now_ms();
         let me = crate::bellows::person(s, &d.account)?;
-        let not_before = if crate::bellows::quiet(&me, now) {
+        let not_before = if !urgent && crate::bellows::quiet(&me, now) {
             quiet_end(&me, now)
         } else {
             now
@@ -675,7 +709,7 @@ impl DeliveryEngine for Tuyeres {
         s.conn().execute(
             "INSERT INTO srv_tuyere_outbox(id, account, identity, kind, purpose, text, space, post, comment, nudge, chain, not_before, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-            params![new_id("ob"), d.account, first, kind, d.purpose, text, d.space, d.post, d.comment, d.nudge,
+            params![new_id("ob"), d.account, first, kind, if urgent { "urgent" } else { d.purpose }, text, d.space, d.post, d.comment, d.nudge,
                 serde_json::to_string(&rest)?, not_before, now],
         )?;
         Ok(1)
@@ -691,14 +725,14 @@ fn quiet_end(p: &crate::bellows::Person, now: i64) -> i64 {
 
 /// The identities to try, in the person's order: their chosen channels
 /// first, then any other linked ones (oldest link first), skipping
-/// channels that are switched off.
-fn chain_for(s: &Store, account: &str, p: &Value) -> Result<Vec<String>> {
+/// channels that are switched off, and NTT CPaaS unless it is urgent.
+fn chain_for(s: &Store, account: &str, p: &Value, urgent: bool) -> Result<Vec<String>> {
     let mut q = s.conn().prepare(
         "SELECT i.id, i.kind FROM srv_tuyere_identities i JOIN srv_tuyere_adapters a ON a.kind = i.kind
-         WHERE i.account = ?1 AND a.enabled = 1 ORDER BY i.linked_at",
+         WHERE i.account = ?1 AND a.enabled = 1 AND (?2 OR i.kind != 'ntt_cpaas') ORDER BY i.linked_at",
     )?;
     let linked: Vec<(String, String)> = q
-        .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![account, urgent], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     let order: Vec<String> = p["channels"]
         .as_array()
@@ -1046,6 +1080,10 @@ pub fn list_adapters(srv: &Server, s: &Store) -> Result<Value> {
             v["secrets_set"] = json!(has);
             v["webhook_url"] = json!(webhook_url(srv, k, &r.key));
             v["error"] = json!(err);
+            if k == Kind::NttCpaas {
+                v["month_spent_yen"] = json!(spent(s, &ntt::month_jst(now_ms()))?);
+                v["monthly_cap_yen"] = json!(ntt::monthly_cap(&r.cfg));
+            }
         }
         out.push(v);
     }
@@ -1111,6 +1149,22 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
             cfg[k] = json!(u.trim_end_matches('/'));
         }
     }
+    if let Some(h) = cfg["api_host"].as_str() {
+        let h = h.trim().trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase();
+        ensure!(
+            ntt::good_host(&h),
+            "invalid: api_host is your tenant's NTT CPaaS API host, such as abc123.ibapi.nttcpaas.com"
+        );
+        cfg["api_host"] = json!(h);
+    }
+    for k in ["monthly_cap_yen", "yen_per_message"] {
+        if let Some(v) = cfg.get(k) {
+            ensure!(
+                v.as_i64().is_some_and(|n| (0..=10_000_000).contains(&n)),
+                "invalid: {k} is a whole number of yen"
+            );
+        }
+    }
     if let Some(n) = given["inbound_per_minute"].as_i64() {
         ensure!(
             (1..=10_000).contains(&n),
@@ -1127,9 +1181,13 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
             changed = true;
         }
     }
-    let enabled = given["enabled"]
-        .as_bool()
-        .unwrap_or(existing.as_ref().map(|r| r.enabled).unwrap_or(true));
+    // NTT CPaaS stays off until an admin turns it on.
+    let enabled = given["enabled"].as_bool().unwrap_or(
+        existing
+            .as_ref()
+            .map(|r| r.enabled)
+            .unwrap_or(kind != Kind::NttCpaas),
+    );
     let inbound = given["inbound"]
         .as_bool()
         .unwrap_or(existing.as_ref().map(|r| r.inbound).unwrap_or(true));
@@ -1431,6 +1489,14 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
             let Some((address, last_in)) = ident else {
                 return Ok(Err("unlinked".to_string()));
             };
+            if kind == Kind::NttCpaas {
+                if d.purpose != "urgent" {
+                    return Ok(Err("NTT CPaaS SMS carries urgent alerts only".to_string()));
+                }
+                if let Err(e) = spend(s, &row.cfg, &d.id, &d.text) {
+                    return Ok(Err(e.to_string()));
+                }
+            }
             s.conn().execute(
                 "UPDATE srv_tuyere_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?2 WHERE id = ?1",
                 params![d.id, now_ms()],
@@ -1533,6 +1599,45 @@ fn fail(s: &Store, id: &str, reason: &str, chain: &[String]) -> Result<()> {
         params![id, new_id("ob"), next, kind, serde_json::to_string(rest)?, now],
     )?;
     Ok(())
+}
+
+/// Counts one NTT CPaaS message against the month's yen cap, or refuses
+/// it when the cap would be passed. Counted when it goes out, whatever
+/// NTT CPaaS says afterwards.
+pub(crate) fn spend(s: &Store, cfg: &Value, id: &str, text: &str) -> Result<i64> {
+    let counted: Option<i64> = s
+        .conn()
+        .query_row("SELECT parts FROM srv_sms_spend WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?;
+    if let Some(p) = counted {
+        return Ok(p);
+    }
+    let month = ntt::month_jst(now_ms());
+    let per = cfg["yen_per_message"]
+        .as_i64()
+        .unwrap_or(ntt::DEFAULT_YEN_PER_PART);
+    let parts = ntt::parts(text);
+    let yen = parts * per;
+    let cap = ntt::monthly_cap(cfg);
+    let used = spent(s, &month)?;
+    ensure!(
+        used + yen <= cap,
+        "over cap: this month's NTT CPaaS SMS cap ({cap} yen) is reached; it starts again next month, or an admin raises monthly_cap_yen"
+    );
+    s.conn().execute(
+        "INSERT OR IGNORE INTO srv_sms_spend(id, provider, month, parts, yen, at) VALUES (?1, 'ntt_cpaas', ?2, ?3, ?4, ?5)",
+        params![id, month, parts, yen, now_ms()],
+    )?;
+    Ok(parts)
+}
+
+/// Yen spent on NTT CPaaS SMS in a month.
+fn spent(s: &Store, month: &str) -> Result<i64> {
+    Ok(s.conn().query_row(
+        "SELECT coalesce(sum(yen), 0) FROM srv_sms_spend WHERE provider = 'ntt_cpaas' AND month = ?1",
+        [month],
+        |r| r.get(0),
+    )?)
 }
 
 /// A platform's receipt: only moves forward (sent → delivered → read), or to failed.
@@ -1715,6 +1820,10 @@ fn handle(
 
 /// An answer to a person, on the channel they wrote from.
 fn queue_answer(s: &Store, kind: Kind, m: &InMsg, text: &str) -> Result<()> {
+    // NTT CPaaS carries urgent alerts only: the bot doesn't answer there.
+    if kind == Kind::NttCpaas {
+        return Ok(());
+    }
     let ident: Option<(String, String)> = s
         .conn()
         .query_row(
@@ -2076,6 +2185,172 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/channels/prefs", get(get_prefs).put(put_prefs))
         .route("/v1/channels/receipts", get(get_receipts))
         .route("/v1/channels/hook/{kind}/{key}", get(hook).post(hook))
+        .route("/v1/channels/sms/messages", axum::routing::post(send_sms))
+}
+
+// MARK: texts from apps
+
+/// `POST /v1/channels/sms/messages`: a text from an app (Syrup), with a
+/// server admin's integration token that has the `sms` scope.
+#[derive(Debug, Deserialize)]
+pub struct SmsSend {
+    pub to: String,
+    pub body: String,
+    #[serde(default)]
+    pub rcs: bool,
+    #[serde(default)]
+    pub buttons: Vec<String>,
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+/// What sending one app text needs, worked out under the store's lock.
+struct SmsPlan {
+    adapter: Box<dyn ChannelAdapter>,
+    out: Outgoing,
+    provider: &'static str,
+    channel: &'static str,
+    parts: i64,
+}
+
+/// An E.164 number: `+`, then 8 to 15 digits, not starting with 0.
+fn e164(n: &str) -> bool {
+    n.strip_prefix('+').is_some_and(|d| {
+        (8..=15).contains(&d.len())
+            && d.bytes().all(|b| b.is_ascii_digit())
+            && !d.starts_with('0')
+    })
+}
+
+/// Picks the provider for an app's text and checks every limit: NTT
+/// CPaaS only for an urgent text to someone who linked that number, within
+/// the cap; Twilio only when the admin let apps send (`api_send`).
+fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPlan> {
+    ensure!(
+        db::is_admin(s, account)?,
+        "forbidden: only a server admin's token sends texts"
+    );
+    let to = b.to.trim().to_string();
+    ensure!(e164(&to), "invalid: to is a number in E.164, such as +819012345678");
+    let n = b.body.chars().count();
+    ensure!(
+        (1..=1600).contains(&n),
+        "invalid: body is 1 to 1600 characters"
+    );
+    ensure!(
+        b.buttons.len() <= twilio::MAX_RCS_BUTTONS,
+        "invalid: at most {} buttons",
+        twilio::MAX_RCS_BUTTONS
+    );
+    let text = crate::guard::outbound(s, &b.body);
+    let id = new_id("sm");
+    let mut out = Outgoing {
+        id: id.clone(),
+        address: to.clone(),
+        text: text.clone(),
+        subject: "Blastfurnace".into(),
+        ..Default::default()
+    };
+    if b.urgent {
+        if let Some(row) = load(s, Kind::NttCpaas)?.filter(|r| r.enabled) {
+            let opted_in: bool = s.conn().query_row(
+                "SELECT count(*) > 0 FROM srv_tuyere_identities WHERE kind = 'ntt_cpaas' AND address = ?1",
+                [&to],
+                |r| r.get(0),
+            )?;
+            if opted_in && ntt::japanese(&to) {
+                ensure!(
+                    n <= ntt::MAX_LEN,
+                    "invalid: an urgent SMS is at most {} characters",
+                    ntt::MAX_LEN
+                );
+                let parts = spend(s, &row.cfg, &id, &text)?;
+                db::audit(s, account, "sms_send", "ntt_cpaas urgent")?;
+                return Ok(SmsPlan {
+                    adapter: row.adapter(srv),
+                    out,
+                    provider: "ntt_cpaas",
+                    channel: "sms",
+                    parts,
+                });
+            }
+        }
+    }
+    let row = load(s, Kind::Sms)?
+        .filter(|r| r.enabled && r.cfg["api_send"].as_bool() == Some(true))
+        .with_context(|| {
+            if b.urgent {
+                "not found: no way to text that number now: NTT CPaaS is off or the person hasn't opted in by texting their link code, and the sms channel doesn't take texts from apps (an admin sets api_send)"
+            } else {
+                "not found: the sms channel doesn't take texts from apps; an admin sets api_send on it"
+            }
+        })?;
+    let a = row.adapter(srv);
+    let rcs = b.rcs && a.caps().buttons;
+    if rcs {
+        out.buttons = b
+            .buttons
+            .iter()
+            .map(|l| l.trim().chars().take(25).collect::<String>())
+            .filter(|l| !l.is_empty())
+            .map(|l| (l.clone(), l))
+            .collect();
+    }
+    db::audit(s, account, "sms_send", "twilio")?;
+    Ok(SmsPlan {
+        adapter: a,
+        out,
+        provider: "twilio",
+        channel: if rcs { "rcs" } else { "sms" },
+        parts: ntt::parts(&text),
+    })
+}
+
+async fn send_sms(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Json(b): Json<SmsSend>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let w = crate::integrations::writer(&srv, &h).await?;
+    if w.kind != "integration" {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "forbidden: texts go out with an integration token that has the sms scope".into(),
+        ));
+    }
+    w.need("sms")?;
+    let (s2, account, wid) = (srv.clone(), w.account.clone(), w.id.clone());
+    drop(w);
+    let plan = blocking(move || {
+        crate::integrations::rate_ok(&s2, &wid)?;
+        s2.with_store(|s| plan_sms(&s2, s, &account, &b))
+    })
+    .await
+    .map_err(|e| {
+        if e.1.starts_with("over cap") {
+            ApiError(StatusCode::TOO_MANY_REQUESTS, e.1)
+        } else {
+            e
+        }
+    })?;
+    let sent = plan.adapter.send(&plan.out).await.map_err(|e| {
+        let m = e.to_string();
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            m.strip_prefix("retry: ").unwrap_or(&m).to_string(),
+        )
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": plan.out.id,
+            "provider_id": sent.platform_id,
+            "status": "queued",
+            "channel": plan.channel,
+            "provider": plan.provider,
+            "parts": plan.parts,
+        })),
+    ))
 }
 
 async fn admin(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {

@@ -49,7 +49,13 @@ fn enc(x: &str) -> String {
 /// The app's actions.
 pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
     match action {
-        "terminal_allow" => return allow(c, s(r, "code")?),
+        // The command line reads `code=123456` as a number.
+        "terminal_allow" => {
+            return match &r["code"] {
+                Value::Number(n) => allow(c, &n.to_string()),
+                _ => allow(c, s(r, "code")?),
+            }
+        }
         "terminal_revoke" => return revoke(c, s(r, "device")?),
         "terminal_devices" => return Ok(json!(load(c)?["allowed"])),
         _ => {}

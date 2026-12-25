@@ -220,6 +220,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("skills", 1),
     ("slack", 1),
     ("smelter", 2),
+    ("sms.send", 1),
     ("space_export", 1),
     ("space_hooks", 1),
     ("space_hooks.dash0", 1),

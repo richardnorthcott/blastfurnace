@@ -215,6 +215,33 @@ fn participate(c: &Connection, post: &str, account: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `me` wrote the message a run of automatic routing was started
+/// on: @furnace asked for it (`by`), and the request comment is `me`'s.
+pub(crate) fn routed_for(c: &Connection, run: &str, by: &str, me: &str) -> Result<bool> {
+    let furnace: bool = c
+        .query_row(
+            "SELECT handle = 'furnace' AND agent = 1 FROM accounts WHERE id = ?1",
+            [by],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    if !furnace || me == by {
+        return Ok(false);
+    }
+    // The message is the request comment, or the post itself when routing
+    // answered a new post.
+    Ok(c.query_row(
+        "SELECT coalesce((SELECT author FROM comments WHERE id = r.request_comment),
+                         (SELECT author FROM posts WHERE id = r.post)) = ?2
+         FROM runs r WHERE r.id = ?1",
+        params![run, me],
+        |r| r.get::<_, bool>(0),
+    )
+    .optional()?
+    .unwrap_or(false))
+}
+
 /// The account that offered `node` (a device) in the space.
 fn node_owner(c: &Connection, space: &str, node: Option<&str>) -> Result<Option<String>> {
     let Some(n) = node else { return Ok(None) };
@@ -2079,6 +2106,9 @@ fn apply(
             }
             if let Some((s, a, by, old_state, _)) = &existing {
                 ensure!(s == space && a == agent, "run belongs elsewhere");
+                // Who asked: for a run automatic routing started (@furnace
+                // asking on someone's message), the one who wrote it too.
+                let asked = me == by || routed_for(c, run, by, me)?;
                 let on_node = old_node.as_deref() == Some(dev);
                 // The account that offered the node controls runs on it from
                 // any of its devices (feature `floor`).
@@ -2086,19 +2116,19 @@ fn apply(
                 if moving {
                     // Who asked, a reviewer, or the node giving it up may hand a run on.
                     need(
-                        me == by || can_check || on_node || owns_node,
+                        asked || can_check || on_node || owns_node,
                         "only who asked, a reviewer, or its node can hand a run on",
                     )?;
                 } else if let Some(n) = &old_node {
                     // Placed on a node: progress comes from that node, or from
                     // who asked or a reviewer (to stop or approve it).
                     need(
-                        dev == n || me == by || can_check || owns_node,
+                        dev == n || asked || can_check || owns_node,
                         "only the node it's placed on can report on this run",
                     )?;
                 } else {
                     need(
-                        me == a || me == by || can_check,
+                        me == a || asked || can_check,
                         "only the agent, who asked, or a reviewer can update a run",
                     )?;
                 }
@@ -2107,7 +2137,7 @@ fn apply(
                 // it again: the node itself can't carry on with it.
                 if matches!(old_state.as_str(), "paused" | "stopped") && *old_state != new_state {
                     need(
-                        me == by || can_check || (owns_node && !on_node),
+                        asked || can_check || (owns_node && !on_node),
                         "this run is paused or stopped; only who asked, a reviewer or the node's owner can start it again",
                     )?;
                 }
@@ -2188,7 +2218,9 @@ fn apply(
             let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
             ensure!(r.space == space, "no such run");
             need(
-                me == r.requested_by || can_manage,
+                me == r.requested_by
+                    || routed_for(c, run, &r.requested_by, me)?
+                    || can_manage,
                 "only who asked for the run, or a space admin, can review it",
             )?;
             ensure!(r.state == "done", "only a finished run can be reviewed");

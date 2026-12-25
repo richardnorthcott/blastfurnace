@@ -1445,7 +1445,8 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   constant time, and are refused (401) unless the platform's signature
   checks out: Telegram's secret token, Discord's Ed25519 signature (with a
   10-minute timestamp window), LINE's and WhatsApp's HMAC-SHA256, Twilio's
-  HMAC-SHA1, and an HMAC-SHA256 from the email relay. Matrix is polled
+  HMAC-SHA1, NTT CPaaS's HTTP Basic with a password the server generated,
+  and an HMAC-SHA256 from the email relay. Matrix is polled
   over TLS with the bot's token instead.
 - Everything that comes in is untrusted: control characters are removed,
   it is cut at 4,000 characters, repeats are dropped by message id, the
@@ -1466,6 +1467,13 @@ is already encrypted. Hardware keys (FIDO2) are not supported yet.
   must check SPF, DKIM and DMARC first. SMS sender numbers can be spoofed
   on some networks; the per-person limits and the narrow commands keep
   that to nuisance.
+- Texts cost money, so sending is held tight. NTT CPaaS (Japan) carries
+  only urgent alerts to people who texted their link code, within a
+  monthly yen cap, and is off until an admin turns it on; its API key can
+  stay in the Keychain. Apps text through `POST /v1/channels/sms/messages`
+  only with a server admin's token with the `sms` scope (re-checked on
+  every send), within the same rules, and through Twilio to any number
+  only when the admin set `api_send`. Each send is audited.
 
 ## Roles, moderation and auto-mod
 

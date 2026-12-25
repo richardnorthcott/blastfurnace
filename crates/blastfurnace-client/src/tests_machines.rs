@@ -193,7 +193,11 @@ fn allow(app: &Client, m: &Mac) {
     );
     ok(
         &m.c,
-        json!({"action": "machine_search_allow", "code": asked["code"]}),
+        // As the command line sends it: digits (with no leading 0) become a number.
+        json!({"action": "machine_search_allow", "code": match asked["code"].as_str().unwrap() {
+            c if c.starts_with('0') => json!(c),
+            c => json!(c.parse::<u64>().unwrap()),
+        }}),
     );
 }
 
