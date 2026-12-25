@@ -47,6 +47,7 @@ mod projects;
 mod readsync;
 pub mod sandbox;
 pub mod search;
+pub mod secrets;
 pub mod skills;
 pub mod terminal;
 mod timework;
@@ -89,6 +90,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("admin.settings", 1),
     ("agent_transcripts", 1),
     ("agents.outside", 1),
+    ("agents.secret_requests", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
     ("ai.providers", 1),
@@ -287,6 +289,10 @@ pub struct Client {
     /// Searches from other machines that this one took (feature
     /// `machines.search`).
     pub(crate) machine_asks: Mutex<machines::Held>,
+    /// Values given to agents' runs here, taken out of whatever leaves this
+    /// device, and the requests this person was shown (feature
+    /// `agents.secret_requests`).
+    pub(crate) secrets: Mutex<secrets::Kept>,
     /// Set when this client runs inside a server (a connector's `/mcp`):
     /// then nothing may name a path on that machine (see
     /// [`capability::local_only`]).
@@ -367,6 +373,7 @@ impl Client {
             mls: Mutex::new(None),
             good_leaves: Default::default(),
             machine_asks: Default::default(),
+            secrets: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             older: Mutex::new(None),
@@ -428,6 +435,7 @@ impl Client {
     /// Sign an op as this device and queue it. Returns the event id.
     pub(crate) fn submit(&self, space: &str, mut op: Op) -> Result<String> {
         let sess = self.require_session()?;
+        secrets::scrub_op(self, &mut op)?;
         self.firewall(space, &mut op)?;
         op.validate()?;
         if op.sealable() && self.seal_needed(space)? {
@@ -462,6 +470,7 @@ impl Client {
             !self.seal_needed(space)?,
             "invalid: an end-to-end encrypted space can't schedule; its server can't hold your words"
         );
+        secrets::scrub_op(self, &mut op)?;
         self.firewall(space, &mut op)?;
         op.validate()?;
         let key = self.device_key()?;
@@ -792,6 +801,8 @@ mod tests_roles;
 mod tests_routing;
 #[cfg(test)]
 mod tests_sandboxes;
+#[cfg(test)]
+mod tests_secrets;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

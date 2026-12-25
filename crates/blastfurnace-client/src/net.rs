@@ -947,6 +947,10 @@ impl Client {
                 eprintln!("personal sync: {e:#}");
             }
         }
+        // Secrets given to runs that have ended since.
+        if let Err(e) = crate::secrets::tidy(self) {
+            eprintln!("secrets: {e:#}");
+        }
         let (pending, failed) = self.pending_count()?;
         let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks });
         self.tell_newer(&mut out)?;

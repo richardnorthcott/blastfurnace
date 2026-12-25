@@ -540,7 +540,7 @@ fn wait_export(c: &Client, id: &str) -> Value {
     panic!("the export didn't finish");
 }
 
-fn unzip(path: &std::path::Path) -> std::collections::HashMap<String, Vec<u8>> {
+pub(crate) fn unzip(path: &std::path::Path) -> std::collections::HashMap<String, Vec<u8>> {
     let f = std::fs::File::open(path).unwrap();
     let mut a = blastfurnace_server::smelter::zip::Archive::open(f, Default::default()).unwrap();
     let mut out = std::collections::HashMap::new();

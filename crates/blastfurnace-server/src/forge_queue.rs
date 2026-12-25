@@ -775,6 +775,10 @@ pub fn spawn(srv: Shared) {
             }
             crate::forge_prs::auto_tick(&srv);
             crate::sprint_auto::tick(&srv, blastfurnace_proto::now_ms());
+            // Not only when someone asks: a sealed value nobody took goes.
+            if let Err(e) = crate::secrets::tick(&srv) {
+                crate::report!("secrets: {e:#}");
+            }
         }
     });
 }

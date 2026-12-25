@@ -11,6 +11,9 @@ low findings are accepted for 1.0 and planned for 1.1: project mail
 webhook signatures carry no timestamp (item 9), and whoever imports a
 Discord data package could make up its direct messages (item 12).
 
+What is guaranteed, and which test proves it, is in
+[GUARANTEES.md](GUARANTEES.md).
+
 ## Identity and signatures
 
 - Each device has its own key pair: **Ed25519 and ML-DSA-65** (FIPS 204)
@@ -940,6 +943,59 @@ the node keeps it to the run:
   the strongest level its node can enforce, at least the server's minimum,
   or refused (see Agent isolation below). Only an admin's explicit
   `allow_none` lets a run go without, and such runs show a warning.
+
+## Secrets agents ask for
+
+`agents.secret_requests`
+([protocol](protocol/agents.md#asking-for-secrets-agentssecret_requests))
+lets an agent ask the person its run works for, for a key or a password.
+
+- **One person, one machine.** Only the person the run works for sees the
+  request or can answer it. The value is sealed on their device to a key the
+  asking machine made for that request (X-Wing, so also against a later
+  quantum computer), bound to the request, run, agent, machine, name, form
+  and expiry. The key is in a request the machine's own device key signs, so
+  a server can't change it. Both devices check that signature, their own copy
+  of the space, and that the other device is approved in its owner's device
+  log.
+- **What that rests on.** Whose device is whose comes from the server the
+  first time. Your device keeps the log it first saw of each person and
+  agent account, and refuses a device that log doesn't approve, or a log that
+  changed other than by growing. A server that was dishonest from the first
+  time, or an account that has no device log, isn't caught by this: such a
+  server could show a machine of its own as someone's, start a run of
+  automatic routing on it for a message you wrote, and have it ask you. To
+  rule that out, compare the machine's fingerprint with its owner another
+  way, or verify them (`devices.verify`).
+- **What the server knows**: that a run asked, when, the name and purpose
+  (the person has to read them), who answered and when. The name and purpose
+  are in no event, notification or audit entry, and go a day after the
+  request closed. The audit log has `secret_requested`, `secret_granted`,
+  `secret_declined` and `secret_delivered`, with the request and the run.
+- **The agent can read the value**, and so can its AI provider if the agent
+  reads it into a conversation. So can whoever runs the machine: the form
+  says when that is someone else. A grant is as safe as the run's isolation;
+  at level `none`, other programs of that account can read the file. Give a
+  key made for the job, with few rights, that you can replace.
+- **Taking it out of what the agent writes is a net, not a wall.** Before
+  anything is signed, logged or uploaded, the worker removes the value as it
+  is, as JSON, URLs, base64 and hexadecimal write it, line by line for a key file, and cut
+  off at the end of a text. It doesn't find one that was reversed, split up,
+  encrypted, or put in an archive or a picture. It
+  doesn't see what the agent sends over the network by itself, or a commit
+  it makes: a branch the agent commits to stays on the machine, and pushing
+  it is up to you. Values under 6 characters are refused because removing
+  them would spoil other words.
+- **The files** are readable by the run's account only (`0600` in a `0700`
+  folder; where the agent has an account of its own, that account's group
+  can read them), outside the working copy, and removed when the run ends or
+  is stopped. After a crash or a power cut they stay until the worker starts
+  again. They are deleted, not overwritten. Copies the agent made in its
+  working copy are its work and stay.
+- **Not yet**: runs in sandboxes (`sandboxes`), workers on Windows, people
+  of another company's server in a shared space, and agents in end-to-end
+  encrypted spaces, where the purpose would reach the server in the clear.
+  In these an agent can't ask.
 
 ## Lent AI
 

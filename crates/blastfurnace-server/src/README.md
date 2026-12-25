@@ -21,6 +21,7 @@ Flat files, by area (folders have their own README):
   `forge_releases.rs`, `radicle.rs`, `changes.rs` (jj).
 - **Agents and AI:** `floor.rs`, `commissions.rs`, `ai.rs`, `ai_lend.rs`,
   `machines.rs` (searches between a person's machines),
+  `secrets.rs` (an agent's run asking a person for a secret),
   `t3code.rs`, `t3_groups.rs`,
   `skills.rs`, `isolation.rs` (the isolation setting and agents' floors),
   `tools.rs`, `mcp.rs` (remote MCP servers), `connect.rs`

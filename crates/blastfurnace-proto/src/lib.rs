@@ -39,6 +39,7 @@ pub mod perms;
 pub mod policy;
 pub mod projects;
 pub mod seclog;
+pub mod secrets;
 pub mod skill;
 pub mod text;
 pub mod time;

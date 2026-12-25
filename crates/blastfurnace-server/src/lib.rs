@@ -85,6 +85,7 @@ pub mod routing;
 pub mod sandboxes;
 pub mod scheduled;
 pub mod search;
+pub mod secrets;
 pub mod sessions;
 pub mod setup;
 mod signin_code;
@@ -543,6 +544,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(bookings::routes())
         .merge(terminals::routes())
         .merge(machines::routes())
+        .merge(secrets::routes())
         .merge(portfolios::routes())
         .merge(workload::routes())
         .merge(commissions::routes())
@@ -624,6 +626,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("admin.settings", 1),
     ("agent_transcripts", 1),
     ("agents.outside", 1),
+    ("agents.secret_requests", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
     ("ai.providers", 1),

@@ -41,11 +41,14 @@ use super::{
     AcpConfig, AgentConfig, ANSWER_CARD, MESSAGE_CARD, PERMISSION_CARD, PROTOCOL_VERSION,
     QUESTION_CARD,
 };
+use crate::secrets::{desk::Desk, scrub};
 use crate::Client;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::process::Command;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// How often the node looks at the run (pause, stop, answers).
@@ -157,6 +160,8 @@ struct Driver<'a> {
     cut_short: bool,
     /// Waiting for an answer to the agent's question, until then.
     asking: Option<Instant>,
+    /// Where it asks for secrets (feature `agents.secret_requests`).
+    desk: Rc<RefCell<Option<Desk<'a>>>>,
 }
 
 /// Status reactions on the ask (or the post): 👀 picked up, then ✅ or ❌.
@@ -282,6 +287,9 @@ pub fn work_lent(
     let mut prompt = String::new();
     // Says the run's isolation is gone, and what it left in its copy, when
     // this ends, however it ends.
+    // Where its agent asks for secrets. Dropped last: what is said here is
+    // cleaned of their values until then.
+    let desk: Rc<RefCell<Option<Desk<'_>>>> = Default::default();
     let gone: std::cell::RefCell<Option<crate::isolation::Gone<'_>>> = Default::default();
     let mut setup: Option<String> = None;
     let mut changed = None;
@@ -366,6 +374,20 @@ pub fn work_lent(
             iso.with_env(&env);
             env = iso.env.clone();
         }
+        let asks = Desk::open(
+            c,
+            run,
+            &space,
+            &iso.home,
+            env.iter().map(|(k, _)| k.clone()).collect(),
+            iso.enforced.isolation.backend == "account",
+        );
+        if let (Some(var), Some(note)) = (asks.var(), asks.note()) {
+            prompt = format!("{note}\n{prompt}");
+            iso.with_env(std::slice::from_ref(&var));
+            env.push(var);
+        }
+        *desk.borrow_mut() = Some(asks);
         let limit = match (limit, iso.enforced.limits.max_minutes) {
             (Some(s), Some(m)) => Some(s.min(m as u64 * 60)),
             (s, m) => s.or(m.map(|m| m as u64 * 60)),
@@ -439,6 +461,7 @@ pub fn work_lent(
             said_seq: 0,
             cut_short: false,
             asking: None,
+            desk: desk.clone(),
         };
         let r = d.converse(&prompt);
         match r {
@@ -446,7 +469,7 @@ pub fn work_lent(
             Err(e) => {
                 let err = d.conn.stderr_text();
                 d.end();
-                Err(e.context(cut(err.trim(), 4000)))
+                Err(e.context(cut(scrub(c, &err).trim(), 4000)))
             }
         }
     })();
@@ -456,7 +479,7 @@ pub fn work_lent(
             // Couldn't start, or the agent broke the protocol or quit.
             let refused = gone.borrow().as_ref().map(|g| g.w.refused_hosts());
             drop(gone.take());
-            let mut why = e.root_cause().to_string();
+            let mut why = scrub(c, &e.root_cause().to_string());
             if let Some(hosts) = refused.filter(|h| !h.is_empty()) {
                 why.push_str(&format!(
                     ". It asked for {}, which this run may not reach: the node's owner can add hosts to BLASTFURNACE_AI_HOSTS, or a space admin to the agent's policy",
@@ -549,6 +572,7 @@ pub fn work_lent(
     if text.is_empty() {
         text = "(no answer)".into();
     }
+    text = scrub(c, &text);
     if text.len() > MAX_OUTPUT {
         text = format!("{}\n\n…(cut)", cut(&text, MAX_OUTPUT));
     }
@@ -771,6 +795,9 @@ impl Driver<'_> {
             };
             self.cut_short = false;
             let _ = self.read_messages();
+            if self.inbox.is_empty() && r["stopReason"] == "end_turn" && !self.hold_for_secret()? {
+                return Ok(None);
+            }
             if self.inbox.is_empty() && r["stopReason"] == "end_turn" {
                 if let Some(q) = self.question() {
                     if !self.ask(&q)? {
@@ -794,10 +821,59 @@ impl Driver<'_> {
             self.log.push(json!({"kind": "message", "text": text}));
             self.segments.clear();
             self.cur.clear();
-            self.sign(
-                "running",
-                &format!("Working on it ({})", self.agent.runner()),
-            );
+            self.sign(&self.state_now(), &self.summary_now());
+        }
+    }
+
+    fn secret_waits(&self) -> bool {
+        self.desk.borrow().as_ref().is_some_and(Desk::waiting)
+    }
+
+    /// The agent ended its turn while a secret it asked for has no answer:
+    /// waits for that, and tells it as its next turn. `false`: stopped.
+    fn hold_for_secret(&mut self) -> Result<bool> {
+        self.ask_desk();
+        if self.cfg.question_timeout_secs == 0 || !self.secret_waits() {
+            return Ok(true);
+        }
+        let until = Instant::now() + Duration::from_secs(self.cfg.question_timeout_secs);
+        while self.secret_waits() && self.inbox.is_empty() && Instant::now() < until {
+            match self.conn.recv(Duration::from_millis(200)) {
+                Some(Incoming::Closed) => return Ok(true),
+                Some(Incoming::Request { id, method, params }) => self.request(id, &method, params),
+                Some(Incoming::Notification { method, params }) if method == "session/update" => {
+                    self.update(&params)
+                }
+                _ => {}
+            }
+            if self.last_check.elapsed() >= CHECK && !self.check()? {
+                self.stop();
+                return Ok(false);
+            }
+        }
+        let said = self
+            .desk
+            .borrow()
+            .as_ref()
+            .and_then(Desk::news)
+            .unwrap_or_default();
+        self.inbox.push(("Your machine".into(), said));
+        Ok(true)
+    }
+
+    /// Takes the agent's requests for secrets, and answers to them.
+    fn ask_desk(&mut self) {
+        let turned = self.desk.borrow_mut().as_mut().is_some_and(Desk::tick);
+        if turned && self.asking.is_none() && self.waiting.is_none() {
+            self.sign(&self.state_now(), &self.summary_now());
+            self.dirty = false;
+        }
+        if let Some(d) = self.desk.borrow().as_ref() {
+            for (k, v) in d.env() {
+                if !self.env.iter().any(|(x, _)| x == k) {
+                    self.env.push((k.into(), v.into()));
+                }
+            }
         }
     }
 
@@ -808,7 +884,7 @@ impl Driver<'_> {
         }
         let t = self.cur.trim();
         let last = t.lines().rev().find(|l| !l.trim().is_empty())?.trim_end();
-        (last.ends_with('?') || last.ends_with('？')).then(|| cut(t, 4000))
+        (last.ends_with('?') || last.ends_with('？')).then(|| cut(&scrub(self.c, t), 4000))
     }
 
     /// Posts the agent's question and waits for a message. `false`:
@@ -1091,7 +1167,7 @@ impl Driver<'_> {
                     }
                 };
                 if let Some(x) = u["title"].as_str() {
-                    t.title = x.to_string();
+                    t.title = scrub(self.c, x);
                 }
                 if let Some(x) = u["kind"].as_str() {
                     t.kind = x.to_string();
@@ -1118,7 +1194,7 @@ impl Driver<'_> {
                     .flatten()
                     .map(|e| {
                         (
-                            e["content"].as_str().unwrap_or("").to_string(),
+                            scrub(self.c, e["content"].as_str().unwrap_or("")),
                             e["status"].as_str().unwrap_or("pending").to_string(),
                         )
                     })
@@ -1147,6 +1223,9 @@ impl Driver<'_> {
             };
             json!({"text": cut(&format!("▸ {title}"), 300), "state": step_state(&t.status)})
         }));
+        if self.secret_waits() {
+            v.push(json!({"text": crate::secrets::WAITING, "state": "running"}));
+        }
         v
     }
 
@@ -1156,7 +1235,7 @@ impl Driver<'_> {
     }
 
     fn state_now(&self) -> String {
-        if self.waiting.is_some() {
+        if self.waiting.is_some() || self.secret_waits() {
             "needs_approval".into()
         } else {
             "running".into()
@@ -1166,6 +1245,7 @@ impl Driver<'_> {
     fn summary_now(&self) -> String {
         match &self.waiting {
             Some(w) => format!("Waiting for permission: {}", cut(&w.title, 200)),
+            None if self.secret_waits() => crate::secrets::WAITING.into(),
             None => format!("Working on it ({})", self.agent.runner()),
         }
     }
@@ -1197,6 +1277,7 @@ impl Driver<'_> {
             signal(self.conn.pid(), "CONT");
             self.held = false;
         }
+        self.ask_desk();
         if self.read_messages().unwrap_or(false) && !self.cut_short {
             if let (Some(_), Some(sid)) = (self.prompt_id, self.session.clone()) {
                 // Asked for now: end this turn, the message is the next.
@@ -1250,7 +1331,7 @@ impl Driver<'_> {
                 self.dirty = false;
             }
         } else if resumed || state == "queued" {
-            self.sign("running", &self.summary_now());
+            self.sign(&self.state_now(), &self.summary_now());
             self.dirty = false;
         }
         if self.dirty {
@@ -1319,7 +1400,7 @@ impl Driver<'_> {
         );
         self.log
             .push(json!({"kind": "permission", "tool": w.title, "option": option, "how": how}));
-        self.sign("running", &self.summary_now());
+        self.sign(&self.state_now(), &self.summary_now());
         self.dirty = false;
         self.next_permission();
     }
@@ -1332,7 +1413,7 @@ impl Driver<'_> {
                 json!({"kind": "permission", "tool": w.title, "option": null, "how": "cancelled"}),
             );
         }
-        self.sign("running", &self.summary_now());
+        self.sign(&self.state_now(), &self.summary_now());
         self.next_permission();
     }
 
@@ -1381,6 +1462,7 @@ impl Driver<'_> {
             .or_else(|| known.as_ref().map(|t| t.title.clone()))
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| "a tool".into());
+        let title = scrub(self.c, &title);
         let options: Vec<Opt> = params["options"]
             .as_array()
             .into_iter()
@@ -1442,6 +1524,7 @@ impl Driver<'_> {
             },
             v => v.to_string(),
         };
+        let input = scrub(self.c, &input);
         let mins = self.cfg.permission_timeout_secs.div_ceil(60).max(1);
         let mut fields = vec![
             json!({"label": "Run", "value": self.run_id}),
@@ -1583,6 +1666,10 @@ impl Driver<'_> {
         signal(self.conn.pid(), "KILL");
         let _ = self.conn.child.kill();
         let _ = self.conn.child.wait();
+        // Nothing of its reads them now.
+        if let Some(d) = self.desk.borrow_mut().as_mut() {
+            d.close();
+        }
     }
 }
 

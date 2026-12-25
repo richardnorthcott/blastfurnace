@@ -53,7 +53,7 @@ do what the connection may not do itself.
 | --- | --- | --- | --- |
 | `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 210 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
-| `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 6 |
+| `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
 | `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 33 |
@@ -66,10 +66,10 @@ do what the connection may not do itself.
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `commands` | Let this computer run programs for others | denied | 10 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 65 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 41 |
-| `person` | Answer in a person's place | denied | 39 |
+| `person` | Answer in a person's place | denied | 42 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -635,18 +635,20 @@ A `tools/call` for one answers "no tool called …".
 `remove_forge`, `revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
 `run_permission`, `sandbox_connect`, `sandbox_disconnect`,
 `sandbox_update`, `scim_token_create`, `scim_token_remove`,
-`scim_tokens`, `self_serve_policy`, `server_ai`, `server_ai_models`,
-`server_emoji_add`, `set_admin_anchor`, `set_admin_settings`,
-`set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
-`sign_in`, `sign_out`, `signup_settings`, `skill_pull`, `skills_sync`,
-`slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
-`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
-`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
-`t3_sign_in`, `teams_confirm`, `teams_connect`, `teams_disconnect`,
-`teams_link_me`, `teams_manifest`, `teams_people`, `terminal_allow`,
-`terminal_close`, `terminal_devices`, `terminal_open`, `terminal_read`,
-`terminal_resize`, `terminal_revoke`, `terminal_write`, `terminals`,
-`tool_projects`, `tool_update`, `unlock`, `verify_clear`,
-`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
+`scim_tokens`, `secret_answer`, `secret_decline`, `secret_request`,
+`secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
+`server_ai_models`, `server_emoji_add`, `set_admin_anchor`,
+`set_admin_settings`, `set_channel_adapter`, `set_firewall`,
+`set_maester`, `set_server_ai`, `sign_in`, `sign_out`,
+`signup_settings`, `skill_pull`, `skills_sync`, `slack_confirm`,
+`slack_connect`, `slack_disconnect`, `slack_link_me`, `slack_people`,
+`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
+`sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
+`teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
+`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
+`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
+`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
+`tool_update`, `unlock`, `verify_clear`, `verify_confirm`,
+`verify_scan`, `voice_settings`, `weld_accept`, `weld_decline`,
+`weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

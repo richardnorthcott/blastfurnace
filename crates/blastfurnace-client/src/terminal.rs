@@ -420,6 +420,8 @@ mod pty {
         pub fn start(dir: &Path, cols: u16, rows: u16) -> Result<(Pty, File)> {
             let (mut m, mut s) = (0, 0);
             let mut ws = size(cols, rows);
+            // Linux takes the size by const pointer, macOS by mut.
+            #[allow(clippy::unnecessary_mut_passed)]
             // SAFETY: openpty fills two descriptors we then own.
             let rc = unsafe {
                 libc::openpty(

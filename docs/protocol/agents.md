@@ -1593,6 +1593,106 @@ answers in memory for 2 minutes at most.
 | `GET /v1/machines/search/{id}?wait=` | device | `{answers: [{device, enc, ct}], waiting: [device]}`; each answer once |
 | `POST /v1/machines/search/{id}/answer` | machine | `{enc, ct}`, 1 MB at most |
 
+## Asking for secrets (`agents.secret_requests`)
+
+An agent often finds out half way that it needs a key or a password. This
+lets it ask the person its run works for, who answers in a private form on
+their own device. The value is sealed there to the machine that runs the
+agent: the server passes on what it can't read, and it is in no post, step,
+log or export. [SECURITY.md](../SECURITY.md#secrets-agents-ask-for) says what
+this does and doesn't protect.
+
+**Who is asked.** The person who asked for the run. For a run of automatic
+routing (`routing`), the person who wrote the message it answers. A run that
+an agent or a workflow started has no one to ask and is refused. Nobody else
+sees a request or answers it, the space's admins included. A request is
+refused too when the agent's policy names `credentials` and this isn't one
+of them, in an end-to-end encrypted space, and when the person is on another
+company's server (a shared space).
+
+**The agent's side.** Its worker gives each run a private folder outside its
+working copy, named by the variable `BLASTFURNACE_SECRETS`, and tells the
+agent about it. It works inside every kind of isolation, since the agent
+needs neither the network nor `blastfurnace`:
+
+| File | Who writes it | What it is |
+| --- | --- | --- |
+| `NAME.ask` | agent | What the secret is for, in one line |
+| `NAME.state` | worker | `pending`, `granted`, `declined`, `expired`, or `refused: ` and why |
+| `NAME` | worker | The value, once granted |
+
+```sh
+printf '%s' 'To deploy the site' > "$BLASTFURNACE_SECRETS/DEPLOY_KEY.ask"
+# or, where the blastfurnace command is there:
+blastfurnace secret_request name=DEPLOY_KEY purpose="To deploy the site" wait=600
+```
+
+A name is 1 to 64 capitals, digits and `_`, starting with a letter, and not
+one that changes how programs run (`PATH`, `LD_…`, `GIT_…`,
+`BLASTFURNACE_…`, …). The value is always a file. When the person chose
+`env`, terminals an ACP agent opens afterwards have it as a variable too; a
+program that is already running can't be given one. An ACP agent that ends
+its turn while it waits is told the answer as its next turn. While a run
+waits, its state is `needs_approval` and its step says "Waiting for a
+private answer", without the name or purpose.
+
+An agent that works from its own device, with no worker, uses
+`secret_request {run, name, purpose, wait?}` and `secret_status {request,
+wait?}`, which answer the path of the file.
+
+The files are removed when the run ends, fails or is stopped. After a
+restart the worker can't open an answer to an earlier request, because the
+key was only in its memory; the agent asks again.
+
+**The person's side.** They get a nudge that says only that an agent needs a
+private answer.
+
+| Action | |
+| --- | --- |
+| `secret_requests {state?}` | Your requests: `[{id, run, post, space, agent: {id, handle, name}, name, purpose, node, node_name, node_owner: {id, handle, name}, yours, node_key, node_key_fingerprint, state, problem?, created_at, expires_at}]` |
+| `secret_answer {request, value, as?: env \| file, node_key?}` | Seals and sends the value (6 characters to 64 KB) → `{request, state: "granted"}` |
+| `secret_decline {request}` | → `{request, state: "declined"}` |
+
+`state` is `pending`, `granted`, `declined` or `expired`. `yours: false`
+means that someone else runs that machine and could read the value: say so
+before the person answers. With `problem`, the device found that the request
+isn't what it says (another device signed it, or one its owner hasn't approved);
+show the text and offer no answer. Pass back the `node_key` that was on
+screen, so that the request answered is the one that was read; a different
+one is refused. Keep `value` out of anything the app stores, and clear
+the field once it's sent.
+
+These work only on a person's own device: not over MCP, and not with an
+integration token, app token or admin key. On the command line,
+`secret_answer` without `value` reads it from standard input.
+
+**On the wire.** The machine makes an HPKE key for that one request (X-Wing:
+ML-KEM-768 and X25519; HKDF-SHA-256; AES-256-GCM), and keeps its private
+part in memory. It signs the request (Ed25519 and ML-DSA-65):
+`{v: 1, id: "sr_" + 24 hex digits, run, space, post, agent, node, name, purpose, key, at, expires_at, sig}`.
+It expires 24 hours after `at` at the latest. The person's device checks the
+signature, that the device is approved in its owner's device log as pinned
+here (an account without a log can't be checked), and that
+the run in its own copy of the space is on that device and works for them.
+It signs `{v, ask (SHA-256 of the canonical request), as, from, value, at, sig}`
+and seals that to `key`, with the canonical JSON of `{request, run, agent,
+node, name, as, expires_at}` as associated data: with any of them changed it
+doesn't open. The machine opens it only when it was signed by a device of the
+person its own copy of the space says the run works for. Signatures cover
+the canonical JSON with `sig` empty.
+
+| Method and path | Who | Purpose |
+| --- | --- | --- |
+| `GET /v1/secrets?state=` | person | `[{request, state, node_name, node_public, node_owner, agent}]`, those you are asked |
+| `POST /v1/secrets` | machine | `{request}` → `{request, state, expires_at}`. At most 8 waiting and 40 in all for a run, and one waiting for a name |
+| `POST /v1/secrets/{id}/answer` | person | `{as, enc, ct}` |
+| `POST /v1/secrets/{id}/decline` | person | |
+| `POST /v1/secrets/{id}/take` | machine | `{request, state}`; when granted, also `{as, enc, ct, from}`, once |
+
+A request closes as `expired` when its run ends, moves to another machine or
+the time is up. The server deletes the sealed value when it is taken and the
+row a day after it closed.
+
 ## Sandboxes (`sandboxes`)
 
 An agent run can work in a **sandbox**: a machine of its own for that one

@@ -116,6 +116,8 @@ fn stand_in() {
                 } else if text.contains("SCENARIO:ask") {
                     a.say("I can make the button.\nWhich colour should it be?");
                     "end_turn"
+                } else if text.contains("SCENARIO:secret") {
+                    secret_scenario(&mut a, &cwd, &text)
                 } else if text.contains("SCENARIO:wait") {
                     wait_scenario(&mut a, &cwd)
                 } else {
@@ -266,6 +268,73 @@ fn commit_scenario(a: &mut Agent, cwd: &str, prompt: &str) -> &'static str {
     "end_turn"
 }
 
+/// Asks for DEPLOY_KEY in the run's folder. `secret-turn` ends its turn at
+/// once; `secret-hold` keeps the run going after the answer; `secret-leak`
+/// says the value everywhere it can.
+fn secret_scenario(a: &mut Agent, cwd: &str, prompt: &str) -> &'static str {
+    assert!(prompt.contains("DEPLOY_KEY.ask"), "{prompt}");
+    let dir = std::path::PathBuf::from(std::env::var("BLASTFURNACE_SECRETS").unwrap());
+    std::fs::write(dir.join("DEPLOY_KEY.ask"), "To deploy the zebra site").unwrap();
+    if prompt.contains("secret-turn") {
+        a.say("I need the key first.");
+        return "end_turn";
+    }
+    let state = loop {
+        let s = std::fs::read_to_string(dir.join("DEPLOY_KEY.state")).unwrap_or_default();
+        if !matches!(s.trim(), "" | "pending") {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let Ok(value) = std::fs::read_to_string(dir.join("DEPLOY_KEY")) else {
+        a.say(&format!("No key: {state}."));
+        return "end_turn";
+    };
+    if prompt.contains("secret-hold") {
+        std::fs::write(format!("{cwd}/has-it.txt"), dir.display().to_string()).unwrap();
+        return wait_scenario(a, cwd);
+    }
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD.encode(format!("key={value}"));
+    a.update(json!({"sessionUpdate": "plan", "entries": [
+        {"content": format!("Use {value}"), "priority": "high", "status": "completed"}]}));
+    a.update(
+        json!({"sessionUpdate": "tool_call", "toolCallId": "t9", "title": format!("curl -H '{value}'"),
+               "kind": "execute", "status": "completed", "rawInput": {"key": value},
+               "content": [{"type": "content", "content": {"type": "text", "text": value}}]}),
+    );
+    eprintln!("debug: {value}");
+    // A command started after the answer has it as a variable too.
+    let term = a
+        .ask(
+            "terminal/create",
+            json!({"sessionId": "sess_1", "command": "/bin/sh",
+                   "args": ["-c", "printf %s \"$DEPLOY_KEY\" | cmp - \"$BLASTFURNACE_SECRETS/DEPLOY_KEY\" && echo same; echo \"$DEPLOY_KEY\""]}),
+        )
+        .unwrap()["terminalId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    a.ask(
+        "terminal/wait_for_exit",
+        json!({"sessionId": "sess_1", "terminalId": term}),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let out = a
+        .ask(
+            "terminal/output",
+            json!({"sessionId": "sess_1", "terminalId": term}),
+        )
+        .unwrap();
+    std::fs::write(format!("{cwd}/deploy.env"), format!("KEY={value}\n")).unwrap();
+    a.say(&format!(
+        "Deployed with {value} and {b}. Terminal: {}",
+        out["output"].as_str().unwrap_or("").trim()
+    ));
+    "end_turn"
+}
+
 fn wait_scenario(a: &mut Agent, cwd: &str) -> &'static str {
     a.update(json!({"sessionUpdate": "plan", "entries": [
         {"content": "Wait for a long time", "priority": "high", "status": "in_progress"}]}));
@@ -290,7 +359,7 @@ fn acp_stand_in_agent() {
 
 // ---- The node and the people ----
 
-fn register(c: &Client, url: &str, handle: &str, agent: bool) {
+pub(crate) fn register(c: &Client, url: &str, handle: &str, agent: bool) {
     ok(
         c,
         json!({"action": "register", "server": url, "handle": handle, "name": handle,
@@ -298,7 +367,7 @@ fn register(c: &Client, url: &str, handle: &str, agent: bool) {
     );
 }
 
-fn floor_run(c: &Client, run: &str) -> Value {
+pub(crate) fn floor_run(c: &Client, run: &str) -> Value {
     ok(c, json!({"action": "sync"}));
     ok(c, json!({"action": "runs", "limit": 200}))
         .as_array()
@@ -309,7 +378,7 @@ fn floor_run(c: &Client, run: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn until(what: &str, mut f: impl FnMut() -> bool) {
+pub(crate) fn until(what: &str, mut f: impl FnMut() -> bool) {
     let since = Instant::now();
     while !f() {
         assert!(
@@ -320,7 +389,7 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn start(c: &Client, space: &str, ask: &str) -> String {
+pub(crate) fn start(c: &Client, space: &str, ask: &str) -> String {
     let started = ok(
         c,
         json!({"action": "agent_start", "space": space, "ask": ask, "agents": ["builder"], "node": "any"}),
@@ -328,7 +397,7 @@ fn start(c: &Client, space: &str, ask: &str) -> String {
     started["runs"][0].as_str().unwrap().to_string()
 }
 
-fn node_run(node: &Client, run: &str) -> Value {
+pub(crate) fn node_run(node: &Client, run: &str) -> Value {
     ok(node, json!({"action": "sync"}));
     ok(node, json!({"action": "node_runs"}))
         .as_array()
@@ -339,7 +408,7 @@ fn node_run(node: &Client, run: &str) -> Value {
         .expect("the run is on the node")
 }
 
-fn comments(c: &Client, post: &str) -> Vec<Value> {
+pub(crate) fn comments(c: &Client, post: &str) -> Vec<Value> {
     ok(c, json!({"action": "sync"}));
     ok(c, json!({"action": "tree", "post": post, "max_depth": 64}))["comments"]
         .as_array()
@@ -347,7 +416,7 @@ fn comments(c: &Client, post: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn result_body(c: &Client, run: &Value) -> String {
+pub(crate) fn result_body(c: &Client, run: &Value) -> String {
     comments(c, run["post"].as_str().unwrap())
         .iter()
         .find(|cm| cm["id"] == run["result_comment"])
