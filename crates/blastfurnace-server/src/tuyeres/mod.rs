@@ -659,8 +659,8 @@ impl DeliveryEngine for Tuyeres {
         // Urgent alerts (an app's urgent send, an SLA breach on a ticket
         // you own) skip the noise settings and quiet hours, and are the
         // only thing that may go out by NTT CPaaS SMS.
-        let urgent = d.purpose == "urgent"
-            || d.signal == Some(blastfurnace_proto::noise::Signal::SlaBreach);
+        let urgent =
+            d.purpose == "urgent" || d.signal == Some(blastfurnace_proto::noise::Signal::SlaBreach);
         let want = match d.purpose {
             "nudge" => "nudges",
             "reminder" => "reminders",
@@ -1150,7 +1150,11 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
         }
     }
     if let Some(h) = cfg["api_host"].as_str() {
-        let h = h.trim().trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase();
+        let h = h
+            .trim()
+            .trim_start_matches("https://")
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
         ensure!(
             ntt::good_host(&h),
             "invalid: api_host is your tenant's NTT CPaaS API host, such as abc123.ibapi.nttcpaas.com"
@@ -1607,7 +1611,9 @@ fn fail(s: &Store, id: &str, reason: &str, chain: &[String]) -> Result<()> {
 pub(crate) fn spend(s: &Store, cfg: &Value, id: &str, text: &str) -> Result<i64> {
     let counted: Option<i64> = s
         .conn()
-        .query_row("SELECT parts FROM srv_sms_spend WHERE id = ?1", [id], |r| r.get(0))
+        .query_row("SELECT parts FROM srv_sms_spend WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
         .optional()?;
     if let Some(p) = counted {
         return Ok(p);
@@ -2216,9 +2222,7 @@ struct SmsPlan {
 /// An E.164 number: `+`, then 8 to 15 digits, not starting with 0.
 fn e164(n: &str) -> bool {
     n.strip_prefix('+').is_some_and(|d| {
-        (8..=15).contains(&d.len())
-            && d.bytes().all(|b| b.is_ascii_digit())
-            && !d.starts_with('0')
+        (8..=15).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()) && !d.starts_with('0')
     })
 }
 
@@ -2231,7 +2235,10 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
         "forbidden: only a server admin's token sends texts"
     );
     let to = b.to.trim().to_string();
-    ensure!(e164(&to), "invalid: to is a number in E.164, such as +819012345678");
+    ensure!(
+        e164(&to),
+        "invalid: to is a number in E.164, such as +819012345678"
+    );
     let n = b.body.chars().count();
     ensure!(
         (1..=1600).contains(&n),

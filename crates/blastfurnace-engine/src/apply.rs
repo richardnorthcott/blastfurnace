@@ -2218,9 +2218,7 @@ fn apply(
             let r = run_row(c, run)?.ok_or_else(|| anyhow!("no such run"))?;
             ensure!(r.space == space, "no such run");
             need(
-                me == r.requested_by
-                    || routed_for(c, run, &r.requested_by, me)?
-                    || can_manage,
+                me == r.requested_by || routed_for(c, run, &r.requested_by, me)? || can_manage,
                 "only who asked for the run, or a space admin, can review it",
             )?;
             ensure!(r.state == "done", "only a finished run can be reviewed");

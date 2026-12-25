@@ -56,16 +56,13 @@ pub fn good_host(host: &str) -> bool {
     };
     !sub.is_empty()
         && sub.len() <= 63
-        && sub
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// A Japanese mobile number in E.164 (`+81` and 9 or 10 digits).
 pub fn japanese(e164: &str) -> bool {
-    e164.strip_prefix("+81").is_some_and(|d| {
-        (9..=10).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())
-    })
+    e164.strip_prefix("+81")
+        .is_some_and(|d| (9..=10).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// How many SMS parts a text takes: 160 / 153 characters for plain
@@ -161,9 +158,8 @@ pub fn hook_auth(password: &str) -> String {
 
 /// A month in Japan time (UTC+9), such as `2026-12`, for the cap.
 pub fn month_jst(ms: i64) -> String {
-    let (y, m, _) = blastfurnace_proto::projects::civil_from_days(
-        (ms + 9 * 3_600_000).div_euclid(86_400_000),
-    );
+    let (y, m, _) =
+        blastfurnace_proto::projects::civil_from_days((ms + 9 * 3_600_000).div_euclid(86_400_000));
     format!("{y:04}-{m:02}")
 }
 
@@ -367,7 +363,10 @@ mod tests {
         assert_eq!(sent(&ok).unwrap(), "m1");
         let no = json!({"messages": [{"messageId": "m2",
             "status": {"groupName": "REJECTED", "description": "number blocked"}}]});
-        assert!(sent(&no).unwrap_err().to_string().contains("number blocked"));
+        assert!(sent(&no)
+            .unwrap_err()
+            .to_string()
+            .contains("number blocked"));
     }
 
     #[test]
@@ -384,7 +383,10 @@ mod tests {
         ]});
         let (msgs, sts) = map(&v);
         assert_eq!(sts.len(), 2);
-        assert_eq!((sts[0].platform_id.as_str(), sts[0].status), ("m1", "delivered"));
+        assert_eq!(
+            (sts[0].platform_id.as_str(), sts[0].status),
+            ("m1", "delivered")
+        );
         assert_eq!(sts[1].status, "failed");
         assert_eq!(
             sts[1].reason.as_deref(),
@@ -392,7 +394,11 @@ mod tests {
         );
         assert_eq!(msgs.len(), 1);
         assert_eq!(
-            (msgs[0].address.as_str(), msgs[0].text.as_str(), msgs[0].id.as_str()),
+            (
+                msgs[0].address.as_str(),
+                msgs[0].text.as_str(),
+                msgs[0].id.as_str()
+            ),
             ("+819012345678", "BFQ7KM2XPA", "m4")
         );
     }
@@ -408,8 +414,7 @@ mod tests {
         ));
         let mut h = Hook::default();
         assert!(n.verify(&h).is_err());
-        h.headers
-            .insert("authorization".into(), hook_auth("wrong"));
+        h.headers.insert("authorization".into(), hook_auth("wrong"));
         assert!(n.verify(&h).is_err());
         h.headers
             .insert("authorization".into(), hook_auth("pw-for-tests"));

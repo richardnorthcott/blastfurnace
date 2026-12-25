@@ -187,6 +187,13 @@ fn an_untagged_message_goes_to_one_agent_or_none() {
     );
     assert_eq!(r["routed"], true, "the runs list says it was routed: {r}");
 
+    // Ken wrote the message, so he may stop the run routing started.
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "run_control", "run": run, "do": "stop"}),
+    );
+
     // Below the threshold, nobody; a handle not in the list, nobody.
     ok(
         &ken,
@@ -244,13 +251,6 @@ fn an_untagged_message_goes_to_one_agent_or_none() {
             .count(),
         1,
         "{runs}"
-    );
-
-    // Ken wrote the message, so he may stop the run routing started.
-    ok(&ken, json!({"action": "sync"}));
-    ok(
-        &ken,
-        json!({"action": "run_control", "run": run, "do": "stop"}),
     );
 
     // Off again: nothing.

@@ -4758,7 +4758,11 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
     // An everyday reminder doesn't go out by NTT CPaaS.
     fire_reminder(&aiko, &post, "Check the glaze");
     std::thread::sleep(std::time::Duration::from_millis(1_500));
-    assert!(sent.lock().unwrap().is_empty(), "{:?}", sent.lock().unwrap());
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "{:?}",
+        sent.lock().unwrap()
+    );
 
     // An app's urgent text does, with a server admin's sms token.
     let token = ok(
@@ -4782,15 +4786,23 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
             .json(&b)
             .send()
             .unwrap();
-        (r.status().as_u16(), r.json::<serde_json::Value>().unwrap_or_default())
+        (
+            r.status().as_u16(),
+            r.json::<serde_json::Value>().unwrap_or_default(),
+        )
     };
-    let alert = json!({"to": "+819012345678", "body": "Kiln 3 is over temperature", "urgent": true});
+    let alert =
+        json!({"to": "+819012345678", "body": "Kiln 3 is over temperature", "urgent": true});
     let (st, _) = send(&read_only, alert.clone());
     assert_eq!(st, 403);
     let (st, v) = send(&token, alert.clone());
     assert_eq!(st, 201, "{v}");
     assert_eq!(
-        (v["provider"].as_str(), v["channel"].as_str(), v["parts"].as_i64()),
+        (
+            v["provider"].as_str(),
+            v["channel"].as_str(),
+            v["parts"].as_i64()
+        ),
         (Some("ntt_cpaas"), Some("sms"), Some(1))
     );
     {
@@ -4801,10 +4813,7 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
         assert_eq!(m["content"]["text"], "Kiln 3 is over temperature");
     }
     // Not urgent, or to someone who didn't opt in: not by NTT CPaaS.
-    let (st, v) = send(
-        &token,
-        json!({"to": "+819012345678", "body": "Lunch?"}),
-    );
+    let (st, v) = send(&token, json!({"to": "+819012345678", "body": "Lunch?"}));
     assert_eq!(st, 404, "{v}");
     let (st, _) = send(
         &token,

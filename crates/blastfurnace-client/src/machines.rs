@@ -227,8 +227,8 @@ fn allow(c: &Client, r: &Value) -> Result<Value> {
         v => v.as_str().unwrap_or("").to_string(),
     }
     .chars()
-        .filter(char::is_ascii_digit)
-        .collect();
+    .filter(char::is_ascii_digit)
+    .collect();
     let me = c.device_key()?.public().id();
     let mut cfg = load(c)?;
     let i = cfg
