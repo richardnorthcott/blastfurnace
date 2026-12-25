@@ -74,6 +74,172 @@ pub fn quick_reply_vars(text: &str, buttons: &[(String, String)]) -> Value {
     Value::Object(v)
 }
 
+/// The most cards in a carousel this server sends.
+pub const MAX_CAROUSEL: usize = 10;
+
+fn https(u: &str) -> bool {
+    u.starts_with("https://") && u.len() > 8 && u.len() <= 2048 && !u.contains(char::is_whitespace)
+}
+
+/// One action from an app, `{type: reply | url | phone, title, value}`,
+/// as Twilio's (`QUICK_REPLY`, `URL`, `PHONE_NUMBER`); `reply_max` is the
+/// longest reply title (20 on a card, 25 in a carousel).
+fn action(a: &Value, reply_max: usize) -> Result<(Value, &'static str, String)> {
+    let title = a["title"].as_str().unwrap_or("").trim();
+    let value = a["value"].as_str().unwrap_or("").trim();
+    let kind = a["type"].as_str().unwrap_or("reply");
+    let max = if kind == "reply" { reply_max } else { 25 };
+    ensure!(
+        !title.is_empty() && title.chars().count() <= max,
+        "invalid: an action's title is 1 to {max} characters"
+    );
+    Ok(match kind {
+        "reply" => {
+            let id = if value.is_empty() { title } else { value };
+            ensure!(
+                id.len() <= 200,
+                "invalid: a reply's value is at most 200 characters"
+            );
+            (
+                json!({"type": "QUICK_REPLY", "title": title, "id": id}),
+                "reply",
+                String::new(),
+            )
+        }
+        "url" => {
+            ensure!(
+                https(value),
+                "invalid: a url action's value is an https:// address"
+            );
+            (
+                json!({"type": "URL", "title": title, "url": value}),
+                "url",
+                format!("{title}: {value}"),
+            )
+        }
+        "phone" => {
+            ensure!(
+                value.strip_prefix('+').is_some_and(
+                    |d| (8..=15).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit())
+                ),
+                "invalid: a phone action's value is a number in E.164"
+            );
+            (
+                json!({"type": "PHONE_NUMBER", "title": title, "phone": value}),
+                "phone",
+                format!("{title}: {value}"),
+            )
+        }
+        _ => bail!("invalid: an action's type is reply, url or phone"),
+    })
+}
+
+/// The content `types` for an RCS rich card or carousel, with a
+/// `twilio/text` fallback (the text, then each link and number) for
+/// phones without RCS. Checks Twilio's limits.
+pub fn rich_content(text: &str, card: Option<&Value>, cards: Option<&[Value]>) -> Result<Value> {
+    let mut extra: Vec<String> = vec![];
+    let main = match (card, cards) {
+        (Some(_), Some(_)) => bail!("invalid: give card or cards, not both"),
+        (Some(c), None) => {
+            let title = c["title"].as_str().unwrap_or("").trim();
+            let body = c["body"].as_str().map(str::trim).unwrap_or(text);
+            ensure!(
+                title.chars().count() <= 200,
+                "invalid: a card's title is at most 200 characters"
+            );
+            ensure!(
+                body.chars().count() <= 1600,
+                "invalid: a card's body is at most 1600 characters"
+            );
+            ensure!(
+                !title.is_empty() || !body.is_empty(),
+                "invalid: a card needs a title or a body"
+            );
+            let acts = c["actions"].as_array().cloned().unwrap_or_default();
+            ensure!(acts.len() <= 4, "invalid: a card has at most 4 actions");
+            let mut v = json!({});
+            if !title.is_empty() {
+                v["title"] = json!(title);
+            }
+            if !body.is_empty() {
+                v["body"] = json!(body);
+            }
+            if let Some(m) = c["media"].as_str() {
+                ensure!(https(m), "invalid: a card's media is an https:// address");
+                v["media"] = json!([m]);
+            }
+            let mut out = vec![];
+            for a in &acts {
+                let (j, _, line) = action(a, 20)?;
+                out.push(j);
+                extra.extend(Some(line).filter(|l| !l.is_empty()));
+            }
+            if !out.is_empty() {
+                v["actions"] = json!(out);
+            }
+            json!({"twilio/card": v})
+        }
+        (None, Some(cs)) => {
+            ensure!(
+                (2..=MAX_CAROUSEL).contains(&cs.len()),
+                "invalid: a carousel has 2 to {MAX_CAROUSEL} cards"
+            );
+            let mut order: Option<Vec<&str>> = None;
+            let mut out = vec![];
+            for c in cs {
+                let title = c["title"].as_str().unwrap_or("").trim();
+                let body = c["body"].as_str().unwrap_or("").trim();
+                ensure!(!body.is_empty(), "invalid: each carousel card has a body");
+                ensure!(
+                    title.chars().count() + body.chars().count() <= 160,
+                    "invalid: a carousel card's title and body are at most 160 characters together"
+                );
+                let media = c["media"].as_str().unwrap_or("");
+                ensure!(
+                    https(media),
+                    "invalid: each carousel card has media, an https:// image or video"
+                );
+                let acts = c["actions"].as_array().cloned().unwrap_or_default();
+                ensure!(
+                    (1..=2).contains(&acts.len()),
+                    "invalid: each carousel card has 1 or 2 actions"
+                );
+                let mut kinds = vec![];
+                let mut js = vec![];
+                for a in &acts {
+                    let (j, k, line) = action(a, 25)?;
+                    kinds.push(k);
+                    js.push(j);
+                    extra.extend(Some(line).filter(|l| !l.is_empty()));
+                }
+                match &order {
+                    None => order = Some(kinds),
+                    Some(o) => ensure!(
+                        *o == kinds,
+                        "invalid: every carousel card has the same kinds of action, in the same order"
+                    ),
+                }
+                let mut v = json!({"body": body, "media": media, "actions": js});
+                if !title.is_empty() {
+                    v["title"] = json!(title);
+                }
+                out.push(v);
+            }
+            json!({"twilio/carousel": {"body": text, "cards": out}})
+        }
+        (None, None) => bail!("invalid: no card"),
+    };
+    let mut fallback = text.to_string();
+    for l in extra {
+        fallback.push('\n');
+        fallback.push_str(&l);
+    }
+    let mut types = main;
+    types["twilio/text"] = json!({"body": fallback.chars().take(1600).collect::<String>()});
+    Ok(types)
+}
+
 pub struct Twilio(pub Conf);
 
 /// Content template ids made on this server, by number of buttons.
@@ -152,7 +318,55 @@ pub fn map(params: &[(String, String)]) -> (Option<InMsg>, Option<StatusUpdate>)
     )
 }
 
+/// Rich content templates made on this server: (account, hash, sid).
+static RICH: std::sync::Mutex<Vec<(String, String, String)>> = std::sync::Mutex::new(Vec::new());
+
 impl Twilio {
+    fn content_base(&self) -> &str {
+        if self.0.base == BASE {
+            CONTENT_BASE
+        } else {
+            self.0.base.as_str()
+        }
+    }
+
+    /// A content template for rich `types`, made once per account and
+    /// content (the most recent 500 are remembered).
+    async fn rich_template(&self, types: &Value) -> Result<String> {
+        use sha2::Digest;
+        let account = self.0.c("account_sid").to_string();
+        let hash = hex::encode(sha2::Sha256::digest(types.to_string().as_bytes()));
+        if let Some((_, _, sid)) = RICH
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(a, h, _)| *a == account && *h == hash)
+        {
+            return Ok(sid.clone());
+        }
+        let body = json!({"friendly_name": format!("blastfurnace_rich_{}", &hash[..16]),
+            "language": "en", "types": types});
+        let v = self
+            .0
+            .send(
+                self.0
+                    .h
+                    .post(format!("{}/v1/Content", self.content_base()))
+                    .basic_auth(&account, Some(self.0.s("auth_token")))
+                    .json(&body),
+            )
+            .await?;
+        let sid = v["sid"]
+            .as_str()
+            .context("Twilio made no content template")?
+            .to_string();
+        let mut m = RICH.lock().unwrap();
+        m.push((account, hash, sid.clone()));
+        let extra = m.len().saturating_sub(500);
+        m.drain(..extra);
+        Ok(sid)
+    }
+
     /// The quick-reply template for `n` buttons, made once per account.
     async fn template(&self, n: usize) -> Result<String> {
         let account = self.0.c("account_sid").to_string();
@@ -164,11 +378,7 @@ impl Twilio {
         {
             return Ok(sid.clone());
         }
-        let base = if self.0.base == BASE {
-            CONTENT_BASE
-        } else {
-            self.0.base.as_str()
-        };
+        let base = self.content_base();
         let v = self
             .0
             .send(
@@ -244,7 +454,9 @@ impl ChannelAdapter for Twilio {
             let sid = self.0.c("account_sid");
             let to = plain(&m.address);
             let buttons = &m.buttons[..m.buttons.len().min(MAX_RCS_BUTTONS)];
-            let content = if rcs(&self.0) && !buttons.is_empty() {
+            let content = if let Some(types) = m.rich.as_ref().filter(|_| rcs(&self.0)) {
+                Some((self.rich_template(types).await?, String::new()))
+            } else if rcs(&self.0) && !buttons.is_empty() {
                 Some((
                     self.template(buttons.len()).await?,
                     quick_reply_vars(&m.text, buttons).to_string(),
@@ -257,7 +469,9 @@ impl ChannelAdapter for Twilio {
                 // Phones without RCS get the words, from the template's text.
                 Some((csid, vars)) => {
                     f.push(("ContentSid", csid));
-                    f.push(("ContentVariables", vars));
+                    if !vars.is_empty() {
+                        f.push(("ContentVariables", vars));
+                    }
                 }
                 None => f.push(("Body", &m.text)),
             }
@@ -408,6 +622,68 @@ mod tests {
                 .caps()
                 .buttons
         );
+    }
+
+    #[test]
+    fn rich_cards_and_carousels() {
+        let t = rich_content(
+            "Kiln 3 is over temperature",
+            Some(
+                &json!({"title": "Kiln 3", "media": "https://bf.example/k3.png", "actions": [
+                {"type": "reply", "title": "On my way", "value": "ack:k3"},
+                {"type": "url", "title": "Open the dashboard", "value": "https://bf.example/k3"},
+                {"type": "phone", "title": "Call the floor", "value": "+81312345678"}]}),
+            ),
+            None,
+        )
+        .unwrap();
+        let c = &t["twilio/card"];
+        assert_eq!(c["title"], "Kiln 3");
+        assert_eq!(c["body"], "Kiln 3 is over temperature");
+        assert_eq!(c["media"], json!(["https://bf.example/k3.png"]));
+        assert_eq!(
+            c["actions"][0],
+            json!({"type": "QUICK_REPLY", "title": "On my way", "id": "ack:k3"})
+        );
+        assert_eq!(c["actions"][1]["url"], "https://bf.example/k3");
+        assert_eq!(c["actions"][2]["phone"], "+81312345678");
+        assert_eq!(
+            t["twilio/text"]["body"],
+            "Kiln 3 is over temperature\nOpen the dashboard: https://bf.example/k3\nCall the floor: +81312345678"
+        );
+        // Limits are refused, not cut.
+        let bad = |card: Value| rich_content("x", Some(&card), None).is_err();
+        assert!(bad(json!({"media": "http://bf.example/a.png"})));
+        assert!(bad(
+            json!({"actions": [{"type": "url", "title": "Go", "value": "javascript:alert(1)"}]})
+        ));
+        assert!(bad(
+            json!({"actions": [{"type": "reply", "title": "A reply title over twenty"}]})
+        ));
+        assert!(bad(
+            json!({"actions": [{"type": "phone", "title": "Call", "value": "0312345678"}]})
+        ));
+        assert!(bad(
+            json!({"actions": (0..5).map(|i| json!({"title": format!("r{i}")})).collect::<Vec<_>>()})
+        ));
+        let card = |n: &str| {
+            json!({"title": n, "body": "Fired at 1250°C", "media": format!("https://bf.example/{n}.jpg"),
+            "actions": [{"type": "reply", "title": "Pick", "value": format!("pick:{n}")}]})
+        };
+        let t = rich_content("Glazes", None, Some(&[card("celadon"), card("tenmoku")])).unwrap();
+        assert_eq!(
+            t["twilio/carousel"]["cards"][1]["media"],
+            "https://bf.example/tenmoku.jpg"
+        );
+        assert_eq!(
+            t["twilio/carousel"]["cards"][0]["actions"][0]["id"],
+            "pick:celadon"
+        );
+        assert!(rich_content("x", None, Some(&[card("a")])).is_err());
+        let mut odd = card("b");
+        odd["actions"] = json!([{"type": "url", "title": "See", "value": "https://bf.example/b"}]);
+        assert!(rich_content("x", None, Some(&[card("a"), odd])).is_err());
+        assert!(rich_content("x", Some(&card("a")), Some(&[card("a"), card("b")])).is_err());
     }
 
     #[test]
