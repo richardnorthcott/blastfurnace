@@ -5411,6 +5411,10 @@
             "items": {},
             "type": "array"
           },
+          "from": {
+            "description": "Which of the channel's own numbers it leaves from (E.164).",
+            "type": "string"
+          },
           "rcs": {
             "type": "boolean"
           },

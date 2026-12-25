@@ -476,8 +476,14 @@ impl ChannelAdapter for Twilio {
                 None => f.push(("Body", &m.text)),
             }
             match self.0.c("messaging_service_sid") {
-                "" => f.push(("From", self.0.c("from"))),
-                ms => f.push(("MessagingServiceSid", ms)),
+                "" => f.push(("From", m.from.as_deref().unwrap_or(self.0.c("from")))),
+                ms => {
+                    f.push(("MessagingServiceSid", ms));
+                    // A number in the service's pool, chosen by the app.
+                    if let Some(n) = &m.from {
+                        f.push(("From", n));
+                    }
+                }
             }
             if self.0.webhook_url.starts_with("https://") {
                 f.push(("StatusCallback", &self.0.webhook_url));
