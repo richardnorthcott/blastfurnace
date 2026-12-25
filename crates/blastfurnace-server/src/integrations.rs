@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS srv_integration_policy(
 pub const TOKEN_PREFIX: &str = "bfit_";
 
 /// What an integration token may be given.
-pub const SCOPES: &[&str] = &["comment", "post", "read", "task", "upload"];
+pub const SCOPES: &[&str] = &["comment", "post", "read", "sms", "task", "upload"];
 
 /// What a space hook makes.
 pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "post"];
@@ -540,6 +540,13 @@ pub fn create_token(
         );
     }
     scopes.sort();
+    // Texts cost the server's provider account: only server admins.
+    if scopes.iter().any(|s| s == "sms") {
+        ensure!(
+            db::is_admin(s, account)?,
+            "forbidden: only a server admin makes a token with the sms scope"
+        );
+    }
     // Every token ends: when asked, or after the automation lifetime,
     // never past the server's maximum (`sessions`).
     let asked = match &req["expires"] {
@@ -813,7 +820,7 @@ impl Drop for Held {
 }
 
 impl Writer {
-    fn need(&self, scope: &str) -> Result<()> {
+    pub(crate) fn need(&self, scope: &str) -> Result<()> {
         ensure!(
             self.scopes.iter().any(|s| s == scope),
             "forbidden: this {} token hasn't the {scope} scope",
@@ -887,6 +894,7 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
             name: "connector".into(),
             scopes: SCOPES
                 .iter()
+                .filter(|sc| **sc != "sms")
                 .filter(|sc| **sc != "task" || access.grants.allow(Cap::ModifyTasks))
                 .map(|s| s.to_string())
                 .collect(),
@@ -951,7 +959,7 @@ pub async fn tokens_only_where_allowed(req: Request, next: Next) -> Response {
     if is_token && !token_path(req.uri().path()) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": "forbidden: integration tokens reach the upload, REST write and read routes only"})),
+            Json(json!({"error": "forbidden: integration tokens reach the upload, REST write, read and SMS send routes only"})),
         )
             .into_response();
     }
@@ -968,12 +976,13 @@ fn token_path(path: &str) -> bool {
             | ["", "v1", "spaces", _, "posts" | "tasks"]
             | ["", "v1", "posts", _]
             | ["", "v1", "posts", _, "comments" | "tasks"]
+            | ["", "v1", "channels", "sms", "messages"]
     )
 }
 
 /// One write by an integration token, within its budget
 /// (`integration_writes_per_minute`, [`crate::quotas`]).
-fn rate_ok(srv: &Shared, id: &str) -> Result<()> {
+pub(crate) fn rate_ok(srv: &Shared, id: &str) -> Result<()> {
     let cap = srv.with_store(|s| crate::quotas::limit(s, "integration_writes_per_minute", id))?;
     static R: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
     let mut m = R
@@ -1945,6 +1954,8 @@ mod tests {
         assert!(token_path("/v1/spaces/s_1/posts"));
         assert!(token_path("/v1/posts/p_1/comments"));
         assert!(token_path("/v1/integration"));
+        assert!(token_path("/v1/channels/sms/messages"));
+        assert!(!token_path("/v1/channels/prefs"));
         assert!(!token_path("/v1/integrations"));
         assert!(!token_path("/v1/space-hooks"));
         assert!(!token_path("/v1/events"));

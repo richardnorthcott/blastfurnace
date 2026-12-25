@@ -5391,6 +5391,34 @@
         ],
         "type": "object"
       },
+      "tuyeres.SmsSend": {
+        "description": "`POST /v1/channels/sms/messages`: a text from an app (Syrup), with a server admin's integration token that has the `sms` scope.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "buttons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rcs": {
+            "type": "boolean"
+          },
+          "to": {
+            "type": "string"
+          },
+          "urgent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "body",
+          "to"
+        ],
+        "type": "object"
+      },
       "unfurl.UnfurlReq": {
         "properties": {
           "space": {
@@ -5811,7 +5839,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 715 operations on 570 paths. Of 329 request bodies, 197 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 141 query extractors, 128 are typed. Answers are built with `json!`, so 449 of 638 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 716 operations on 571 paths. Of 330 request bodies, 198 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 141 query extractors, 128 are typed. Answers are built with `json!`, so 450 of 639 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -15727,6 +15755,64 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "tuyeres::get_receipts"
+      }
+    },
+    "/v1/channels/sms/messages": {
+      "post": {
+        "externalDocs": {
+          "description": "Messaging channels (channels, channels.inbound)",
+          "url": "../protocol/integrations.md#messaging-channels-channels-channelsinbound"
+        },
+        "operationId": "post_v1_channels_sms_messages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tuyeres.SmsSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "channel": {},
+                    "id": {},
+                    "parts": {},
+                    "provider": {},
+                    "provider_id": {},
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "tuyeres"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "tuyeres::send_sms"
       }
     },
     "/v1/chat/mine": {

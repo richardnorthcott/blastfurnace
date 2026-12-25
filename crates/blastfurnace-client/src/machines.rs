@@ -221,12 +221,14 @@ fn set(c: &Client, r: &Value) -> Result<Value> {
 
 /// `machine_search_allow {code}`: the 16 digits the other device shows.
 fn allow(c: &Client, r: &Value) -> Result<Value> {
-    let code: String = r["code"]
-        .as_str()
-        .unwrap_or("")
-        .chars()
-        .filter(char::is_ascii_digit)
-        .collect();
+    // The command line reads `code=123456` as a number.
+    let code: String = match &r["code"] {
+        Value::Number(n) => n.to_string(),
+        v => v.as_str().unwrap_or("").to_string(),
+    }
+    .chars()
+    .filter(char::is_ascii_digit)
+    .collect();
     let me = c.device_key()?.public().id();
     let mut cfg = load(c)?;
     let i = cfg

@@ -128,7 +128,7 @@ Stop.
 
 | Route | Who | |
 |---|---|---|
-| `GET /v1/routing?space=` | members get `{mode}`; space admins all | `{mode: off\|auto, threshold, agents, candidates: [{handle, name}], ready, reason?, model?, notice}` |
+| `GET /v1/routing?space=` | members get `{mode}`; space admins all | `{mode: off\|auto, threshold, agents, candidates: [{handle, name, picked}], ready, reason?, model?, notice}`: `candidates` is every agent in the space, `picked` when routing may choose it |
 | `PUT /v1/routing {space, mode, threshold?, agents?}` | space admins | `{mode, threshold, agents}`; `auto` is refused in encrypted spaces |
 | `GET /v1/routing/decisions?space=` | space admins | the last 100: `[{id, post, comment?, at, agent?, confidence?, run?, outcome: picked\|none\|timeout\|error\|limit\|not_ready\|no_node\|refused}]` |
 

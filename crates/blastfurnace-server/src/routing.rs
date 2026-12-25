@@ -94,6 +94,21 @@ fn e2ee(s: &Store, space: &str) -> Result<bool> {
         != 0)
 }
 
+/// Every agent in a space routing could pick, whether or not the settings
+/// name it: (id, handle, name).
+fn agents_in(srv: &crate::Server, s: &Store, space: &str) -> Result<Vec<(String, String, String)>> {
+    let mut q = s.conn().prepare(
+        "SELECT a.id, a.handle, a.name FROM members m JOIN accounts a ON a.id = m.account
+         WHERE m.space = ?1 AND a.agent = 1 AND a.id != ?2 ORDER BY a.handle",
+    )?;
+    let all = q
+        .query_map(params![space, srv.bot.account], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(all)
+}
+
 /// The agents routing may pick in a space: (id, handle, name).
 fn candidates(
     srv: &crate::Server,
@@ -101,16 +116,7 @@ fn candidates(
     space: &str,
     st: &Settings,
 ) -> Result<Vec<(String, String, String)>> {
-    let mut q = s.conn().prepare(
-        "SELECT a.id, a.handle, a.name FROM members m JOIN accounts a ON a.id = m.account
-         WHERE m.space = ?1 AND a.agent = 1 AND a.id != ?2 ORDER BY a.handle",
-    )?;
-    let all: Vec<(String, String, String)> = q
-        .query_map(params![space, srv.bot.account], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?
-        .collect::<Result<_, _>>()?;
-    Ok(all
+    Ok(agents_in(srv, s, space)?
         .into_iter()
         .filter(|(_, h, _)| {
             st.agents.is_empty() || st.agents.iter().any(|a| a.trim_start_matches('@') == h)
@@ -130,6 +136,13 @@ pub fn view(srv: &crate::Server, s: &Store, viewer: &str, space: &str) -> Result
     }
     let ai = crate::ai::get(s)?;
     let agents = candidates(srv, s, space, &st)?;
+    let picked = |h: &str| agents.iter().any(|(_, x, _)| x == h);
+    // Every agent in the space, and whether routing may pick it, so an app
+    // can offer the ones left out too.
+    let every: Vec<Value> = agents_in(srv, s, space)?
+        .iter()
+        .map(|(_, h, n)| json!({"handle": h, "name": n, "picked": picked(h)}))
+        .collect();
     let reason = if e2ee(s, space)? {
         Some("routing doesn't work in encrypted spaces")
     } else if !ai.enabled() {
@@ -141,7 +154,7 @@ pub fn view(srv: &crate::Server, s: &Store, viewer: &str, space: &str) -> Result
     };
     Ok(json!({
         "mode": st.mode, "threshold": st.threshold, "agents": st.agents,
-        "candidates": agents.iter().map(|(_, h, n)| json!({"handle": h, "name": n})).collect::<Vec<_>>(),
+        "candidates": every,
         "ready": reason.is_none(), "reason": reason,
         "model": ai.enabled().then_some(ai.model.clone()),
         "notice": NOTICE,
@@ -168,6 +181,10 @@ pub fn set(
     ensure!(
         mode == "off" || !e2ee(s, space)?,
         "invalid: routing doesn't work in encrypted spaces"
+    );
+    ensure!(
+        mode == "off" || crate::ai::get(s)?.enabled(),
+        "invalid: this server has no AI provider set, so routing can't pick an agent; an admin sets one first"
     );
     let mut st = settings(s, space)?;
     st.mode = mode.into();

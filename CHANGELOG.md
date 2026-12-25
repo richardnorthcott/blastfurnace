@@ -28,8 +28,28 @@ All notable changes are recorded here. The format follows
   post or comment for you alone, on every device, and `pins {mine: true,
   space?}` lists them, in one space or all. A pin on something you can no
   longer read is left out (`POST /v1/pins`, `GET /v1/pins/mine`).
+- **SMS in Japan through NTT CPaaS** (channel `ntt_cpaas`), for urgent
+  alerts only: off until an admin turns it on, only for an SLA breach or an
+  app's urgent text, only to people who texted their link code from a
+  Japanese number, and it stops for the month at a yen cap
+  (`monthly_cap_yen`). The API key can be read from the Keychain
+  (`keychain:<service>`); callbacks need HTTP Basic with a generated
+  password.
+- Texts from apps (feature `sms.send`): `POST /v1/channels/sms/messages`
+  with an integration token that has the new `sms` scope, which only server
+  admins can make. It goes by NTT CPaaS only within the rules above, and
+  otherwise by Twilio (SMS or RCS) when the admin set `api_send` on the
+  `sms` channel.
 
 ### Fixed
+- `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,
+  as the command line prints them, failed when the code was read as a
+  number.
+- Automatic routing: `routing_settings` lists every agent in the space as
+  a candidate, with `picked` when routing may choose it; `runs` says
+  `routed` too; whoever wrote the message routing answered may stop,
+  start again or review the run it started; and `routing_set` refuses
+  `auto` until the server has an AI provider.
 - An outside agent's token works at `/mcp`, as the docs said: it acts as
   the agent, in its own space, and only reads and posts. Before, the server
   refused it.

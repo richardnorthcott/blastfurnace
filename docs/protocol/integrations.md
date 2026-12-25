@@ -374,7 +374,8 @@ and China clouds.
 Tuyeres send Bellows nudges, reminders, digests and @mentions to the
 messaging apps people already use, and take their answers back:
 Telegram, Discord, Matrix, WhatsApp (Business Cloud API), LINE, SMS
-(Twilio) and email (through a relay's HTTP endpoint). In-app delivery is
+(Twilio; NTT CPaaS in Japan for urgent alerts) and email (through a
+relay's HTTP endpoint). In-app delivery is
 unchanged; channels come on top.
 
 | Route | |
@@ -387,9 +388,10 @@ unchanged; channels come on top.
 | `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
 | `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
 | `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
+| `POST /v1/channels/sms/messages {to, body, rcs?, buttons?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
 
-`kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms` or
-`email`. Their settings (secrets marked *):
+`kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms`,
+`ntt_cpaas` or `email`. Their settings (secrets marked *):
 
 | kind | settings | learnt on save |
 |---|---|---|
@@ -398,7 +400,8 @@ unchanged; channels come on top.
 | `matrix` | `homeserver` (https), `access_token`* | `user_id` |
 | `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
 | `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
-| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender) | |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender), `api_send` (true: apps may text any number through it) | |
+| `ntt_cpaas` | `api_host` (`{baseURL}.ibapi.nttcpaas.com`), `api_key`* (or `keychain:<service>`), `sender`, `monthly_cap_yen` (default 3000), `yen_per_message` (default 10; set your contract's price), `webhook_password`* (generated) | |
 | `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
 
 Every channel also takes `enabled` (the kill switch: off, its webhook
@@ -418,6 +421,52 @@ Telegram or LINE button. `rcs:` is taken off the person's number, so one
 person is one address however their phone answered. Receipts include
 `read`. Twilio's RCS countries are listed at
 twilio.com/docs/rcs/regional (Japan isn't one as of 2026-10).
+
+**NTT CPaaS** (`ntt_cpaas`, SMS in Japan) carries urgent alerts only,
+and is narrower than the other channels on purpose:
+
+- it is off after the first save until an admin sets `enabled: true`;
+- only urgent messages use it: an SLA breach on a ticket you own, or an
+  app's text with `urgent: true`. Reminders, nudges, digests, mentions
+  and the bot's own answers never go out by it;
+- only to people who opted in, by texting their link code to the sender
+  number (it needs a number that takes inbound texts), and only to `+81`
+  numbers; `stop` ends it;
+- each message counts `yen_per_message` for each SMS part (160 or 153
+  characters of plain ASCII, 70 or 67 otherwise) against
+  `monthly_cap_yen`, in Japan's calendar month; past the cap nothing goes
+  out until the next month (`failed` receipts, 429 for apps). The count
+  is when a message goes out, whatever NTT CPaaS reports later.
+  `GET /v1/admin/channels` shows `month_spent_yen` and `monthly_cap_yen`;
+- urgent alerts skip the person's quiet hours and noise settings.
+
+`api_key: "keychain:<service>"` reads the key from the macOS Keychain
+(`security find-generic-password -s <service> -w`) each time it sends,
+so it isn't stored in the database. Messages go out with `POST
+/sms/3/messages` (`Authorization: App <key>`); delivery reports and
+inbound texts come to the webhook URL. In the portal's subscription
+settings, choose HTTP Basic with user `blastfurnace` and the
+`webhook_password`; callbacks without it are refused.
+
+**Texts from apps** (`POST /v1/channels/sms/messages`, feature
+`sms.send`): for an app such as Syrup that keeps its own texting. It
+needs an integration token with the `sms` scope, which only a server
+admin can make (and which stops working if they stop being one);
+connector tokens never have it. `to` is E.164, `body` 1 to 1600
+characters, `buttons` at most 11 (cut to 25 characters, RCS only). The
+server picks the provider:
+
+1. `urgent: true`, NTT CPaaS on, and `to` is a number someone linked to
+   `ntt_cpaas`: NTT CPaaS, within the cap (429 `{error}` past it);
+2. otherwise Twilio, only when the `sms` channel has `api_send: true`
+   (`channel` is `rcs` when `rcs` was asked for and the channel has RCS;
+   Twilio falls back to SMS by itself);
+3. otherwise 404, saying why.
+
+The text passes the secret firewall; each send is audited (`sms_send`)
+and counts against the token's write budget
+(`integration_writes_per_minute`). `status` is `queued`: the provider
+took it; `provider_id` is its message id. A provider's refusal is 502.
 
 **Delivery.** When the Bellows nudges someone in a thread or fires a
 reminder (outside their quiet hours), and when it sends the daily digest,

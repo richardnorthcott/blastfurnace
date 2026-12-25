@@ -1281,7 +1281,7 @@ impl Store {
     /// Whether @furnace started a run on a message it didn't write: what
     /// automatic routing does (workflows' `ask_agent` asks in @furnace's own
     /// words).
-    fn run_routed(&self, by: &str, request_comment: Option<&str>) -> Result<bool> {
+    pub(crate) fn run_routed(&self, by: &str, request_comment: Option<&str>) -> Result<bool> {
         let furnace: bool = self
             .conn
             .query_row(

@@ -4660,6 +4660,187 @@ fn fire_reminder(c: &Client, post: &str, text: &str) -> serde_json::Value {
 }
 
 #[test]
+fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space, post) = tuyere_setup(&url, &dir);
+
+    // NTT CPaaS's SMS API, stood in for.
+    let sent: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let s2 = sent.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        assert_eq!(
+            h.get("authorization").map(String::as_str),
+            Some("App test-ntt-key"),
+            "{path}"
+        );
+        match (method, path) {
+            ("GET", p) if p.starts_with("/sms/3/logs") => {
+                (200, vec![], json!({"results": []}).to_string())
+            }
+            ("POST", "/sms/3/messages") => {
+                let b: serde_json::Value = serde_json::from_slice(body).unwrap();
+                let mut v = s2.lock().unwrap();
+                v.push(b);
+                let id = format!("m{}", v.len());
+                (
+                    200,
+                    vec![],
+                    json!({"bulkId": "b1", "messages": [{"messageId": id,
+                        "status": {"groupName": "PENDING", "name": "PENDING_ACCEPTED"}}]})
+                    .to_string(),
+                )
+            }
+            _ => (404, vec![], json!({"errorCode": "E404"}).to_string()),
+        }
+    });
+    let ntt = tiny_server(handler);
+
+    // Set up, it stays off until an admin turns it on.
+    let a = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "api_key": "test-ntt-key",
+            "api_host": "t1.ibapi.nttcpaas.com", "sender": "0312345678", "base": ntt,
+            "monthly_cap_yen": 20, "yen_per_message": 10}),
+    );
+    assert_eq!(a["enabled"], false, "{a}");
+    assert_eq!(a["monthly_cap_yen"], 20);
+    let pw = a["show_once"]["webhook_password"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    err(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "api_host": "evil.example.com"}),
+    );
+    let a = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "enabled": true}),
+    );
+    assert_eq!(a["enabled"], true);
+    let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
+    let basic = |p: &str| {
+        use base64::Engine as _;
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(format!("blastfurnace:{p}"))
+        )
+    };
+
+    // Opting in: Aiko texts her link code. Without the password, refused.
+    let code = ok(
+        &aiko,
+        json!({"action": "channel_link_code", "kind": "ntt_cpaas"}),
+    )["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let http = crate::tests::http();
+    let inbound = json!({"results": [{"messageId": "in1", "from": "819012345678",
+        "to": "81312345678", "text": code, "receivedAt": "2026-12-25T10:00:00.000+0900"}]});
+    let r = http
+        .post(&hook)
+        .header("authorization", basic("wrong"))
+        .json(&inbound)
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = http
+        .post(&hook)
+        .header("authorization", basic(&pw))
+        .json(&inbound)
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let ids = ok(&aiko, json!({"action": "channel_identities"}));
+    assert_eq!(ids["identities"][0]["external"], "+819012345678", "{ids}");
+
+    // An everyday reminder doesn't go out by NTT CPaaS.
+    fire_reminder(&aiko, &post, "Check the glaze");
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "{:?}",
+        sent.lock().unwrap()
+    );
+
+    // An app's urgent text does, with a server admin's sms token.
+    let token = ok(
+        &aiko,
+        json!({"action": "integration_token_create", "name": "Syrup", "spaces": [space], "scopes": ["sms"]}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let read_only = ok(
+        &aiko,
+        json!({"action": "integration_token_create", "name": "Reader", "spaces": [space], "scopes": ["read"]}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let send = |tok: &str, b: serde_json::Value| {
+        let r = http
+            .post(format!("{url}/v1/channels/sms/messages"))
+            .bearer_auth(tok)
+            .json(&b)
+            .send()
+            .unwrap();
+        (
+            r.status().as_u16(),
+            r.json::<serde_json::Value>().unwrap_or_default(),
+        )
+    };
+    let alert =
+        json!({"to": "+819012345678", "body": "Kiln 3 is over temperature", "urgent": true});
+    let (st, _) = send(&read_only, alert.clone());
+    assert_eq!(st, 403);
+    let (st, v) = send(&token, alert.clone());
+    assert_eq!(st, 201, "{v}");
+    assert_eq!(
+        (
+            v["provider"].as_str(),
+            v["channel"].as_str(),
+            v["parts"].as_i64()
+        ),
+        (Some("ntt_cpaas"), Some("sms"), Some(1))
+    );
+    {
+        let got = sent.lock().unwrap();
+        let m = &got[0]["messages"][0];
+        assert_eq!(m["destinations"][0]["to"], "819012345678");
+        assert_eq!(m["sender"], "0312345678");
+        assert_eq!(m["content"]["text"], "Kiln 3 is over temperature");
+    }
+    // Not urgent, or to someone who didn't opt in: not by NTT CPaaS.
+    let (st, v) = send(&token, json!({"to": "+819012345678", "body": "Lunch?"}));
+    assert_eq!(st, 404, "{v}");
+    let (st, _) = send(
+        &token,
+        json!({"to": "+819099999999", "body": "Kiln 3", "urgent": true}),
+    );
+    assert_eq!(st, 404);
+    assert_eq!(sent.lock().unwrap().len(), 1);
+
+    // The cap: 20 yen at 10 a message is two; the third is refused.
+    let (st, _) = send(&token, alert.clone());
+    assert_eq!(st, 201);
+    let (st, v) = send(&token, alert);
+    assert_eq!(st, 429, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("cap"), "{v}");
+    assert_eq!(sent.lock().unwrap().len(), 2);
+    let listed = ok(&aiko, json!({"action": "channel_adapters"}));
+    let n = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "ntt_cpaas")
+        .unwrap();
+    assert_eq!(n["month_spent_yen"], 20, "{n}");
+    assert!(!listed.to_string().contains("test-ntt-key") && !listed.to_string().contains(&pw));
+}
+
+#[test]
 fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();

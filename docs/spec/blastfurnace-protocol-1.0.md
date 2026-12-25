@@ -1726,12 +1726,12 @@ These features are specified, for now, only in the protocol reference
 `receipts`, `recurring`, `reminders`, `routing`, `run.chat`, `saved`,
 `scheduled`, `scim`, `search`, `signin.code`, `signin.email`,
 `signin.mfa`, `signin.passkey`, `signin.sso`, `signup.git`, `slack`,
-`smelter`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
-`status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
-`tasks.triage`, `tasks.views`, `teams`, `terminals`, `time`, `tongs`,
-`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
-`workflows.bellows`, `workflows.forms`, `workflows.owner_check`,
-`workflows.simulate` and `workload`.
+`smelter`, `sms.send`, `space_export`, `spend`, `sprints`,
+`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
+`tasks.subtask_rules`, `tasks.triage`, `tasks.views`, `teams`,
+`terminals`, `time`, `tongs`, `tongs.kintone`, `tools`, `translate`,
+`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.owner_check`, `workflows.simulate` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

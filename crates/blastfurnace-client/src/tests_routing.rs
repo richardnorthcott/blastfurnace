@@ -107,6 +107,27 @@ fn an_untagged_message_goes_to_one_agent_or_none() {
         &aiko,
         json!({"action": "routing_set", "space": space, "mode": "auto", "threshold": 2.0}),
     );
+    // No AI provider yet: turning it on is refused, saying why.
+    let no = err(
+        &aiko,
+        json!({"action": "routing_set", "space": space, "mode": "auto"}),
+    );
+    assert!(no.to_string().contains("AI provider"), "{no}");
+    // Every agent in the space is listed, picked or not.
+    ok(
+        &aiko,
+        json!({"action": "routing_set", "space": space, "mode": "off", "agents": ["nobody"]}),
+    );
+    let st = ok(&aiko, json!({"action": "routing_settings", "space": space}));
+    assert_eq!(
+        st["candidates"],
+        json!([{"handle": "scout", "name": "Scout the deployer", "picked": false}]),
+        "{st}"
+    );
+    ok(
+        &aiko,
+        json!({"action": "routing_set", "space": space, "mode": "off", "agents": []}),
+    );
 
     // Off: nothing is decided.
     ok(
@@ -163,6 +184,14 @@ fn an_untagged_message_goes_to_one_agent_or_none() {
     assert!(
         matches!(r["state"].as_str(), Some("queued" | "running")),
         "{r}"
+    );
+    assert_eq!(r["routed"], true, "the runs list says it was routed: {r}");
+
+    // Ken wrote the message, so he may stop the run routing started.
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "run_control", "run": run, "do": "stop"}),
     );
 
     // Below the threshold, nobody; a handle not in the list, nobody.

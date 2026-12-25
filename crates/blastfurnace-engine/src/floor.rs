@@ -90,6 +90,10 @@ pub struct FloorRun {
     /// Queued, and waiting because its commission is stopped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// Started by automatic routing (feature `routing`): @furnace asked on
+    /// someone else's message.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub routed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -423,7 +427,9 @@ impl Store {
         let checks_summary = self.checks_summary(&id)?;
         let commission = self.run_commission(&id)?;
         let held = commission.is_some() && state == "queued" && self.run_held(&id)?;
+        let routed = self.run_routed(&by, request_comment.as_deref())?;
         Ok(FloorRun {
+            routed,
             work: self.run_work(&id)?,
             commission,
             held,
@@ -646,9 +652,10 @@ impl Store {
         };
         ensure!(
             r.requested_by.id == viewer
+                || crate::apply::routed_for(&self.conn, run, &r.requested_by.id, viewer)?
                 || role.can_manage()
                 || node_owner.as_deref() == Some(viewer),
-            "forbidden: only who asked for the run, a space admin or the node's owner can control it"
+            "forbidden: only who asked for the run (or wrote the message routing answered), a space admin or the node's owner can control it"
         );
         ensure!(
             !crate::commissions::mirrors_t3(&self.conn, run)?,
