@@ -168,7 +168,7 @@ fn lock_of(id: &str) -> Arc<tokio::sync::Mutex<()>> {
 // MARK: Standard Webhooks
 
 /// A fresh `whsec_` secret: 32 random bytes, base64.
-fn new_webhook_secret() -> String {
+pub(crate) fn new_webhook_secret() -> String {
     use rand::RngCore;
     let mut b = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut b);

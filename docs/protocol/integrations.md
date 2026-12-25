@@ -400,8 +400,8 @@ unchanged; channels come on top.
 | `matrix` | `homeserver` (https), `access_token`* | `user_id` |
 | `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
 | `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
-| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender), `api_send` (true: apps may text any number through it) | |
-| `ntt_cpaas` | `api_host` (`{baseURL}.ibapi.nttcpaas.com`), `api_key`* (or `keychain:<service>`), `sender`, `monthly_cap_yen` (default 3000), `yen_per_message` (default 10; set your contract's price), `webhook_password`* (generated) | |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender), `api_send` (true: apps may text any number through it), `events_url`, `events_secret`* (generated when `events_url` is set) | |
+| `ntt_cpaas` | `api_host` (`{baseURL}.ibapi.nttcpaas.com`), `api_key`* (or `keychain:<service>`), `sender`, `monthly_cap_yen` (default 3000), `yen_per_message` (default 10; set your contract's price), `webhook_password`* (generated), `events_url`, `events_secret`* | |
 | `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
 
 Every channel also takes `enabled` (the kill switch: off, its webhook
@@ -467,6 +467,28 @@ The text passes the secret firewall; each send is audited (`sms_send`)
 and counts against the token's write budget
 (`integration_writes_per_minute`). `status` is `queued`: the provider
 took it; `provider_id` is its message id. A provider's refusal is 502.
+
+**Texts handed on to an app.** With `events_url` set on `sms` or
+`ntt_cpaas` (and `inbound` on), every text that comes in, from anyone,
+also goes to that address as a butter-events-1 batch, as it came and
+alongside the usual handling (link codes, answers, comments):
+
+```json
+{"type": "butter.events", "hook": "blastfurnace-sms", "note": "…",
+ "events": [{"id": "blastfurnace-SM1", "type": "text.received", "time": "2026-12-25T07:00:00.000Z",
+   "data": {"id": "SM1", "from": "+819012345678", "to": "+815012345678", "body": "hello", "channel": "rcs"}}]}
+```
+
+`channel` is `rcs` or `sms`; delivery reports aren't sent. It is signed
+like Standard Webhooks (`webhook-id`, `webhook-timestamp`,
+`webhook-signature: v1,<Base64 HMAC-SHA256 of id.timestamp.body, keyed
+with the whsec_ secret>`) and carries `Authorization: Bearer
+<events_secret>` too. `events_url` is https, or `http://127.0.0.1` /
+`http://[::1]` for an app on the same machine; redirects aren't
+followed. Batches are kept in the server's database until the app takes
+them (any 2xx): a failed try is tried again after 30 seconds, then four
+times longer each time, up to 8 tries (about two days), always with the
+same `webhook-id` and event ids, so the app can drop repeats.
 
 **Delivery.** When the Bellows nudges someone in a thread or fires a
 reminder (outside their quiet hours), and when it sends the daily digest,

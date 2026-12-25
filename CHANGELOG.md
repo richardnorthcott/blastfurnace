@@ -40,6 +40,11 @@ All notable changes are recorded here. The format follows
   admins can make. It goes by NTT CPaaS only within the rules above, and
   otherwise by Twilio (SMS or RCS) when the admin set `api_send` on the
   `sms` channel.
+- Incoming texts handed on to an app: with `events_url` on the `sms` or
+  `ntt_cpaas` channel, each text that comes in also goes there as a
+  butter-events-1 `text.received` event, signed like Standard Webhooks,
+  and tried again for about two days with the same event id if the app
+  is away.
 
 ### Fixed
 - `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,

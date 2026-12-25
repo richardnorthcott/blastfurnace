@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS srv_sms_spend(
     at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS srv_sms_spend_month ON srv_sms_spend(provider, month);
+CREATE TABLE IF NOT EXISTS srv_sms_events(
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    events TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at INTEGER NOT NULL,
+    error TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS srv_sms_events_due ON srv_sms_events(next_at);
 CREATE TABLE IF NOT EXISTS srv_tuyere_seen(
     kind TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -219,8 +229,8 @@ impl Kind {
             Kind::Matrix => &["access_token"],
             Kind::WhatsApp => &["access_token", "app_secret", "verify_token"],
             Kind::Line => &["channel_access_token", "channel_secret"],
-            Kind::Sms => &["auth_token"],
-            Kind::NttCpaas => &["api_key", "webhook_password"],
+            Kind::Sms => &["auth_token", "events_secret"],
+            Kind::NttCpaas => &["api_key", "webhook_password", "events_secret"],
             Kind::Email => &["send_token", "inbound_secret"],
         }
     }
@@ -245,8 +255,15 @@ impl Kind {
                 "messaging_service_sid",
                 "rcs",
                 "api_send",
+                "events_url",
             ],
-            Kind::NttCpaas => &["api_host", "sender", "monthly_cap_yen", "yen_per_message"],
+            Kind::NttCpaas => &[
+                "api_host",
+                "sender",
+                "monthly_cap_yen",
+                "yen_per_message",
+                "events_url",
+            ],
             Kind::Email => &["send_url", "from", "inbound_address"],
         }
     }
@@ -1140,6 +1157,12 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
         cfg["base"] = json!(base.trim_end_matches('/'));
         changed = true;
     }
+    if let Some(u) = cfg["events_url"].as_str() {
+        ensure!(
+            events_url_ok(u),
+            "invalid: events_url must be an https:// address, or http://127.0.0.1 or http://[::1] on this machine"
+        );
+    }
     for k in ["homeserver", "send_url"] {
         if let Some(u) = cfg[k].as_str() {
             ensure!(
@@ -1177,6 +1200,14 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
         cfg["inbound_per_minute"] = json!(n);
     }
     let mut shown = json!({});
+    if !cfg["events_url"].as_str().unwrap_or("").is_empty()
+        && sec["events_secret"].as_str().unwrap_or("").is_empty()
+    {
+        let t = crate::t3code::new_webhook_secret();
+        sec["events_secret"] = json!(t);
+        shown["events_secret"] = json!(t);
+        changed = true;
+    }
     for k in kind.generated() {
         if sec[*k].as_str().unwrap_or("").is_empty() {
             let t = token(40);
@@ -1714,6 +1745,9 @@ pub fn spawn(srv: Shared) {
             if let Err(e) = drain(&srv).await {
                 crate::report!("tuyeres: send: {e:#}");
             }
+            if let Err(e) = hand_on_due(&srv).await {
+                crate::report!("tuyeres: handing texts on: {e:#}");
+            }
         }
     });
 }
@@ -2194,7 +2228,198 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/channels/sms/messages", axum::routing::post(send_sms))
 }
 
-// MARK: texts from apps
+// MARK: texts to and from apps
+
+/// The texts in a provider's webhook, as butter-events-1 `text.received`
+/// events: `{id, type, time, data: {id, from, to, body, channel}}`.
+/// Delivery reports aren't texts and are left out.
+pub fn text_events(kind: Kind, h: &Hook) -> Vec<Value> {
+    let time = blastfurnace_proto::time::rfc3339_millis(now_ms()).unwrap_or_default();
+    let ev = |id: String, from: String, to: String, body: String, channel: &str| {
+        json!({"id": format!("blastfurnace-{id}"), "type": "text.received", "time": time,
+            "data": {"id": id, "from": from, "to": to, "body": body, "channel": channel}})
+    };
+    let plus = |n: &str| match n {
+        "" => String::new(),
+        n => format!("+{}", n.trim_start_matches('+')),
+    };
+    match kind {
+        Kind::Sms => {
+            let f: Vec<(String, String)> =
+                serde_urlencoded::from_bytes(&h.body).unwrap_or_default();
+            let get = |k: &str| {
+                f.iter()
+                    .find(|(n, _)| n == k)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("")
+            };
+            let body = match get("Body") {
+                "" => get("ButtonText"),
+                b => b,
+            };
+            let from = get("From");
+            if from.is_empty() || body.is_empty() {
+                return vec![];
+            }
+            let channel = if from.starts_with("rcs:") {
+                "rcs"
+            } else {
+                "sms"
+            };
+            let id = match get("MessageSid") {
+                "" => get("SmsSid"),
+                s => s,
+            };
+            vec![ev(
+                id.into(),
+                plus(from.trim_start_matches("rcs:")),
+                plus(get("To").trim_start_matches("rcs:")),
+                body.into(),
+                channel,
+            )]
+        }
+        Kind::NttCpaas => {
+            let v: Value = serde_json::from_slice(&h.body).unwrap_or_default();
+            v["results"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| r.get("status").is_none())
+                .filter_map(|r| {
+                    Some(ev(
+                        sid(&r["messageId"]),
+                        plus(r["from"].as_str()?),
+                        plus(r["to"].as_str().unwrap_or("")),
+                        r["text"].as_str()?.to_string(),
+                        "sms",
+                    ))
+                })
+                .collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// Standard Webhooks' `webhook-signature` for one delivery: `v1,` and the
+/// Base64 HMAC-SHA256, keyed with the `whsec_` secret, of `id.ts.body`.
+pub fn sign_event(secret: &str, id: &str, ts: i64, body: &str) -> Result<String> {
+    use base64::Engine as _;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(secret.strip_prefix("whsec_").unwrap_or(secret))
+        .context("bad events_secret")?;
+    let mac = hmac256(&key, format!("{id}.{ts}.{body}").as_bytes());
+    Ok(format!(
+        "v1,{}",
+        base64::engine::general_purpose::STANDARD.encode(mac)
+    ))
+}
+
+/// Where texts may be handed on: https, or the two loopback addresses
+/// (an app on this machine, such as the Syrup Blastfurnace is embedded in).
+pub fn events_url_ok(u: &str) -> bool {
+    let loopback = ["http://127.0.0.1", "http://[::1]"].iter().any(|p| {
+        u.strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+    });
+    let no_user = !u
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .contains('@');
+    no_user && (u.starts_with("https://") || loopback)
+}
+
+/// How long to wait before try `n` (1, 2…) to hand texts on: 30 seconds,
+/// then four times longer each time; after 8 tries (about a day and a
+/// half in all) the texts are given up.
+pub fn hand_on_wait(n: i64) -> Option<i64> {
+    (n < 8).then(|| 30_000 * 4i64.pow(n as u32 - 1).min(4i64.pow(6)))
+}
+
+/// Hands on the texts that are due, each batch with the same event id
+/// every try, so the app can drop repeats.
+async fn hand_on_due(srv: &Shared) -> Result<()> {
+    let now = now_ms();
+    let due: Vec<(String, String, String, i64)> = srv.with_store(|s| {
+        let mut q = s.conn().prepare(
+            "SELECT id, kind, events, attempts FROM srv_sms_events WHERE next_at <= ?1 ORDER BY created_at LIMIT 20",
+        )?;
+        let v = q
+            .query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(v)
+    })?;
+    for (id, kind, events, attempts) in due {
+        let row = srv
+            .with_store(|s| Kind::parse(&kind).map(|k| load(s, k)).transpose())?
+            .flatten();
+        let target = row.as_ref().and_then(|r| {
+            let u = r.cfg["events_url"].as_str().filter(|u| !u.is_empty())?;
+            let k = r.sec["events_secret"].as_str().filter(|k| !k.is_empty())?;
+            Some((u.to_string(), k.to_string()))
+        });
+        let Some((url, secret)) = target else {
+            // Handing on was switched off: nothing to deliver to.
+            srv.with_store(|s| {
+                s.conn()
+                    .execute("DELETE FROM srv_sms_events WHERE id = ?1", [&id])?;
+                Ok(())
+            })?;
+            continue;
+        };
+        let events: Value = serde_json::from_str(&events).unwrap_or(json!([]));
+        let r = hand_on(&url, &secret, &id, events).await;
+        srv.with_store(|s| {
+            match (&r, hand_on_wait(attempts + 1)) {
+                (Ok(()), _) => {
+                    s.conn().execute("DELETE FROM srv_sms_events WHERE id = ?1", [&id])?;
+                }
+                (Err(e), Some(wait)) => {
+                    s.conn().execute(
+                        "UPDATE srv_sms_events SET attempts = attempts + 1, next_at = ?2, error = ?3 WHERE id = ?1",
+                        params![id, now_ms() + wait, crate::forge::clip(&e.to_string(), 300)],
+                    )?;
+                }
+                (Err(e), None) => {
+                    crate::report!("tuyeres: gave up handing texts on ({id}): {e:#}");
+                    s.conn().execute("DELETE FROM srv_sms_events WHERE id = ?1", [&id])?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Posts texts to the app's `events_url` as one butter-events-1 batch,
+/// signed like Standard Webhooks and with `Authorization: Bearer` too.
+async fn hand_on(url: &str, secret: &str, id: &str, events: Value) -> Result<()> {
+    let ts = now_ms() / 1000;
+    let body = json!({"type": "butter.events", "hook": "blastfurnace-sms", "events": events,
+        "note": "Texts that came in to Blastfurnace's SMS channel"})
+    .to_string();
+    let sig = sign_event(secret, id, ts, &body)?;
+    let r = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .post(url)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {secret}"))
+        .header("webhook-id", id)
+        .header("webhook-timestamp", ts.to_string())
+        .header("webhook-signature", sig)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| anyhow!("{}", e.without_url()))?;
+    ensure!(r.status().is_success(), "the app answered {}", r.status());
+    Ok(())
+}
 
 /// `POST /v1/channels/sms/messages`: a text from an app (Syrup), with a
 /// server admin's integration token that has the `sms` scope.
@@ -2524,6 +2749,24 @@ async fn hook(
     if let Some(r) = got.immediate.clone() {
         return reply(r);
     }
+    // Texts handed on to an app (Syrup), as they came.
+    if row.inbound && matches!(kind, Kind::Sms | Kind::NttCpaas) {
+        let url = row.cfg["events_url"].as_str().unwrap_or("");
+        let events = text_events(kind, &h);
+        if !url.is_empty() && !events.is_empty() {
+            let saved = srv.with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO srv_sms_events(id, kind, events, next_at, created_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+                    params![new_id("evt"), kind.id(), json!(events).to_string(), now_ms()],
+                )?;
+                Ok(())
+            });
+            match saved {
+                Ok(()) => wake(),
+                Err(e) => crate::report!("tuyeres: keeping texts to hand on: {e:#}"),
+            }
+        }
+    }
     // The inbound kill switch: receipts still count, messages are dropped.
     let msgs = if row.inbound {
         got.messages.clone()
@@ -2547,6 +2790,65 @@ async fn hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_and_when_texts_are_handed_on() {
+        assert!(events_url_ok("https://syrup.example/events"));
+        assert!(events_url_ok("http://127.0.0.1:8443/bf/events"));
+        assert!(events_url_ok("http://[::1]:8443/x"));
+        assert!(!events_url_ok("http://127.0.0.1.evil.example/x"));
+        assert!(!events_url_ok("http://10.0.0.5/x"));
+        assert!(!events_url_ok("http://localhost/x"));
+        assert!(!events_url_ok("https://user@syrup.example/x"));
+        assert_eq!(hand_on_wait(1), Some(30_000));
+        assert_eq!(hand_on_wait(2), Some(120_000));
+        assert_eq!(hand_on_wait(8), None);
+        let total: i64 = (1..8).filter_map(hand_on_wait).sum();
+        assert!(total < 3 * 86_400_000, "{total}");
+    }
+
+    #[test]
+    fn texts_handed_on_to_an_app() {
+        let h = Hook {
+            body: b"MessageSid=SM1&From=rcs%3A%2B819012345678&To=%2B815012345678&Body=hello"
+                .to_vec(),
+            ..Default::default()
+        };
+        let e = text_events(Kind::Sms, &h);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0]["type"], "text.received");
+        assert_eq!(
+            e[0]["data"],
+            json!({"id": "SM1", "from": "+819012345678", "to": "+815012345678", "body": "hello", "channel": "rcs"})
+        );
+        // A delivery report isn't a text.
+        let st = Hook {
+            body: b"MessageSid=SM1&MessageStatus=delivered".to_vec(),
+            ..Default::default()
+        };
+        assert!(text_events(Kind::Sms, &st).is_empty());
+        let n = Hook {
+            body: json!({"results": [
+                {"messageId": "m1", "status": {"groupName": "DELIVERED"}},
+                {"messageId": "m2", "from": "819012345678", "to": "81312345678", "text": "OK"}
+            ]})
+            .to_string()
+            .into_bytes(),
+            ..Default::default()
+        };
+        let e = text_events(Kind::NttCpaas, &n);
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0]["data"]["from"], "+819012345678");
+        assert_eq!(e[0]["data"]["channel"], "sms");
+        // Signed so a Standard Webhooks receiver accepts it.
+        let secret = crate::t3code::new_webhook_secret();
+        let sig = sign_event(&secret, "evt_1", 1_800_000_000, "{}").unwrap();
+        crate::t3code::verify(&secret, "evt_1", "1800000000", b"{}", &sig, 1_800_000_010).unwrap();
+        assert!(
+            crate::t3code::verify(&secret, "evt_1", "1800000000", b"{ }", &sig, 1_800_000_010)
+                .is_err()
+        );
+    }
 
     #[test]
     fn commands_and_durations() {
