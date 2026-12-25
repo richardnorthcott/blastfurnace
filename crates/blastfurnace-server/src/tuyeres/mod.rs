@@ -416,6 +416,9 @@ pub struct Outgoing {
     pub in_window: bool,
     /// Email: a subject.
     pub subject: String,
+    /// Twilio RCS: a rich card or carousel content template (its `types`),
+    /// from [`twilio::rich_content`].
+    pub rich: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1569,6 +1572,7 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                 "mention" => "You were mentioned in Blastfurnace".into(),
                 _ => "Blastfurnace".into(),
             },
+            rich: None,
         };
         let r = a.send(&out).await;
         srv.with_store(|s| {
@@ -2433,6 +2437,12 @@ pub struct SmsSend {
     pub buttons: Vec<String>,
     #[serde(default)]
     pub urgent: bool,
+    /// An RCS rich card: `{title?, body?, media?, actions?}`.
+    #[serde(default)]
+    pub card: Option<Value>,
+    /// An RCS carousel: 2 to 10 cards, each `{title?, body, media, actions}`.
+    #[serde(default)]
+    pub cards: Option<Vec<Value>>,
 }
 
 /// What sending one app text needs, worked out under the store's lock.
@@ -2519,7 +2529,21 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
         })?;
     let a = row.adapter(srv);
     let rcs = b.rcs && a.caps().buttons;
-    if rcs {
+    if b.card.is_some() || b.cards.is_some() {
+        ensure!(
+            rcs,
+            "invalid: cards go by RCS: send rcs: true, on an sms channel with rcs set up"
+        );
+        ensure!(
+            b.buttons.is_empty(),
+            "invalid: give buttons as the card's actions"
+        );
+        out.rich = Some(twilio::rich_content(
+            &text,
+            b.card.as_ref(),
+            b.cards.as_deref(),
+        )?);
+    } else if rcs {
         out.buttons = b
             .buttons
             .iter()

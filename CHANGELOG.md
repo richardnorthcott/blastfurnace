@@ -45,6 +45,10 @@ All notable changes are recorded here. The format follows
   butter-events-1 `text.received` event, signed like Standard Webhooks,
   and tried again for about two days with the same event id if the app
   is away.
+- RCS rich cards and carousels from apps (`card`, `cards` on `POST
+  /v1/channels/sms/messages`): title, body, image or video, and reply,
+  link and call actions, through Twilio content templates with a plain
+  text fallback for phones without RCS.
 
 ### Fixed
 - `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,

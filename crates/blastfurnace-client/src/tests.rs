@@ -4901,6 +4901,119 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
 }
 
 #[test]
+fn apps_send_rcs_cards_through_twilio_only_when_the_admin_lets_them() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space, _post) = tuyere_setup(&url, &dir);
+
+    // Twilio's Messaging and Content APIs, stood in for.
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let s2 = seen.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, _h, body| {
+        let mut v = s2.lock().unwrap();
+        match (method, path) {
+            ("GET", p) if p.starts_with("/2010-04-01/Accounts/AC1") => {
+                (200, vec![], json!({"sid": "AC1"}).to_string())
+            }
+            ("POST", "/v1/Content") => {
+                let b: serde_json::Value = serde_json::from_slice(body).unwrap();
+                v.push(json!({"content": b}));
+                (
+                    201,
+                    vec![],
+                    json!({"sid": format!("HX{}", v.len())}).to_string(),
+                )
+            }
+            ("POST", "/2010-04-01/Accounts/AC1/Messages.json") => {
+                let m: serde_json::Map<String, serde_json::Value> = form_of(body)
+                    .into_iter()
+                    .map(|(k, x)| (k, json!(x)))
+                    .collect();
+                v.push(json!({"message": m}));
+                (
+                    201,
+                    vec![],
+                    json!({"sid": format!("SM{}", v.len())}).to_string(),
+                )
+            }
+            _ => (404, vec![], json!({"message": "no"}).to_string()),
+        }
+    });
+    let tw = tiny_server(handler);
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "sms", "account_sid": "AC1", "auth_token": "test-twilio-token",
+            "messaging_service_sid": "MG1", "rcs": true, "base": tw}),
+    );
+    let token = ok(
+        &aiko,
+        json!({"action": "integration_token_create", "name": "Syrup", "spaces": [space], "scopes": ["sms"]}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let http = crate::tests::http();
+    let send = |b: serde_json::Value| {
+        let r = http
+            .post(format!("{url}/v1/channels/sms/messages"))
+            .bearer_auth(&token)
+            .json(&b)
+            .send()
+            .unwrap();
+        (
+            r.status().as_u16(),
+            r.json::<serde_json::Value>().unwrap_or_default(),
+        )
+    };
+    let card = json!({"to": "+15550001111", "body": "Kiln 3 is over temperature", "rcs": true,
+        "card": {"title": "Kiln 3", "media": "https://bf.example/k3.png", "actions": [
+            {"type": "reply", "title": "On my way", "value": "ack:k3"},
+            {"type": "url", "title": "Dashboard", "value": "https://bf.example/k3"}]}});
+
+    // Apps can't text through Twilio until the admin says so.
+    let (st, v) = send(card.clone());
+    assert_eq!(st, 404, "{v}");
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "sms", "api_send": true}),
+    );
+    let (st, v) = send(card.clone());
+    assert_eq!(st, 201, "{v}");
+    assert_eq!(
+        (
+            v["provider"].as_str(),
+            v["channel"].as_str(),
+            v["provider_id"].as_str()
+        ),
+        (Some("twilio"), Some("rcs"), Some("SM2"))
+    );
+    {
+        let s = seen.lock().unwrap();
+        let types = &s[0]["content"]["types"];
+        assert_eq!(types["twilio/card"]["title"], "Kiln 3");
+        assert_eq!(types["twilio/card"]["actions"][1]["type"], "URL");
+        assert!(types["twilio/text"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("https://bf.example/k3"));
+        assert_eq!(s[1]["message"]["ContentSid"], "HX1");
+        assert_eq!(s[1]["message"]["To"], "+15550001111");
+        assert!(s[1]["message"].get("ContentVariables").is_none());
+    }
+    // The same card again reuses its template.
+    let (st, _) = send(card);
+    assert_eq!(st, 201);
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    // Cards need RCS, and are checked before anything goes out.
+    let (st, v) = send(json!({"to": "+15550001111", "body": "x", "card": {"title": "t"}}));
+    assert_eq!(st, 400, "{v}");
+    let (st, _) = send(json!({"to": "+15550001111", "body": "x", "rcs": true,
+        "card": {"media": "http://bf.example/a.png"}}));
+    assert_eq!(st, 400);
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();

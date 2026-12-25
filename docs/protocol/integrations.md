@@ -388,7 +388,7 @@ unchanged; channels come on top.
 | `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
 | `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
 | `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
-| `POST /v1/channels/sms/messages {to, body, rcs?, buttons?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
+| `POST /v1/channels/sms/messages {to, body, rcs?, buttons?, card?, cards?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
 
 `kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms`,
 `ntt_cpaas` or `email`. Their settings (secrets marked *):
@@ -462,6 +462,23 @@ server picks the provider:
    (`channel` is `rcs` when `rcs` was asked for and the channel has RCS;
    Twilio falls back to SMS by itself);
 3. otherwise 404, saying why.
+
+**RCS rich cards** (Twilio, with `rcs: true` on a channel that has RCS):
+`card: {title?, body?, media?, actions?}` sends one rich card (title up
+to 200 characters, body up to 1600 and `body` when left out, media an
+https image or video, up to 4 actions); `cards: [{title?, body, media,
+actions}]` sends a carousel of 2 to 10 (title and body 160 characters
+together, media required, 1 or 2 actions, the same kinds in the same
+order on every card; `body` is shown only where carousels have text). An
+action is `{type: reply | url | phone, title, value}`: a reply (title up
+to 20 characters on a card, 25 in a carousel) comes back as
+`ButtonPayload`, its value or else its title; `url` opens an https
+address and `phone` calls an E.164 number (titles up to 25). Limits are
+refused (400), never cut. Each card becomes a Twilio content template
+(`twilio/card` or `twilio/carousel`), made once and reused for the same
+content, with a `twilio/text` fallback for phones without RCS: the body,
+then each link and number on its own line. `buttons` and cards don't
+mix.
 
 The text passes the secret firewall; each send is audited (`sms_send`)
 and counts against the token's write budget
