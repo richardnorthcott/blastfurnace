@@ -4713,11 +4713,25 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
         &aiko,
         json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "api_host": "evil.example.com"}),
     );
+    // An app (Syrup) that takes every incoming text.
+    let got: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let g2 = got.clone();
+    let app: std::sync::Arc<Handler> = std::sync::Arc::new(move |_m, _p, h, body| {
+        let mut b: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        b["signed"] = json!(h.contains_key("webhook-signature") && h.contains_key("webhook-id"));
+        g2.lock().unwrap().push(b);
+        (204, vec![], String::new())
+    });
+    let app = tiny_server(app);
     let a = ok(
         &aiko,
-        json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "enabled": true}),
+        json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "enabled": true, "events_url": app}),
     );
     assert_eq!(a["enabled"], true);
+    assert!(a["show_once"]["events_secret"]
+        .as_str()
+        .unwrap()
+        .starts_with("whsec_"));
     let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
     let basic = |p: &str| {
         use base64::Engine as _;
@@ -4754,6 +4768,15 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
     assert_eq!(r.status(), 200);
     let ids = ok(&aiko, json!({"action": "channel_identities"}));
     assert_eq!(ids["identities"][0]["external"], "+819012345678", "{ids}");
+    // The app got the text too, as butter-events-1.
+    wait_for_sent(&got, "the text handed on", |v| {
+        v["events"][0]["data"]["body"] == code.as_str()
+    });
+    let b = got.lock().unwrap()[0].clone();
+    assert_eq!(b["type"], "butter.events");
+    assert_eq!(b["signed"], true);
+    assert_eq!(b["events"][0]["type"], "text.received");
+    assert_eq!(b["events"][0]["data"]["from"], "+819012345678");
 
     // An everyday reminder doesn't go out by NTT CPaaS.
     fire_reminder(&aiko, &post, "Check the glaze");
