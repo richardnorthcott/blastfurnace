@@ -42,7 +42,9 @@ All notable changes are recorded here. The format follows
   `sms` channel.
 - Incoming texts handed on to an app: with `events_url` on the `sms` or
   `ntt_cpaas` channel, each text that comes in also goes there as a
-  butter-events-1 `text.received` event, signed like Standard Webhooks.
+  butter-events-1 `text.received` event, signed like Standard Webhooks,
+  and tried again for about two days with the same event id if the app
+  is away.
 
 ### Fixed
 - `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,

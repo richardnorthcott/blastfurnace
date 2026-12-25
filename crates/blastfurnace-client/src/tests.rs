@@ -4716,9 +4716,16 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
     // An app (Syrup) that takes every incoming text.
     let got: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
     let g2 = got.clone();
+    // The app fails the first try, as if it were restarting.
+    let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let t2 = tries.clone();
     let app: std::sync::Arc<Handler> = std::sync::Arc::new(move |_m, _p, h, body| {
+        if t2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return (503, vec![], String::new());
+        }
         let mut b: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-        b["signed"] = json!(h.contains_key("webhook-signature") && h.contains_key("webhook-id"));
+        b["headers"] = json!(h);
+        b["raw"] = json!(String::from_utf8_lossy(body));
         g2.lock().unwrap().push(b);
         (204, vec![], String::new())
     });
@@ -4728,10 +4735,11 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
         json!({"action": "set_channel_adapter", "kind": "ntt_cpaas", "enabled": true, "events_url": app}),
     );
     assert_eq!(a["enabled"], true);
-    assert!(a["show_once"]["events_secret"]
+    let events_secret = a["show_once"]["events_secret"]
         .as_str()
         .unwrap()
-        .starts_with("whsec_"));
+        .to_string();
+    assert!(events_secret.starts_with("whsec_"));
     let hook = format!("{url}{}", hook_path(&a["webhook_url"]));
     let basic = |p: &str| {
         use base64::Engine as _;
@@ -4768,13 +4776,42 @@ fn ntt_cpaas_carries_only_urgent_texts_to_people_who_opted_in_within_the_cap() {
     assert_eq!(r.status(), 200);
     let ids = ok(&aiko, json!({"action": "channel_identities"}));
     assert_eq!(ids["identities"][0]["external"], "+819012345678", "{ids}");
-    // The app got the text too, as butter-events-1.
-    wait_for_sent(&got, "the text handed on", |v| {
-        v["events"][0]["data"]["body"] == code.as_str()
-    });
-    let b = got.lock().unwrap()[0].clone();
+    // The app got the text too, as butter-events-1, on the second try (the
+    // loop wakes every 15 seconds; a retry waits 30).
+    let b = (0..240)
+        .find_map(|_| {
+            let v = got.lock().unwrap().first().cloned();
+            if v.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            v
+        })
+        .expect("the text was handed on after a failed try");
+    assert_eq!(b["events"][0]["data"]["body"], code.as_str());
     assert_eq!(b["type"], "butter.events");
-    assert_eq!(b["signed"], true);
+    {
+        use base64::Engine as _;
+        use hmac::Mac as _;
+        let h = &b["headers"];
+        let (id, ts) = (
+            h["webhook-id"].as_str().unwrap(),
+            h["webhook-timestamp"].as_str().unwrap(),
+        );
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(events_secret.strip_prefix("whsec_").unwrap())
+            .unwrap();
+        let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+        m.update(format!("{id}.{ts}.{}", b["raw"].as_str().unwrap()).as_bytes());
+        let want = format!(
+            "v1,{}",
+            base64::engine::general_purpose::STANDARD.encode(m.finalize().into_bytes())
+        );
+        assert_eq!(h["webhook-signature"], want.as_str());
+        assert_eq!(
+            h["authorization"],
+            format!("Bearer {events_secret}").as_str()
+        );
+    }
     assert_eq!(b["events"][0]["type"], "text.received");
     assert_eq!(b["events"][0]["data"]["from"], "+819012345678");
 

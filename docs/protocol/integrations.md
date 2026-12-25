@@ -483,7 +483,12 @@ alongside the usual handling (link codes, answers, comments):
 like Standard Webhooks (`webhook-id`, `webhook-timestamp`,
 `webhook-signature: v1,<Base64 HMAC-SHA256 of id.timestamp.body, keyed
 with the whsec_ secret>`) and carries `Authorization: Bearer
-<events_secret>` too. One try, ten seconds; a failure is logged.
+<events_secret>` too. `events_url` is https, or `http://127.0.0.1` /
+`http://[::1]` for an app on the same machine; redirects aren't
+followed. Batches are kept in the server's database until the app takes
+them (any 2xx): a failed try is tried again after 30 seconds, then four
+times longer each time, up to 8 tries (about two days), always with the
+same `webhook-id` and event ids, so the app can drop repeats.
 
 **Delivery.** When the Bellows nudges someone in a thread or fires a
 reminder (outside their quiet hours), and when it sends the daily digest,
