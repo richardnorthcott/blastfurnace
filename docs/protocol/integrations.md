@@ -388,7 +388,7 @@ unchanged; channels come on top.
 | `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
 | `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
 | `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
-| `POST /v1/channels/sms/messages {to, body, rcs?, buttons?, card?, cards?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
+| `POST /v1/channels/sms/messages {to, body, from?, rcs?, buttons?, card?, cards?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
 
 `kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms`,
 `ntt_cpaas` or `email`. Their settings (secrets marked *):
@@ -400,7 +400,7 @@ unchanged; channels come on top.
 | `matrix` | `homeserver` (https), `access_token`* | `user_id` |
 | `whatsapp` | `phone_number_id`, `access_token`*, `app_secret`*, `verify_token`* (generated), `template`, `template_language`, `api_version` (default `v24.0`) | `display_phone` |
 | `line` | `channel_access_token`*, `channel_secret`* | `basic_id` |
-| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender), `api_send` (true: apps may text any number through it), `events_url`, `events_secret`* (generated when `events_url` is set) | |
+| `sms` | `account_sid`, `auth_token`*, `from` or `messaging_service_sid`, `rcs` (true: the Messaging Service has an RCS sender), `api_send` (true: apps may text any number through it), `events_url`, `events_secret`* (generated when `events_url` is set), `numbers` (up to 50 E.164 numbers apps may send `from`) | |
 | `ntt_cpaas` | `api_host` (`{baseURL}.ibapi.nttcpaas.com`), `api_key`* (or `keychain:<service>`), `sender`, `monthly_cap_yen` (default 3000), `yen_per_message` (default 10; set your contract's price), `webhook_password`* (generated), `events_url`, `events_secret`* | |
 | `email` | `send_url` (https), `from`, `send_token`*, `inbound_address`, `inbound_secret`* (generated) | |
 
@@ -479,6 +479,12 @@ refused (400), never cut. Each card becomes a Twilio content template
 content, with a `twilio/text` fallback for phones without RCS: the body,
 then each link and number on its own line. `buttons` and cards don't
 mix.
+
+`from` (E.164) picks which of the channel's numbers the text leaves
+from: the `sms` channel's `from` or one of its `numbers` (400
+otherwise), sent to Twilio as `From`, beside the Messaging Service when
+there is one. NTT CPaaS has one sender: an urgent text with a different
+`from` goes by Twilio.
 
 The text passes the secret firewall; each send is audited (`sms_send`)
 and counts against the token's write budget

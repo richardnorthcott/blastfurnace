@@ -256,6 +256,7 @@ impl Kind {
                 "rcs",
                 "api_send",
                 "events_url",
+                "numbers",
             ],
             Kind::NttCpaas => &[
                 "api_host",
@@ -419,6 +420,8 @@ pub struct Outgoing {
     /// Twilio RCS: a rich card or carousel content template (its `types`),
     /// from [`twilio::rich_content`].
     pub rich: Option<Value>,
+    /// SMS: which of the channel's numbers it leaves from.
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1187,6 +1190,15 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
         );
         cfg["api_host"] = json!(h);
     }
+    if let Some(v) = cfg.get("numbers") {
+        let ok = v
+            .as_array()
+            .is_some_and(|a| a.len() <= 50 && a.iter().all(|n| n.as_str().is_some_and(e164)));
+        ensure!(
+            ok,
+            "invalid: numbers is a list of up to 50 E.164 numbers the channel sends from"
+        );
+    }
     for k in ["monthly_cap_yen", "yen_per_message"] {
         if let Some(v) = cfg.get(k) {
             ensure!(
@@ -1573,6 +1585,7 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                 _ => "Blastfurnace".into(),
             },
             rich: None,
+            from: None,
         };
         let r = a.send(&out).await;
         srv.with_store(|s| {
@@ -2437,6 +2450,9 @@ pub struct SmsSend {
     pub buttons: Vec<String>,
     #[serde(default)]
     pub urgent: bool,
+    /// Which of the channel's own numbers it leaves from (E.164).
+    #[serde(default)]
+    pub from: Option<String>,
     /// An RCS rich card: `{title?, body?, media?, actions?}`.
     #[serde(default)]
     pub card: Option<Value>,
@@ -2484,6 +2500,15 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
         "invalid: at most {} buttons",
         twilio::MAX_RCS_BUTTONS
     );
+    let from = b
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_string);
+    if let Some(f) = &from {
+        ensure!(e164(f), "invalid: from is a number in E.164");
+    }
     let text = crate::guard::outbound(s, &b.body);
     let id = new_id("sm");
     let mut out = Outgoing {
@@ -2500,7 +2525,14 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
                 [&to],
                 |r| r.get(0),
             )?;
-            if opted_in && ntt::japanese(&to) {
+            // NTT CPaaS sends from its one sender; another from goes by Twilio.
+            let same_sender = from.as_deref().is_none_or(|f| {
+                let sender = row.cfg["sender"].as_str().unwrap_or("");
+                f == sender
+                    || f.strip_prefix("+81")
+                        .is_some_and(|d| format!("0{d}") == sender)
+            });
+            if opted_in && ntt::japanese(&to) && same_sender {
                 ensure!(
                     n <= ntt::MAX_LEN,
                     "invalid: an urgent SMS is at most {} characters",
@@ -2527,6 +2559,17 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
                 "not found: the sms channel doesn't take texts from apps; an admin sets api_send on it"
             }
         })?;
+    if let Some(f) = &from {
+        let own = row.cfg["from"].as_str() == Some(f.as_str())
+            || row.cfg["numbers"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|n| n.as_str() == Some(f.as_str())));
+        ensure!(
+            own,
+            "invalid: from isn't one of the sms channel's numbers (its from, or numbers)"
+        );
+        out.from = Some(f.clone());
+    }
     let a = row.adapter(srv);
     let rcs = b.rcs && a.caps().buttons;
     if b.card.is_some() || b.cards.is_some() {

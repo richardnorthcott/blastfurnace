@@ -49,6 +49,9 @@ All notable changes are recorded here. The format follows
   /v1/channels/sms/messages`): title, body, image or video, and reply,
   link and call actions, through Twilio content templates with a plain
   text fallback for phones without RCS.
+- `from` on `POST /v1/channels/sms/messages`: which of the `sms`
+  channel's numbers (`from`, or the new `numbers` list) a text leaves
+  from.
 
 ### Fixed
 - `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,

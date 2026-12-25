@@ -5004,13 +5004,31 @@ fn apps_send_rcs_cards_through_twilio_only_when_the_admin_lets_them() {
     let (st, _) = send(card);
     assert_eq!(st, 201);
     assert_eq!(seen.lock().unwrap().len(), 3);
+    // A reply leaves from the number the person texted, if it's the channel's.
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "sms", "numbers": ["+15550002222", "+15550003333"]}),
+    );
+    let (st, v) = send(json!({"to": "+15550001111", "body": "Thanks", "from": "+15550003333"}));
+    assert_eq!(st, 201, "{v}");
+    {
+        let s = seen.lock().unwrap();
+        let m = &s.last().unwrap()["message"];
+        assert_eq!(
+            (m["From"].as_str(), m["MessagingServiceSid"].as_str()),
+            (Some("+15550003333"), Some("MG1"))
+        );
+    }
+    let (st, v) = send(json!({"to": "+15550001111", "body": "Thanks", "from": "+15559999999"}));
+    assert_eq!(st, 400, "{v}");
+    assert_eq!(seen.lock().unwrap().len(), 4);
     // Cards need RCS, and are checked before anything goes out.
     let (st, v) = send(json!({"to": "+15550001111", "body": "x", "card": {"title": "t"}}));
     assert_eq!(st, 400, "{v}");
     let (st, _) = send(json!({"to": "+15550001111", "body": "x", "rcs": true,
         "card": {"media": "http://bf.example/a.png"}}));
     assert_eq!(st, 400);
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert_eq!(seen.lock().unwrap().len(), 4);
 }
 
 #[test]
