@@ -143,6 +143,36 @@ gitr merge -q "$BRANCH"
 bf worktree_remove run="$RUN" >/dev/null
 echo "A worker's run worked in a copy of its own, and its work came back."
 
+# An agent's command asks for a secret, a person answers on their own
+# device, and what the command prints of it comes back without it (feature
+# agents.secret_requests).
+SECRET="smoke-$$-kP7wQ2xZ9"
+bf agent_start space="$SPACE" ask="Deploy it" agents='["smith"]' node=here >"$DIR/run.json"
+bf worker name=Smoke once=true min_isolation=none command='cat >/dev/null; cd "$BLASTFURNACE_SECRETS"; echo "To deploy" >DEPLOY_KEY.ask; n=0; until [ -e DEPLOY_KEY ] || [ $n -gt 60 ]; do sleep 1; n=$((n+1)); done; echo "Used $(cat DEPLOY_KEY) of $(wc -c <DEPLOY_KEY) bytes"' 2>"$DIR/worker.log" &
+WORKER=$!
+REQUEST=
+for _ in $(seq 60); do
+    REQUEST="$(bf secret_requests state=pending | grep -o '"sr_[0-9a-f]*' | head -n 1 | tr -d '"')" || true
+    [ -z "$REQUEST" ] || break
+    sleep 1
+done
+[ -n "$REQUEST" ] || { echo "the agent's request for a secret didn't come" >&2; cat "$DIR/worker.log" >&2; exit 1; }
+printf '%s' "$SECRET" | bf secret_answer request="$REQUEST" >/dev/null
+wait "$WORKER"
+bf sync >/dev/null
+bf find query="private value removed" >"$DIR/found.json"
+grep -q "of ${#SECRET} bytes" "$DIR/found.json" || {
+    echo "the agent's answer didn't come, or had the wrong value" >&2
+    cat "$DIR/found.json" "$DIR/worker.log" >&2
+    exit 1
+}
+if grep -rqF "$SECRET" "$DIR"; then
+    echo "the secret was left in a file:" >&2
+    grep -rlF "$SECRET" "$DIR" >&2
+    exit 1
+fi
+echo "An agent got a secret from a person, and it was left nowhere."
+
 "$BIN/blastfurnace-conformance" --server "$URL"
 
 DATA="$DIR/server"

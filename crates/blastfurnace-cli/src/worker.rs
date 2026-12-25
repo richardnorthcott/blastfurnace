@@ -167,6 +167,10 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         Some(cfg) => Some(blastfurnace_client::sandbox::local::Node::offer(c, cfg)?),
         None => None,
     };
+    // Secrets given to runs whose worker was killed.
+    if let Err(e) = blastfurnace_client::secrets::desk::sweep(c) {
+        eprintln!("blastfurnace worker: couldn't remove what an earlier worker left: {e:#}");
+    }
     // A mistake in worktrees.json shows now, not at the first run.
     blastfurnace_client::worktree::Config::load(c)?;
     std::thread::scope(|scope| {
@@ -481,6 +485,19 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
             r["agent"]["handle"].as_str().unwrap_or("").into(),
         ),
     ]);
+    // Where its agent asks for secrets (feature `agents.secret_requests`).
+    // Dropped last: what is said here is cleaned of their values until then.
+    let mut desk = blastfurnace_client::secrets::desk::Desk::open(
+        c,
+        r,
+        &space,
+        &iso.home,
+        iso.env.iter().map(|(k, _)| k.clone()).collect(),
+        iso.enforced.isolation.backend == "account",
+    );
+    if let Some(var) = desk.var() {
+        iso.with_env(&[var]);
+    }
     let iso = std::sync::Arc::new(iso);
     let gone = blastfurnace_client::isolation::Gone {
         c,
@@ -547,6 +564,9 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         if let Some(t) = &gone.copy {
             p.push_str(&format!("# Your folder\n{}\n\n", t.note()));
         }
+        if let Some(note) = desk.note() {
+            p.push_str(&format!("{note}\n"));
+        }
         // What the asker's other machines know about it (`machines.search`).
         if lent.is_none() {
             let found = blastfurnace_client::machines::for_run(c, r, &detail);
@@ -571,7 +591,9 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     .flatten()
     .min()
     .map(|m| Duration::from_secs(m * 60));
-    let out = watch(c, r, child, limit);
+    let out = watch(c, r, child, limit, &mut desk);
+    // Nothing of its reads the values now.
+    desk.close();
     // Before the run is done, so its row says what is in its copy by then.
     drop(gone);
     let Some(out) = out? else {
@@ -601,9 +623,10 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
     if let Err(e) = c.write_log("run", &records) {
         eprintln!("worker: couldn't write the run's log: {e:#}");
     }
-    let mut text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let clean = |b: &[u8]| c.without_secrets(&String::from_utf8_lossy(b));
+    let mut text = clean(&out.stdout).trim().to_string();
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
+        let err = clean(&out.stderr);
         text = format!("{text}\n\n```\n{}\n```", err.trim());
     }
     if text.len() > MAX_OUTPUT {
@@ -661,6 +684,25 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         }),
         posted["comment"].as_str(),
     )
+}
+
+/// Says that the run is under way, or waits for a secret its agent asked
+/// for.
+fn at_work(
+    c: &Client,
+    r: &Value,
+    desk: &blastfurnace_client::secrets::desk::Desk<'_>,
+) -> Result<()> {
+    if !desk.waiting() {
+        return set(c, r, "running", Some("Working on it"), None);
+    }
+    use blastfurnace_client::secrets::WAITING;
+    call(
+        c,
+        json!({"action": "run", "run": r["id"], "post": r["post"], "agent": r["agent"]["id"], "state": "needs_approval",
+               "summary": WAITING, "steps": [{"text": WAITING, "state": "running"}]}),
+    )
+    .map(|_| ())
 }
 
 /// What a command left: its output, and whether it was cut off at its
@@ -723,6 +765,7 @@ fn watch(
     r: &Value,
     mut child: std::process::Child,
     limit: Option<Duration>,
+    desk: &mut blastfurnace_client::secrets::desk::Desk<'_>,
 ) -> Result<Option<Finished>> {
     use std::io::Read;
     let run = r["id"].as_str().unwrap_or("").to_string();
@@ -773,7 +816,13 @@ fn watch(
                 Control::Go if held => {
                     signal(&child, "CONT");
                     held = false;
-                    let _ = set(c, r, "running", Some("Working on it"), None);
+                    desk.tick();
+                    let _ = at_work(c, r, desk);
+                }
+                Control::Go => {
+                    if desk.tick() {
+                        let _ = at_work(c, r, desk);
+                    }
                 }
                 Control::Drop => {
                     signal(&child, "CONT");

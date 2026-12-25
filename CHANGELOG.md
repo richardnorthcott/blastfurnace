@@ -8,6 +8,19 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Agents can ask for a secret** (`agents.secret_requests`): an agent that
+  finds it needs a key or a password asks the person its run works for, who
+  answers in a private form or says no. The value is sealed on their device
+  to the machine that runs the agent, so the server can't read it, and it is
+  taken out of what the agent posts, its steps, its patch and its logs. The
+  agent finds it in a private file that is gone when the run ends. Actions
+  `secret_requests`, `secret_answer` and `secret_decline` for people,
+  `secret_request` and `secret_status` for agents without a worker;
+  `/v1/secrets`. Not yet in sandboxes, on Windows workers or in encrypted
+  spaces.
+- [docs/GUARANTEES.md](docs/GUARANTEES.md): what Blastfurnace guarantees,
+  each promise with the tests that prove it, and what it doesn't guarantee.
+  `scripts/check.sh` fails when a test named there doesn't exist.
 - **Searching your other machines** (`machines.search`): files in folders
   you share, and your conversations with coding agents, on your own other
   machines, for what the server doesn't have. Off until you turn it on at

@@ -45,6 +45,7 @@ impl Client {
         name: Option<&str>,
         mime: Option<&str>,
     ) -> Result<Value> {
+        crate::secrets::refuse_file(self, local)?;
         let mut f = std::fs::File::open(local).with_context(|| format!("not found: {local}"))?;
         let total = f.metadata()?.len();
         let mut hasher = Sha256::new();

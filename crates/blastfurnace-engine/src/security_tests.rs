@@ -284,6 +284,53 @@ fn guests_stay_guests_and_start_no_agents() {
         .unwrap();
 }
 
+/// Who may be asked for a secret for a run: who asked for it, or who wrote
+/// the message @furnace started it on; never an agent or a workflow.
+#[test]
+fn a_run_works_for_the_person_whose_message_it_answers() {
+    let (mut s, aiko, ken, _) = two_spaces();
+    let furnace = User::new(&s, "furnace");
+    s.conn()
+        .execute("UPDATE accounts SET agent = 1 WHERE id = ?1", [&furnace.id])
+        .unwrap();
+    let bot = User::new(&s, "bot");
+    for who in [&furnace, &bot] {
+        s.host_apply(&aiko.ev("s_team", role(who, Role::Agent)))
+            .unwrap();
+    }
+    // Ken asks himself.
+    s.host_apply(&ken.ev("s_team", run("r_k", &bot, RunState::Queued)))
+        .unwrap();
+    assert_eq!(s.run_person("r_k").unwrap(), Some(ken.id.clone()));
+    // Automatic routing asks on his comment.
+    let mut routed = run("r_routed", &bot, RunState::Queued);
+    if let Op::RunSet {
+        request_comment, ..
+    } = &mut routed
+    {
+        *request_comment = Some("c_v".into());
+    }
+    s.host_apply(&furnace.ev("s_team", routed.clone())).unwrap();
+    assert_eq!(s.run_person("r_routed").unwrap(), Some(ken.id.clone()));
+    // Someone else asking on his comment is asked themselves.
+    if let Op::RunSet { run, .. } = &mut routed {
+        *run = "r_aiko".into();
+    }
+    s.host_apply(&aiko.ev("s_team", routed)).unwrap();
+    assert_eq!(s.run_person("r_aiko").unwrap(), Some(aiko.id.clone()));
+    // Once he left the space, nobody is asked.
+    s.host_apply(&ken.ev(
+        "s_team",
+        Op::MemberRemove {
+            account: ken.id.clone(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(s.run_person("r_k").unwrap(), None);
+    assert_eq!(s.run_person("r_routed").unwrap(), None);
+    assert_eq!(s.run_person("r_none").unwrap(), None);
+}
+
 #[test]
 fn a_space_keeps_an_owner() {
     let (mut s, aiko, ken, _) = two_spaces();

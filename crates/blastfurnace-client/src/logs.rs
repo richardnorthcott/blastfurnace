@@ -80,7 +80,11 @@ impl Client {
         };
         let mut w = SegmentWriter::create(&path, &self.writer_keys()?, source)?;
         for r in records {
-            w.append(r)?;
+            // A value a person gave the run is in none of its logs.
+            match crate::secrets::scrubbed(self, r) {
+                Some(r) => w.append(&r)?,
+                None => w.append(r)?,
+            }
         }
         w.close()?;
         Ok(path)

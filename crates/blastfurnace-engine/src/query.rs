@@ -1210,6 +1210,33 @@ impl Store {
         Ok(self.run_rows("WHERE id = ?1", id)?.pop())
     }
 
+    /// The person a run works for, who may be asked something private for
+    /// it: who asked for it, or for one of automatic routing, who wrote the
+    /// message it answers. None when an agent or a workflow asked for it, or
+    /// when they are no longer in its space.
+    pub fn run_person(&self, run: &str) -> Result<Option<String>> {
+        let row: Option<(String, String, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT r.space, r.requested_by,
+                        coalesce((SELECT author FROM comments WHERE id = r.request_comment),
+                                 (SELECT author FROM posts WHERE id = r.post))
+                 FROM runs r WHERE r.id = ?1",
+                [run],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((space, by, wrote)) = row else {
+            return Ok(None);
+        };
+        let who = match wrote {
+            Some(w) if crate::apply::routed_for(&self.conn, run, &by, &w)? => w,
+            _ => by,
+        };
+        let person = self.account(&who)?.is_some_and(|a| !a.agent);
+        Ok((person && self.role(&space, &who)?.is_some()).then_some(who))
+    }
+
     /// Nodes offering work in the spaces the viewer belongs to.
     pub fn nodes(&self, viewer: &str, space: Option<&str>) -> Result<Vec<NodeRow>> {
         let mut st = self.conn.prepare(

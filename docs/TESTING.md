@@ -18,6 +18,7 @@ scripts/check.sh
 | rustfmt | Formatting | | yes |
 | clippy | Every crate and test builds, with no warnings | | yes |
 | Generated docs | The reference tables and `openapi.json` match the code | | yes |
+| Guarantees | Every test named in [GUARANTEES.md](GUARANTEES.md) exists | `python3` | yes |
 | REUSE | Every file says its licence | `reuse` | yes |
 | Syntax | The shell scripts and the web client's JavaScript parse | `node` | |
 | Tests | All unit and end-to-end tests | | |

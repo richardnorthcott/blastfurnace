@@ -6,7 +6,7 @@
 # hosted CI). Stops at the first failure.
 #
 #   scripts/check.sh            all checks
-#   scripts/check.sh --quick    fmt, clippy, generated docs and REUSE only
+#   scripts/check.sh --quick    fmt, clippy, generated docs, guarantees and REUSE only
 #   scripts/check.sh --strict   all checks, and a skipped one is a failure
 #
 # JOBS (default 2) sets cargo's -j; THREADS (default 2) the test threads.
@@ -62,6 +62,13 @@ if ! cargo test -j "$JOBS" --locked -p blastfurnace-conformance --test openapi o
     echo "docs/reference/openapi.json is stale. Regenerate it with:"
     echo "  BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi"
     exit 1
+fi
+
+step "guarantees (each names a test that exists)"
+if command -v python3 >/dev/null 2>&1; then
+    python3 scripts/guarantees-check.py
+else
+    skip "guarantees" "python3 isn't installed"
 fi
 
 step "REUSE (licence headers)"

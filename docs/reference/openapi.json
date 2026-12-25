@@ -4312,6 +4312,38 @@
         ],
         "type": "object"
       },
+      "secrets.AnswerB": {
+        "additionalProperties": true,
+        "properties": {
+          "as": {
+            "$ref": "#/components/schemas/tongs.kintone.Form"
+          }
+        },
+        "required": [
+          "as"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "secrets.AskB": {
+        "properties": {
+          "request": {
+            "description": "Rust type `Ask`, not described here"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "type": "object"
+      },
+      "secrets.ListQ": {
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "sessions.Policy": {
         "description": "The limits in force, in milliseconds.",
         "properties": {
@@ -5245,6 +5277,62 @@
         ],
         "type": "object"
       },
+      "tongs.kintone.Action": {
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "name",
+          "to"
+        ],
+        "type": "object"
+      },
+      "tongs.kintone.Field": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "fields": {
+            "description": "A table's columns.",
+            "items": {
+              "$ref": "#/components/schemas/tongs.kintone.Field"
+            },
+            "type": "array"
+          },
+          "format": {
+            "description": "A calculated field's, such as `NUMBER` or `DATE`; a link's protocol.",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "description": "Kintone's name for it, such as `SINGLE_LINE_TEXT`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "label",
+          "type"
+        ],
+        "type": "object"
+      },
       "tongs.kintone.FieldMap": {
         "description": "Which field is what. Codes, as Kintone has them.",
         "properties": {
@@ -5286,6 +5374,62 @@
           "key",
           "name",
           "size"
+        ],
+        "type": "object"
+      },
+      "tongs.kintone.Form": {
+        "description": "What an app is made of, as a connection keeps it between looks.",
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/tongs.kintone.Action"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/tongs.kintone.Field"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "states": {
+            "description": "Process management's statuses, in its order; none when it's off.",
+            "items": {
+              "$ref": "#/components/schemas/tongs.kintone.State"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions",
+          "fields",
+          "name",
+          "states"
+        ],
+        "type": "object"
+      },
+      "tongs.kintone.State": {
+        "properties": {
+          "asks": {
+            "description": "Moving here means saying who takes it (one of several people).",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "description": "Login names of the people it can go to, when the app names them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -5852,7 +5996,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 716 operations on 571 paths. Of 330 request bodies, 198 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 141 query extractors, 128 are typed. Answers are built with `json!`, so 450 of 639 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 721 operations on 575 paths. Of 332 request bodies, 200 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 142 query extractors, 129 are typed. Answers are built with `json!`, so 454 of 644 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -32962,6 +33106,286 @@
         "x-blastfurnace-handler": "lib::team_search"
       }
     },
+    "/v1/secrets": {
+      "get": {
+        "externalDocs": {
+          "description": "Asking for secrets (agents.secret_requests)",
+          "url": "../protocol/agents.md#asking-for-secrets-agentssecret_requests"
+        },
+        "operationId": "get_v1_secrets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/secrets?state=`: the requests you are asked to answer.",
+        "tags": [
+          "secrets"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "secrets::r_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Asking for secrets (agents.secret_requests)",
+          "url": "../protocol/agents.md#asking-for-secrets-agentssecret_requests"
+        },
+        "operationId": "post_v1_secrets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/secrets.AskB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "expires_at": {},
+                    "request": {},
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/secrets {request}`: the device that runs the agent asks; the request is signed by it.",
+        "tags": [
+          "secrets"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "secrets::r_ask"
+      }
+    },
+    "/v1/secrets/{id}/answer": {
+      "post": {
+        "externalDocs": {
+          "description": "Asking for secrets (agents.secret_requests)",
+          "url": "../protocol/agents.md#asking-for-secrets-agentssecret_requests"
+        },
+        "operationId": "post_v1_secrets_id_answer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/secrets.AnswerB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "request": {},
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/secrets/{id}/answer {as, enc, ct}`: the person's value, sealed on their device.",
+        "tags": [
+          "secrets"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "secrets::r_answer"
+      }
+    },
+    "/v1/secrets/{id}/decline": {
+      "post": {
+        "externalDocs": {
+          "description": "Asking for secrets (agents.secret_requests)",
+          "url": "../protocol/agents.md#asking-for-secrets-agentssecret_requests"
+        },
+        "operationId": "post_v1_secrets_id_decline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "request": {},
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/secrets/{id}/decline`.",
+        "tags": [
+          "secrets"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "secrets::r_decline"
+      }
+    },
+    "/v1/secrets/{id}/take": {
+      "post": {
+        "externalDocs": {
+          "description": "Asking for secrets (agents.secret_requests)",
+          "url": "../protocol/agents.md#asking-for-secrets-agentssecret_requests"
+        },
+        "operationId": "post_v1_secrets_id_take",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "as": {},
+                    "ct": {},
+                    "enc": {},
+                    "from": {},
+                    "request": {},
+                    "state": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/secrets/{id}/take` (the device that asked): how the request stands; when granted, the sealed value, once.",
+        "tags": [
+          "secrets"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "secrets::r_take"
+      }
+    },
     "/v1/server/identity": {
       "get": {
         "externalDocs": {
@@ -42937,6 +43361,9 @@
     },
     {
       "name": "scheduled"
+    },
+    {
+      "name": "secrets"
     },
     {
       "name": "sessions"

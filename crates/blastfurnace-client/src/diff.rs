@@ -128,6 +128,7 @@ pub(crate) fn keep(c: &Client, space: &str, comment: &str, d: &Diff) -> Result<O
     }
     // Nothing leaves this machine with a secret in it.
     let text = String::from_utf8_lossy(&d.patch);
+    let text = crate::secrets::scrub(c, &text);
     let (mut text, _) = blastfurnace_proto::firewall::redact(&text);
     let mut left = d.left_out.clone();
     if text.len() > MOST {

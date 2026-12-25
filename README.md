@@ -137,6 +137,7 @@ week at `/dashboard`, in the browser or inside Smithy. See
 - [docs/quickstart/](docs/quickstart/README.md): quick starts for macOS, Linux and Docker
 - [docs/RUNNING.md](docs/RUNNING.md): running a server, the CLI, linking the client core
 - [docs/reference/](docs/reference/README.md): the [HTTP API](docs/reference/http-api.md) (also as [OpenAPI 3.1](docs/reference/openapi.json), checked against each release), the [client actions](docs/reference/actions.md) and the [MCP tools](docs/reference/mcp.md), generated from the code
+- [docs/GUARANTEES.md](docs/GUARANTEES.md): what is guaranteed, with the test that proves each promise
 - [docs/TESTING.md](docs/TESTING.md): what the checks cover, running them, where tests live
 - [docs/RELEASING.md](docs/RELEASING.md): versions and how releases are made
 

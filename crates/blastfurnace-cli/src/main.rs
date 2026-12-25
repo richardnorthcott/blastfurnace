@@ -91,6 +91,16 @@ fn key(home: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>> {
     Ok(k)
 }
 
+/// The library, which cleans what it sends of the secrets given to the run
+/// it's used in, if it is.
+fn open_library(home: &Path, k: &[u8; 32]) -> Result<blastfurnace_client::Client> {
+    let c = blastfurnace_client::Client::open(home, k)?;
+    if let Some(dir) = std::env::var_os(blastfurnace_client::secrets::desk::VAR) {
+        blastfurnace_client::secrets::desk::guard(&c, Path::new(&dir));
+    }
+    Ok(c)
+}
+
 /// `title="Build fails" priority=2 move=true labels='["ci"]'`
 fn parse_value(v: &str) -> Value {
     match v {
@@ -343,6 +353,16 @@ fn request(args: &[String]) -> Result<Value> {
         };
         m.insert(k.to_string(), parse_value(v));
     }
+    // A secret isn't typed on the command line, which others here can read
+    // and the shell remembers.
+    if first == "secret_answer" && !m.contains_key("value") {
+        if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            eprintln!("Type or paste the value (it shows here), then press Ctrl-D on a new line:");
+        }
+        let mut v = String::new();
+        std::io::stdin().read_to_string(&mut v)?;
+        m.insert("value".into(), json!(v.trim_end_matches(['\n', '\r'])));
+    }
     // Read a password from the environment rather than the command line.
     if matches!(first.as_str(), "sign_in" | "register" | "invite_accept")
         && !m.contains_key("password")
@@ -570,7 +590,7 @@ fn main() {
     if interactive || cli.args.first().map(String::as_str) == Some("tui") {
         let run = || -> Result<()> {
             let k = key(&home)?;
-            tui::run(blastfurnace_client::Client::open(&home, &k)?)
+            tui::run(open_library(&home, &k)?)
         };
         if let Err(e) = run() {
             eprintln!("blastfurnace: {e:#}");
@@ -615,6 +635,29 @@ fn main() {
             }
         }
     }
+    // Inside a run, an agent asks for a secret through the run's own folder
+    // (feature `agents.secret_requests`): isolated, it has no library.
+    if let (Some("secret_request"), Some(dir)) = (
+        cli.args.first().map(String::as_str),
+        std::env::var_os(blastfurnace_client::secrets::desk::VAR),
+    ) {
+        let run = || -> Result<Value> {
+            let r = request(&cli.args)?;
+            let text = |k: &str| r[k].as_str().with_context(|| format!("{k}=… is required"));
+            blastfurnace_client::secrets::desk::ask_in(
+                Path::new(&dir),
+                text("name")?,
+                text("purpose")?,
+                std::time::Duration::from_secs(r["wait"].as_u64().unwrap_or(0).min(3600)),
+            )
+        };
+        let out = match run() {
+            Ok(v) => json!({"ok": true, "result": v}),
+            Err(e) => blastfurnace_client::error_json(&e),
+        };
+        println!("{out}");
+        std::process::exit(if out["ok"] == true { 0 } else { 1 });
+    }
     if cli.args.first().map(String::as_str) == Some("tui-snapshot") {
         let run = || -> Result<String> {
             let req = request(&cli.args[1..].iter().map(String::as_str).fold(
@@ -626,7 +669,7 @@ fn main() {
             ))?;
             let k = key(&home)?;
             tui::snapshot(
-                blastfurnace_client::Client::open(&home, &k)?,
+                open_library(&home, &k)?,
                 req["width"].as_u64().unwrap_or(100) as u16,
                 req["height"].as_u64().unwrap_or(32) as u16,
                 req["keys"].as_str().unwrap_or(""),
@@ -644,7 +687,7 @@ fn main() {
     if cli.args.first().map(String::as_str) == Some("mcp") {
         let run = || -> Result<()> {
             let k = key(&home)?;
-            let client = blastfurnace_client::Client::open(&home, &k)?;
+            let client = open_library(&home, &k)?;
             let stdin = std::io::stdin();
             // space=… keeps the session to one workspace.
             let scope = cli.args[1..]
@@ -696,7 +739,7 @@ fn main() {
                 return Ok(());
             }
             let k = key(&home)?;
-            let client = blastfurnace_client::Client::open(&home, &k)?;
+            let client = open_library(&home, &k)?;
             blastfurnace_client::imessage::run(&client, std::path::Path::new(&home), args)
         };
         if let Err(e) = run() {
@@ -709,7 +752,7 @@ fn main() {
         let run = || -> Result<()> {
             let req = request(&cli.args)?;
             let k = key(&home)?;
-            let client = blastfurnace_client::Client::open(&home, &k)?;
+            let client = open_library(&home, &k)?;
             worker::run(&client, req.as_object().context("bad arguments")?)
         };
         if let Err(e) = run() {
@@ -721,7 +764,7 @@ fn main() {
     let out = (|| -> Result<String> {
         let req = request(&cli.args)?;
         let k = key(&home)?;
-        let client = blastfurnace_client::Client::open(&home, &k)?;
+        let client = open_library(&home, &k)?;
         Ok(client.call_json(&req.to_string()))
     })()
     .unwrap_or_else(|e| {
