@@ -5403,6 +5403,14 @@
             },
             "type": "array"
           },
+          "card": {
+            "description": "An RCS rich card: `{title?, body?, media?, actions?}`."
+          },
+          "cards": {
+            "description": "An RCS carousel: 2 to 10 cards, each `{title?, body, media, actions}`.",
+            "items": {},
+            "type": "array"
+          },
           "rcs": {
             "type": "boolean"
           },
@@ -5417,7 +5425,8 @@
           "body",
           "to"
         ],
-        "type": "object"
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
       },
       "unfurl.UnfurlReq": {
         "properties": {

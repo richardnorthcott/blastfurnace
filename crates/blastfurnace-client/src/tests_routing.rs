@@ -245,9 +245,7 @@ fn an_untagged_message_goes_to_one_agent_or_none() {
         runs.as_array()
             .unwrap()
             .iter()
-            .filter(|x| x["summary"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("Chosen automatically")))
+            .filter(|x| x["routed"] == true)
             .count(),
         1,
         "{runs}"
