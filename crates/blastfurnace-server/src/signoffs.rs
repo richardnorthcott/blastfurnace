@@ -210,4 +210,85 @@ mod tests {
         let (_, text) = due_message(&news(None, "changed"), "Aiko", 99 * DAY).unwrap();
         assert!(text.contains("changed"), "{text}");
     }
+
+    /// The reminders really reach the person's channel, each once, and
+    /// whoever asked hears how it ended.
+    #[test]
+    fn reminders_go_out_on_the_persons_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(&dir.path().join("t.db"), &[5u8; 32]).unwrap();
+        crate::db::migrate(&s).unwrap();
+        let c = s.conn();
+        c.execute_batch(
+            "INSERT INTO members(space, account, role, seq) VALUES
+               ('s_1', 'a_aiko', 'owner', 1), ('s_1', 'a_ken', 'reviewer', 2);
+             INSERT INTO posts(id, space, author, title, body, post_type, created_at, seq, activity_at, activity_seq)
+               VALUES ('p_1', 's_1', 'a_aiko', 'Launch plan', 'Ship it', 'discussion', 0, 3, 0, 3);
+             INSERT INTO srv_tuyere_adapters(kind, hook_key, updated_by, updated_at) VALUES ('telegram', 'k', 'a', 0);
+             INSERT INTO srv_tuyere_identities(id, account, kind, external, address, linked_at)
+               VALUES ('ci_k', 'a_ken', 'telegram', 'x', 'x', 1), ('ci_a', 'a_aiko', 'telegram', 'y', 'y', 1);",
+        )
+        .unwrap();
+        let rules = r#"[{"people":["a_ken"]}]"#;
+        c.execute(
+            "INSERT INTO signoffs(id, space, post, by, ask, rules, policy, due_at, round, state, state_seq, created_at, seq)
+             VALUES ('so_1', 's_1', 'p_1', 'a_aiko', 'Ship?', ?1, NULL, ?2, 1, 'open', 4, 0, 4)",
+            params![rules, 10 * DAY],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO signoff_rounds(signoff, round, digest, why, by, started_at, state)
+             VALUES ('so_1', 1, 'd', 'asked', 'a_aiko', 0, 'open')",
+            [],
+        )
+        .unwrap();
+        for who in ["a_ken", "a_aiko"] {
+            crate::bellows::set_person(
+                &s,
+                who,
+                &serde_json::json!({"quiet_start": "00:00", "quiet_end": "00:00"}),
+            )
+            .unwrap();
+            crate::tuyeres::set_prefs(&s, who, &serde_json::json!({"channels": ["telegram"]}))
+                .unwrap();
+        }
+        let out = |s: &Store, who: &str| -> Vec<String> {
+            let mut q = s
+                .conn()
+                .prepare("SELECT text FROM srv_tuyere_outbox WHERE account = ?1 ORDER BY rowid")
+                .unwrap();
+            q.query_map([who], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        tick(&mut s, DAY).unwrap();
+        tick(&mut s, DAY + 1).unwrap();
+        let ken = out(&s, "a_ken");
+        assert_eq!(ken.len(), 1, "{ken:?}");
+        assert!(ken[0].contains("asks for your sign-off: Ship?"), "{ken:?}");
+        tick(&mut s, 9 * DAY + 1).unwrap();
+        tick(&mut s, 10 * DAY + 1).unwrap();
+        tick(&mut s, 10 * DAY + 2).unwrap();
+        let ken = out(&s, "a_ken");
+        assert_eq!(ken.len(), 3, "{ken:?}");
+        assert!(ken[1].contains("due within a day"), "{ken:?}");
+        assert!(ken[2].contains("the date has passed"), "{ken:?}");
+        assert!(out(&s, "a_aiko").is_empty());
+        // Ken approves: Aiko hears, once; Ken hears no more.
+        s.conn()
+            .execute_batch(
+                "INSERT INTO signoff_answers(signoff, round, account, approve, note, counts_for, at, seq, event)
+                   VALUES ('so_1', 1, 'a_ken', 1, '', '[0]', 0, 5, 'e_1');
+                 UPDATE signoffs SET state = 'approved', state_seq = 5;
+                 UPDATE signoff_rounds SET state = 'approved', settled_at = 864000003;",
+            )
+            .unwrap();
+        tick(&mut s, 10 * DAY + 3).unwrap();
+        tick(&mut s, 11 * DAY + 2).unwrap();
+        let aiko = out(&s, "a_aiko");
+        assert_eq!(aiko.len(), 1, "{aiko:?}");
+        assert!(aiko[0].contains("Signed off: Ship?"), "{aiko:?}");
+        assert_eq!(out(&s, "a_ken").len(), 3);
+    }
 }
