@@ -91,8 +91,9 @@ pub fn view_matches(f: &TaskFilter, viewer: &str, t: &TaskRow, now: i64) -> bool
 }
 
 fn sort_tasks(rows: &mut [TaskRow], sort: &str) {
-    // Urgent (1) first and no priority (0) last.
-    let prio = |p: i64| if p == 0 { 9 } else { p };
+    // A task's priority is 0 none, 1 low, 2 high, 3 urgent: urgent first,
+    // none last.
+    let prio = |p: i64| if p == 0 { 9 } else { 4 - p };
     match sort {
         "priority" => rows.sort_by_key(|t| (prio(t.priority), t.work.number)),
         "due" => rows.sort_by_key(|t| (t.due.is_none(), t.due, t.work.number)),
@@ -117,7 +118,8 @@ fn group_keys(t: &TaskRow, by: &str) -> Vec<String> {
         "priority" => vec![if t.priority == 0 {
             "no priority".into()
         } else {
-            format!("P{}", t.priority - 1)
+            // P0 the most urgent, as trackers name them: 3 is P0, 1 is P2.
+            format!("P{}", 3 - t.priority.clamp(1, 3))
         }],
         "label" if t.labels.is_empty() => vec!["no label".into()],
         "label" => t.labels.clone(),

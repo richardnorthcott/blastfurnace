@@ -28,8 +28,8 @@
 //! are kept per post in `srv_forge_pr_status`, for `GET /v1/forge/pulls`.
 //!
 //! **Priority** (feature `forge.priority`): each pull request in the list
-//! has a priority as tasks do (0 none, 1 urgent, 2 high, 3 medium, 4
-//! low), from its labels (`P0`…`P4`, `priority: high`, `urgent`, …), else
+//! has a priority (0 none, 1 urgent, 2 high, 3 medium, 4 low; not the
+//! tasks' scale, where 3 is urgent), from its labels (`P0`…`P4`, `priority: high`, `urgent`, …), else
 //! its title (`[P1] …`), else the most urgent task on its post; and its
 //! labels, and whether the person follows it or snoozed it (the `follow`
 //! and `snooze` actions). `sort: "priority"` puts the most urgent first.
@@ -108,8 +108,9 @@ pub fn labels_of(v: &Value) -> Option<Vec<String>> {
     )
 }
 
-/// A priority as tasks have it (0 none, 1 urgent … 4 low) from labels,
-/// else the title, else the most urgent task on the post.
+/// A pull request's priority (0 none, 1 urgent … 4 low) from labels,
+/// else the title, else the most urgent task on the post (`task` on the
+/// tasks' scale: 1 low, 2 high, 3 urgent).
 pub fn priority_of(labels: &[String], title: &str, task: Option<i64>) -> i64 {
     fn word(w: &str) -> Option<i64> {
         let w = w.trim().to_ascii_lowercase();
@@ -144,7 +145,7 @@ pub fn priority_of(labels: &[String], title: &str, task: Option<i64>) -> i64 {
         .filter_map(word)
         .min();
     from_title
-        .or(task.filter(|p| (1..=4).contains(p)))
+        .or(task.filter(|p| (1..=3).contains(p)).map(|p| 4 - p))
         .unwrap_or(0)
 }
 
@@ -824,7 +825,7 @@ pub fn list(
         "SELECT l.post, p.space, sp.name, h.forge, l.kind, l.key, p.title, p.card, p.activity_at,
                 st.checks, st.mergeable, st.review, coalesce(h.repo, ''),
                 lb.labels, rm.followed, rm.snoozed_until, am.method, am.state, am.error,
-                (SELECT min(t.priority) FROM tasks t WHERE t.post = l.post AND t.priority > 0)
+                (SELECT max(t.priority) FROM tasks t WHERE t.post = l.post AND t.priority > 0)
          FROM srv_forge_links l
          JOIN posts p ON p.id = l.post AND p.deleted = 0
          JOIN srv_hooks h ON h.id = l.hook
@@ -1173,14 +1174,16 @@ mod tests {
     fn priority_comes_from_labels_title_or_task() {
         let l = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(priority_of(&l(&["bug", "P1"]), "Fix it", None), 2);
-        assert_eq!(priority_of(&l(&["priority: high"]), "Fix it", Some(4)), 2);
+        assert_eq!(priority_of(&l(&["priority: high"]), "Fix it", Some(3)), 2);
         assert_eq!(priority_of(&l(&["Priority/Low", "p0"]), "x", None), 1);
         assert_eq!(priority_of(&l(&["urgent"]), "x", None), 1);
         assert_eq!(
             priority_of(&l(&["performance", "parser"]), "[P3] Faster parse", None),
             4
         );
-        assert_eq!(priority_of(&[], "Add P2P sync", Some(3)), 3);
+        // A task's 3 is urgent, 1 low.
+        assert_eq!(priority_of(&[], "Add P2P sync", Some(3)), 1);
+        assert_eq!(priority_of(&[], "Add P2P sync", Some(1)), 3);
         assert_eq!(priority_of(&[], "Add P2P sync", None), 0);
         assert_eq!(priority_of(&[], "P0: outage", None), 1);
         let v = serde_json::json!({"labels": [{"name": "P1"}, {"title": "ui"}, "docs"]});
