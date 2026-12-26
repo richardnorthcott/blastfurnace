@@ -775,6 +775,11 @@ pub fn spawn(srv: Shared) {
             }
             crate::forge_prs::auto_tick(&srv);
             crate::sprint_auto::tick(&srv, blastfurnace_proto::now_ms());
+            if let Err(e) =
+                srv.with_store(|s| crate::signoffs::tick(s, blastfurnace_proto::now_ms()))
+            {
+                crate::report!("sign-offs: {e:#}");
+            }
             // Not only when someone asks: a sealed value nobody took goes.
             if let Err(e) = crate::secrets::tick(&srv) {
                 crate::report!("secrets: {e:#}");

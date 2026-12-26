@@ -48,6 +48,7 @@ mod readsync;
 pub mod sandbox;
 pub mod search;
 pub mod secrets;
+mod signoffs;
 pub mod skills;
 pub mod terminal;
 mod timework;
@@ -218,6 +219,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("signin.mfa", 1),
     ("signin.passkey", 1),
     ("signin.sso", 1),
+    ("signoffs", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -807,6 +809,8 @@ mod tests_secrets;
 mod tests_security;
 #[cfg(test)]
 mod tests_sharepoint;
+#[cfg(test)]
+mod tests_signoffs;
 #[cfg(test)]
 mod tests_sso;
 #[cfg(test)]

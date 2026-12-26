@@ -1491,7 +1491,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
@@ -1558,7 +1558,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // and nothing after them.
     host.conn
         .execute_batch(
-            "DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -1591,7 +1591,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // would fail, adding columns it has).
     host.conn
         .execute_batch(
-            "DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -1898,6 +1898,8 @@ mod commissions_tests;
 mod isolation_tests;
 #[path = "roles_tests.rs"]
 mod roles_tests;
+#[path = "signoffs_tests.rs"]
+mod signoffs_tests;
 
 fn time_on(
     entry: &str,

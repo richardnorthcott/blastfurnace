@@ -1698,6 +1698,47 @@ impl Store {
                 );
             }
         }
+        // Sign-offs waiting for your answer, read or not: they stay until
+        // you answer. A snoozed thread stays quiet, and so does a muted one.
+        for i in self.signoffs(
+            viewer,
+            &crate::SignoffQuery {
+                state: Some("open".into()),
+                waiting: true,
+                ..Default::default()
+            },
+            now,
+        )? {
+            let snoozed: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM readstate WHERE post = ?1 AND account = ?2 AND snoozed_until > ?3)",
+                params![i.post, viewer, now],
+                |r| r.get(0),
+            )?;
+            if snoozed {
+                continue;
+            }
+            let who = i.by.as_ref().map_or("Someone", |p| p.name.as_str());
+            add(
+                i.post.clone(),
+                if i.overdue {
+                    format!("{who} is still waiting for your sign-off")
+                } else {
+                    format!("{who} asked for your sign-off")
+                },
+                50,
+                Signal::Approval,
+                i.by.as_ref().map(|p| p.id.clone()),
+            );
+        }
+        // What you asked sign-off for came to an end.
+        for (post, approved, ask) in crate::signoffs::settled_for(&self.conn, viewer, now)? {
+            let how = if approved {
+                "signed off"
+            } else {
+                "not signed off"
+            };
+            add(post, format!("{how}: {ask}"), 40, Signal::Review, None);
+        }
         // Tasks given to you that you haven't seen.
         {
             let sql = format!(
