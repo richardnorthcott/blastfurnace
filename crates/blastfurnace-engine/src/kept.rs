@@ -151,6 +151,8 @@ const OF_A_SPACE: &[&str] = &[
     "run_checks",
     "run_sandboxes",
     "runs",
+    "signoff_policies",
+    "signoffs",
     "sprints",
     "status_defs",
     "tasks",
@@ -188,6 +190,16 @@ const OF_ITS_ROWS: &[(&str, &str, &str)] = &[
         "poll_votes",
         "poll",
         "SELECT id FROM polls WHERE space = ?1",
+    ),
+    (
+        "signoff_answers",
+        "signoff",
+        "SELECT id FROM signoffs WHERE space = ?1",
+    ),
+    (
+        "signoff_rounds",
+        "signoff",
+        "SELECT id FROM signoffs WHERE space = ?1",
     ),
 ];
 

@@ -810,6 +810,61 @@ CREATE TABLE device_trust(
     gen INTEGER NOT NULL
 );
 "#,
+    // 29: sign-offs (`signoffs`): what is asked, its rounds, the answers,
+    // and a space's saved rules.
+    r#"
+CREATE TABLE signoffs(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    post TEXT NOT NULL,
+    by TEXT NOT NULL,
+    ask TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    policy TEXT,
+    due_at INTEGER,
+    round INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    state_seq INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX signoffs_post ON signoffs(post);
+CREATE INDEX signoffs_space ON signoffs(space, state);
+CREATE TABLE signoff_rounds(
+    signoff TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    digest TEXT NOT NULL,
+    why TEXT NOT NULL,
+    by TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    settled_at INTEGER,
+    state TEXT NOT NULL,
+    PRIMARY KEY(signoff, round)
+);
+CREATE TABLE signoff_answers(
+    signoff TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    account TEXT NOT NULL,
+    approve INTEGER NOT NULL,
+    note TEXT NOT NULL,
+    counts_for TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    PRIMARY KEY(signoff, round, account)
+);
+CREATE TABLE signoff_policies(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    due_days INTEGER,
+    removed INTEGER NOT NULL DEFAULT 0,
+    by TEXT NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX signoff_policies_space ON signoff_policies(space);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -40,6 +40,7 @@ pub mod policy;
 pub mod projects;
 pub mod seclog;
 pub mod secrets;
+pub mod signoff;
 pub mod skill;
 pub mod text;
 pub mod time;
@@ -1104,6 +1105,48 @@ pub enum Op {
         #[serde(default)]
         choices: Vec<u8>,
     },
+    /// Ask for sign-off on a post, or change the ask (feature `signoffs`).
+    /// The first one makes it; a later one, by whoever asked or a holder of
+    /// `manage.posts`, moves `due_at`, cancels it, or with `again` starts a
+    /// new round, where everyone signs anew.
+    SignoffSet {
+        signoff: String,
+        post: String,
+        /// What people are asked to approve.
+        ask: String,
+        rules: Vec<signoff::Rule>,
+        /// The space's saved rules it follows, word for word.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        policy: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancelled: bool,
+    },
+    /// Answer a sign-off, replacing this account's answer of the round.
+    /// `digest` is the fingerprint of what was read (feature `signoffs`).
+    SignoffAnswer {
+        signoff: String,
+        round: u32,
+        digest: String,
+        decision: signoff::Decision,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
+    /// Save, change or remove rules a space's sign-offs can follow
+    /// (feature `signoffs`; needs `manage.space`).
+    SignoffPolicySet {
+        policy: String,
+        name: String,
+        rules: Vec<signoff::Rule>,
+        /// How long people get, when whoever asks sets no date.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_days: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
     /// Start, stop, log or change one of the author's own time entries on
     /// a task or a post (feature `time`). `minutes` left out means a timer
     /// that is running; only the author changes their entries.
@@ -1616,6 +1659,13 @@ impl Op {
             } => std::iter::once(question)
                 .chain(options.iter_mut())
                 .collect(),
+            Op::SignoffSet { ask, rules, .. } => std::iter::once(ask)
+                .chain(rules.iter_mut().map(|r| &mut r.label))
+                .collect(),
+            Op::SignoffAnswer { note, .. } => vec![note],
+            Op::SignoffPolicySet { name, rules, .. } => std::iter::once(name)
+                .chain(rules.iter_mut().map(|r| &mut r.label))
+                .collect(),
             Op::TimeSet { note, .. } => vec![note],
             Op::ViewSet { name, filter, .. } => vec![name, &mut filter.text],
             Op::TriageSet { rules, .. } => rules.iter_mut().map(|r| &mut r.text).collect(),
@@ -1687,6 +1737,9 @@ impl Op {
             Op::EmojiSet { .. } => "emoji_set",
             Op::PollSet { .. } => "poll_set",
             Op::PollVote { .. } => "poll_vote",
+            Op::SignoffSet { .. } => "signoff_set",
+            Op::SignoffAnswer { .. } => "signoff_answer",
+            Op::SignoffPolicySet { .. } => "signoff_policy_set",
             Op::TimeSet { .. } => "time_set",
             Op::TimeDelete { .. } => "time_delete",
             Op::TaskLink { .. } => "task_link",
@@ -2380,6 +2433,62 @@ impl Op {
                     "a choice is named twice"
                 );
                 Ok(())
+            }
+            Op::SignoffSet {
+                signoff,
+                post,
+                ask,
+                rules,
+                policy,
+                due_at,
+                again,
+                cancelled,
+            } => {
+                check_id(signoff)?;
+                check_id(post)?;
+                if let Some(p) = policy {
+                    check_id(p)?;
+                }
+                ensure!(
+                    !ask.trim().is_empty() && ask.chars().count() <= 300,
+                    "say what to sign off, in up to 300 characters"
+                );
+                ensure!(due_at.is_none_or(|t| t > 0), "bad date");
+                ensure!(!(*again && *cancelled), "cancel it or ask again, not both");
+                signoff::check_rules(rules, false)
+            }
+            Op::SignoffAnswer {
+                signoff,
+                round,
+                digest,
+                note,
+                ..
+            } => {
+                check_id(signoff)?;
+                ensure!(*round > 0, "bad round");
+                ensure!(
+                    note.chars().count() <= 2000,
+                    "a note is up to 2000 characters"
+                );
+                signoff::check_digest(digest)
+            }
+            Op::SignoffPolicySet {
+                policy,
+                name,
+                rules,
+                due_days,
+                ..
+            } => {
+                check_id(policy)?;
+                ensure!(
+                    !name.trim().is_empty() && name.chars().count() <= 80,
+                    "saved rules need a name of up to 80 characters"
+                );
+                ensure!(
+                    due_days.is_none_or(|d| (1..=365).contains(&d)),
+                    "people get 1 to 365 days"
+                );
+                signoff::check_rules(rules, true)
             }
             Op::TimeSet {
                 entry,

@@ -87,6 +87,26 @@ pub(crate) fn sha_on(
         }))
 }
 
+/// The files on a post itself (not its comments), as (id, SHA-256).
+pub(crate) fn files_of(c: &rusqlite::Connection, post: &str) -> Result<Vec<(String, String)>> {
+    let mut st = c.prepare(&live(false, true, false))?;
+    let rows = st
+        .query_map(params![None::<&str>, post, None::<&str>], |r| {
+            r.get::<_, String>(1)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .iter()
+        .filter_map(|j| serde_json::from_str::<Signed>(j).ok())
+        .filter_map(|s| match s.event.op {
+            blastfurnace_proto::Op::Attach { target, file, .. } if target == post => {
+                Some((file.id, file.sha256))
+            }
+            _ => None,
+        })
+        .collect())
+}
+
 impl Store {
     /// Files on a space's posts and comments, oldest first; only those on
     /// `post` (and its comments) when given, only `file` when given.

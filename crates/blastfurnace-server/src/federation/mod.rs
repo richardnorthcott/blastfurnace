@@ -1422,7 +1422,21 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::RoleSet { .. }
         | Op::RoleAssign { .. }
         | Op::Moderate { .. }
-        | Op::EmojiSet { .. } => true,
+        | Op::EmojiSet { .. }
+        | Op::SignoffPolicySet { .. } => true,
+        Op::SignoffSet { post, .. } => post_visible(s, post, from, 0)?,
+        Op::SignoffAnswer { signoff, .. } => {
+            let post: Option<String> = s
+                .conn()
+                .query_row("SELECT post FROM signoffs WHERE id = ?1", [signoff], |r| {
+                    r.get(0)
+                })
+                .ok();
+            match post {
+                Some(p) => post_visible(s, &p, from, 0)?,
+                None => false,
+            }
+        }
         Op::PollSet { post, .. } => post_visible(s, post, from, 0)?,
         Op::PollVote { poll, .. } => {
             let post: Option<String> = s

@@ -619,6 +619,12 @@ impl Store {
                 redacted_by
             ],
         )?;
+        // What people signed off is a post as it stood: see signoffs.rs.
+        if let (Op::PostEdit { .. } | Op::Attach { .. } | Op::Delete { .. }, Some(post)) =
+            (&s.event.op, &applied.post)
+        {
+            crate::signoffs::after(&tx, seq, post, &s.event.author, s.event.ts)?;
+        }
         // Keys of an encrypted space don't last: what was opened is kept, to
         // make the space again from its log (kept.rs).
         if let Some(op) = opened {
@@ -3030,6 +3036,25 @@ fn apply(
                 )?;
             }
             out.post = Some(post);
+        }
+        Op::SignoffSet { .. } | Op::SignoffAnswer { .. } | Op::SignoffPolicySet { .. } => {
+            ensure!(
+                !e2ee,
+                "e2ee: sign-offs aren't offered in end-to-end encrypted spaces yet (what is asked would travel in the clear)"
+            );
+            if matches!(ev.op, Op::SignoffSet { .. }) {
+                muted("post.create")?;
+            } else if matches!(ev.op, Op::SignoffAnswer { .. }) {
+                muted("comment.create")?;
+            }
+            let author = crate::signoffs::Author {
+                me,
+                host,
+                post: may("post.create"),
+                posts: may("manage.posts"),
+                space: may("manage.space"),
+            };
+            out.post = crate::signoffs::apply(c, seq, space, &s.id, ts, &author, &ev.op)?;
         }
         Op::TimeSet {
             entry,

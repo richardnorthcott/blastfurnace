@@ -401,6 +401,14 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   always, after voting or after closing, and anonymous polls the server
   tallies without saying who voted for what. `poll_create`, `poll_vote`,
   `poll_close`. Feature `polls`.
+- **Sign-offs** on a post: named people, a user group, the whole space, or
+  anyone in a role (one Artisan or Master Smith, say) approve it as it
+  stands, all of them, any one or a number, with several rules at once.
+  Each answer is signed over the exact words and files; an edit asks
+  everyone again and keeps the earlier answers. A date, reminders, and
+  rules saved per space for each kind of task. Agents can ask, never
+  answer. `signoff_request`, `signoff_answer`, `signoffs`,
+  `signoff_change`, `signoff_policy`. Feature `signoffs`.
 - **Community events.** Events in a voice room, at a link or a place,
   repeating daily, weekly or monthly, with going/interested RSVPs, Bellows
   reminders and an event card. `event_create`, `event_rsvp`, `events`.

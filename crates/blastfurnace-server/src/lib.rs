@@ -90,6 +90,7 @@ pub mod secrets;
 pub mod sessions;
 pub mod setup;
 mod signin_code;
+mod signoffs;
 pub mod signpost;
 pub mod skills;
 pub mod slack;
@@ -757,6 +758,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("signin.mfa", 1),
     ("signin.passkey", 1),
     ("signin.sso", 1),
+    ("signoffs", 1),
     ("signup.git", 1),
     ("skills", 1),
     ("slack", 1),
@@ -1399,6 +1401,7 @@ async fn post_events(
                         .and_then(|_| community::check_event(s, ev))
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                         .and_then(|_| roles::check_event(s, ev))
+                        .and_then(|_| signoffs::check_event(s, ev))
                         .and_then(|_| quotas::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })

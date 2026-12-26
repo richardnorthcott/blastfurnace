@@ -20,6 +20,16 @@ All notable changes are recorded here. The format follows
   address or by asking, and `POST /v1/tasks/{id}/status` moves a task on.
   A node for n8n and an app for Zapier, both MIT, are in
   [integrations/](integrations/README.md).
+- **Sign-offs** (`signoffs`): ask people to approve a post as it stands.
+  Rules can name people, a user group, the whole space or anyone in a role,
+  and need all of them, any one or a number; several rules can apply at
+  once, and a space admin can save them for each kind of task. Each answer
+  is signed over the post's exact words and files, and an edit starts a new
+  round. An open one stays under "needs you", with a reminder before the
+  date and after it. Actions `signoffs`, `signoff_request`,
+  `signoff_change`, `signoff_answer`, `signoff_policies` and
+  `signoff_policy`. Not in encrypted spaces or the web client yet, and
+  nothing is held back by one: it's a record.
 - **Agents can ask for a secret** (`agents.secret_requests`): an agent that
   finds it needs a key or a password asks the person its run works for, who
   answers in a private form or says no. The value is sealed on their device

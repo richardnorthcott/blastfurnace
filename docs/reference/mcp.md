@@ -51,8 +51,8 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 210 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 58 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 212 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
@@ -61,7 +61,7 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 115 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 116 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -70,7 +70,7 @@ do what the connection may not do itself.
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
 | `account` | Sign in or out, change devices and invite people | denied | 41 |
-| `person` | Answer in a person's place | denied | 42 |
+| `person` | Answer in a person's place | denied | 44 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -572,6 +572,10 @@ don't edit by hand.
 | `kick` | `{space, handle, reason?}` | remove someone below your highest role, on the moderation log | `manage_space` | destructive | yes | yes |
 | `mod_log` | `{space, limit?}` | who moderated what, when and why, auto-mod included, and who is banned or timed out now |  | read-only | yes | yes |
 | `permissions` | `{space, handle?}` | everything you (or someone) may do in the space, their roles and place in the hierarchy, from this device's copy |  | read-only | yes | yes |
+| `signoffs` | `{space?, post?, signoff?, state?: open\|approved\|rejected\|cancelled, waiting?}` | sign-offs in your spaces, latest first; waiting: only those waiting for your answer -> [{id, space, space_name, post, post_title, ask, by, state, round, digest, policy?, policy_name?, created_at, settled_at?, due_at?, overdue, stuck, rules: [{label, roles, everyone, group?, need, all, approved, rejected, met, people: [{id, handle, name, decision?, note?, at?, event?, gone?}]}], mine?, can_answer, can_manage, history: [earlier rounds]}]; stuck: too many who were asked have left, so ask again |  | read-only | yes | yes |
+| `signoff_request` | `{post, ask?, rules?: [{label?, people?: [handles] \| roles?: [reviewer\|admin\|member\|custom role id] \| everyone?: true \| group?: handle, need?: all\|any\|number}], policy?, due_at?, due_in_days?}` | ask people to sign off a post as it stands; every rule must be met, with all of its people unless need says otherwise. policy follows the space's saved rules instead of rules. Agents, whoever asks and whoever wrote the post count only when named. An edit of the post's words or files starts a new round, where everyone signs anew -> {signoff, post} |  |  | yes | yes |
+| `signoff_policies` | `{space}` | a space's saved rules for sign-offs -> [{id, name, rules, due_days?}] |  | read-only | yes | yes |
+| `signoff_policy` | `{space, policy?, name?, rules?, due_days?, removed?}` | a space admin saves rules for one kind of sign-off, such as Release, or changes or removes them; what was asked already keeps the rules it was asked with -> {policy} | `manage_space` |  | yes | yes |
 | `poll` | `{poll}` | a poll and its results, when you may see them |  | read-only | no | yes |
 | `poll_close` | `{poll}` | close a poll and post its results card |  |  | no | yes |
 | `poll_create` | `{space, question, options, multi?, anonymous?, closes_in_minutes?, results?: always\|after_vote\|after_close, post?}` | a poll on your post, or on a new one with voting buttons; anonymous votes go to the server, which never says who voted for what |  |  | yes | yes |
@@ -641,16 +645,16 @@ A `tools/call` for one answers "no tool called …".
 `secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
 `server_ai_models`, `server_emoji_add`, `set_admin_anchor`,
 `set_admin_settings`, `set_channel_adapter`, `set_firewall`,
-`set_maester`, `set_server_ai`, `sign_in`, `sign_out`,
-`signup_settings`, `skill_pull`, `skills_sync`, `slack_confirm`,
-`slack_connect`, `slack_disconnect`, `slack_link_me`, `slack_people`,
-`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
-`sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
-`teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
-`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
-`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
-`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
-`tool_update`, `unlock`, `verify_clear`, `verify_confirm`,
-`verify_scan`, `voice_settings`, `weld_accept`, `weld_decline`,
-`weld_gateway`, `weld_requests` and `worktree_remove`.
+`set_maester`, `set_server_ai`, `sign_in`, `sign_out`, `signoff_answer`,
+`signoff_change`, `signup_settings`, `skill_pull`, `skills_sync`,
+`slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
+`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
+`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
+`t3_sign_in`, `teams_confirm`, `teams_connect`, `teams_disconnect`,
+`teams_link_me`, `teams_manifest`, `teams_people`, `terminal_allow`,
+`terminal_close`, `terminal_devices`, `terminal_open`, `terminal_read`,
+`terminal_resize`, `terminal_revoke`, `terminal_write`, `terminals`,
+`tool_projects`, `tool_update`, `unlock`, `verify_clear`,
+`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
+`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

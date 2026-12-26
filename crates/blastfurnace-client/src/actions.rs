@@ -714,6 +714,12 @@ pub const ACTIONS: &[Action] = &[
     ("kick", "{space, handle, reason?}: remove someone below your highest role, on the moderation log", &[Cap::ManageSpace]),
     ("mod_log", "{space, limit?}: who moderated what, when and why, auto-mod included, and who is banned or timed out now", &[Cap::ReadMessages]),
     ("permissions", "{space, handle?}: everything you (or someone) may do in the space, their roles and place in the hierarchy, from this device's copy", &[Cap::ReadMessages]),
+    ("signoffs", "{space?, post?, signoff?, state?: open|approved|rejected|cancelled, waiting?}: sign-offs in your spaces, latest first; waiting: only those waiting for your answer -> [{id, space, space_name, post, post_title, ask, by, state, round, digest, policy?, policy_name?, created_at, settled_at?, due_at?, overdue, stuck, rules: [{label, roles, everyone, group?, need, all, approved, rejected, met, people: [{id, handle, name, decision?, note?, at?, event?, gone?}]}], mine?, can_answer, can_manage, history: [earlier rounds]}]; stuck: too many who were asked have left, so ask again", &[Cap::ReadMessages]),
+    ("signoff_request", "{post, ask?, rules?: [{label?, people?: [handles] | roles?: [reviewer|admin|member|custom role id] | everyone?: true | group?: handle, need?: all|any|number}], policy?, due_at?, due_in_days?}: ask people to sign off a post as it stands; every rule must be met, with all of its people unless need says otherwise. policy follows the space's saved rules instead of rules. Agents, whoever asks and whoever wrote the post count only when named. An edit of the post's words or files starts a new round, where everyone signs anew -> {signoff, post}", &[Cap::PublishMessages]),
+    ("signoff_change", "{signoff, due_at? | cancel?: true | again?: true, ask?, rules?, policy?}: move the date of a sign-off you asked for (or any, as a space admin), cancel it, or ask again: a new round, with who fits the rules now, or with other rules", &[Cap::PersonsDecision]),
+    ("signoff_answer", "{signoff, decision: approve|reject|withdraw, digest, note?}: answer a sign-off, signed by this device over digest, the one of the sign-off the person was shown; refused (changed:) when the post changed since", &[Cap::PersonsDecision]),
+    ("signoff_policies", "{space}: a space's saved rules for sign-offs -> [{id, name, rules, due_days?}]", &[Cap::ReadMessages]),
+    ("signoff_policy", "{space, policy?, name?, rules?, due_days?, removed?}: a space admin saves rules for one kind of sign-off, such as Release, or changes or removes them; what was asked already keeps the rules it was asked with -> {policy}", &[Cap::ManageSpace]),
     ("poll", "{poll}: a poll and its results, when you may see them", &[Cap::ReadMessages]),
     ("poll_close", "{poll}: close a poll and post its results card", &[Cap::PublishMessages]),
     ("poll_create", "{space, question, options, multi?, anonymous?, closes_in_minutes?, results?: always|after_vote|after_close, post?}: a poll on your post, or on a new one with voting buttons; anonymous votes go to the server, which never says who voted for what", &[Cap::PublishMessages]),
@@ -2309,6 +2315,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             }
             Ok(json!({ "added": added }))
         }
+        "signoffs" | "signoff_request" | "signoff_change" | "signoff_answer" | "signoff_policies" | "signoff_policy" => crate::signoffs::action(c, action, r),
         "card_action" => dispatch_inner(c, &crate::cards::press(c, r)?),
         "automod" | "automod_held" | "automod_review" | "ban" | "can" | "emoji" | "emoji_add" | "emoji_remove" | "event" | "event_create" | "event_rsvp" | "events" | "kick" | "mod_log" | "permissions" | "poll" | "poll_close" | "poll_create" | "poll_vote" | "role_assign" | "role_set" | "roles" | "server_emoji_add" | "set_automod" | "slow_mode" | "timeout" | "unban" | "untimeout" | "warn" => crate::moderation::run(c, action, r),
         "react" => {

@@ -24,6 +24,7 @@ mod projects;
 mod query;
 mod roles;
 mod schema;
+mod signoffs;
 mod tracking;
 mod views;
 
@@ -43,6 +44,9 @@ pub use plan::*;
 pub use projects::*;
 pub use query::*;
 pub use roles::{EmojiInfo, ModEntry, PollInfo, RoleInfo};
+pub use signoffs::{
+    SignoffInfo, SignoffNews, SignoffPerson, SignoffQuery, SignoffRound, SignoffRule,
+};
 pub use tracking::*;
 pub use views::*;
 

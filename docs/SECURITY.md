@@ -1584,6 +1584,21 @@ who voted for what and nobody else does; an anonymous poll is only as
 private as the host is trustworthy. Polls and custom emoji aren't offered
 in end-to-end encrypted spaces.
 
+**Sign-offs** (feature `signoffs`). Each answer is an event signed by the
+person's device over the SHA-256 of what they read: the post's title, text
+and files, what was asked, and of whom. Every replica works out for itself
+who may answer, whether the fingerprint is the current one and whether the
+rules are met, so neither the server nor a space admin can add an approval
+or move one to other words. An edit starts a new round, also after
+approval. The host alone checks that a request for a role or a user group
+leaves nobody out, because it orders joins and role changes and holds the
+groups. An answer isn't available to assistants over MCP; as everywhere, a
+program that holds a person's session can act as them. A sign-off proves
+that a device of the account answered, not who held it, and it says nothing
+about what a post links to: a pull request's commits aren't in the
+fingerprint. Space members see every name, answer and note. Sign-offs
+aren't offered in end-to-end encrypted spaces.
+
 **Custom emoji.** Images are uploaded and checked like attachments
 (content sniffed, never served inline from the server's address), limited
 to PNG, GIF and WebP and to small sizes, and readable only by members of
