@@ -20,8 +20,13 @@ cd ~/.n8n/nodes
 npm install /path/to/n8n-nodes-smithy-1.0.0.tgz
 ```
 
-In Docker, `~/.n8n` is `/home/node/.n8n`. n8n Cloud takes only community
-nodes that n8n has verified, and this one isn't yet.
+In Docker, `~/.n8n` is `/home/node/.n8n`.
+
+n8n Cloud takes only community nodes that n8n has verified, and this one
+isn't yet. It can still work with Smithy through n8n's own nodes: subscribe
+a **Webhook** node's address
+([how](../../docs/protocol/integrations.md#hearing-what-happens-integrationsevents)),
+and post with an **HTTP Request** node that has the token as Bearer Auth.
 
 ## Credentials
 
@@ -42,8 +47,8 @@ nodes that n8n has verified, and this one isn't yet.
 
 On a Mac, Smithy 1.0 can do steps 2 and 3 for you: under **For**, pick n8n,
 and give it n8n's address and an n8n API key that can read, create and
-update credentials. It makes the credential in n8n, on n8n Cloud or your
-own server, and puts a new token there before the old one ends.
+update credentials. It makes the credential in n8n, and puts a new token
+there before the old one ends.
 
 A server may end tokens after a time, usually 90 days. By hand, **Replace…**
 in Smithy makes a new one; paste it into the credential before the old one

@@ -24416,6 +24416,10 @@
     },
     "/v1/integration/events": {
       "get": {
+        "externalDocs": {
+          "description": "Hearing what happens (integrations.events)",
+          "url": "../protocol/integrations.md#hearing-what-happens-integrationsevents"
+        },
         "operationId": "get_v1_integration_events",
         "parameters": [
           {
@@ -24532,6 +24536,10 @@
     },
     "/v1/integration/subscriptions": {
       "get": {
+        "externalDocs": {
+          "description": "Hearing what happens (integrations.events)",
+          "url": "../protocol/integrations.md#hearing-what-happens-integrationsevents"
+        },
         "operationId": "get_v1_integration_subscriptions",
         "responses": {
           "200": {
@@ -24568,6 +24576,10 @@
         "x-blastfurnace-handler": "integration_events::r_list"
       },
       "post": {
+        "externalDocs": {
+          "description": "Hearing what happens (integrations.events)",
+          "url": "../protocol/integrations.md#hearing-what-happens-integrationsevents"
+        },
         "operationId": "post_v1_integration_subscriptions",
         "requestBody": {
           "content": {
@@ -24619,6 +24631,10 @@
     },
     "/v1/integration/subscriptions/{id}": {
       "delete": {
+        "externalDocs": {
+          "description": "Hearing what happens (integrations.events)",
+          "url": "../protocol/integrations.md#hearing-what-happens-integrationsevents"
+        },
         "operationId": "delete_v1_integration_subscriptions_id",
         "parameters": [
           {
@@ -24667,6 +24683,10 @@
         "x-blastfurnace-handler": "integration_events::r_unsubscribe"
       },
       "get": {
+        "externalDocs": {
+          "description": "Hearing what happens (integrations.events)",
+          "url": "../protocol/integrations.md#hearing-what-happens-integrationsevents"
+        },
         "operationId": "get_v1_integration_subscriptions_id",
         "parameters": [
           {
@@ -38590,6 +38610,10 @@
     },
     "/v1/tasks/{id}/status": {
       "post": {
+        "externalDocs": {
+          "description": "Integrations (integrations, rest.writes, space_hooks)",
+          "url": "../protocol/integrations.md#integrations-integrations-restwrites-space_hooks"
+        },
         "operationId": "post_v1_tasks_id_status",
         "parameters": [
           {
