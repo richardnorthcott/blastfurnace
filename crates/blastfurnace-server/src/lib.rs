@@ -61,6 +61,7 @@ pub mod forms;
 pub mod guard;
 mod hook_dash0;
 pub mod hub;
+pub mod integration_events;
 pub mod integrations;
 pub mod isolation;
 pub mod keys;
@@ -528,6 +529,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(flux::routes())
         .merge(connect::routes())
         .merge(integrations::routes())
+        .merge(integration_events::routes())
         .merge(apps::routes())
         .merge(community::routes())
         .merge(directory::routes())
@@ -710,6 +712,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("goals", 1),
     ("hub", 2),
     ("integrations", 1),
+    ("integrations.events", 1),
     ("invites", 2),
     ("isolation", 1),
     ("keywords", 1),
@@ -2422,6 +2425,7 @@ pub async fn serve_staged(
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
     workflow::spawn(srv.clone());
+    integration_events::spawn(srv.clone());
     routing::spawn(srv.clone());
     files::spawn(srv.clone());
     attachments::spawn(srv.clone());

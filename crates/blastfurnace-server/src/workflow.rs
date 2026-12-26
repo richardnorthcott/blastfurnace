@@ -513,13 +513,13 @@ pub fn render(t: &str, ev: &Value) -> String {
     out
 }
 
-fn person(s: &Store, account: &str) -> Value {
+pub(crate) fn person(s: &Store, account: &str) -> Value {
     s.person(account)
         .map(|p| json!({ "id": p.id, "handle": p.handle, "name": p.name, "agent": p.agent }))
         .unwrap_or(json!({ "id": account }))
 }
 
-fn post_ctx(s: &Store, post: &str) -> Value {
+pub(crate) fn post_ctx(s: &Store, post: &str) -> Value {
     s.conn()
         .query_row("SELECT id, title, body, post_type, state, author FROM posts WHERE id = ?1", [post], |r| {
             Ok(json!({ "id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "body": r.get::<_, String>(2)?, "type": r.get::<_, String>(3)?, "state": r.get::<_, String>(4)?, "author_id": r.get::<_, String>(5)?, "link": format!("blastfurnace://post/{}", r.get::<_, String>(0)?) }))
@@ -600,7 +600,7 @@ fn context(s: &Store, space: &str, author: &str, op: &Op) -> Option<(&'static st
     }
 }
 
-fn space_name(s: &Store, space: &str) -> String {
+pub(crate) fn space_name(s: &Store, space: &str) -> String {
     s.conn()
         .query_row("SELECT name FROM spaces WHERE id = ?1", [space], |r| {
             r.get::<_, String>(0)

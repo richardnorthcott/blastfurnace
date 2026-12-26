@@ -2807,6 +2807,23 @@
         },
         "type": "object"
       },
+      "integration_events.AskQ": {
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "events": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "integrations.SpaceQ": {
         "properties": {
           "space": {
@@ -5996,7 +6013,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 721 operations on 575 paths. Of 332 request bodies, 200 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 142 query extractors, 129 are typed. Answers are built with `json!`, so 454 of 644 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 727 operations on 579 paths. Of 334 request bodies, 200 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 458 of 650 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -24397,6 +24414,82 @@
         "x-blastfurnace-handler": "integrations::whoami"
       }
     },
+    "/v1/integration/events": {
+      "get": {
+        "operationId": "get_v1_integration_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "events",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "more": {},
+                    "next": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/integration/events?events&space&after&limit`: what is new.",
+        "tags": [
+          "integration_events"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integration_events::r_ask"
+      }
+    },
     "/v1/integration/rotate": {
       "post": {
         "operationId": "post_v1_integration_rotate",
@@ -24435,6 +24528,186 @@
         ],
         "x-blastfurnace-auth": "token",
         "x-blastfurnace-handler": "integrations::self_rotate_route"
+      }
+    },
+    "/v1/integration/subscriptions": {
+      "get": {
+        "operationId": "get_v1_integration_subscriptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "subscriptions": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/integration/subscriptions`: this token's.",
+        "tags": [
+          "integration_events"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integration_events::r_list"
+      },
+      "post": {
+        "operationId": "post_v1_integration_subscriptions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "id": {},
+                    "secret": {},
+                    "space": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integration/subscriptions {url, events, space?}`.",
+        "tags": [
+          "integration_events"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integration_events::r_subscribe"
+      }
+    },
+    "/v1/integration/subscriptions/{id}": {
+      "delete": {
+        "operationId": "delete_v1_integration_subscriptions_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`DELETE /v1/integration/subscriptions/{id}`.",
+        "tags": [
+          "integration_events"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integration_events::r_unsubscribe"
+      },
+      "get": {
+        "operationId": "get_v1_integration_subscriptions_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/integration/subscriptions/{id}`: whether it is still there.",
+        "tags": [
+          "integration_events"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integration_events::r_one"
       }
     },
     "/v1/integrations": {
@@ -38315,6 +38588,61 @@
         "x-blastfurnace-handler": "t3code::sync_route"
       }
     },
+    "/v1/tasks/{id}/status": {
+      "post": {
+        "operationId": "post_v1_tasks_id_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/tasks/{id}/status {status}`: moves a task on, or closes it.",
+        "tags": [
+          "integrations"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "integrations::rest_task_status"
+      }
+    },
     "/v1/teams": {
       "delete": {
         "externalDocs": {
@@ -43307,6 +43635,9 @@
     },
     {
       "name": "hub"
+    },
+    {
+      "name": "integration_events"
     },
     {
       "name": "integrations"

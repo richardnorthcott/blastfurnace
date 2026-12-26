@@ -14,7 +14,7 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-fn start() -> (String, tempfile::TempDir) {
+pub(crate) fn start() -> (String, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store =
         blastfurnace_engine::Store::open(&dir.path().join("server.db"), &[9u8; 32]).unwrap();
@@ -52,7 +52,7 @@ fn start() -> (String, tempfile::TempDir) {
 
 const PW: &str = "correct horse battery";
 
-fn person(dir: &tempfile::TempDir, url: &str, handle: &str) -> Client {
+pub(crate) fn person(dir: &tempfile::TempDir, url: &str, handle: &str) -> Client {
     let c = client(dir, handle);
     ok(
         &c,
@@ -61,7 +61,7 @@ fn person(dir: &tempfile::TempDir, url: &str, handle: &str) -> Client {
     c
 }
 
-fn space(c: &Client, name: &str) -> String {
+pub(crate) fn space(c: &Client, name: &str) -> String {
     let s = ok(c, json!({"action": "create_space", "name": name}))["space"]
         .as_str()
         .unwrap()
@@ -75,7 +75,7 @@ fn http() -> reqwest::blocking::Client {
 }
 
 /// `(status, body)` of a JSON POST with a bearer token.
-fn send(url: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
+pub(crate) fn send(url: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
     let r = http()
         .post(format!("{url}{path}"))
         .bearer_auth(token)
@@ -86,7 +86,7 @@ fn send(url: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
     (st, r.json().unwrap_or(Value::Null))
 }
 
-fn get(url: &str, path: &str, token: &str) -> (u16, Value) {
+pub(crate) fn get(url: &str, path: &str, token: &str) -> (u16, Value) {
     let r = http()
         .get(format!("{url}{path}"))
         .bearer_auth(token)
@@ -108,7 +108,7 @@ fn upload(url: &str, token: &str, query: &str, bytes: &[u8]) -> (u16, Value) {
     (st, r.json().unwrap_or(Value::Null))
 }
 
-fn token_for(c: &Client, spaces: &[&str], scopes: &[&str]) -> (String, String) {
+pub(crate) fn token_for(c: &Client, spaces: &[&str], scopes: &[&str]) -> (String, String) {
     let t = ok(
         c,
         json!({"action": "integration_token_create", "name": "Butter", "spaces": spaces, "scopes": scopes}),

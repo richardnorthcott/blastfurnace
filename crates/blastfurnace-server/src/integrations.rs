@@ -6,7 +6,7 @@
 //!
 //! - **Integration tokens** (`bfit_…`, feature `integrations`): a person
 //!   makes one for an app, for one or more spaces and some scopes (`post`,
-//!   `comment`, `task`, `upload`, `read`). The server makes the token a
+//!   `comment`, `task`, `upload`, `read`, `events`). The server makes the token a
 //!   device of that person's account, named after the integration, and
 //!   signs its events, like a connector's. The token is shown once and kept
 //!   as a SHA-256 hash.
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS srv_integration_policy(
 pub const TOKEN_PREFIX: &str = "bfit_";
 
 /// What an integration token may be given.
-pub const SCOPES: &[&str] = &["comment", "post", "read", "sms", "task", "upload"];
+pub const SCOPES: &[&str] = &["comment", "events", "post", "read", "sms", "task", "upload"];
 
 /// What a space hook makes.
 pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "post"];
@@ -324,11 +324,11 @@ pub(crate) struct Row {
     pub(crate) id: String,
     kind: String,
     secret: Option<String>,
-    account: String,
+    pub(crate) account: String,
     pub(crate) name: String,
     pub(crate) spaces: Vec<String>,
     scopes: Vec<String>,
-    device: String,
+    pub(crate) device: String,
     library_key: String,
     created_at: i64,
     expires_at: Option<i64>,
@@ -359,7 +359,7 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     })
 }
 
-fn get_row(s: &Store, id: &str) -> Result<Option<Row>> {
+pub(crate) fn get_row(s: &Store, id: &str) -> Result<Option<Row>> {
     Ok(s.conn()
         .query_row(
             &format!("SELECT {COLS} FROM srv_integrations WHERE id = ?1"),
@@ -404,6 +404,7 @@ fn row_json(srv: &crate::Server, s: &Store, r: &Row) -> Result<Value> {
         v["kind"] = json!("token");
         v["spaces"] = json!(r.spaces);
         v["scopes"] = json!(r.scopes);
+        v["subscriptions"] = json!(crate::integration_events::of_token(s, &r.id)?);
         v["expires_at"] = json!(r.expires_at);
         v["expired"] = json!(r.expires_at.is_some_and(|e| e <= now_ms()));
         if let Some(e) = r.expires_at {
@@ -673,6 +674,7 @@ pub fn revoke(
     }
     forget_client(&r.id);
     let _ = std::fs::remove_dir_all(library_dir(srv, &r.id));
+    crate::integration_events::forget(s, &r.id)?;
     if r.kind == "hook" {
         s.conn()
             .execute("DELETE FROM srv_integrations WHERE id = ?1", [id])?;
@@ -842,7 +844,7 @@ impl Writer {
 }
 
 /// Live rows only: not revoked, not expired, device not signed out.
-fn usable(s: &Store, r: &Row) -> Result<bool> {
+pub(crate) fn usable(s: &Store, r: &Row) -> Result<bool> {
     if r.revoked_at.is_some() || r.expires_at.is_some_and(|e| e <= now_ms()) {
         return Ok(false);
     }
@@ -894,7 +896,7 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
             name: "connector".into(),
             scopes: SCOPES
                 .iter()
-                .filter(|sc| **sc != "sms")
+                .filter(|sc| !matches!(**sc, "sms" | crate::integration_events::SCOPE))
                 .filter(|sc| **sc != "task" || access.grants.allow(Cap::ModifyTasks))
                 .map(|s| s.to_string())
                 .collect(),
@@ -959,7 +961,7 @@ pub async fn tokens_only_where_allowed(req: Request, next: Next) -> Response {
     if is_token && !token_path(req.uri().path()) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": "forbidden: integration tokens reach the upload, REST write, read and SMS send routes only"})),
+            Json(json!({"error": "forbidden: integration tokens reach the upload, REST write, read, event and SMS send routes only"})),
         )
             .into_response();
     }
@@ -972,10 +974,13 @@ fn token_path(path: &str) -> bool {
         p.as_slice(),
         ["", "v1", "integration"]
             | ["", "v1", "integration", "rotate"]
+            | ["", "v1", "integration", "events" | "subscriptions"]
+            | ["", "v1", "integration", "subscriptions", _]
             | ["", "v1", "files", "uploads", ..]
             | ["", "v1", "spaces", _, "posts" | "tasks"]
             | ["", "v1", "posts", _]
             | ["", "v1", "posts", _, "comments" | "tasks"]
+            | ["", "v1", "tasks", _, "status"]
             | ["", "v1", "channels", "sms", "messages"]
     )
 }
@@ -1328,6 +1333,39 @@ async fn rest_space_task(
     if let Some(p) = out["post"].as_str() {
         out["link"] = json!(link(p));
     }
+    out["via"] = json!(w.name);
+    Ok(Json(out))
+}
+
+/// `POST /v1/tasks/{id}/status {status}`: moves a task on, or closes it.
+async fn rest_task_status(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(task): Path<String>,
+    Json(b): Json<Value>,
+) -> ApiResult {
+    let w = writer(&srv, &h).await?;
+    w.need("task")?;
+    ensure_str(&b, "status")?;
+    let (s2, t2) = (srv.clone(), task.clone());
+    let (space, post): (String, String) = blocking(move || {
+        s2.with_store(|s| {
+            s.conn()
+                .query_row("SELECT space, post FROM tasks WHERE id = ?1", [&t2], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+                .context("not found: no such task")
+        })
+    })
+    .await?;
+    w.space_ok(&space)?;
+    rate_ok(&srv, &w.id)?;
+    let req = json!({"action": "task_status", "task": task, "status": b["status"]});
+    let mut out = run(w.client.get(), req).await?;
+    out["task"] = json!(task);
+    out["post"] = json!(post);
+    out["link"] = json!(link(&post));
     out["via"] = json!(w.name);
     Ok(Json(out))
 }
@@ -1941,6 +1979,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/posts/{id}", get(rest_read_post))
         .route("/v1/posts/{id}/comments", post(rest_comment))
         .route("/v1/posts/{id}/tasks", post(rest_task))
+        .route("/v1/tasks/{id}/status", post(rest_task_status))
 }
 
 #[cfg(test)]
@@ -1954,6 +1993,10 @@ mod tests {
         assert!(token_path("/v1/spaces/s_1/posts"));
         assert!(token_path("/v1/posts/p_1/comments"));
         assert!(token_path("/v1/integration"));
+        assert!(token_path("/v1/integration/events"));
+        assert!(token_path("/v1/integration/subscriptions/is_1"));
+        assert!(token_path("/v1/tasks/t_1/status"));
+        assert!(!token_path("/v1/tasks/t_1"));
         assert!(token_path("/v1/channels/sms/messages"));
         assert!(!token_path("/v1/channels/prefs"));
         assert!(!token_path("/v1/integrations"));

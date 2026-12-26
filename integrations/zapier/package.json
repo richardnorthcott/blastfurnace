@@ -1,0 +1,12 @@
+{
+  "name": "zapier-smithy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smithy for Zapier: start Zaps from what happens in Smithy, and post, reply and make tasks there",
+  "license": "MIT",
+  "author": "Enfour, Inc.",
+  "main": "index.js",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test test/*.test.js", "validate": "zapier-platform validate" },
+  "dependencies": { "zapier-platform-core": "19.4.0" }
+}

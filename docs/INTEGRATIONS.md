@@ -27,6 +27,7 @@ GET /.well-known/blastfurnace
 | `integrations` | integration tokens (`bfit_…`) |
 | `rest.writes` | the REST writes below |
 | `files.attachments` ≥ 1 | uploads in pieces; ≥ 2: also in one request, and with integration and connector tokens |
+| `integrations.events` | a token can hear what happens, at an address or by asking |
 | `space_hooks` | incoming hooks per space |
 | `space_hooks.dash0` | a hook that takes Dash0 alerts |
 | `cards.links` | app links in card fields; `link_schemes` lists the allowed schemes |
@@ -145,6 +146,29 @@ it, and agents read it as text from outside.
 For alerts from Dash0, make the hook with `kind: dash0` and give Dash0 its
 URL and an `Authorization: Bearer <secret>` header
 ([details](protocol/integrations.md#dash0-alerts-space_hooksdash0)).
+
+## Hearing what happens in Blastfurnace
+
+With the `events` scope, an integration token is told of new posts,
+replies, tasks, finished tasks and more in its spaces. Subscribe an
+address:
+
+```
+POST /v1/integration/subscriptions
+{"url": "https://app.example.com/hook", "events": ["post", "task_done"]}
+```
+
+The answer has a `secret`, once. Every delivery is signed with it, the
+same way as an incoming hook in section 5: check the signature and the
+time before you trust one. If the server can't reach your app, ask
+instead with `GET /v1/integration/events?after=<next>`. Your app isn't
+told of what it wrote itself. Events, fields and retries:
+[protocol/integrations.md](protocol/integrations.md#hearing-what-happens-integrationsevents).
+
+**n8n and Zapier.** Ready-made connections built on this are in
+[integrations/](../integrations/README.md). n8n on a private network needs
+its address in the admin setting `outbound_lan_allow`, or the polling
+trigger. Zapier needs a server with a public `https://` address.
 
 ## Shown as "via" your app
 

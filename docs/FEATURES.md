@@ -565,6 +565,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `rest.writes`, `space_hooks`, `space_hooks.dash0` (Dash0 alerts, one
   post per issue), `cards.links`; guide in
   [INTEGRATIONS.md](INTEGRATIONS.md).
+- **Automations with n8n and Zapier.** An integration token with the
+  `events` scope hears of new posts, replies, tasks, finished tasks,
+  resolved posts, reactions, form answers and list items in its spaces, at
+  a signed address or by asking, and can set a task's status. An n8n node
+  and a Zapier app built on it are in
+  [integrations/](../integrations/README.md). Feature `integrations.events`.
 - **The server's AI, any way you pay.** Your Claude or ChatGPT plan
   through Claude Code or Codex signed in on the server's machine, or
   VibeProxy; an OpenAI-compatible server; or an API key for any of 30
