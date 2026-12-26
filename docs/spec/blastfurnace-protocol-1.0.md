@@ -162,6 +162,8 @@ Ids are ASCII strings: a kind prefix, `_`, and a body.
 | `g_` | goal | random |
 | `r_` | run | random |
 | `cm_` | commission | random, or derived for a T3 Code thread group |
+| `so_` | sign-off | random |
+| `sr_` | a space's saved sign-off rules | random |
 | `e_` | event | base64url SHA-256 of the canonical event ([§4.3](#43-event-ids)) |
 | `c_` | company (discovery) | SHA-256 of the company key, hex (64 digits) ([§10.1](#101-company-ids-and-records)) |
 | `n_` | discovery node | 64 hex digits |
@@ -582,6 +584,7 @@ Enumerations are written as lower-case strings:
 | list column type | `text`, `status`, `select`, `person`, `date`, `number`, `check`, `link` |
 | moderation action | `timeout`, `untimeout`, `kick`, `ban`, `unban`, `warn`, `slow_mode` (*feature `moderation`*) |
 | poll results | `always`, `after_vote`, `after_close` (*feature `polls`*) |
+| sign-off decision | `approve`, `reject`, `withdraw` (*feature `signoffs`*) |
 
 ### 5.2 Spaces
 
@@ -1170,6 +1173,62 @@ A vote on an anonymous or closed poll is refused (`closed:` for a closed
 one). A *host* rule: a vote at or after `closes_at` by the host's clock is
 refused with `closed:`.
 
+### 5.19 Sign-offs
+
+*Feature: `signoffs`.*
+
+People approve or object to a post as it stands. Who may, and what counts,
+is in [§6.13](#613-sign-offs).
+
+**`signoff_set`**: ask for sign-off on a post, or change what was asked.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `signoff` | id | always | |
+| `post` | id | always | a post in the space, not deleted |
+| `ask` | string | always | what to approve: 1 to 300 characters, not only white space |
+| `rules` | array of rule | always | 1 to 10; every one has to be met |
+| `policy` | id | omit when absent | the saved rules it follows |
+| `due_at` | integer | omit when absent | above 0, ms since 1970 |
+| `again` | boolean | omit when false | start a new round |
+| `cancelled` | boolean | omit when false | not together with `again` |
+
+A **rule** is an object:
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `label` | string | omit when empty | at most 80 characters |
+| `roles` | array of string | omit when empty | at most 10, distinct: built-in roles other than `agent` (`admin` takes in `owner`), or custom role ids |
+| `everyone` | boolean | omit when false | every member but guests and agents |
+| `group` | string | omit when absent | a user group's handle without the `@`, 1 to 64 bytes |
+| `people` | array of id | omit when empty | the accounts it asks: 1 to 500, distinct |
+| `need` | integer | omit when absent | how many of them must approve, 1 to the number of `people`; absent: all |
+
+At most one of `roles`, `everyone` and `group` is present. With none,
+`people` are the ones named.
+
+**`signoff_answer`**: the author's answer, replacing their earlier one of
+the round.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `signoff` | id | always | |
+| `round` | integer | always | above 0 |
+| `digest` | string | always | 64 lower-case hex digits: the round's fingerprint ([§6.13](#613-sign-offs)) |
+| `decision` | string | always | `approve`, `reject` or `withdraw` |
+| `note` | string | omit when empty | at most 2000 characters |
+
+**`signoff_policy_set`**: save, change or remove rules that a space's
+sign-offs can follow.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `policy` | id | always | |
+| `name` | string | always | 1 to 80 characters, not only white space |
+| `rules` | array of rule | always | as above, but a rule with `roles`, `everyone` or `group` has no `people` |
+| `due_days` | integer | omit when absent | 1 to 365 |
+| `removed` | boolean | omit when false | |
+
 ## 6. Applying events
 
 ### 6.1 Hosts and replicas
@@ -1232,6 +1291,7 @@ starts `forbidden:`.
 | `comment_edit` | the comment's author only, while a member |
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
+| `signoff_set`, `signoff_answer`, `signoff_policy_set` | see [§6.13](#613-sign-offs); checked by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
 | `delete` | the author of the post or comment while a member, or managers |
@@ -1564,6 +1624,73 @@ policy (the reference server's auto-mod, [protocol/roles.md](../protocol/roles.m
 messages carry `automod:` or `held:`, and a held event the host later takes is the
 event as its author signed it.
 
+### 6.13 Sign-offs
+
+*Feature: `signoffs`.* Host and replica both apply every rule here, except
+those marked *host*.
+
+**Rounds.** The first `signoff_set` for an id makes the sign-off and its
+round 1. A round has a **fingerprint**: the SHA-256, in lower-case hex, of
+the canonical JSON ([§2](#2-encoding)) of
+
+```json
+{"ask": "…", "body": "…", "files": [{"id": "f_…", "sha256": "…"}], "format": "signoff/1",
+ "post": "p_…", "rules": […], "title": "…"}
+```
+
+with the post's title and body as they stand, the files attached to the
+post itself sorted by id, and `rules` as in the `signoff_set`, people
+included. After every `post_edit`, `attach` or `delete` on the post, a
+sign-off that isn't cancelled and whose fingerprint would now differ
+starts a new round, whatever its state: nobody has answered it. Comments,
+reactions, the post's state and its card aren't part of the fingerprint.
+Earlier rounds and their answers stay readable. Deleting the post cancels
+its sign-offs and empties their `ask` and notes.
+
+**`signoff_set`.** Making one needs what starting a post needs
+(`post.create`), and the post holds at most 20. A later one needs its
+author to have asked, or to hold `manage.posts`:
+
+- with `cancelled`, the sign-off is cancelled;
+- with `again`, it takes the new `ask`, `rules`, `policy` and `due_at` and
+  starts a new round, also when it was approved, rejected or cancelled;
+- with neither, only `due_at` may differ, and it isn't cancelled.
+
+A `policy` names saved rules of the space that aren't removed, and `rules`
+without the people of rules with `roles`, `everyone` or `group` MUST equal
+them, unless only the date moves. *Host*, when it is made or asked again:
+the `people` of a rule with `roles` are exactly the members who hold one of
+them, and with `everyone` exactly the members who aren't guests, in both
+cases less agents, the event's author and the post's author; those of a
+rule with `group` are exactly the group's members in the space; and
+everyone in any rule is a member and not an agent. A mismatch is refused
+with `changed:`. Replicas can't repeat this for groups, which aren't in the
+log, and take the host's word that nobody was left out.
+
+**`signoff_answer`.** `round` and `digest` MUST be the current round's,
+else it is refused with `changed:`. (A replica that holds one of the post's
+events redacted can't work out the fingerprint; it skips the answer.) The
+sign-off is `open` or `rejected`, else `closed:`. The author MUST be in the
+`people` of a rule, a member, not an agent, and, for a rule with `roles`,
+still hold one of them; the answer counts for each rule where that is so
+when it is ordered. What happens to their membership later doesn't undo it.
+`withdraw` takes the author's answer of the round back.
+
+**State.** After each answer: `rejected` when, in some rule, the people who
+haven't rejected are fewer than it needs; else `approved` when every rule
+has as many approvals as it needs; else `open`. `approved` stands until a
+new round. A rejection can be answered over or withdrawn.
+
+**`due_at`** closes nothing: an answer after it still counts.
+
+**`signoff_policy_set`** needs `manage.space`; a space keeps at most 100.
+Changing or removing saved rules doesn't touch what was asked before.
+
+An app MUST show a person what they sign (the post as the fingerprint has
+it, the ask and the rules) and answer only when they choose to; it MUST NOT
+answer for them by automation or let an agent do it. In an end-to-end
+encrypted space all three ops are refused.
+
 ## 7. Versions and capabilities
 
 ### 7.1 The well-known document
@@ -1704,6 +1831,7 @@ the core ops whether or not it does.
 | `moderation` | `moderate`: timeouts, kicks, bans, warnings, slow mode, the moderation log | [§5.16](#516-moderation), [§6.12](#612-permissions-from-roles) |
 | `emoji` | Custom emoji and stickers: `emoji_set`, `:name:` reactions | [§5.17](#517-custom-emoji) |
 | `polls` | `poll_set`, `poll_vote`, anonymous polls tallied by the host | [§5.18](#518-polls), [§6.12](#612-permissions-from-roles) |
+| `signoffs` | `signoff_set`, `signoff_answer`, `signoff_policy_set`: people sign off a post as it stands | [§5.19](#519-sign-offs), [§6.13](#613-sign-offs) |
 
 <!-- generated:features-informative begin -->
 These features are specified, for now, only in the protocol reference

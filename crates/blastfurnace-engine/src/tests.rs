@@ -1584,8 +1584,8 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
     // 18 kept entries, 19 sandboxes and policies, 20 search rows, 21 log
-    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces).
-    assert_eq!(latest, "28");
+    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces, 29 sign-offs).
+    assert_eq!(latest, "29");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).

@@ -74,6 +74,9 @@ Part of the [protocol reference](README.md).
 | `emoji_set` | name, file?, sticker?, removed? |
 | `poll_set` | poll, post, question, options, multi?, anonymous?, closes_at?, results, closed? |
 | `poll_vote` | poll, choices |
+| `signoff_set` | signoff, post, ask, rules, policy?, due_at?, again?, cancelled? (see [Sign-offs](chat.md#sign-offs-signoffs)) |
+| `signoff_answer` | signoff, round, digest, decision: approve\|reject\|withdraw, note? |
+| `signoff_policy_set` | policy, name, rules, due_days?, removed? |
 | `time_set` | entry, task?, post?, started_at, minutes?, note? (see [Time tracking](#time-tracking-and-workload-time-workload)) |
 | `time_delete` | entry |
 

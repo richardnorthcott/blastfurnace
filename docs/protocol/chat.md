@@ -487,3 +487,64 @@ missed" for anyone whose setting folds or hides things: counts by kind and
 the busiest threads of the top spaces. Past digests aren't counted. At
 `essential` the direct message is still posted, but doesn't go out by
 email or a messaging app.
+
+## Sign-offs (`signoffs`)
+
+Several people approve a post, or object to it, and everyone sees who has
+and who hasn't. Spec §5.19 and §6.13 are normative for the ops.
+
+**Who.** A request has 1 to 10 rules, and all of them must be met. A rule
+asks for named people, a user group, everyone in the space, or whoever
+holds one of some roles, and needs all of them (the default), any one, or a
+number:
+
+```json
+{"action": "signoff_request", "post": "p_…", "ask": "Ship 2.0 on Friday?", "due_in_days": 3, "rules": [
+  {"group": "@design"},
+  {"label": "Lead", "roles": ["reviewer", "admin"], "need": "any"},
+  {"everyone": true, "need": 5}]}
+-> {"signoff": "so_…", "post": "p_…"}
+```
+
+`admin` takes in the owner. Agents, guests (for `everyone`), whoever asks
+and whoever wrote the post are left out unless a rule names them or their
+group does; agents never sign. The people are written into the signed
+request, so it says for good who was asked. Someone who joins later isn't
+asked until it is asked again (`signoff_change {signoff, again: true}`),
+and someone who left the space or the role can't answer; when too few are
+left, `stuck` is true.
+
+**Answering.** `signoff_answer {signoff, decision, digest, note?}` signs the
+answer on the person's device over `digest`, the fingerprint of the post's
+title, text and files, the ask and the rules. Take `digest` from the
+`signoffs` answer that was on their screen: when the post has changed
+since, the answer is refused (`changed:`) and nothing is recorded. An
+answer can be changed or withdrawn until the sign-off is approved. One
+rejection ends it only when a rule can't be met without that person.
+
+**When the post changes.** An edit of its words or files starts a new
+round, where everyone signs anew, also after it was approved. Earlier
+rounds stay in `history`. Comments, reactions and a card's own content
+(such as a pull request's commits) don't start one, so a sign-off on a pull
+request's post covers the post and not the code.
+
+**Saved rules.** A space admin saves the rules for a kind of task
+(`signoff_policy {space, name, rules, due_days?}`), and a request that
+names `policy` follows them to the letter. The space doesn't make anyone
+use them.
+
+**Being asked.** An open sign-off stays under "needs you" (`lanes`) until
+it's answered, whether or not the post was read. On people's own channels
+the server tells them when they're asked, a day before the date, and each
+day after it, five at most; whoever asked hears how it ended. The date
+closes nothing.
+
+`signoffs {space?, post?, signoff?, state?, waiting?}` lists them from the
+device's own copy, each worked out from the signed events, with the event
+id of every answer. `signoff_change` moves the date, cancels or asks again
+(whoever asked, or a space admin). Asking can be granted to an assistant
+connected over MCP; answering and changing can't.
+
+A sign-off is a record. It doesn't hold back a merge, a release or anything
+else by itself. There are none in end-to-end encrypted spaces, and the web
+client doesn't show them yet.

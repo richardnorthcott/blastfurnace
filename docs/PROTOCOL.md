@@ -47,6 +47,7 @@ Where each section of this file went:
   - [Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)](protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl)
   - [More everyday chat (`mute`, `folders`, `categories`, `receipts`, `translate`, `space_export`, `saved` 2, `scheduled` 2, `search` 2)](protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2)
   - [Reduce noise (`noise`)](protocol/chat.md#reduce-noise-noise)
+  - [Sign-offs (`signoffs`)](protocol/chat.md#sign-offs-signoffs)
 - [Communities and bot apps](protocol/communities.md)
   - [Communities and bot apps (`community`, `community.directory`, `community.templates`, `apps`, `apps.commands`, `apps.mentions`, `apps.queue`)](protocol/communities.md#communities-and-bot-apps-community-communitydirectory-communitytemplates-apps-appscommands-appsmentions-appsqueue)
 - [The Counter and The Forecourt](protocol/counter.md)
