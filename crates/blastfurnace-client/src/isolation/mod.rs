@@ -514,6 +514,10 @@ pub struct Ready {
     withheld: Vec<String>,
     /// The agent needs localhost for a helper of its own.
     pub loopback: bool,
+    /// Files outside the checkout the agent reads, and its program is one
+    /// file: these and the program's file are readable, not the folder the
+    /// program is in.
+    pub only_files: Option<Vec<PathBuf>>,
 }
 
 /// Picks a run's isolation on this node: the server's setting and the
@@ -579,6 +583,7 @@ pub fn ready(
         policy,
         withheld,
         loopback: false,
+        only_files: None,
     }))
 }
 
@@ -612,16 +617,24 @@ impl Ready {
             // The agent's own program, and folders the node's owner names
             // (`BLASTFURNACE_ISOLATION_READ`, separated by `:`), say for a
             // runtime under the home folder.
-            extra_read: program_dir(program, std::env::var("PATH").ok().as_deref())
-                .into_iter()
-                .chain(
-                    std::env::var("BLASTFURNACE_ISOLATION_READ")
-                        .unwrap_or_default()
-                        .split(':')
-                        .filter(|p| p.starts_with('/'))
-                        .map(PathBuf::from),
-                )
-                .collect(),
+            extra_read: match self.only_files {
+                Some(mut files) => {
+                    files.extend(Path::new(program).is_absolute().then(|| program.into()));
+                    files
+                }
+                None => program_dir(program, std::env::var("PATH").ok().as_deref())
+                    .into_iter()
+                    .collect(),
+            }
+            .into_iter()
+            .chain(
+                std::env::var("BLASTFURNACE_ISOLATION_READ")
+                    .unwrap_or_default()
+                    .split(':')
+                    .filter(|p| p.starts_with('/'))
+                    .map(PathBuf::from),
+            )
+            .collect(),
             policy: self.policy,
             ai_hosts,
             loopback: self.loopback,

@@ -84,9 +84,11 @@ fn stand_in() {
                     m["params"]["clientCapabilities"]["fs"]["readTextFile"],
                     true
                 );
+                // As Docker Agent names itself, when it stands in for that.
+                let name = std::env::var("ACP_NAME").unwrap_or("stand-in".into());
                 a.send(json!({"jsonrpc": "2.0", "id": id, "result": {
                     "protocolVersion": 1, "agentCapabilities": {"loadSession": false},
-                    "agentInfo": {"name": "stand-in", "version": "1.0.0"}, "authMethods": []}}));
+                    "agentInfo": {"name": name, "version": "1.0.0"}, "authMethods": []}}));
             }
             "session/new" => {
                 cwd = m["params"]["cwd"].as_str().unwrap().to_string();
@@ -99,6 +101,8 @@ fn stand_in() {
                     .to_string();
                 let stop = if text.contains("SCENARIO:plan") {
                     plan_scenario(&mut a, &cwd, &text)
+                } else if text.contains("SCENARIO:team") {
+                    team_scenario(&mut a, &cwd)
                 } else if text.contains("SCENARIO:permission") {
                     permission_scenario(&mut a, &cwd)
                 } else if text.contains("SCENARIO:commit") {
@@ -206,6 +210,32 @@ fn plan_scenario(a: &mut Agent, cwd: &str, prompt: &str) -> &'static str {
         exit["exitCode"],
         out["output"].as_str().unwrap_or("").trim()
     ));
+    "end_turn"
+}
+
+/// What Docker Agent 1.174 sends for a lead with two members.
+fn team_scenario(a: &mut Agent, cwd: &str) -> &'static str {
+    a.update(json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "transfer_task", "kind": "switch_mode",
+        "title": "Transfer Task", "status": "in_progress",
+        "rawInput": {"agent": "builder", "task": "Write hello.txt", "expected_output": "the file"}}));
+    let call = json!({"toolCallId": "w1", "name": "write_file", "kind": "edit", "title": "Write: hello.txt", "status": "pending",
+        "rawInput": {"path": "hello.txt"}, "locations": [{"path": format!("{cwd}/hello.txt")}]});
+    let mut started = call.clone();
+    started["sessionUpdate"] = json!("tool_call");
+    a.update(started);
+    let said = a
+        .ask(
+            "session/request_permission",
+            json!({"sessionId": "sess_1", "toolCall": call, "options": [
+            {"optionId": "allow", "name": "Allow this action", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Skip this action", "kind": "reject_once"}]}),
+        )
+        .unwrap();
+    assert_eq!(said["outcome"]["optionId"], "allow", "{said}");
+    a.update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "w1", "name": "write_file", "status": "completed"}));
+    a.say("builder: wrote it");
+    a.update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "name": "transfer_task", "status": "completed"}));
+    a.say("The team finished.");
     "end_turn"
 }
 
@@ -1317,4 +1347,90 @@ fn acp_agents_take_messages_and_ask_questions() {
         "{}",
         result_body(&aiko, &run)
     );
+}
+
+/// A Docker Agent team is one Apprentice: its steps and permission cards
+/// say who was at work, and only the lead's last words are the answer.
+#[test]
+fn a_docker_teams_members_show_in_its_run() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    register(&aiko, &url, "aiko", false);
+    let node = client(&dir, "builder");
+    register(&node, &url, "builder", true);
+    let made = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed"}),
+    );
+    let space = made["space"].as_str().unwrap();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "builder", "role": "agent"}),
+    );
+    let cfg = AcpConfig {
+        agents: vec![AgentConfig {
+            name: "builder".into(),
+            title: Some("Dev team".into()),
+            command: Some(std::env::current_exe().unwrap().display().to_string()),
+            args: [
+                "--exact",
+                "tests_acp::acp_stand_in_agent",
+                "--nocapture",
+                "--test-threads=1",
+                "-q",
+            ]
+            .map(String::from)
+            .to_vec(),
+            vars: [("ACP_STAND_IN", "1"), ("ACP_NAME", "docker agent")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    ok(&node, json!({"action": "sync"}));
+    ok(
+        &node,
+        json!({"action": "offer_node", "name": "Build Mac", "runners": cfg.runners(), "accepting": true}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let run = start(&aiko, space, "SCENARIO:team");
+    let r = node_run(&node, &run);
+    std::thread::scope(|s| {
+        let worker = s.spawn(|| work(&node, &r, &cfg.agents[0], &cfg));
+        until("the permission request", || {
+            floor_run(&aiko, &run)["state"] == "waiting"
+        });
+        let post = r["post"].as_str().unwrap();
+        let card = comments(&aiko, post)
+            .into_iter()
+            .map(|c| c["card"].clone())
+            .find(|c| c["kind"] == "acp_permission")
+            .unwrap();
+        assert!(
+            card["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({"label": "While at work", "value": "builder"})),
+            "{card}"
+        );
+        ok(
+            &aiko,
+            json!({"action": "run_permission", "run": run, "option": "allow"}),
+        );
+        assert_eq!(worker.join().unwrap().unwrap(), Outcome::Done);
+    });
+    let done = floor_run(&aiko, &run);
+    let steps: Vec<&str> = done["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        steps,
+        ["▸ builder: Write hello.txt", "▸ builder · Write: hello.txt"]
+    );
+    assert_eq!(result_body(&aiko, &done), "The team finished.");
 }

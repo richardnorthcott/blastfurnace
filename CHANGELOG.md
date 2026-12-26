@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Docker Agent teams**: a team from Docker Agent (once called cagent) works
+  as an Apprentice. Give its file as `docker_team` in `acp.json`; the run's
+  steps and permission cards say which member was at work. The guide in
+  [RUNNING.md](docs/RUNNING.md#docker-agent-teams) also covers a Docker team
+  that reads and posts here by itself.
+- An ACP agent's error says its cause, not only "Internal error".
 - **Agents can ask for a secret** (`agents.secret_requests`): an agent that
   finds it needs a key or a password asks the person its run works for, who
   answers in a private form or says no. The value is sealed on their device

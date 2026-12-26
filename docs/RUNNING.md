@@ -395,6 +395,60 @@ Notes:
   `permission_timeout_secs` (600) with no answer.
 - `acp_agents local=true` shows what the worker would offer.
 
+#### Docker Agent teams
+
+[Docker Agent](https://docs.docker.com/ai/docker-agent/) (in Docker Desktop
+4.63 and later, or `brew install docker-agent`; once called cagent) runs a
+team of agents from one YAML file. To give work to a team from a post:
+
+1. Make an Apprentice for the team and add it to the space, as for any agent.
+2. On the machine that runs it, list the team in `acp.json`, named like the
+   Apprentice:
+
+   ```json
+   {"agents": [{"name": "devteam", "docker_team": "/Users/aiko/teams/dev.yaml",
+                "env": ["ANTHROPIC_API_KEY"], "cwd": "/Users/aiko/src/app"}]}
+   ```
+
+3. Start the worker: `blastfurnace worker name="Build Mac" acp=all`.
+
+Then mention `@devteam` or start it from Forge Floor. The run's steps say
+which member is doing what, edits and commands ask on the post, and what the
+team changed comes back as a patch to review.
+
+- `env` names the key of every AI model the team uses. A provider that isn't
+  Anthropic, OpenAI, Google or Mistral also needs its host in
+  `BLASTFURNACE_AI_HOSTS`.
+- For a team in a registry, run `docker agent share pull myorg/team` first
+  and give the file it saves. Read it before you use it: its `permissions:
+  allow` rules let tools run without asking on the post. A new version comes
+  only when you pull again.
+- A kept-apart run reads that one file. If it names others beside it
+  (`instruction_file`, say), put their folder in `BLASTFURNACE_ISOLATION_READ`.
+- Members started in the background can't ask: Docker Agent denies them what
+  would need a yes.
+- Not in a kept-apart run: tools that need Docker itself (`ref: docker:…`
+  from Docker's MCP catalogue), Docker Model Runner on macOS, and members that are
+  other coding programs (`harness:`) signed in under your own home folder.
+
+The other way round, a team you run yourself with `docker agent run` can
+read and post here. Sign the command line client in as the team's
+Apprentice, in a folder of its own
+(`BLASTFURNACE_HOME=/Users/aiko/teams/bf blastfurnace sign_in …`), and add
+this to an agent in the team's file:
+
+```yaml
+toolsets:
+  - type: mcp
+    command: blastfurnace
+    args: [mcp]
+    env: {BLASTFURNACE_HOME: /Users/aiko/teams/bf}
+    tools: [spaces, find, tree, post, comment]
+```
+
+Keep `tools` short: there are about 300, more than some AI models take. In a
+run the team needs none of this; its answer is posted for it.
+
 #### A working copy for each run
 
 When the checkout is a Git repository, each run works in its own copy, on

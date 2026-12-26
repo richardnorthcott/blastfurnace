@@ -579,6 +579,41 @@ fn sandbox_exec_really_blocks() {
     assert_eq!(w.enforced.network, "ai_only");
 }
 
+/// A file named to read (a Docker Agent team's) is readable, and nothing
+/// else in its folder is.
+#[test]
+fn sandbox_exec_lets_one_file_be_read_not_its_folder() {
+    if !Path::new(macos::SANDBOX_EXEC).exists() {
+        eprintln!("no sandbox-exec here; skipped");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let co = root_path.join("checkout");
+    let teams = root_path.join("teams");
+    std::fs::create_dir_all(&co).unwrap();
+    std::fs::create_dir_all(&teams).unwrap();
+    std::fs::write(teams.join("dev.yaml"), "agents: {}").unwrap();
+    std::fs::write(teams.join("other.yaml"), "not for the agent").unwrap();
+    let mut pl = plan(&co, &root_path.join("home"), Policy::default());
+    pl.extra_read = vec![teams.join("dev.yaml")];
+    let w = Wrapper::new(&macos::SandboxExec, &pl, &|k| std::env::var(k).ok()).unwrap();
+    let script = format!(
+        "(cat {t}/dev.yaml) 2>/dev/null && echo; (cat {t}/other.yaml) 2>/dev/null || echo blocked-sibling; \
+         (ls {t}) >/dev/null 2>&1 && echo listed",
+        t = teams.display()
+    );
+    let out = w
+        .command("/bin/sh", &["-c".into(), script])
+        .current_dir(&co)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("agents: {}"), "{text}");
+    assert!(text.contains("blocked-sibling"), "{text}");
+    assert!(!text.contains("not for the agent"), "{text}");
+}
+
 /// The CPU time cap really stops a program that spins, on this machine.
 #[cfg(unix)]
 #[test]
