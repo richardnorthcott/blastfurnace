@@ -69,6 +69,9 @@ pub enum Cap {
     /// The Mac app's screens and controls, as the person at it.
     #[serde(rename = "control_app")]
     ControlApp,
+    /// The Mac app's own help text, the same for everyone who has the app.
+    #[serde(rename = "app_help")]
+    ReadAppHelp,
     /// Letting this machine run programs for others.
     #[serde(rename = "commands")]
     ExecuteCommands,
@@ -111,6 +114,7 @@ impl Cap {
         Cap::ReadLocalFiles,
         Cap::WriteLocalFiles,
         Cap::ControlApp,
+        Cap::ReadAppHelp,
         Cap::ExecuteCommands,
         Cap::ManageCredentials,
         Cap::ManageAdministrators,
@@ -127,7 +131,8 @@ impl Cap {
             | Cap::PublishMessages
             | Cap::ReportWork
             | Cap::WriteNotes
-            | Cap::OwnSettings => Permission::Scoped,
+            | Cap::OwnSettings
+            | Cap::ReadAppHelp => Permission::Scoped,
             Cap::ModifyTasks
             | Cap::ReadSourceCode
             | Cap::ChangeSourceCode
@@ -150,13 +155,13 @@ impl Cap {
     pub const fn local(self) -> bool {
         matches!(
             self,
-            Cap::ReadLocalFiles | Cap::WriteLocalFiles | Cap::ControlApp
+            Cap::ReadLocalFiles | Cap::WriteLocalFiles | Cap::ControlApp | Cap::ReadAppHelp
         )
     }
 
     /// Denied, but a person may open it to an agent on their own computer.
     pub const fn local_grant(self) -> bool {
-        self.local()
+        self.local() && matches!(self.permission(), Permission::Denied)
     }
 
     pub const fn name(self) -> &'static str {
@@ -175,6 +180,7 @@ impl Cap {
             Cap::ReadLocalFiles => "read_files",
             Cap::WriteLocalFiles => "write_files",
             Cap::ControlApp => "control_app",
+            Cap::ReadAppHelp => "app_help",
             Cap::ExecuteCommands => "commands",
             Cap::ManageCredentials => "credentials",
             Cap::ManageAdministrators => "administrators",
@@ -202,6 +208,7 @@ impl Cap {
             Cap::ReadLocalFiles => "Read files on this computer",
             Cap::WriteLocalFiles => "Write files on this computer",
             Cap::ControlApp => "See and press the controls of the app on this computer",
+            Cap::ReadAppHelp => "Read the help of the app on this computer",
             Cap::ExecuteCommands => "Let this computer run programs for others",
             Cap::ManageCredentials => "Create, read or change tokens, keys and passwords",
             Cap::ManageAdministrators => "Change the server's settings, keys and administrators",
@@ -419,6 +426,7 @@ mod tests {
         for (c, p) in [
             (Cap::ReadMessages, Scoped),
             (Cap::PublishMessages, Scoped),
+            (Cap::ReadAppHelp, Scoped),
             (Cap::ReadSourceCode, Grant),
             (Cap::ModifyTasks, Grant),
             (Cap::ReadLocalFiles, Denied),

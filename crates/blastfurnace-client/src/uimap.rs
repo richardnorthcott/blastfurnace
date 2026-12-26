@@ -187,7 +187,7 @@ fn read_capped(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn read_json(path: &Path) -> Result<Value> {
+pub(crate) fn read_json(path: &Path) -> Result<Value> {
     let bytes = read_capped(path)?;
     serde_json::from_slice(&bytes)
         .with_context(|| format!("invalid: {} isn't JSON", path.display()))
@@ -252,7 +252,7 @@ pub fn find_bundle(app: &str, host: &dyn Host) -> Option<PathBuf> {
     None
 }
 
-fn app_label(app: &str) -> &str {
+pub(crate) fn app_label(app: &str) -> &str {
     KNOWN
         .iter()
         .find(|(id, _)| *id == app)
@@ -435,7 +435,7 @@ pub fn load_state(app: &str, host: &dyn Host) -> Result<(PathBuf, Value)> {
 /// This Mac: Spotlight, the app folders and `open`, each run as a program
 /// with its arguments, never through a shell.
 #[cfg(target_os = "macos")]
-struct MacHost;
+pub(crate) struct MacHost;
 
 #[cfg(target_os = "macos")]
 fn output(cmd: &str, args: &[&str]) -> Option<String> {

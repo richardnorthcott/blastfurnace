@@ -295,6 +295,7 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         // The Mac's own Messages.
         ("imessage_chats", json!({})),
         ("imessage_sync", json!({})),
+        ("app_help", json!({"query": "x"})),
         ("ui_map", json!({})),
         ("ui_state", json!({})),
         ("ui_do", json!({"id": "feed.new_post"})),

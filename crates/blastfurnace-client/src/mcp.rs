@@ -46,8 +46,12 @@ impl Access {
 
 /// Whether the action only reads, for the tool's hint.
 fn only_reads(caps: &[Cap]) -> bool {
-    caps.iter()
-        .all(|c| matches!(c, Cap::ReadMessages | Cap::ReadSourceCode))
+    caps.iter().all(|c| {
+        matches!(
+            c,
+            Cap::ReadMessages | Cap::ReadSourceCode | Cap::ReadAppHelp
+        )
+    })
 }
 
 /// Why this connection may not send this request, if it may not.
@@ -142,7 +146,7 @@ fn schema(about: &str) -> Value {
 
 /// Tools that take none of space, post, run or comment but are safe in one
 /// space (their answers are filtered or about the caller).
-const SCOPED_EXTRA: &[&str] = &["status", "spaces", "server_info", "sync"];
+const SCOPED_EXTRA: &[&str] = &["status", "spaces", "server_info", "sync", "app_help"];
 
 /// Never offered in one space: they reach across spaces or change devices.
 const SCOPED_NEVER: &[&str] = &[
@@ -300,7 +304,16 @@ pub fn handle(c: &Client, msg: &Value, access: &Access) -> Option<Value> {
             }),
         ),
         "ping" => reply(id, json!({})),
-        "tools/list" => reply(id, json!({"tools": tools_of(access)})),
+        "tools/list" => {
+            let mut tools = tools_of(access);
+            if c.is_server_side() {
+                // What only a person's own computer has isn't offered from a server.
+                tools.retain(|t| {
+                    !capability::local_only(t["name"].as_str().unwrap_or("")).contains(&None)
+                });
+            }
+            reply(id, json!({ "tools": tools }))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             if capability::of(name).is_empty() || capability::never(name) {

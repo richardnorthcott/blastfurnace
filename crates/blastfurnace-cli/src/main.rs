@@ -15,6 +15,7 @@
 //!     blastfurnace skills sync --target both --dry-run
 //!
 //!     blastfurnace ui map                 # macOS: the Smithy app's UI map
+//!     blastfurnace ui help mute a thread  # macOS: what the app's help says
 //!     blastfurnace ui do feed.new_post --app jp.co.enfour.smithy
 //!
 //! Every action of the client core is available; output is the JSON
@@ -152,16 +153,19 @@ fn upload_request(args: &[String]) -> Result<Value> {
     Ok(Value::Object(m))
 }
 
-/// `blastfurnace ui map|state|do <id>|go <screen> [--app <bundle id>]`
-/// (macOS): `ui_map`, `ui_state`, `ui_do` and `ui_go`.
+/// `blastfurnace ui map|state|do <id>|go <screen>|help [words…]
+/// [--app <bundle id>]` (macOS): `ui_map`, `ui_state`, `ui_do`, `ui_go` and
+/// `app_help`.
 fn ui_request(args: &[String]) -> Result<Value> {
-    const USAGE: &str = "usage: blastfurnace ui map|state|do <id>|go <screen> [--app <bundle id>]";
+    const USAGE: &str =
+        "usage: blastfurnace ui map|state|do <id>|go <screen>|help [words…] [--app <bundle id>]";
     let sub = args.first().context(USAGE)?;
     let (action, key) = match sub.as_str() {
         "map" => ("ui_map", None),
         "state" => ("ui_state", None),
         "do" => ("ui_do", Some("id")),
         "go" => ("ui_go", Some("screen")),
+        "help" => ("app_help", Some("query")),
         _ => bail!("{USAGE}"),
     };
     let mut m = Map::new();
@@ -182,6 +186,11 @@ fn ui_request(args: &[String]) -> Result<Value> {
     }
     match (key, positional.as_slice()) {
         (None, []) => {}
+        (Some("query"), words) => {
+            if !words.is_empty() {
+                m.insert("query".into(), json!(words.join(" ")));
+            }
+        }
         (Some(k), [v]) => {
             m.insert(k.into(), json!(v));
         }
@@ -910,6 +919,14 @@ mod tests {
         assert_eq!(
             request(&args(&["ui", "go", "--app=a.b", "settings/general"])).unwrap(),
             json!({"action": "ui_go", "screen": "settings/general", "app": "a.b"})
+        );
+        assert_eq!(
+            request(&args(&["ui", "help"])).unwrap(),
+            json!({"action": "app_help"})
+        );
+        assert_eq!(
+            request(&args(&["ui", "help", "mute", "a", "thread", "--app=a.b"])).unwrap(),
+            json!({"action": "app_help", "query": "mute a thread", "app": "a.b"})
         );
         for bad in [
             &["ui"][..],

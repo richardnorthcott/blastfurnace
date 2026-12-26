@@ -92,6 +92,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 - [Local tooling](local-tools.md)
   - [Opening Blastfurnace from another app (a client convention)](local-tools.md#opening-blastfurnace-from-another-app-a-client-convention)
   - [Local tooling: a Mac app's UI map (`uimap/1`, a client convention)](local-tools.md#local-tooling-a-mac-apps-ui-map-uimap1-a-client-convention)
+  - [App help (`apphelp/1`)](local-tools.md#app-help-apphelp1)
   - [Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)](local-tools.md#coding-agent-conversations-and-workspaces-agent_transcripts-code_workspace)
 - [Project mail](mail.md)
   - [Project mail (`mail`)](mail.md#project-mail-mail)

@@ -87,6 +87,41 @@ values percent-encoded, so the app does the rest (Smithy also answers
 they answer `invalid: … only on macOS`; inside a server (connectors,
 `/mcp`) they're `forbidden` and not listed.
 
+## App help (`apphelp/1`)
+
+`app_help {query?, topic?, screen?, lang?, limit?, app?}` answers how
+something is done in a Mac app, from the help the app bundles, so an agent
+can explain it and suggest what to open. The app ships
+`Contents/Resources/Help.json`:
+
+```json
+{"format": "apphelp/1", "app": "jp.co.enfour.smithy", "version": "1.0.0",
+ "categories": [{"id": "daily", "title": {"en": "Every Day", "ja": "毎日の使い方"}}],
+ "topics": [{"id": "reduce-noise", "category": "daily",
+   "title": {"en": "Reduce noise and notifications", "ja": "通知や雑音を減らす"},
+   "summary": {"en": "…", "ja": "…"}, "body": {"en": "Markdown", "ja": "Markdown"},
+   "keywords": ["mute", "通知"], "screens": ["smithy.noise"], "related": ["hearth"]}]}
+```
+
+`screens` are ids of screens or controls in the app's UI map: pass a
+screen's to `ui_go` to show it (which needs `control_app`). A topic may also
+have `requires` (the server feature it needs), `audience` (`admin`), and
+`not_in` or `only_in` (an edition of the app). Unknown fields are ignored.
+
+- `query`: a question or a few words, in English or Japanese; the best
+  topics first (`limit`, 1 to 10, usually 3). With `screen` too, topics
+  about that screen are preferred.
+- `topic`: that topic. `screen`: the topics about it.
+- None of them: `contents`, every topic's id, title and summary.
+
+From a terminal: `blastfurnace ui help mute a thread`.
+
+`lang` is `en` or `ja`; without it, a question in Japanese is answered in
+Japanese and anything else in English. The app is found as for `ui_map`, and
+the file may be at most 4 MiB. Its capability, `app_help`, is a default for
+local agents. Elsewhere than macOS it answers `invalid: … only on macOS`;
+inside a server it's `forbidden` and not listed.
+
 ## Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)
 
 Client-core actions, local only: they read files on the person's own

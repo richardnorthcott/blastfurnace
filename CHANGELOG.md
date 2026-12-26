@@ -8,6 +8,12 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Agents can read the Mac app's help** (`app_help`): a Mac app that bundles
+  its help as `Help.json` (`apphelp/1`, topics in English and Japanese, each
+  linked to screens of its UI map) can be asked how something is done, so an
+  agent answers from the text people read and can suggest which screen to
+  open. macOS only and on the person's own computer; local agents have it
+  without a grant (capability `app_help`), connectors don't get it.
 - **Agents can ask for a secret** (`agents.secret_requests`): an agent that
   finds it needs a key or a password asks the person its run works for, who
   answers in a private form or says no. The value is sealed on their device

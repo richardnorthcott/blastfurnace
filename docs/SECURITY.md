@@ -335,7 +335,8 @@ client's dispatch refuses, with a `forbidden` error, every action that
 works on local files (`skills_sync`, `skill_pull`, `tool_install`,
 `memory_folder`, `jj_changes`, `jj_publish`, the device log actions,
 `agent_transcript_read`, `agent_transcripts`, `code_workspace_read`, the
-UI map actions `ui_map`, `ui_state`, `ui_do` and `ui_go`) and
+UI map actions `ui_map`, `ui_state`, `ui_do` and `ui_go`, and
+`app_help`) and
 every local path parameter (`skill_propose dir`/`folder`, `tool_submit
 dir` or its working-folder default, `share file`, `spend_import file`, and
 `local_file`, `local_path`, `download_to` or `save_to` on any action).
@@ -383,6 +384,13 @@ are refused; a control or screen must be in the map before anything is
 opened, and the only thing opened is the app's own `blastfurnace://ui/…`
 URL with the value percent-encoded (`open -g -b <id>`, so it goes to that
 app). The app decides what a control may do.
+
+**App help.** `app_help` (macOS only) reads one file, `Help.json`, from the
+bundle of the app asked about, found the way the UI map is and with the same
+checks on its id and size; a file that isn't `apphelp/1` is refused. It is
+the help everyone with the app has, so a local `blastfurnace mcp` offers it
+without a grant, also to a connection kept to one space. It opens nothing.
+Inside a server it is refused and not listed.
 
 ## Integration tokens and space hooks
 
