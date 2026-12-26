@@ -117,7 +117,8 @@ fn a_connector_does_more_only_while_its_grant_lasts() {
     for (a, _, caps) in ACTIONS {
         assert_eq!(
             tools.iter().any(|t| t == a),
-            caps.iter().all(|c| c.permission() == Permission::Scoped),
+            caps.iter()
+                .all(|c| c.permission() == Permission::Scoped && !c.local()),
             "{a} {caps:?}"
         );
     }

@@ -16,6 +16,7 @@
 pub mod acp;
 pub mod actions;
 mod ai_lend;
+pub mod apphelp;
 mod attach;
 mod avatars;
 pub mod capability;

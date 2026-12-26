@@ -86,6 +86,7 @@ Where each section of this file went:
 - [Local tooling](protocol/local-tools.md)
   - [Opening Blastfurnace from another app (a client convention)](protocol/local-tools.md#opening-blastfurnace-from-another-app-a-client-convention)
   - [Local tooling: a Mac app's UI map (`uimap/1`, a client convention)](protocol/local-tools.md#local-tooling-a-mac-apps-ui-map-uimap1-a-client-convention)
+  - [App help (`apphelp/1`)](protocol/local-tools.md#app-help-apphelp1)
   - [Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)](protocol/local-tools.md#coding-agent-conversations-and-workspaces-agent_transcripts-code_workspace)
 - [Project mail](protocol/mail.md)
   - [Project mail (`mail`)](protocol/mail.md#project-mail-mail)

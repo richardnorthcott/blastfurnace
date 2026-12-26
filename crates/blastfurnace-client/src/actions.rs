@@ -618,6 +618,7 @@ pub const ACTIONS: &[Action] = &[
     ("smelter_cancel", "{id}: stop an import; what it wrote stays, and running it again carries on", &[Cap::ManageSpace]),
     ("meeting_tasks", "{post, items?: [{text, who?, owner?, due?}]}: make a meeting's action items to-dos on its post. Without items, all the ones found; owner is a handle (a person or an Apprentice), else who is matched to a member's name -> {tasks: [{task, title, owner?}]}", &[Cap::ModifyTasks]),
     ("ui_map", "{app?}: the Mac app's UI map (uimap/1; Smithy unless app is another bundle id): its screens and their controls, each with an id, label, role and action. macOS, on your own computer only -> {app, path, map}", &[Cap::ControlApp]),
+    ("app_help", "{query?: a question or a few words, topic?: a topic's id, screen?: a screen's id from ui_map, lang?: en or ja, limit?, app?}: how to do something in the Mac app, from its own help (apphelp/1; Smithy unless app is another bundle id), so you can answer how-to questions and suggest what to open. With none of query, topic and screen, lists every topic. macOS, on your own computer only -> {app, version, lang, topics: [{id, title, summary, body, screens: [ids for ui_go], related}] or contents: [{id, category, title, summary}]}", &[Cap::ReadAppHelp]),
     ("ui_state", "{app?}: what the Mac app shows now, from its ui-state.json (uistate/1) -> {app, path, state: {screen, visible: [control ids], focused?, at}}", &[Cap::ControlApp]),
     ("ui_do", "{id, app?}: press a control of the Mac app by its id from ui_map (unknown ids are refused), through the app's blastfurnace://ui/do URL -> {via: url, url, screen, id, label?, action?: the core action it runs, which you may call directly instead}", &[Cap::ControlApp]),
     ("ui_go", "{screen, app?}: show one of the Mac app's screens by its id from ui_map, through its blastfurnace://ui/go URL -> {via: url, url, screen}", &[Cap::ControlApp]),
@@ -4281,6 +4282,12 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "agent_transcript_read" => crate::transcripts::read_action(r),
         "agent_transcripts" => crate::transcripts::list_action(r),
         "code_workspace_read" => crate::transcripts::workspace_action(r),
+        "app_help" => {
+            if c.is_server_side() {
+                bail!("forbidden: {action} works only on your own Mac");
+            }
+            crate::apphelp::action(r)
+        }
         "ui_map" | "ui_state" | "ui_do" | "ui_go" => {
             // Also fenced as a local file's action; never inside a server.
             if c.is_server_side() {

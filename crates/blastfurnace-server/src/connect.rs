@@ -1079,7 +1079,9 @@ async fn grantable_route(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let list = |p: Permission| -> Vec<Value> {
         Cap::ALL
             .iter()
-            .filter(|c| c.permission() == p)
+            // A connector has nothing of a person's own computer, so what
+            // agents there always have isn't its to be told about.
+            .filter(|c| c.permission() == p && !(p == Permission::Scoped && c.local()))
             .map(|c| json!({"name": c.name(), "words": c.words()}))
             .collect()
     };
