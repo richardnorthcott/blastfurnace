@@ -55,8 +55,9 @@ ranking. `sort=priority` (feature `forge.priority`) puts the most
 urgent first, those with none last. Any other `sort` is refused
 (`invalid: sort is updated, heat or priority`).
 
-Each row also has (feature `forge.priority`) `priority` (as tasks: 0
-none, 1 urgent, 2 high, 3 medium, 4 low), from its labels (`P0` urgent
+Each row also has (feature `forge.priority`) `priority` (0
+none, 1 urgent, 2 high, 3 medium, 4 low; tasks count the other way,
+3 urgent), from its labels (`P0` urgent
 … `P3`/`P4` low, `priority: high`, `priority/low`, `urgent`,
 `critical`), else a `P0`–`P4` word early in its title, else the most
 urgent task on its post; `labels`, as the forge last delivered them;

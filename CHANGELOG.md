@@ -73,6 +73,10 @@ All notable changes are recorded here. The format follows
   from.
 
 ### Fixed
+- **Task priority runs one way everywhere**: 3 is urgent and 1 low, as
+  imports and the apps have it. Sorting a view by priority put 1 first, and
+  grouping called 1 `P0`; now urgent tasks come first and 3 is `P0`. A pull
+  request takes its priority from its post's most urgent task the same way.
 - `blastfurnace machine_search_allow code=…` and `terminal_allow code=…`,
   as the command line prints them, failed when the code was read as a
   number.

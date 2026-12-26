@@ -1022,7 +1022,8 @@ fn task_history_and_shared_views() {
     let vt = ok(&ken, json!({"action": "view_tasks", "view": v}));
     assert_eq!(vt["tasks"].as_array().unwrap().len(), 1, "{vt}");
     assert_eq!(vt["tasks"][0]["id"], a, "{vt}");
-    assert_eq!(vt["groups"][0]["key"], "P0", "{vt}");
+    // Priority 1 is low: P2 (3, urgent, would be P0).
+    assert_eq!(vt["groups"][0]["key"], "P2", "{vt}");
     // The same view shows Aiko her own: none.
     let va = ok(&aiko, json!({"action": "view_tasks", "view": v}));
     assert!(va["tasks"].as_array().unwrap().is_empty(), "{va}");
@@ -1057,6 +1058,43 @@ fn task_history_and_shared_views() {
     err(&aiko, json!({"action": "view_tasks", "view": all}));
     let views = ok(&aiko, json!({"action": "views"}));
     assert_eq!(views.as_array().unwrap().len(), 1, "{views}");
+}
+
+#[test]
+fn sorting_by_priority_puts_urgent_first() {
+    let (_url, _sd, _dir, aiko, _ken, space) = setup();
+    let low = task(&aiko, &space, "Low", json!({"priority": 1}));
+    let none = task(&aiko, &space, "None", json!({}));
+    let urgent = task(&aiko, &space, "Urgent", json!({"priority": 3}));
+    let high = task(&aiko, &space, "High", json!({"priority": 2}));
+    let v = ok(
+        &aiko,
+        json!({"action": "view_set", "space": space, "name": "By priority", "sort": "priority", "group_by": "priority"}),
+    )["view"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let vt = ok(&aiko, json!({"action": "view_tasks", "view": v}));
+    let ids: Vec<&str> = vt["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [urgent.as_str(), high.as_str(), low.as_str(), none.as_str()],
+        "{vt}"
+    );
+    let keys: Vec<&str> = vt["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["key"].as_str().unwrap())
+        .collect();
+    for k in ["P0", "P1", "P2", "no priority"] {
+        assert!(keys.contains(&k), "{vt}");
+    }
 }
 
 #[test]

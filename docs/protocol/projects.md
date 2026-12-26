@@ -82,7 +82,8 @@ Redacted events are left out.
   done and cancelled tasks show only with `include_closed`.
   `due_within_days` includes overdue tasks. `text` is words the title
   has, case-blind.
-- `group_by`: `status`, `owner`, `priority`, `label` (a task shows under
+- `group_by`: `status`, `owner`, `priority` (`P0` for 3, urgent; `P1`
+  high; `P2` low; `no priority`), `label` (a task shows under
   each of its labels) or `sprint`; `sort`: `number` (default),
   `priority` (urgent first, none last), `due`, `updated` or `title`.
 - `view_follow {view, off?}` (op): the author follows a view, or stops.

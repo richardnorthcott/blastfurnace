@@ -697,7 +697,7 @@ does not mark the text edited.
 | `owner` | id | omit when absent | |
 | `due` | integer | omit when absent | a time |
 | `status` | task status | always | |
-| `priority` | integer | always | 0 to 3 |
+| `priority` | integer | always | 0 to 3: 0 none, 1 low, 2 high, 3 urgent |
 | `labels` | array of strings | always | at most 20, each at most 40 bytes |
 | `start` | integer | omit when absent | a time; *feature `tasks.dependencies`* |
 | `milestone` | boolean | omit when absent | *feature `tasks.dependencies`* |
