@@ -1,0 +1,37 @@
+{
+  "name": "n8n-nodes-smithy",
+  "version": "1.0.0",
+  "description": "Smithy for n8n: start workflows from what happens in Smithy, and post, reply and make tasks there",
+  "license": "MIT",
+  "homepage": "https://github.com/richardnorthcott/blastfurnace/tree/main/integrations/n8n#readme",
+  "keywords": ["n8n-community-node-package", "smithy", "blastfurnace"],
+  "author": { "name": "Enfour, Inc.", "email": "support (at) enfour.com", "url": "https://www.enfour.com" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/richardnorthcott/blastfurnace.git",
+    "directory": "integrations/n8n"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "lint": "n8n-node lint",
+    "test": "node --test test/*.test.js"
+  },
+  "files": ["dist", "LICENSE"],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": ["dist/credentials/SmithyApi.credentials.js"],
+    "nodes": [
+      "dist/nodes/Smithy/Smithy.node.js",
+      "dist/nodes/SmithyTrigger/SmithyTrigger.node.js",
+      "dist/nodes/SmithyPollingTrigger/SmithyPollingTrigger.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "1.7.4",
+    "eslint": "9.32.0",
+    "prettier": "3.6.2",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": { "n8n-workflow": "*" }
+}

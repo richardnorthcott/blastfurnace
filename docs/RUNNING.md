@@ -111,7 +111,7 @@ cargo build --release -j2 -p blastfurnace-server
 ### Webhooks to your own network
 
 Forges (Gitea, GitLab and others), calendars, Radicle seeds, T3 Code and
-remote MCP servers that people connect to a space, app webhooks, community and Counter `notify_url`s and workflow
+remote MCP servers that people connect to a space, app webhooks, integration subscriptions (n8n, Zapier), community and Counter `notify_url`s and workflow
 `call_url` steps reach only public internet addresses over `https://`:
 anyone can make a space, an app or a community, so the server never sends
 into its own network for them. To let them reach a service on your

@@ -175,6 +175,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("goals", 1),
     ("hub", 2),
     ("integrations", 1),
+    ("integrations.events", 1),
     ("invites", 2),
     ("isolation", 1),
     ("keywords", 1),
@@ -774,6 +775,8 @@ mod tests_flux;
 mod tests_gitcafe;
 #[cfg(test)]
 mod tests_imessage;
+#[cfg(test)]
+mod tests_integration_events;
 #[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]

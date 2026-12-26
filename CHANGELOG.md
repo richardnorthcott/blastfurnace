@@ -14,6 +14,12 @@ All notable changes are recorded here. The format follows
   agent answers from the text people read and can suggest which screen to
   open. macOS only and on the person's own computer; local agents have it
   without a grant (capability `app_help`), connectors don't get it.
+- **Automations with n8n and Zapier** (`integrations.events`): an
+  integration token with the new `events` scope hears of new posts,
+  replies, tasks, finished tasks and more in its spaces, at a signed
+  address or by asking, and `POST /v1/tasks/{id}/status` moves a task on.
+  A node for n8n and an app for Zapier, both MIT, are in
+  [integrations/](integrations/README.md).
 - **Agents can ask for a secret** (`agents.secret_requests`): an agent that
   finds it needs a key or a password asks the person its run works for, who
   answers in a private form or says no. The value is sealed on their device

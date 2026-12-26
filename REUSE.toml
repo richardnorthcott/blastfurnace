@@ -13,6 +13,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Enfour, Inc."
 SPDX-License-Identifier = "GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception"
 
+# The n8n node and the Zapier app are MIT, which n8n asks of community nodes.
+[[annotations]]
+path = ["integrations/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Enfour, Inc."
+SPDX-License-Identifier = "MIT"
+
 [[annotations]]
 path = ["CODE_OF_CONDUCT.md"]
 precedence = "override"

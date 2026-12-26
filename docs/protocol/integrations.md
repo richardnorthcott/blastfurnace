@@ -593,9 +593,10 @@ connector's.
 |---|---|
 | `post` | `POST /v1/spaces/{id}/posts` |
 | `comment` | `POST /v1/posts/{id}/comments` |
-| `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks` |
+| `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks`, `POST /v1/tasks/{id}/status` |
 | `upload` | the upload routes, `/v1/files/uploads…` |
 | `read` | `GET /v1/posts/{id}` (the post and its comments) |
+| `events` | `/v1/integration/events` and `/v1/integration/subscriptions…` ([below](#hearing-what-happens-integrationsevents)) |
 
 **Retrying safely.** `POST /v1/spaces/{id}/posts` and
 `POST /v1/posts/{id}/comments` take an `Idempotency-Key` header (1 to 255
@@ -628,7 +629,7 @@ POST /v1/integrations
   do the same for every token and hook (server admins and admin keys).
 - Tokens and hooks are made only by a person's own session: never with an
   admin key, a connector's or integration's device, or over `/mcp`.
-- An integration token reaches `/v1/integration`, `/v1/files/uploads…`,
+- An integration token reaches `/v1/integration…`, `/v1/files/uploads…`,
   the REST writes and `GET /v1/posts/{id}` only; anything else, `/mcp`
   included, is `403`. Each token, connector or hook may write 60 times a
   minute (`429` with `Retry-After`).
@@ -660,6 +661,8 @@ POST /v1/posts/p_…/tasks     {"title": "Pay Kim", "owner": "aiko", "due": 1797
 
 POST /v1/spaces/s_…/tasks    {"title": "Renew the domain", "body": "From Butter", "due": 1797800000000}
 → {"task": "t_…", "post": "p_…", "event": "e_…", "link": "blastfurnace://post/p_…", "via": "Butter"}
+
+POST /v1/tasks/t_…/status    {"status": "done"}   (todo, doing, done or cancelled)
 
 GET /v1/integration
 → {"id": "it_…", "kind": "integration", "integration": "Butter", "account": "a_…", "handle": "aiko", "name": "Aiko",
@@ -746,6 +749,76 @@ Client actions: `integration_tokens {all?}`, `integration_token_create
 `space_hook_create {space, name, kind}`, `space_hook_delete {id}`.
 `integration_token_create` and `space_hook_create` are person-only: never
 offered over MCP.
+
+### Hearing what happens (`integrations.events`)
+
+The way out that goes with the REST writes, for automation services such
+as n8n and Zapier. An integration token with the `events` scope hears of
+new activity in its spaces: at an address it subscribes, or by asking.
+A connector's token can't.
+
+| Event | When |
+|---|---|
+| `post` | a new post |
+| `comment` | a new reply |
+| `task` | a new task |
+| `task_done` | a task set to `done` (not one closed by the rules for subtasks) |
+| `post_resolved` | a post marked resolved |
+| `reaction` | a reaction added to a post or reply |
+| `form_submitted` | a form answered |
+| `list_item` | a list item added or changed |
+
+```json
+POST /v1/integration/subscriptions   Authorization: Bearer bfit_…
+{"url": "https://n8n.example.com/webhook/…", "events": ["post", "task_done"], "space": "s_…"}
+→ {"id": "is_…", "secret": "…", "events": ["post", "task_done"], "space": "s_…"}
+```
+
+Without `space`, every space of the token. The secret is shown once.
+`GET /v1/integration/subscriptions` lists the token's own, and
+`GET` or `DELETE /v1/integration/subscriptions/{id}` reads or ends one;
+they name the address's host, never the whole address. The token's row in
+`GET /v1/integrations` carries the same list as `subscriptions`. A token
+may have 50.
+
+Each event is POSTed as JSON, signed like an app's webhook:
+`X-Blastfurnace-Timestamp` (seconds) and `X-Blastfurnace-Signature:
+sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>`.
+
+```json
+{"id": "e_…", "type": "post", "at": 1798302645161, "subscription": "is_…",
+ "space": {"id": "s_…", "name": "Studio"},
+ "author": {"id": "a_…", "handle": "aiko", "name": "Aiko Tanaka", "agent": false},
+ "post": {"id": "p_…", "title": "Kiln is hot", "body": "1200 degrees", "type": "discussion", "state": "open",
+          "author": {"id": "a_…", "handle": "aiko", "name": "Aiko Tanaka", "agent": false},
+          "link": "blastfurnace://post/p_…"}}
+```
+
+There is also `comment {id, body, parent}`, `task {id, title, status,
+owner, due, priority, labels}`, `emoji`, or `list {id, name}` with `item
+{id, values}`, depending on the type. `id` is the same when a delivery is
+repeated, so use it to drop repeats.
+
+- Events arrive in order. A delivery that fails is tried again, up to 8
+  times; then the subscription stops (`stopped_at`, `error`). Answer `410`
+  to end it. At most 1,000 may wait for one address.
+- Addresses follow the rules for every webhook: `https://` on the public
+  internet, or what an admin lists in `outbound_lan_allow`.
+
+**Asking instead**, for a receiver the server can't reach:
+
+```json
+GET /v1/integration/events?events=post,task&space=s_…&after=<next>&limit=50
+→ {"events": […], "next": "1234.5", "more": false}
+```
+
+Keep `next` and send it as `after` the next time; `more` says to ask again
+at once. Without `after`, the last few events and where to go on from.
+
+A token never hears of what it wrote itself (so an automation can't set
+itself off), of an encrypted space, or of a space its maker has left or is
+only a guest in. Something deleted before it was sent is not sent.
+Subscribing is in the audit log (`integration_subscribed`).
 
 ### Dash0 alerts (`space_hooks.dash0`)
 

@@ -163,6 +163,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     crate::connect::upgrade(s)?;
     crate::outside::upgrade(s)?;
     s.conn().execute_batch(crate::integrations::SCHEMA)?;
+    s.conn().execute_batch(crate::integration_events::SCHEMA)?;
     s.conn().execute_batch(crate::hook_dash0::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
     s.conn().execute_batch(crate::meetings::SCHEMA)?;

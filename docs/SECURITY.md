@@ -397,14 +397,26 @@ Inside a server it is refused and not listed.
 An integration token (`bfit_…`) is made by a person in an app, never by
 an admin key, a connector, another integration or an agent over `/mcp`.
 It is shown once and stored as a SHA-256 hash; it names its spaces and
-scopes (`post`, `comment`, `task`, `upload`, `read`), may expire, and is
+scopes (`post`, `comment`, `task`, `upload`, `read`, `events`), may expire, and is
 revoked by its maker, by an admin of a space it names, or by a server
 admin, which signs its device out at once. Every space must be one its
 maker is in (not as a guest), and a space admin can keep tokens to space
 admins. A token reaches only the upload routes, the REST writes, its own
-`/v1/integration` and (with `read`) `GET /v1/posts/{id}`; anything else,
+`/v1/integration`, (with `read`) `GET /v1/posts/{id}` and (with `events`)
+the events and subscriptions under `/v1/integration`; anything else,
 `/mcp` included, is 403. Each token, connector and hook may write 60 times
 a minute. Making, revoking and policy changes are audited.
+
+The `events` scope sends what is written in the token's spaces to an
+address outside the server, so give it only to services you trust with
+those spaces. It covers only spaces the maker is a full member of when an
+event is sent, never encrypted ones; revoking the token ends its
+subscriptions at once. Deliveries are signed, and go only where webhooks
+may ([RUNNING.md](RUNNING.md#webhooks-to-your-own-network)). Lists show an
+address's host only, since the rest of a webhook address is often a
+secret. What waits to be sent is kept as pointers: a post deleted before
+then isn't sent. The maker, space admins and server admins see where a
+token sends events.
 
 Like a connector's, an integration's device key is held by the server,
 in a per-integration library encrypted with a random key kept in the
