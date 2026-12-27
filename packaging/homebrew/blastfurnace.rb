@@ -10,8 +10,8 @@
 class Blastfurnace < Formula
   desc "Open protocol and server for team posts, tasks and agents"
   homepage "https://github.com/richardnorthcott/blastfurnace"
-  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v1.0.3.tar.gz"
-  sha256 "c723849777234a048ddbae2a5ce909f09909b4ab029f6b66af3d6c604235c275"
+  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v1.0.4.tar.gz"
+  sha256 "3fc3e45387c1110d7c102970f19f24393a354acaf422e62202db52bd29318b93"
   license all_of: ["AGPL-3.0-or-later", "GPL-3.0-or-later"]
   head "https://github.com/richardnorthcott/blastfurnace.git", branch: "main"
 
@@ -23,8 +23,8 @@ class Blastfurnace < Formula
   end
 
   resource "web" do
-    url "https://github.com/richardnorthcott/blastfurnace/releases/download/v1.0.3/blastfurnace-web-v1.0.3.wasm"
-    sha256 "55b639235e9c0978890aee5f9756593acefabae9bcf6b8b7d3f04c7608e47d3c"
+    url "https://github.com/richardnorthcott/blastfurnace/releases/download/v1.0.4/blastfurnace-web-v1.0.4.wasm"
+    sha256 "ff8393b03996585b9602964ef5f6505c65d5f4c842f63edde6660b24558dcd91"
   end
 
   def install
@@ -34,6 +34,9 @@ class Blastfurnace < Formula
     if resources.any? { |r| r.name == "web" }
       resource("web").stage { (pkgshare/"web").install Dir["*.wasm"].first => "blastfurnace.wasm" }
     end
+    # Carriers for networks other than the internet (off until an admin turns
+    # one on). The server finds them in share/blastfurnace/carriers.
+    (pkgshare/"carriers").install Dir["integrations/carriers/*"] if File.directory?("integrations/carriers")
   end
 
   def caveats
@@ -61,6 +64,13 @@ class Blastfurnace < Formula
 
       The token is also in the log: #{var}/log/blastfurnace.log
       Tailscale and other listeners start by themselves once setup is done.
+
+      Shared spaces without the internet over Reticulum (off by default) use
+      the Reticulum you install yourself, which Homebrew doesn't:
+        pipx install rns      (or: python3 -m pip install --user rns)
+      The server finds it beside the rnsd command; to name a Python, add
+      BLASTFURNACE_PYTHON to the service's environment. See
+        #{opt_pkgshare}/carriers/reticulum/README.md
     EOS
   end
 
