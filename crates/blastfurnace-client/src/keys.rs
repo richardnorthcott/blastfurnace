@@ -520,7 +520,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 r["url"].as_str().context("invalid: url is required")?,
             )?;
             ensure!(
-                l.server.trim_end_matches('/') == sess.server.trim_end_matches('/'),
+                c.same_server(&sess, &l.server),
                 "invalid: that person is on another server ({})",
                 l.server
             );

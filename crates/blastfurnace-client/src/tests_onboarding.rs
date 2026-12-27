@@ -18,7 +18,7 @@ const PW: &str = "correct horse battery";
 
 pub(crate) struct Srv {
     pub(crate) url: String,
-    srv: Arc<blastfurnace_server::Server>,
+    pub(crate) srv: Arc<blastfurnace_server::Server>,
     _dir: tempfile::TempDir,
     dir: tempfile::TempDir,
 }

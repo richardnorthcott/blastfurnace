@@ -27,13 +27,15 @@ pub(crate) fn patient(limit: Duration) -> Duration {
 
 impl Client {
     pub(crate) fn url(&self, server: &str, path: &str) -> String {
-        format!("{server}{path}")
+        format!("{}{path}", self.way(server))
     }
 
     pub(crate) fn send(&self, rb: reqwest::blocking::RequestBuilder) -> Result<Value> {
         let resp = rb.send().map_err(|e| {
             if e.is_timeout() || e.is_connect() {
-                anyhow!("offline: can't reach the server")
+                anyhow!(crate::reach::unreachable(
+                    e.url().map_or("", |u| u.as_str())
+                ))
             } else {
                 anyhow!("offline: {e}")
             }
@@ -837,6 +839,20 @@ impl Client {
     }
 
     fn sync_locked(&self, wait: u64) -> Result<Value> {
+        let sess = self.require_session()?;
+        self.resume_way(&sess);
+        self.return_way(&sess);
+        match self.sync_once(wait) {
+            // The address it signed in at doesn't answer here (away from the
+            // tailnet, say): go on by another the server has.
+            Err(e) if e.to_string().starts_with("offline") && self.switch_way(&sess) => {
+                self.sync_once(wait)
+            }
+            r => r,
+        }
+    }
+
+    fn sync_once(&self, wait: u64) -> Result<Value> {
         if let Err(e) = self.rotate_if_due() {
             if e.to_string().starts_with("signed_out:") {
                 return Err(e);
@@ -897,6 +913,7 @@ impl Client {
                         caps_changed = true;
                     }
                 }
+                self.refresh_ways_if_due(&sess);
                 let entries = r["entries"].as_array().map_or(&[][..], Vec::as_slice);
                 applied += self.apply_entries(&sess, entries, true, &mut notes)?;
                 let next = r["next"].as_i64().unwrap_or(cursor);

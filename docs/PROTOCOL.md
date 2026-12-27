@@ -36,6 +36,7 @@ Where each section of this file went:
   - [HTTP API](protocol/basics.md#http-api)
   - [Profile pictures (`avatars`)](protocol/basics.md#profile-pictures-avatars)
   - [Discovery](protocol/basics.md#discovery)
+  - [Ways to the server (`reach`)](protocol/basics.md#ways-to-the-server-reach)
   - [Anchoring](protocol/basics.md#anchoring)
 - [The Bellows, reminders and the team calendar](protocol/bellows.md)
   - [The Bellows (`bellows`, `bellows.digest`, `bellows.when_build`, `reminders`)](protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders)

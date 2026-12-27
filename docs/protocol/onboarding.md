@@ -141,6 +141,12 @@ control characters, and goes through the prompt firewall's redaction. The
 text is deleted from the outbox once the mail has gone. A sender may mail
 500 people a day, a server 2,000.
 
+With `via` (`auto`, `public` or `tailscale`, feature `reach`) the links lead
+to one of the server's [addresses](basics.md#ways-to-the-server-reach).
+`auto`, the default, is the public one, or the tailnet's when the public one
+only works on the server's own machine. The answer's `needs` is `tailscale`
+when the links open only on the tailnet; the mail then says so first.
+
 Client actions: `invites_send`, `invite_link`, `invites`, `invite_revoke`,
 `invite_accept {url | server + code | invite, handle?, name?, password?}`
 (makes the account when signed out; takes a community's join link too).
@@ -154,6 +160,7 @@ makes its own key; **no private key is ever sent**.
    **commitment**. It shows a code (10 characters without 0, 1, I and O;
    once, 5 minutes) and the same as a QR code:
    `blastfurnace://pair?server=<address>&code=<code>&k=<its device id>`.
+   The address is its own, or the one asked for (`pair_start {via}`).
 2. The new device takes the code with its own public key. It gets the old
    device's public key (which must have the id `k`, if it scanned) and the
    commitment, and only then sends its own nonce *Nb*.

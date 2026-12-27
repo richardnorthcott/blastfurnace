@@ -17,7 +17,7 @@
 use crate::{auth, blocking, db, ApiResult, Shared};
 use anyhow::{ensure, Context, Result};
 use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Form, Json, Router};
@@ -166,8 +166,8 @@ pub(crate) fn self_url(srv: &crate::Server) -> String {
 
 // MARK: discovery
 
-async fn resource_meta(State(srv): State<Shared>) -> Json<Value> {
-    let b = base(&srv);
+async fn resource_meta(State(srv): State<Shared>, h: HeaderMap, uri: Uri) -> Json<Value> {
+    let b = crate::reach::base_for(&srv, &h, &uri);
     Json(json!({
         "resource": format!("{b}/mcp"),
         "authorization_servers": [b],
@@ -176,8 +176,8 @@ async fn resource_meta(State(srv): State<Shared>) -> Json<Value> {
     }))
 }
 
-async fn auth_meta(State(srv): State<Shared>) -> Json<Value> {
-    let b = base(&srv);
+async fn auth_meta(State(srv): State<Shared>, h: HeaderMap, uri: Uri) -> Json<Value> {
+    let b = crate::reach::base_for(&srv, &h, &uri);
     Json(json!({
         "issuer": b,
         "authorization_endpoint": format!("{b}/oauth/authorize"),
@@ -795,8 +795,11 @@ pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Resu
 
 // MARK: /mcp
 
-fn unauthorized(srv: &crate::Server) -> Response {
-    let meta = format!("{}/.well-known/oauth-protected-resource", base(srv));
+fn unauthorized(srv: &crate::Server, h: &HeaderMap, uri: &Uri) -> Response {
+    let meta = format!(
+        "{}/.well-known/oauth-protected-resource",
+        crate::reach::base_for(srv, h, uri)
+    );
     (
         StatusCode::UNAUTHORIZED,
         [(
@@ -843,14 +846,14 @@ fn client_for(srv: &crate::Server, s: &Store, id: &str) -> Result<Arc<Client>> {
     Ok(c)
 }
 
-async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Response {
+async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, uri: Uri, body: String) -> Response {
     let Some(tok) = h
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_string)
     else {
-        return unauthorized(&srv);
+        return unauthorized(&srv, &h, &uri);
     };
     // An outside agent's own token: it acts as its bot (`apps::mcp_access`).
     let agent = tok
@@ -884,7 +887,7 @@ async fn mcp_post(State(srv): State<Shared>, h: HeaderMap, body: String) -> Resp
     .await;
     let (client, access) = match found {
         Ok(Some(x)) => x,
-        Ok(None) => return unauthorized(&srv),
+        Ok(None) => return unauthorized(&srv, &h, &uri),
         Err(e) => {
             let code = match e.0 {
                 StatusCode::TOO_MANY_REQUESTS => e.0,

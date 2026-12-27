@@ -45,6 +45,7 @@ mod net;
 mod newer;
 mod onboarding;
 mod projects;
+mod reach;
 mod readsync;
 pub mod sandbox;
 pub mod search;
@@ -200,6 +201,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("portfolios", 1),
     ("posts", 1),
     ("quotas", 1),
+    ("reach", 1),
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
@@ -280,6 +282,8 @@ pub struct Client {
     store: Mutex<Store>,
     sync_lock: Mutex<()>,
     http: reqwest::blocking::Client,
+    /// The way requests take when it isn't the session's own address.
+    pub(crate) route: Mutex<Option<reach::Route>>,
     /// Set for one call when the person has seen the firewall's warning and
     /// chosen to send anyway (warn mode only).
     pub(crate) allow_secrets: Mutex<bool>,
@@ -377,6 +381,7 @@ impl Client {
             mls: Mutex::new(None),
             good_leaves: Default::default(),
             machine_asks: Default::default(),
+            route: Default::default(),
             secrets: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -801,6 +806,8 @@ mod tests_parity2;
 mod tests_prheat;
 #[cfg(test)]
 mod tests_projects;
+#[cfg(test)]
+mod tests_reach;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]

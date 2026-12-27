@@ -80,6 +80,7 @@ pub mod perms;
 pub mod portfolios;
 pub mod quotas;
 pub mod radicle;
+pub mod reach;
 pub mod readstate;
 pub mod roles;
 pub mod routing;
@@ -177,6 +178,8 @@ pub struct Server {
     pub(crate) voice: voice::Live,
     /// The dashboard's links, sessions and remembered measurements.
     pub(crate) dash: dashboard::Live,
+    /// How the server stands on its Tailscale network.
+    pub(crate) tailnet: Mutex<reach::Tailnet>,
     /// Whether the server has its first admin (`setup`).
     setup: watch::Sender<bool>,
 }
@@ -207,6 +210,7 @@ impl Server {
             self_url: Mutex::new(None),
             voice: voice::Live::default(),
             dash: dashboard::Live::default(),
+            tailnet: Mutex::default(),
             setup,
         }))
     }
@@ -496,6 +500,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(routing::routes())
+        .merge(reach::routes())
         .merge(forms::routes())
         .merge(files::routes())
         .merge(attachments::routes())
@@ -737,6 +742,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("portfolios", 1),
     ("posts", 1),
     ("quotas", 1),
+    ("reach", 1),
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
@@ -2401,7 +2407,7 @@ pub type Listener = (tokio::net::TcpListener, Option<Arc<rustls::ServerConfig>>)
 /// Listeners that wait for setup, made once it's done (see `setup`).
 pub type Later = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Listener>> + Send>>;
 
-type Stop = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+pub(crate) type Stop = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
 fn on_ctrl_c() -> Stop {
     Box::pin(async {
@@ -2528,7 +2534,7 @@ pub async fn serve_staged(
 }
 
 /// Serves one listener until `stop`.
-async fn serve_one(
+pub(crate) async fn serve_one(
     app: Router,
     listener: tokio::net::TcpListener,
     tls: Option<Arc<rustls::ServerConfig>>,

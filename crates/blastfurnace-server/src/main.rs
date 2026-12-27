@@ -479,15 +479,6 @@ fn read_password() -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
-/// The Tailscale listener: address, name, TLS, the CLI and the live certificate.
-type Tailnet = (
-    std::net::SocketAddr,
-    String,
-    std::sync::Arc<rustls::ServerConfig>,
-    blastfurnace_server::tailscale::Api,
-    std::sync::Arc<blastfurnace_server::tls::Reloading>,
-);
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let at = At {
@@ -692,50 +683,51 @@ fn main() -> Result<()> {
 
             // Tailscale: HTTPS on the tailnet address with Tailscale's certificate.
             let ts_port = tailscale_port.unwrap_or(addr.port());
-            let mut ts: Option<Tailnet> = None;
-            if tailscale != "off" {
-                let want = tailscale == "on";
-                ensure!(
-                    matches!(tailscale.as_str(), "auto" | "on"),
-                    "--tailscale is auto, on or off"
+            ensure!(
+                matches!(tailscale.as_str(), "auto" | "on" | "off"),
+                "--tailscale is auto, on or off"
+            );
+            let ts_options = blastfurnace_server::tailscale::Options {
+                port: ts_port,
+                dir: tls_dir.clone(),
+                pq_only,
+            };
+            let ts_wanted = tailscale == "on";
+            let ts = if tailscale == "off" {
+                None
+            } else if addr.ip().is_unspecified() && addr.port() == ts_port {
+                let e = format!(
+                    "--listen {addr} already covers the Tailscale address; give --tailscale-port"
                 );
-                let r = (|| -> Result<_> {
-                    use blastfurnace_server::tailscale as t;
-                    let cli = t::find().context("Tailscale isn't installed")?;
-                    let node = t::status(&cli)?;
-                    ensure!(node.certs, "HTTPS certificates are off for this tailnet (turn them on in Tailscale's admin console, DNS page)");
-                    ensure!(!addr.ip().is_unspecified() || addr.port() != ts_port, "--listen {addr} already covers the Tailscale address; give --tailscale-port");
-                    let (cert, key) = t::fetch_cert(&cli, &node.dns, &tls_dir)?;
-                    let (cfg, live) =
-                        blastfurnace_server::tls::config_reloading(&cert, &key, pq_only)?;
-                    Ok((
-                        std::net::SocketAddr::new(node.ip, ts_port),
-                        node.dns,
-                        cfg,
-                        cli,
-                        live,
-                    ))
-                })();
-                match r {
-                    Ok(v) => ts = Some(v),
-                    Err(e) if want => return Err(e.context("--tailscale on")),
-                    Err(e) => {
-                        blastfurnace_server::admin::set_status(
-                            "tailscale",
-                            serde_json::json!({"on": false, "wanted": false, "detail": format!("not serving: {e:#}")}),
-                        );
-                        blastfurnace_server::report!("Not serving on Tailscale: {e:#}")
-                    }
-                }
+                ensure!(!ts_wanted, "--tailscale on: {e}");
+                blastfurnace_server::report!("Not serving on Tailscale: {e}");
+                None
             } else {
+                let r = blastfurnace_server::tailscale::ready(&ts_options);
+                if let (Err(w), true) = (&r, ts_wanted) {
+                    bail!("--tailscale on: {}", w.detail);
+                }
+                Some(r)
+            };
+            if ts.is_none() {
                 blastfurnace_server::admin::set_status(
                     "tailscale",
                     serde_json::json!({"on": false, "detail": "off"}),
                 );
             }
-            let public_url = public_url.unwrap_or_else(|| match (&https_addr, &ts) {
+            // The name on the tailnet, or the last one while Tailscale is
+            // still starting (a machine that just booted).
+            let ts_name = match &ts {
+                Some(Ok(r)) => Some(r.node.dns.clone()),
+                Some(Err(w)) if matches!(w.state, "not_connected" | "failed") => {
+                    let store = open(&at)?;
+                    blastfurnace_server::tailscale::last_name(&store)
+                }
+                _ => None,
+            };
+            let public_url = public_url.unwrap_or_else(|| match (&https_addr, &ts_name) {
                 (Some(a), _) => format!("https://{a}"),
-                (None, Some((_, dns, ..))) => format!("https://{dns}:{ts_port}"),
+                (None, Some(dns)) => blastfurnace_server::tailscale::url(dns, ts_port),
                 _ => format!("{scheme}://{addr}"),
             });
             let store = open(&at)?;
@@ -783,10 +775,7 @@ fn main() -> Result<()> {
             } else {
                 ", post-quantum TLS preferred"
             };
-            let mut certs: Vec<String> = tls_cert.iter().map(|p| p.display().to_string()).collect();
-            if ts.is_some() {
-                certs.push(tls_dir.join("tailscale.crt").display().to_string());
-            }
+            let certs: Vec<String> = tls_cert.iter().map(|p| p.display().to_string()).collect();
             blastfurnace_server::admin::set_status("certs", serde_json::json!(certs));
             blastfurnace_server::setup::announce(&srv)?;
             let pending = srv.setup_needed();
@@ -866,24 +855,19 @@ fn main() -> Result<()> {
                             Err(e) => report!("Not serving on https://{a}: {e}"),
                         }
                     }
-                    if let Some((a, dns, cfg, ts_cli, live)) = ts {
-                        match tokio::net::TcpListener::bind(a).await {
-                            Ok(l) => {
-                                out.push((l, Some(cfg)));
-                                report!("Also on your tailnet at https://{dns}:{}{pq}", a.port());
-                                shown.push(format!("https://{dns}:{}", a.port()));
-                                blastfurnace_server::admin::set_status("tailscale", serde_json::json!({"on": true, "detail": format!("https://{dns}:{}", a.port())}));
-                                blastfurnace_server::tailscale::spawn_renewal(
-                                    ts_cli, dns, tls_dir, live,
-                                );
-                            }
-                            Err(e) => {
-                                blastfurnace_server::admin::set_status("tailscale", serde_json::json!({"on": false, "wanted": true, "detail": format!("{a}: {e}")}));
-                                report!("Not serving on Tailscale ({a}): {e}")
-                            }
-                        }
-                    }
                     blastfurnace_server::admin::set_status("listeners", serde_json::json!(shown));
+                    match ts {
+                        Some(first) => blastfurnace_server::tailscale::spawn(
+                            s2.clone(),
+                            ts_options,
+                            first,
+                            ts_wanted,
+                        ),
+                        None => s2.set_tailnet(blastfurnace_server::reach::Tailnet {
+                            state: "off".into(),
+                            ..Default::default()
+                        }),
+                    }
                     // Announce on the local network, on the port of the public URL.
                     if no_bonjour {
                         blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": false, "detail": "off"}));

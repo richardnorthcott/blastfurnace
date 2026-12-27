@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 212 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 213 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -69,7 +69,7 @@ do what the connection may not do itself.
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 72 |
-| `account` | Sign in or out, change devices and invite people | denied | 41 |
+| `account` | Sign in or out, change devices and invite people | denied | 42 |
 | `person` | Answer in a person's place | denied | 44 |
 <!-- generated:mcp-capabilities end -->
 
@@ -428,7 +428,8 @@ don't edit by hand.
 | `ai_complete` | `{prompt, system?, space?}` | one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model} |  |  | no | yes |
 | `connectors` |  | Claude, ChatGPT and other MCP connectors signed in as you through &lt;server>/mcp: [{id, space?, name, device, live, created_at, last_used, grants: [what you gave it beyond the defaults]}] |  | read-only | yes | yes |
 | `connector_permissions` |  | What a connector always has, what you can give it and what it never gets -> {always, grantable, never: [{name, words}]} |  | read-only | no | yes |
-| `connector_url` | `{space?}` | the address to add as a connector in Claude or ChatGPT (one workspace with space) |  | read-only | yes | yes |
+| `connector_url` | `{space?, via?: auto\|public\|tailscale}` | the address to add as a connector in Claude or ChatGPT (one workspace with space) -> {url, needs}. needs is tailscale when only something on the server's Tailscale network can use it: an agent on one of your machines, never one that runs in its maker's cloud |  | read-only | yes | yes |
+| `reach` | `{}` | the addresses this server answers at and the way this device takes -> {ways: [{via: public\|tailscale, url, scope: internet\|local_network\|tailscale\|this_machine}], default, use: auto\|public\|tailscale, now: {url, via}, fresh, tailscale: {on, state: on\|off\|not_installed\|not_connected\|no_name\|no_certificates\|failed, detail?, fix?}}; detail and fix are for server admins |  | read-only | no | yes |
 | `integration_tokens` | `{all?}` | integration tokens (bfit_…) for apps such as Butter: yours and those naming spaces you're an admin of; all: true lists every token and space hook on the server (server admins): [{id, kind, name, account, handle, spaces, scopes, device, created_at, expires_at, last_used, revoked}] |  | read-only | no | yes |
 | `integration_policy` | `{space, who?: members\|admins}` | who may make integration tokens for the space, and the tokens and hooks that name it (space admins) | `manage_space` |  | yes | yes |
 | `space_hooks` | `{space}` | the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}] |  | read-only | yes | yes |
@@ -637,24 +638,25 @@ A `tools/call` for one answers "no tool called …".
 `outside_agent_add`, `outside_agent_update`, `pair_approve`,
 `pair_claim`, `pair_reject`, `pair_start`, `pair_status`,
 `passkey_options`, `passkey_register`, `passkey_register_options`,
-`passkey_remove`, `passkeys`, `quota_set`, `reauthenticate`, `register`,
-`remove_forge`, `revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
-`run_permission`, `sandbox_connect`, `sandbox_disconnect`,
-`sandbox_update`, `scim_token_create`, `scim_token_remove`,
-`scim_tokens`, `secret_answer`, `secret_decline`, `secret_request`,
-`secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
-`server_ai_models`, `server_emoji_add`, `set_admin_anchor`,
-`set_admin_settings`, `set_channel_adapter`, `set_firewall`,
-`set_maester`, `set_server_ai`, `sign_in`, `sign_out`, `signoff_answer`,
-`signoff_change`, `signup_settings`, `skill_pull`, `skills_sync`,
-`slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
-`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
-`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
-`t3_sign_in`, `teams_confirm`, `teams_connect`, `teams_disconnect`,
-`teams_link_me`, `teams_manifest`, `teams_people`, `terminal_allow`,
-`terminal_close`, `terminal_devices`, `terminal_open`, `terminal_read`,
-`terminal_resize`, `terminal_revoke`, `terminal_write`, `terminals`,
-`tool_projects`, `tool_update`, `unlock`, `verify_clear`,
-`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
+`passkey_remove`, `passkeys`, `quota_set`, `reach_use`,
+`reauthenticate`, `register`, `remove_forge`, `revoke_admin_key`,
+`revoke_device`, `rotate_admin_key`, `run_permission`,
+`sandbox_connect`, `sandbox_disconnect`, `sandbox_update`,
+`scim_token_create`, `scim_token_remove`, `scim_tokens`,
+`secret_answer`, `secret_decline`, `secret_request`, `secret_requests`,
+`secret_status`, `self_serve_policy`, `server_ai`, `server_ai_models`,
+`server_emoji_add`, `set_admin_anchor`, `set_admin_settings`,
+`set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
+`sign_in`, `sign_out`, `signoff_answer`, `signoff_change`,
+`signup_settings`, `skill_pull`, `skills_sync`, `slack_confirm`,
+`slack_connect`, `slack_disconnect`, `slack_link_me`, `slack_people`,
+`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
+`sso_providers`, `sso_settings`, `sso_start`, `t3_sign_in`,
+`teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
+`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
+`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
+`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
+`tool_update`, `unlock`, `verify_clear`, `verify_confirm`,
+`verify_scan`, `voice_settings`, `weld_accept`, `weld_decline`,
+`weld_gateway`, `weld_requests` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

@@ -387,8 +387,7 @@ fn urlenc(t: &str) -> String {
 }
 
 /// The web page that opens the app, and the app's own link.
-fn links(srv: &crate::Server, code: &str) -> (String, String) {
-    let base = srv.config.public_url.trim_end_matches('/');
+fn links(base: &str, code: &str) -> (String, String) {
     (
         format!("{base}/join/{code}"),
         format!(
@@ -398,6 +397,16 @@ fn links(srv: &crate::Server, code: &str) -> (String, String) {
         ),
     )
 }
+
+/// What someone needs before a link to `base` opens for them.
+fn needs(base: &str) -> Option<&'static str> {
+    (crate::reach::scope(base) == "tailscale").then_some("tailscale")
+}
+
+const TAILSCALE_FIRST: &str =
+    "This server is on a private Tailscale network. Before you open the link, \
+     install Tailscale (https://tailscale.com/download) and connect to the network \
+     you were added to. If you weren't added to one yet, ask whoever invited you.";
 
 /// One line, without control characters (a name going into a mail).
 fn line(t: &str, n: usize) -> String {
@@ -562,6 +571,9 @@ pub struct SendB {
     note: Option<String>,
     #[serde(default)]
     days: Option<i64>,
+    /// The address the links lead to: `auto`, `public` or `tailscale`.
+    #[serde(default)]
+    via: Option<String>,
 }
 
 fn unique(v: &[String]) -> Vec<String> {
@@ -584,6 +596,7 @@ fn letter(
     link: &str,
     stop: &str,
     days: i64,
+    needs: Option<&str>,
 ) -> Result<String> {
     let mut names = vec![];
     for sp in spaces {
@@ -599,6 +612,9 @@ fn letter(
     }
     if !note.is_empty() {
         t.push_str(&format!("\nTheir note:\n{note}\n"));
+    }
+    if needs == Some("tailscale") {
+        t.push_str(&format!("\n{TAILSCALE_FIRST}\n"));
     }
     t.push_str(&format!(
         "\nOpen this link to join. It works once, for {days} days:\n\n{link}\n\n\
@@ -616,6 +632,7 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
         "invalid: invite at most {PER_CALL} people at a time"
     );
     let spaces = unique(&b.spaces);
+    let base = crate::reach::base(srv, b.via.as_deref())?;
     let role = b.role.as_deref().unwrap_or("member");
     check(srv, s, by, &spaces, role, false)?;
     let days = b.days.unwrap_or(14);
@@ -687,7 +704,7 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
                 uses: 1,
             },
         )?;
-        let (link, app_link) = links(srv, &code);
+        let (link, app_link) = links(&base, &code);
         let state = if !can_mail {
             "link"
         } else if suppressed(s, &email)?.is_some() {
@@ -696,8 +713,18 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
             "limited"
         } else {
             let mid = new_id("mo");
-            let stop = stop_url(&srv.config.public_url, s, &mid, &email)?;
-            let text = letter(s, &server, &who, &spaces, &note, &link, &stop, days)?;
+            let stop = stop_url(&base, s, &mid, &email)?;
+            let text = letter(
+                s,
+                &server,
+                &who,
+                &spaces,
+                &note,
+                &link,
+                &stop,
+                days,
+                needs(&base),
+            )?;
             crate::mail::queue_server(
                 srv,
                 s,
@@ -731,7 +758,7 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
         ),
     )?;
     tx.commit()?;
-    Ok(json!({"people": out, "queued": queued, "mail": can_mail}))
+    Ok(json!({"people": out, "queued": queued, "mail": can_mail, "needs": needs(&base)}))
 }
 
 /// Ends an invite, and its mail if that hasn't gone yet.
@@ -758,11 +785,15 @@ pub struct LinkB {
     days: Option<i64>,
     #[serde(default)]
     uses: Option<i64>,
+    /// The address the link leads to: `auto`, `public` or `tailscale`.
+    #[serde(default)]
+    via: Option<String>,
 }
 
 /// `invite_link`: a link for anyone it is given to.
 fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Value> {
     let spaces = unique(&b.spaces);
+    let base = crate::reach::base(srv, b.via.as_deref())?;
     let role = b.role.as_deref().unwrap_or("member");
     let (days, uses) = (b.days.unwrap_or(7), b.uses.unwrap_or(1));
     ensure!((1..=30).contains(&days), "invalid: days is 1 to 30");
@@ -795,10 +826,10 @@ fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Valu
         "invite_created",
         &format!("{id} uses {uses} days {days} spaces {}", spaces.join(",")),
     )?;
-    let (link, app_link) = links(srv, &code);
+    let (link, app_link) = links(&base, &code);
     Ok(
         json!({"invite": id, "link": link, "app_link": app_link, "spaces": spaces,
-        "role": role, "uses": uses, "expires_at": until}),
+        "role": role, "uses": uses, "expires_at": until, "needs": needs(&base)}),
     )
 }
 
@@ -872,7 +903,7 @@ fn revoke(s: &Store, me: &str, id: &str) -> Result<()> {
 }
 
 /// What an invite link leads to, for whoever holds it.
-pub fn info(srv: &crate::Server, s: &Store, code: &str) -> Result<Option<Value>> {
+pub fn info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Option<Value>> {
     let Some(i) = by_code(s, code)? else {
         return Ok(None);
     };
@@ -882,8 +913,8 @@ pub fn info(srv: &crate::Server, s: &Store, code: &str) -> Result<Option<Value>>
     }
     v["kind"] = json!("invite");
     v["name"] = json!(srv.config.name);
-    v["server"] = json!(srv.config.public_url);
-    v["app_link"] = json!(links(srv, code).1);
+    v["server"] = json!(base);
+    v["app_link"] = json!(links(base, code).1);
     Ok(Some(v))
 }
 

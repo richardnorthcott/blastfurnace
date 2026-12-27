@@ -521,6 +521,36 @@ company record decides. Servers started with `--no-bonjour` stay quiet.
 the machines on the device's Tailscale network that answer at
 `https://NAME:8640`; a name query includes those whose name matches.
 
+## Ways to the server (`reach`)
+
+A server can answer at a public address and on a Tailscale network.
+`GET /v1/reach` tells someone signed in:
+
+```json
+{"ways": [{"via": "public", "url": "https://chat.example.com", "scope": "internet"},
+          {"via": "tailscale", "url": "https://forge.tail1234.ts.net:8640", "scope": "tailscale"}],
+ "default": "public",
+ "tailscale": {"on": true, "state": "on"}}
+```
+
+`scope` is `internet`, `local_network`, `tailscale` or `this_machine`, as
+far as the address says. A server whose public address is its tailnet one
+lists it once, as `tailscale`. `state` is `on`, `off`, `not_installed`,
+`not_connected`, `no_name`, `no_certificates` or `failed`; server admins
+also get `detail` and, where there is something to do, `fix`. Accounts made
+by a community's join link get the public address alone, and
+`/.well-known/blastfurnace` never names the tailnet.
+
+The session's address stays the one the device signed in at. When it
+doesn't answer, a client may go on by another way only if the server named
+it to this device while signed in, it is `https://`, and the signed company
+record there has the company id this server gave. The client core does this
+by itself, looks every five minutes whether its own address works again,
+and keeps to one way when told to (`reach_use`).
+
+The OAuth metadata for `/mcp` names the address the request came to when
+that is one of these two, and otherwise the public one.
+
 ## Anchoring
 
 Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed

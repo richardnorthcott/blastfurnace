@@ -129,7 +129,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             c.get(&sess, &format!("/v1/invites?all={all}"), T)
         }
         "invite_revoke" => c.delete(&sess, &format!("/v1/invites/{}", enc(s(r, "invite")?))),
-        "pair_start" => pair_start(c, &sess),
+        "pair_start" => pair_start(c, &sess, r["via"].as_str()),
         "pair_approve" => pair_approve(c, &sess, r),
         "pair_reject" => {
             let st = state(c, "old")?;
@@ -342,7 +342,7 @@ fn accept(c: &Client, r: &Value) -> Result<Value> {
         (None, None) => bail!("server is required (or give the invite link as url)"),
     };
     ensure!(
-        sess.as_ref().is_none_or(|x| x.server == at),
+        sess.as_ref().is_none_or(|x| c.same_server(x, &at)),
         "that invite is for another server: {at}"
     );
     let info = c.send(
@@ -417,7 +417,8 @@ fn forget(c: &Client) -> Result<()> {
     c.with_store(|st| st.meta_set(PAIRING, "null"))
 }
 
-fn pair_start(c: &Client, sess: &Session) -> Result<Value> {
+fn pair_start(c: &Client, sess: &Session, via: Option<&str>) -> Result<Value> {
+    let server = crate::reach::address(c, sess, via)?;
     let me = c.device_key()?.public();
     let nonce = pair::nonce();
     let v = c.post(
@@ -434,12 +435,13 @@ fn pair_start(c: &Client, sess: &Session) -> Result<Value> {
     // before anyone compares numbers.
     let url = format!(
         "blastfurnace://pair?server={}&code={}&k={}",
-        enc(&sess.server),
+        enc(&server),
         enc(&pair::clean_code(code)),
         enc(&me.id())
     );
     Ok(
-        json!({"pair": v["pair"], "code": code, "url": url, "server": sess.server,
+        json!({"pair": v["pair"], "code": code, "url": url, "server": server,
+        "needs": crate::reach::on_tailnet(&server).then_some("tailscale"),
         "expires_at": v["expires_at"], "state": "waiting"}),
     )
 }

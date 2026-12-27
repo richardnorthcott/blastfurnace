@@ -80,7 +80,7 @@ pub const ACTIONS: &[Action] = &[
     ("email_start", "{server, email}: mail a sign-in code to an address (server feature signin.email); the same answer whether or not it has an account -> {sent, digits, expires_at}", &[Cap::ManageAccount]),
     ("email_verify", "{server, email, code}: trade the code for a ticket, on the device that asked -> {ticket, expires_at, email, accounts: [{handle, name}], invites: [{id, spaces: [{id, name}], from, role, expires_at}], may_register}. Then sign_in or register with the ticket", &[Cap::ManageAccount]),
     ("git_verify", "{server, host, token}: trade a token of yours for one of the server's Git hosts (server_info.onboarding.git has each one's scopes and token_url) for a ticket; the token is used once and never kept -> {ticket, expires_at, git: {host, login, name}, accounts, invites: [], may_register}", &[Cap::ManageAccount]),
-    ("pair_start", "Let a new device into your account from this one (server feature pairing) -> {pair, code, url (show it as a QR code), server, expires_at, state}; then pair_status and pair_approve", &[Cap::ManageAccount]),
+    ("pair_start", "{via?: auto|public|tailscale}: let a new device into your account from this one (server feature pairing) -> {pair, code, url (show it as a QR code), server, needs, expires_at, state}; then pair_status and pair_approve. needs is tailscale when the new device must be on the server's Tailscale network first", &[Cap::ManageAccount]),
     ("pair_claim", "{url | server + code}: on the new device, signed out: take the code with this device's own key -> {pair, state, account, server, expires_at}; then pair_status until state is done", &[Cap::ManageAccount]),
     ("pair_status", "{wait?}: how the pairing on this device stands, waiting up to wait seconds for a change -> {side: old|new, state: waiting|claimed|answered|ready|approved|done|rejected|expired, number? (123 456: both devices must show the same), device?, account?}. On the new device, done means it is signed in", &[Cap::ManageAccount]),
     ("pair_approve", "{number}: let the new device in, with the number a person compared on both screens; signed by this device", &[Cap::ManageAccount]),
@@ -502,7 +502,9 @@ pub const ACTIONS: &[Action] = &[
     ("connector_permissions", "What a connector always has, what you can give it and what it never gets -> {always, grantable, never: [{name, words}]}", &[Cap::ReadMessages]),
     ("connector_grants", "{connector, grants: [names]}: what a connector may do beyond reading, posting, notes and reporting its own runs; the list replaces what it had, [] takes everything back -> {id, grants}", &[Cap::ManageAccount]),
     ("disconnect_connector", "{connector}: sign a connector out for good (its device too)", &[Cap::ManageCredentials]),
-    ("connector_url", "{space?}: the address to add as a connector in Claude or ChatGPT (one workspace with space)", &[Cap::ReadMessages]),
+    ("connector_url", "{space?, via?: auto|public|tailscale}: the address to add as a connector in Claude or ChatGPT (one workspace with space) -> {url, needs}. needs is tailscale when only something on the server's Tailscale network can use it: an agent on one of your machines, never one that runs in its maker's cloud", &[Cap::ReadMessages]),
+    ("reach", "{}: the addresses this server answers at and the way this device takes -> {ways: [{via: public|tailscale, url, scope: internet|local_network|tailscale|this_machine}], default, use: auto|public|tailscale, now: {url, via}, fresh, tailscale: {on, state: on|off|not_installed|not_connected|no_name|no_certificates|failed, detail?, fix?}}; detail and fix are for server admins", &[Cap::ReadMessages]),
+    ("reach_use", "{via: auto|public|tailscale}: the way this device takes to the server. auto (the default) uses the address it signed in at, and another of the server's while that one doesn't answer; the others keep to one -> as reach", &[Cap::ManageAccount]),
     ("integration_tokens", "{all?}: integration tokens (bfit_…) for apps such as Butter: yours and those naming spaces you're an admin of; all: true lists every token and space hook on the server (server admins): [{id, kind, name, account, handle, spaces, scopes, device, created_at, expires_at, last_used, revoked}]", &[Cap::ReadMessages]),
     ("integration_token_create", "{name, spaces, scopes, expires?}: a token an app posts with as you, through a device of its own: spaces a list of space ids, scopes from post, comment, task, upload, read, events (hear what happens in those spaces, for n8n, Zapier and the like; server feature integrations.events), sms (server admins only: texts through POST /v1/channels/sms/messages); expires in ms since 1970. The token is shown once: {token, integration}", &[Cap::ManageCredentials]),
     ("integration_token_rotate", "{id}: a new token in place of an integration token (yours, one naming a space you're an admin of, or any as a server admin), lasting the server's automation lifetime; the old one keeps working for the overlap (an hour unless changed). The new token is shown once: {token, integration, old_ends_at}", &[Cap::ManageCredentials]),
@@ -685,8 +687,8 @@ pub const ACTIONS: &[Action] = &[
     ("weld_update", "{link, retention_days?, slack_plan?: free|paid|auto, ai?}: change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once", &[Cap::ManageSpace]),
     ("weld_disconnect", "{link}: end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention", &[Cap::ManageSpace]),
     ("invite", "Make a one-time invite code (server admins)", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
-    ("invites_send", "{people: [{email, name?}], spaces?, role?: guest|member, note?, days?, add_furnace?}: invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued|link|suppressed|limited|invalid, link, app_link, invite, expires_at}], queued, mail}. Anything but queued: hand the link over yourself", &[Cap::ManageAccount]),
-    ("invite_link", "{spaces?, role?: guest|member, days?, uses?, add_furnace?}: an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at}", &[Cap::ManageCredentials, Cap::ManageAccount]),
+    ("invites_send", "{people: [{email, name?}], spaces?, role?: guest|member, note?, days?, via?: auto|public|tailscale, add_furnace?}: invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued|link|suppressed|limited|invalid, link, app_link, invite, expires_at}], queued, mail, needs}. Anything but queued: hand the link over yourself", &[Cap::ManageAccount]),
+    ("invite_link", "{spaces?, role?: guest|member, days?, uses?, via?, add_furnace?}: an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at, needs}; needs is tailscale when the link opens only on the server's Tailscale network", &[Cap::ManageCredentials, Cap::ManageAccount]),
     ("invites", "{all?}: your invites, or everyone's (server admins) -> {invites: [{id, email, name, spaces, role, state: open|queued|sent|failed|bounced|accepted|expired|revoked, uses, max_uses, from, created_at, expires_at}]}", &[Cap::ManageAccount]),
     ("invite_revoke", "{invite}: end an invite; its link stops working and its mail isn't sent if it hasn't gone", &[Cap::ManageAccount]),
     ("invite_accept", "{url | server + code | invite, handle?, name?, password?, ticket?}: use an invite link (or a community's join link, or the id of an invite mailed to your linked address); signed out, makes the account with handle and password first -> {account, handle, name, server, spaces}", &[Cap::ManageAccount]),
@@ -3614,7 +3616,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 if m["status"] != "connected" {
                     continue;
                 }
-                let mut url = format!("{}/v1/mcp/{}/rpc", sess.server, m["id"].as_str().unwrap_or(""));
+                let mut url = c.url(&sess.server, &format!("/v1/mcp/{}/rpc", m["id"].as_str().unwrap_or("")));
                 if let Some(run) = &run {
                     url.push_str(&format!("?run={}", urlencoding(run)));
                 }
@@ -4007,13 +4009,19 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             c.delete(&sess, &format!("/v1/connectors/{}", urlencoding(s(r, "connector")?)))
         }
+        "reach" => crate::reach::show(c, &c.require_session()?),
+        "reach_use" => crate::reach::choose(c, &c.require_session()?, s(r, "via")?),
         "connector_url" => {
             let sess = c.require_session()?;
-            let base = sess.server.trim_end_matches('/').to_string();
-            Ok(match os(r, "space") {
-                Some(sp) => json!({"url": format!("{base}/mcp?space={}", urlencoding(&sp))}),
-                None => json!({"url": format!("{base}/mcp")}),
-            })
+            let base = crate::reach::address(c, &sess, r["via"].as_str())?;
+            // Claude, ChatGPT and Grok Bot call from their own cloud, which
+            // isn't on anyone's tailnet.
+            let needs = crate::reach::on_tailnet(&base).then_some("tailscale");
+            let url = match os(r, "space") {
+                Some(sp) => format!("{base}/mcp?space={}", urlencoding(&sp)),
+                None => format!("{base}/mcp"),
+            };
+            Ok(json!({"url": url, "needs": needs}))
         }
         "admin_health" | "admin_settings" | "admin_log_segments" | "admin_audit" | "admin_anchor" | "admin_keys" => {
             let sess = c.require_session()?;

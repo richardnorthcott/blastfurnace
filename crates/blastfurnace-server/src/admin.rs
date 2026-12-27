@@ -154,6 +154,23 @@ pub fn set_status(key: &str, v: Value) {
     }
 }
 
+/// Adds a listener that came up after the start, and its certificate, once.
+pub(crate) fn add_listener(url: &str, cert: &std::path::Path) {
+    if let Ok(mut m) = status_map().lock() {
+        for (k, v) in [
+            ("listeners", url.to_string()),
+            ("certs", cert.display().to_string()),
+        ] {
+            let list = m.entry(k).or_insert_with(|| json!([]));
+            if let Some(l) = list.as_array_mut() {
+                if !l.iter().any(|x| x == &v) {
+                    l.push(json!(v));
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn status_of(key: &str) -> Value {
     status_map()
         .lock()

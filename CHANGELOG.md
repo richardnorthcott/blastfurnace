@@ -7,6 +7,20 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Tailscale as a way in** (feature `reach`): invites, pairing codes and
+  connector addresses can be made for the server's Tailscale address (`via:
+  tailscale`), and say that the other side needs Tailscale first. Devices
+  learn both addresses and go on by the one that works; `reach_use` keeps a
+  device to one. `reach` shows them, with what to do when Tailscale isn't
+  working (`GET /v1/reach`). See
+  [docs/RUNNING.md](docs/RUNNING.md#tailscale) for who can use it.
+- The server gets onto a Tailscale network without a restart when Tailscale
+  starts after it, reconnects, or changes the machine's name or address, and
+  keeps its Tailscale address as the public one while Tailscale is starting.
+  A pairing code made on the server's own machine no longer names
+  `127.0.0.1`.
+
 ## [1.0.2] - 2026-12-27
 
 ### Added

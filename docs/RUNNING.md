@@ -73,11 +73,8 @@ cargo build --release -j2 -p blastfurnace-server
 - **Tailscale (on by default).** On a machine on a Tailscale network, the
   server also listens on its Tailscale address with HTTPS, using the
   `*.ts.net` certificate `tailscale cert` fetches from Let's Encrypt, and
-  takes `https://NAME.TAILNET.ts.net:8640` as its public URL. Turn on HTTPS
-  certificates in the Tailscale admin console (DNS page) first; the
-  certificate is kept in `<data>/tls` and fetched again every day.
-  `--tailscale on` fails when this can't work, `off` turns it off, and
-  `--tailscale-port 443` picks another port.
+  takes `https://NAME.TAILNET.ts.net:8640` as its public URL unless it has
+  another. See [Tailscale](#tailscale).
 - **The web.** With a certificate for a public name,
   `--https-listen 0.0.0.0:443 --tls-cert … --tls-key …` adds an HTTPS
   listener for everyone while `--listen` stays on loopback, and becomes the
@@ -107,6 +104,64 @@ cargo build --release -j2 -p blastfurnace-server
   this needs UDP port 5353 open; `--no-bonjour` turns it off. The
   announcement carries the public URL, so devices on the network still
   need a way to reach that address (Tailscale, or a public name).
+
+### Tailscale
+
+Tailscale is a private network between your own machines, phones and
+agents. With it nobody else can reach the server at all, and there is no
+port to open, no domain to buy and no certificate to look after.
+
+**On the server's machine.** Install Tailscale and connect it. In its admin
+console, on the DNS page, turn on MagicDNS and HTTPS certificates. That's
+all: the server notices within a few minutes, without a restart, and does
+so again when Tailscale starts later than it (after a reboot), reconnects,
+or gives the machine another name or address. The certificate is kept in
+`<data>/tls` and fetched again every day. A certificate names the machine
+in Let's Encrypt's public logs, so give it a name you don't mind others
+reading. `--tailscale on` makes the server refuse to start when this can't
+work, `off` turns it off, and `--tailscale-port 443` picks another port.
+
+**A public address and Tailscale at once.** With both, invites, pairing
+codes and connector addresses can be made for either one: `via: public` or
+`via: tailscale` in `invites_send`, `invite_link`, `pair_start` and
+`connector_url`. An app that signed in by one goes on by the other when its
+own stops answering, and `reach_use {via: tailscale}` keeps a device to
+Tailscale alone. `reach` lists the addresses, and tells an admin what to do
+when Tailscale isn't working.
+
+**Who can use it**
+
+| Who | Over Tailscale |
+| --- | --- |
+| Team members | Yes, once they are in your tailnet, or you [share the server's machine](https://tailscale.com/docs/features/sharing) with them. An invite says they need Tailscale first |
+| Phones and tablets | Yes, with Tailscale's app connected |
+| Widgets and watch apps | Through the phone: they have no Tailscale of their own |
+| Agents and workers on your machines, and containers with Tailscale in them | Yes |
+| Agents that run in their maker's cloud (Claude and ChatGPT connectors, Grok Bot) | No. They need a public address |
+| Webhooks from GitHub, Slack and other services | No. They need a public address |
+
+People in a community who joined by its link aren't told the tailnet
+address.
+
+**Waking agents on your tailnet.** The server doesn't call private
+addresses until an admin allows them. For an agent whose webhook is on the
+tailnet, add its machine's full name (`agent.TAILNET.ts.net`) to
+"Private hosts webhooks may reach", described next. Adding the ranges
+`100.64.0.0/10, fd7a:115c:a1e0::/48` allows the whole tailnet instead.
+
+**A public address through Tailscale.** Where something outside must get
+in, [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)
+gives the machine a public name on port 443, 8443 or 10000. It puts the
+server on the open internet, so treat it like any public server.
+
+**Passkeys** belong to the server's public address. When that isn't the
+Tailscale one, sign in with a password or by pairing over Tailscale.
+
+**Limits of Tailscale's own.** Its access rules can keep a member's device
+from reaching port 8640; allow it there. A machine with a tag can't be
+shared with people outside your tailnet, and can't use a machine others
+shared. Tailscale's plans limit how many people a tailnet has, and its free
+plan is for personal use: see [its prices](https://tailscale.com/pricing).
 
 ### Webhooks to your own network
 

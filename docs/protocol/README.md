@@ -42,6 +42,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [HTTP API](basics.md#http-api)
   - [Profile pictures (`avatars`)](basics.md#profile-pictures-avatars)
   - [Discovery](basics.md#discovery)
+  - [Ways to the server (`reach`)](basics.md#ways-to-the-server-reach)
   - [Anchoring](basics.md#anchoring)
 - [The Bellows, reminders and the team calendar](bellows.md)
   - [The Bellows (`bellows`, `bellows.digest`, `bellows.when_build`, `reminders`)](bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders)

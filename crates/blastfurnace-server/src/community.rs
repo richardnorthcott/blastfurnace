@@ -948,9 +948,9 @@ pub fn is_link_guest(s: &Store, account: &str) -> Result<bool> {
 }
 
 /// What a join link leads to, for anyone holding it (the join page).
-pub fn link_info(srv: &crate::Server, s: &Store, code: &str) -> Result<Value> {
+pub fn link_info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Value> {
     // An invite's link has the same form (feature `invites` 2).
-    if let Some(v) = crate::onboarding::invites::info(srv, s, code)? {
+    if let Some(v) = crate::onboarding::invites::info(srv, s, base, code)? {
         return Ok(v);
     }
     let l = live_link(s, code)?;
@@ -2396,6 +2396,7 @@ async fn r_link_info(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     h: HeaderMap,
+    uri: axum::http::Uri,
     Path(code): Path<String>,
 ) -> ApiResult {
     crate::desk::limit(
@@ -2403,9 +2404,10 @@ async fn r_link_info(
         60,
         60_000,
     )?;
+    let base = crate::reach::base_for(&srv, &h, &uri);
     let s2 = srv.clone();
     Ok(Json(
-        blocking(move || s2.with_store(|s| link_info(&s2, s, &code))).await?,
+        blocking(move || s2.with_store(|s| link_info(&s2, s, &base, &code))).await?,
     ))
 }
 
@@ -2439,6 +2441,7 @@ async fn r_join_page(
     State(srv): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     h: HeaderMap,
+    uri: axum::http::Uri,
     Path(code): Path<String>,
 ) -> Response {
     if crate::desk::limit(
@@ -2452,7 +2455,9 @@ async fn r_join_page(
     }
     let s2 = srv.clone();
     let c2 = code.clone();
-    let r = blocking(move || s2.with_store(|s| link_info(&s2, s, &c2))).await;
+    let base = crate::reach::base_for(&srv, &h, &uri);
+    let b2 = base.clone();
+    let r = blocking(move || s2.with_store(|s| link_info(&s2, s, &b2, &c2))).await;
     let status = match &r {
         Ok(_) => StatusCode::OK,
         Err(e) => e.0,
@@ -2460,7 +2465,7 @@ async fn r_join_page(
     let body = match r {
         Ok(v) if v["kind"] == "invite" => crate::onboarding::invites::page_body(&v),
         Ok(v) => {
-            let server = srv.config.public_url.trim_end_matches('/');
+            let server = base.as_str();
             let app_link = format!(
                 "blastfurnace://join?server={}&code={}",
                 urlenc(server),
