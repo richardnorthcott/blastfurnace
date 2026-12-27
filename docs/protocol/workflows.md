@@ -105,6 +105,69 @@ next time after it was saved, not at once when today's time has passed.
 hand) starts a Request post titled with the step's `title`, or the
 workflow's name, and asks the agent there.
 
+## Standing work (`workflows.standing`)
+
+Recurring work a space hands over. It is made of workflows with
+`standing: true`; the space has one level for all of them:
+
+| Step | `work` (default) | `suggest` | not `standing` |
+|---|---|---|---|
+| `merge` | waits | waits | waits |
+| `call_url`, `create_post` in another space | waits | waits | acts |
+| any other | acts | waits | acts |
+
+A step that waits ends the run there. @furnace asks with a
+`workflow_approval` card, on the event's post or, without one, in a direct
+message to the workflow's author; its buttons run `workflow_answer`. The
+answer is taken once, within 3 days, from a person who can manage the
+space, never from an agent. On a yes the run goes on from that step, with
+the workflow and event as they were when it asked, if the workflow is still
+on, its author can still manage the space and the space's workflows aren't
+stopped. A newer question of the same step about the same post replaces an
+older one. A button answers only the question its card was put on: the
+app sends the card's post with the answer, and another post is refused. A `merge` is made as the person who said yes, with their own
+access to the forge, and is refused when the pull request has another head
+commit than the one they were shown, or isn't ready any more.
+
+| Route | Who | |
+|---|---|---|
+| `GET /v1/standing?space=` | members | `{space, level: work\|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track, on, agent?, schedule?, workflows: [id]}], waiting, can_edit}` |
+| `PUT /v1/standing {space, level?, stopped?}` | space admins | the same, with `runs_stopped` and `runs_under_way`. `stopped` stops every workflow in the space, standing or not, every run they asked for that hasn't finished (queued, under way, waiting or paused) and the questions waiting for a yes. `runs_under_way` counts those still open afterwards. Starting them again, `level: work` and turning a track on are a person's, never an agent's |
+| `PUT /v1/standing/track {space, track, on, agent?, at?, days?, month_day?, time_zone?}` | space admins (`on: true`: a person) | the same. Refused in encrypted spaces. What is left out keeps; the times are the `projects` track's |
+| `GET /v1/workflow-approvals?space=` | space admins | what waits: `[{id, workflow, name, space, space_name, post?, would, text, head?, asked_at, expires_at}]` |
+| `POST /v1/workflow-approvals/{id} {approve, post?}` | a person who runs the space | `{id, approved, result: {ok, log?}}` |
+
+**Tracks** are workflows the server makes, on the first `on`; they can then
+be changed like any other. `triage` asks the agent about each new task;
+`projects` asks it for a status update (Fridays at 16:00 UTC unless told
+otherwise); `pull_requests` asks it to fix what a pull request needs, and
+puts ready ones up for merging. While the triage track is on, the host
+refuses an agent's event that declines or cancels a task waiting in triage.
+
+New in a workflow:
+
+- `trigger.on: "task_new"`: a task was made, by a person or by the server
+  for one (a form's response, an issue), never by an agent or a workflow.
+  Event: `task: {id, title, priority, labels, status, triage, owner?}`,
+  `post`, `author`.
+- `trigger.on: "pull_request"`: what a forge says about an open pull
+  request changed so that it has a need it didn't have. Event:
+  `pull_request: {need, needs, checks, review, mergeable}` and `post`;
+  `need` is `checks_failed`, `conflict`, `changes_requested` or `ready`
+  (checks passed and none of the others; a repository without checks never
+  gets there). `trigger.needs` limits it to some. A standing one is left out
+  while an agent is at work on the post, and after two tries for the same
+  need, until that need has been met once; @furnace says so on the post.
+- `trigger.at` takes `time_zone` (an IANA name; UTC if absent) and either
+  `days` (`mon` … `sun`) or `month_day` (1 to 31; the last day in a shorter
+  month). A time missed by less than a day runs late.
+- `do: "merge"`, with `method?` (`merge`, `squash`, `rebase`).
+- `max_per_day` (1 to 1440): runs in 24 hours; a track's is 20.
+
+An app that saves a workflow without `standing`, `max_per_day`, `needs` or
+the calendar members, as one that doesn't know them does, leaves them as
+they were; send `standing: false` to end it.
+
 ## Automatic routing (`routing`)
 
 Off unless a space's admins turn it on. When it is on, a person's new

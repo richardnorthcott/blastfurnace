@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 214 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 216 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -70,7 +70,7 @@ do what the connection may not do itself.
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 80 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 44 |
+| `person` | Answer in a person's place | denied | 47 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -295,11 +295,13 @@ don't edit by hand.
 | `files_sync` | `{id}` | fetch changes now | `manage_space` |  | no | yes |
 | `files_disconnect` | `{id}` | disconnect and take its cards out of the Library | `manage_space` |  | no | yes |
 | `workflows` | `{space?}` | workflows you can see, with their webhook secret if you run the space |  | read-only | yes | yes |
-| `workflow_save` | `{id?, space, name, workflow: {trigger: {on: post\|comment\|reaction\|task_done\|list_item\|schedule\|webhook\|manual\|bellows_nudge\|reminder_due\|bellows_level\|form_submitted, every_minutes?, at?, form?}, when?: [{field, op, value}], steps: [{do: comment\|react\|resolve\|reopen\|create_post\|add_list_item\|assign_task\|ask_agent\|call_url, ...}]}, enabled?}` | make or change a workflow (space admins); text takes {{post.title}} and other event fields | `manage_space` |  | yes | yes |
+| `workflow_save` | `{id?, space, name, workflow: {trigger: {on: post\|comment\|reaction\|task_done\|list_item\|schedule\|webhook\|manual\|bellows_nudge\|reminder_due\|bellows_level\|form_submitted\|task_new\|pull_request, every_minutes?, at?, time_zone?, days?: [mon…sun], month_day?, form?, needs?: [checks_failed\|conflict\|changes_requested\|ready]}, when?: [{field, op, value}], steps: [{do: comment\|react\|resolve\|reopen\|create_post\|add_list_item\|assign_task\|ask_agent\|call_url\|merge, ...}], standing?, max_per_day?}, enabled?}` | make or change a workflow (space admins); text takes {{post.title}} and other event fields | `manage_space` |  | yes | yes |
 | `workflow_remove` | `{id}` |  | `manage_space` |  | no | yes |
 | `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | read-only | no | yes |
 | `workflow_run` | `{id, post?, input?}` | run it now (space admins) | `agents` |  | yes | yes |
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
+| `standing` | `{space}` | the space's standing work (feature workflows.standing): {level: work\|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track: triage\|projects\|pull_requests, on, agent?, schedule?, workflows}], waiting, can_edit} |  | read-only | yes | yes |
+| `workflow_approvals` | `{space?}` | workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}] |  | read-only | yes | yes |
 | `routing_settings` | `{space}` | automatic routing in a space (feature routing): members get {mode}; space admins {mode: off\|auto, threshold, agents, candidates: [{handle, name, picked}] (every agent in the space; picked: routing may choose it), ready, reason?, model?, notice} |  | read-only | yes | yes |
 | `routing_set` | `{space, mode: off\|auto, threshold?: 0..1 (0.6), agents?: [handle]}` | space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space) | `manage_space` |  | yes | yes |
 | `routing_decisions` | `{space}` | the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked\|none\|timeout\|error\|limit\|not_ready\|no_node\|refused}] |  | read-only | yes | yes |
@@ -656,11 +658,12 @@ A `tools/call` for one answers "no tool called …".
 `slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
 `slack_people`, `space_hook_create`, `space_security`, `spend_price`,
 `sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
-`t3_sign_in`, `teams_confirm`, `teams_connect`, `teams_disconnect`,
-`teams_link_me`, `teams_manifest`, `teams_people`, `terminal_allow`,
-`terminal_close`, `terminal_devices`, `terminal_open`, `terminal_read`,
-`terminal_resize`, `terminal_revoke`, `terminal_write`, `terminals`,
-`tool_projects`, `tool_update`, `unlock`, `verify_clear`,
-`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests` and `worktree_remove`.
+`standing_set`, `standing_track`, `t3_sign_in`, `teams_confirm`,
+`teams_connect`, `teams_disconnect`, `teams_link_me`, `teams_manifest`,
+`teams_people`, `terminal_allow`, `terminal_close`, `terminal_devices`,
+`terminal_open`, `terminal_read`, `terminal_resize`, `terminal_revoke`,
+`terminal_write`, `terminals`, `tool_projects`, `tool_update`, `unlock`,
+`verify_clear`, `verify_confirm`, `verify_scan`, `voice_settings`,
+`weld_accept`, `weld_decline`, `weld_gateway`, `weld_requests`,
+`workflow_answer` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

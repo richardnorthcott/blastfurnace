@@ -148,12 +148,17 @@ const CARD_ACTION_DOCS: &[CardActionDoc] = &[
         does: "join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*)",
         asks: "no; the app starts sending audio only once the person is in the call",
     },
+    CardActionDoc {
+        action: "workflow_answer",
+        does: "let the workflow step the card is for go on, or not; servers MUST take it only from a person who runs the workflow's space, once (*feature `workflows.standing`*)",
+        asks: "every press whose `approve` isn't `false`",
+    },
 ];
 
 /// Presses of each card action, and whether each needs the person's yes.
 fn confirm_cases(action: &str) -> Vec<(Value, bool)> {
     match action {
-        "ai_borrow_answer" => vec![
+        "ai_borrow_answer" | "workflow_answer" => vec![
             (json!({"approve": true}), true),
             (json!({"approve": false}), false),
         ],

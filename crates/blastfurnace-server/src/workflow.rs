@@ -7,9 +7,11 @@
 //! works while everyone's away. Triggers: a post, a comment, a reaction, a
 //! task done, a list item changed, a schedule, an incoming webhook, by
 //! hand, a Bellows nudge, a reminder coming due, a Bellows level changing,
-//! or an intake form's response. Conditions check the event (`post.title contains outage`). Steps
+//! an intake form's response, a new task, or a pull request that needs
+//! something. Conditions check the event (`post.title contains outage`). Steps
 //! comment, react, resolve or reopen, start a post, add a list item, assign
-//! a task, ask an Apprentice (an agent run), or call a web address.
+//! a task, ask an Apprentice (an agent run), call a web address, or merge
+//! the pull request. Some steps wait for a person's yes ([`standing`]).
 //!
 //! Safety: only space admins make workflows; steps act only in the
 //! workflow's space (and a space the maker also runs, for posts); events
@@ -17,7 +19,7 @@
 //! each workflow runs at most 60 times an hour; text going out passes the
 //! prompt firewall.
 
-use crate::{db, Server, Shared};
+use crate::{db, standing, Server, Shared};
 use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{new_id, now_ms, CommentKind, Event, Op, PostState, PostType, RunState};
@@ -70,14 +72,17 @@ pub const TRIGGERS: &[&str] = &[
     "reminder_due",
     "bellows_level",
     "form_submitted",
+    "task_new",
+    "pull_request",
 ];
-/// Triggers fed by the server itself (the Bellows, forms) through
+/// Triggers fed by the server itself (the Bellows, forms, forges) through
 /// [`enqueue`] rather than by the event log.
 pub const QUEUED: &[&str] = &[
     "bellows_nudge",
     "reminder_due",
     "bellows_level",
     "form_submitted",
+    "pull_request",
 ];
 pub const STEPS: &[&str] = &[
     "comment",
@@ -89,7 +94,9 @@ pub const STEPS: &[&str] = &[
     "assign_task",
     "ask_agent",
     "call_url",
+    "merge",
 ];
+const DAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Condition {
@@ -106,15 +113,30 @@ fn contains() -> String {
     "contains".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Trigger {
     pub on: String,
     /// For schedule: minutes between runs (at least 5)…
     #[serde(default)]
     pub every_minutes: Option<u64>,
-    /// …or a daily time, "HH:MM" UTC.
+    /// …or a time, "HH:MM", every day unless `days` or `month_day` says
+    /// otherwise.
     #[serde(default)]
     pub at: Option<String>,
+    /// The time zone of `at`, an IANA name such as `Asia/Tokyo` (UTC if
+    /// absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// Only on these days: mon, tue, wed, thu, fri, sat, sun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<String>,
+    /// Only on this day of the month (1 to 31; the last day in a shorter
+    /// month).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month_day: Option<u32>,
+    /// For pull_request: only these needs ([`standing::NEEDS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
     /// For form_submitted: only this form's responses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<String>,
@@ -135,6 +157,16 @@ pub struct Workflow {
     #[serde(default)]
     pub when: Vec<Condition>,
     pub steps: Vec<Step>,
+    /// Standing work: the space's level says which steps wait for a yes
+    /// ([`standing`]). Absent when saving keeps what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<bool>,
+    /// The most runs in 24 hours. Absent when saving keeps what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_per_day: Option<u32>,
+    /// The track it belongs to; the server's to set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
 }
 
 impl Workflow {
@@ -147,10 +179,50 @@ impl Workflow {
         if self.trigger.on == "schedule" {
             match (&self.trigger.every_minutes, &self.trigger.at) {
                 (Some(m), _) => ensure!(*m >= 5, "schedules run at most every 5 minutes"),
-                (None, Some(t)) => ensure!(hhmm(t).is_some(), "at is HH:MM (UTC)"),
+                (None, Some(t)) => ensure!(hhmm(t).is_some(), "at is HH:MM"),
                 _ => bail!("a schedule needs every_minutes or at"),
             }
         }
+        let tr = &self.trigger;
+        if tr.by_calendar() {
+            ensure!(
+                tr.on == "schedule" && tr.at.is_some() && tr.every_minutes.is_none(),
+                "days, month_day and time_zone go with a schedule's at"
+            );
+            ensure!(
+                tr.days.is_empty() || tr.month_day.is_none(),
+                "a schedule has days or month_day, not both"
+            );
+            ensure!(
+                tr.days.iter().all(|d| DAYS.contains(&d.as_str())),
+                "days are {}",
+                DAYS.join(", ")
+            );
+            ensure!(
+                tr.month_day.is_none_or(|d| (1..=31).contains(&d)),
+                "month_day is 1 to 31"
+            );
+            if let Some(z) = &tr.time_zone {
+                ensure!(
+                    jiff::tz::TimeZone::get(z).is_ok(),
+                    "time_zone is a name such as Asia/Tokyo"
+                );
+            }
+        }
+        ensure!(
+            tr.needs.is_empty()
+                || tr.on == "pull_request"
+                    && tr
+                        .needs
+                        .iter()
+                        .all(|n| standing::NEEDS.contains(&n.as_str())),
+            "needs go with a pull_request trigger and are {}",
+            standing::NEEDS.join(", ")
+        );
+        ensure!(
+            self.max_per_day.is_none_or(|n| (1..=1440).contains(&n)),
+            "max_per_day is 1 to 1440"
+        );
         ensure!(
             self.trigger.form.is_none() || self.trigger.on == "form_submitted",
             "only a form_submitted trigger names a form"
@@ -217,12 +289,57 @@ impl Workflow {
     }
 }
 
+impl Trigger {
+    /// Whether it says more than "every day at this time, UTC".
+    fn by_calendar(&self) -> bool {
+        self.time_zone.is_some() || !self.days.is_empty() || self.month_day.is_some()
+    }
+
+    /// The last time before `now` a calendar schedule named, looking back a
+    /// day: a server that was off longer than that doesn't catch up.
+    fn last_time(&self, now: i64) -> Option<i64> {
+        let mins = hhmm(self.at.as_deref()?)?;
+        let tz = match &self.time_zone {
+            Some(z) => jiff::tz::TimeZone::get(z).ok()?,
+            None => jiff::tz::TimeZone::UTC,
+        };
+        let today = tz
+            .to_datetime(jiff::Timestamp::from_millisecond(now).ok()?)
+            .date();
+        let time = jiff::civil::time((mins / 60) as i8, (mins % 60) as i8, 0, 0);
+        for back in 0..2 {
+            let d = today.checked_sub(jiff::Span::new().days(back)).ok()?;
+            let day = DAYS[d.weekday().to_monday_zero_offset() as usize];
+            let fits = (self.days.is_empty() || self.days.iter().any(|x| x == day))
+                && self
+                    .month_day
+                    .is_none_or(|m| d.day() as u32 == m.min(d.days_in_month() as u32));
+            if !fits {
+                continue;
+            }
+            // A time the clocks skip becomes the one after the gap.
+            let t = tz
+                .to_ambiguous_timestamp(d.to_datetime(time))
+                .compatible()
+                .ok()?
+                .as_millisecond();
+            if t <= now {
+                return (now - t < 86_400_000).then_some(t);
+            }
+        }
+        None
+    }
+}
+
 /// Whether a schedule is due now. A daily one that hasn't run yet first
 /// runs at its next time after it was saved, not at once when today's
 /// time has already gone.
 fn schedule_due(tr: &Trigger, last: Option<i64>, saved: i64, now: i64) -> bool {
     match (&tr.every_minutes, &tr.at) {
         (Some(m), _) => last.is_none_or(|l| now - l >= *m as i64 * 60_000),
+        (None, Some(_)) if tr.by_calendar() => tr
+            .last_time(now)
+            .is_some_and(|t| last.unwrap_or(saved).max(saved) < t),
         (None, Some(t)) => {
             let mins = hhmm(t).unwrap_or(0);
             let today = now - now.rem_euclid(86_400_000) + mins * 60_000;
@@ -239,7 +356,7 @@ fn hhmm(t: &str) -> Option<i64> {
 }
 
 /// Why a workflow's owner may no longer have it act for them, if so.
-fn owner_lapsed(s: &Store, space: &str, owner: &str) -> Result<Option<String>> {
+pub(crate) fn owner_lapsed(s: &Store, space: &str, owner: &str) -> Result<Option<String>> {
     let who: String = s
         .conn()
         .query_row("SELECT handle FROM accounts WHERE id = ?1", [owner], |r| {
@@ -268,15 +385,60 @@ fn owner_lapsed(s: &Store, space: &str, owner: &str) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
+pub(crate) fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
     Ok(
         matches!(s.role(space, account)?.as_deref(), Some("owner" | "admin"))
             || db::is_admin(s, account)?,
     )
 }
 
+/// Saves what a person sent. An app that doesn't know the newer settings
+/// sends a workflow back without them: those keep what they were, so that
+/// editing standing work there doesn't turn it loose.
 #[allow(clippy::too_many_arguments)]
 pub fn save(
+    srv: &Server,
+    s: &Store,
+    actor: &str,
+    id: Option<&str>,
+    space: &str,
+    name: &str,
+    w: &Workflow,
+    enabled: bool,
+) -> Result<Value> {
+    let mut w = w.clone();
+    w.track = None;
+    let old: Option<String> = match id {
+        Some(id) => s
+            .conn()
+            .query_row(
+                "SELECT json FROM srv_workflows WHERE id = ?1 AND space = ?2",
+                [id, space],
+                |r| r.get(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    if let Some(o) = old.and_then(|j| serde_json::from_str::<Workflow>(&j).ok()) {
+        w.track = o.track;
+        w.standing = w.standing.or(o.standing);
+        w.max_per_day = w.max_per_day.or(o.max_per_day);
+        let (t, was) = (&mut w.trigger, o.trigger);
+        if t.on == was.on && t.needs.is_empty() {
+            t.needs = was.needs.clone();
+        }
+        if t.on == "schedule" && t.every_minutes.is_none() && !t.by_calendar() && was.by_calendar()
+        {
+            t.time_zone = was.time_zone;
+            t.days = was.days;
+            t.month_day = was.month_day;
+        }
+    }
+    store(srv, s, actor, id, space, name, &w, enabled)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn store(
     srv: &Server,
     s: &Store,
     actor: &str,
@@ -424,6 +586,10 @@ pub fn remove(s: &Store, actor: &str, id: &str) -> Result<()> {
         .execute("DELETE FROM srv_workflows WHERE id = ?1", [id])?;
     s.conn()
         .execute("DELETE FROM srv_workflow_runs WHERE workflow = ?1", [id])?;
+    for t in ["srv_workflow_approvals", "srv_workflow_tries"] {
+        s.conn()
+            .execute(&format!("DELETE FROM {t} WHERE workflow = ?1"), [id])?;
+    }
     db::audit(s, actor, "workflow_removed", id)?;
     Ok(())
 }
@@ -483,8 +649,17 @@ pub fn matches(w: &Workflow, ev: &Value) -> bool {
     w.when.iter().all(|c| cond_matches(c, ev))
 }
 
-/// A form_submitted workflow that names a form fires only for that form.
+/// A form_submitted workflow that names a form fires only for that form, a
+/// pull_request one that names needs only for those.
 fn form_ok(w: &Workflow, ev: &Value) -> bool {
+    let needs = &w.trigger.needs;
+    if !needs.is_empty()
+        && !needs
+            .iter()
+            .any(|n| ev["pull_request"]["need"].as_str() == Some(n))
+    {
+        return false;
+    }
     w.trigger
         .form
         .as_deref()
@@ -527,8 +702,15 @@ pub(crate) fn post_ctx(s: &Store, post: &str) -> Value {
         .unwrap_or(json!({ "id": post }))
 }
 
-/// The trigger name and context for one event, if it can trigger anything.
-fn context(s: &Store, space: &str, author: &str, op: &Op) -> Option<(&'static str, Value)> {
+/// The trigger name and context for one event, made at `ts`, if it can
+/// trigger anything.
+fn context(
+    s: &Store,
+    space: &str,
+    author: &str,
+    ts: i64,
+    op: &Op,
+) -> Option<(&'static str, Value)> {
     let base = |extra: Value| {
         let mut v = json!({ "space": { "id": space, "name": s.conn().query_row("SELECT name FROM spaces WHERE id = ?1", [space], |r| r.get::<_, String>(0)).unwrap_or_default() }, "author": person(s, author), "at": now_ms() });
         if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
@@ -578,6 +760,30 @@ fn context(s: &Store, space: &str, author: &str, op: &Op) -> Option<(&'static st
             "task_done",
             base(json!({ "task": { "id": task, "title": title }, "post": post_ctx(s, post) })),
         )),
+        Op::TaskSet { task, post, .. } => {
+            // Only the event that made the task, not a change to it.
+            let t = s
+                .conn()
+                .query_row(
+                    "SELECT title, priority, labels, status, triage, owner FROM tasks WHERE id = ?1 AND created_at = ?2 AND created_by = ?3",
+                    params![task, ts, author],
+                    |r| {
+                        let labels: String = r.get(2)?;
+                        Ok(json!({
+                            "id": task, "title": r.get::<_, String>(0)?, "priority": r.get::<_, i64>(1)?,
+                            "labels": serde_json::from_str::<Value>(&labels).unwrap_or_default(),
+                            "status": r.get::<_, String>(3)?, "triage": r.get::<_, bool>(4)?,
+                            "owner": r.get::<_, Option<String>>(5)?.map(|o| person(s, &o)),
+                        }))
+                    },
+                )
+                .optional()
+                .ok()??;
+            Some((
+                "task_new",
+                base(json!({ "task": t, "post": post_ctx(s, post) })),
+            ))
+        }
         Op::ListItemSet {
             item,
             list,
@@ -676,12 +882,37 @@ impl Server {
         Ok(())
     }
 
-    /// Runs a workflow's steps for one event; returns the step log.
-    fn run_steps(self: &Shared, row: &Row, ev: &Value) -> (bool, Vec<Value>) {
+    /// Runs a workflow's steps for one event, from step `from` (counted from
+    /// 0); returns the step log. A step that waits for a person's yes ends
+    /// it there; `yes` is who said it, for step `from` alone, and the commit
+    /// they were shown.
+    fn run_steps(
+        self: &Shared,
+        row: &Row,
+        ev: &Value,
+        run: &str,
+        from: usize,
+        yes: Option<(&str, Option<&str>)>,
+    ) -> (bool, Vec<Value>) {
         let mut log = vec![];
         let mut ok = true;
         let post_of = |ev: &Value| ev["post"]["id"].as_str().map(str::to_string);
-        for (i, st) in row.w.steps.iter().enumerate() {
+        for (i, st) in row.w.steps.iter().enumerate().skip(from) {
+            let said = yes.filter(|_| i == from);
+            if said.is_none() {
+                match self.ask_first(row, ev, run, i) {
+                    Ok(None) => {}
+                    Ok(Some(id)) => {
+                        log.push(json!({ "step": i + 1, "do": st.kind, "ok": true, "result": "waiting for a yes", "approval": id }));
+                        break;
+                    }
+                    Err(e) => {
+                        ok = false;
+                        log.push(json!({ "step": i + 1, "do": st.kind, "ok": false, "error": format!("{e:#}") }));
+                        break;
+                    }
+                }
+            }
             let f = |k: &str| {
                 st.with
                     .get(k)
@@ -916,11 +1147,12 @@ impl Server {
                                 card: None,
                             },
                         )?;
+                        let run = new_id("r");
                         self.wf_apply(
                             s,
                             &row.space,
                             Op::RunSet {
-                                run: new_id("r"),
+                                run: run.clone(),
                                 post,
                                 request_comment: Some(comment),
                                 agent,
@@ -930,7 +1162,14 @@ impl Server {
                                 result_comment: None,
                                 node: Some(node),
                             },
-                        )
+                        )?;
+                        // Kept, so that stopping the space's workflows finds
+                        // it whatever its summary says by then.
+                        s.conn().execute(
+                            "INSERT OR IGNORE INTO srv_workflow_agent_runs(run, workflow, space, at) VALUES (?1, ?2, ?3, ?4)",
+                            params![run, row.id, row.space, now_ms()],
+                        )?;
+                        Ok(())
                     })?;
                     Ok(format!("asked @{handle}"))
                 }
@@ -959,6 +1198,26 @@ impl Server {
                     }
                     Ok("called".into())
                 }
+                "merge" => {
+                    let (who, head) = said.context("merging waits for a person's yes")?;
+                    let head = head.context("no commit to merge")?;
+                    let post = post_of(ev).context("no pull request")?;
+                    self.with_store(|s| {
+                        ensure!(
+                            crate::forge_prs::is_ready(s, &post)?,
+                            "it isn't ready any more; look at it again"
+                        );
+                        Ok(())
+                    })?;
+                    let method = match f("method") {
+                        m if m.is_empty() => "merge".to_string(),
+                        m => m,
+                    };
+                    tokio::runtime::Handle::try_current()?
+                        .block_on(crate::forge_prs::merge_at(self, who, &post, &method, head))
+                        .map_err(|e| anyhow::anyhow!(e.1))?;
+                    Ok("merged".into())
+                }
                 other => bail!("unknown step {other}"),
             })();
             match r {
@@ -973,6 +1232,91 @@ impl Server {
         (ok, log)
     }
 
+    /// Puts step `i` to a person when it needs their yes; the question's id.
+    fn ask_first(
+        self: &Shared,
+        row: &Row,
+        ev: &Value,
+        run: &str,
+        i: usize,
+    ) -> Result<Option<String>> {
+        let st = &row.w.steps[i];
+        let level = self
+            .with_store(|s| standing::settings(s, &row.space))?
+            .level;
+        if !standing::asks_first(&level, &row.w, st, &row.space) {
+            return Ok(None);
+        }
+        let (would, text) = self.with_store(|s| {
+            let with = resolve(s, st, ev);
+            let would = preview(self, s, &row.space, &row.created_by, st, &with, ev)?;
+            Ok((would, shown(&with)))
+        })?;
+        // A merge is for the commit there is now, read as the owner.
+        let head = match (st.kind.as_str(), ev["post"]["id"].as_str()) {
+            ("merge", Some(p)) => Some(
+                tokio::runtime::Handle::try_current()?
+                    .block_on(crate::forge_prs::open_head(self, &row.created_by, p))
+                    .map_err(|e| anyhow::anyhow!(e.1))?,
+            ),
+            _ => None,
+        };
+        self.with_store(|s| {
+            standing::ask(
+                self,
+                s,
+                &standing::Ask {
+                    workflow: &row.id,
+                    run,
+                    space: &row.space,
+                    owner: &row.created_by,
+                    name: &row.name,
+                    w: &row.w,
+                    ev,
+                    step: i,
+                    would,
+                    text,
+                    head,
+                },
+            )
+        })
+        .map(Some)
+    }
+
+    /// Goes on with a run after a person's yes for step `step`, with the
+    /// workflow and event as they were when it asked.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn go_on(
+        self: &Shared,
+        workflow: &str,
+        run: &str,
+        space: &str,
+        name: &str,
+        w: Workflow,
+        ev: &Value,
+        step: usize,
+        yes: (&str, Option<&str>),
+    ) -> Result<Value> {
+        let row = Row {
+            id: workflow.into(),
+            space: space.into(),
+            name: name.into(),
+            created_by: self.with_store(|s| {
+                Ok(s.conn().query_row(
+                    "SELECT created_by FROM srv_workflows WHERE id = ?1",
+                    [workflow],
+                    |r| r.get(0),
+                )?)
+            })?,
+            w,
+        };
+        let (ok, log) = crate::everyday::noise::as_workflow(workflow, || {
+            self.run_steps(&row, ev, run, step, Some(yes))
+        });
+        self.with_store(|s| add_log(s, run, ok, &log))?;
+        Ok(json!({ "ok": ok, "log": log }))
+    }
+
     fn fire(self: &Shared, row: &Row, trigger: &str, ev: &Value) -> Result<Value> {
         // A workflow acts on its owner's say: when they can no longer
         // manage the space (demoted, removed, account turned off), it is
@@ -980,6 +1324,12 @@ impl Server {
         if let Some(why) = self.with_store(|s| owner_lapsed(s, &row.space, &row.created_by))? {
             self.stop_lapsed(row, trigger, &why)?;
             return Ok(json!({ "skipped": why, "turned_off": true }));
+        }
+        if self
+            .with_store(|s| standing::settings(s, &row.space))?
+            .stopped
+        {
+            return Ok(json!({ "skipped": "workflows are stopped in this space" }));
         }
         let recent: i64 = self.with_store(|s| {
             Ok(s.conn().query_row(
@@ -991,11 +1341,51 @@ impl Server {
         if recent >= 60 {
             return Ok(json!({ "skipped": "ran 60 times this hour" }));
         }
-        let (ok, log) = crate::everyday::noise::as_workflow(&row.id, || self.run_steps(row, ev));
+        if let Some(max) = row.w.max_per_day {
+            let today: i64 = self.with_store(|s| {
+                Ok(s.conn().query_row(
+                    "SELECT count(*) FROM srv_workflow_runs WHERE workflow = ?1 AND at > ?2",
+                    params![row.id, now_ms() - 86_400_000],
+                    |r| r.get(0),
+                )?)
+            })?;
+            if today >= i64::from(max) {
+                return Ok(json!({ "skipped": format!("ran {max} times in 24 hours") }));
+            }
+        }
+        if trigger == "pull_request" && row.w.standing == Some(true) {
+            if let Some((why, tell)) = self.with_store(|s| standing::hold_pr(s, &row.id, ev))? {
+                if let (true, Some(post)) = (tell, ev["post"]["id"].as_str()) {
+                    self.with_store(|s| {
+                        self.wf_apply(
+                            s,
+                            &row.space,
+                            Op::CommentCreate {
+                                comment: new_id("c"),
+                                post: post.to_string(),
+                                parent: None,
+                                body: format!(
+                                    "“{}” leaves this pull request to people now: {why}, and it still needs work.",
+                                    row.name
+                                ),
+                                comment_kind: CommentKind::System,
+                                anchor: None,
+                                card: None,
+                            },
+                        )
+                    })?;
+                    self.notify_pub();
+                }
+                return Ok(json!({ "skipped": why }));
+            }
+        }
+        let run = new_id("wr");
+        let (ok, log) =
+            crate::everyday::noise::as_workflow(&row.id, || self.run_steps(row, ev, &run, 0, None));
         self.with_store(|s| {
             s.conn().execute(
                 "INSERT INTO srv_workflow_runs(id, workflow, at, trigger, ok, log) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![new_id("wr"), row.id, now_ms(), trigger, ok, serde_json::to_string(&log)?],
+                params![run, row.id, now_ms(), trigger, ok, serde_json::to_string(&log)?],
             )?;
             s.conn().execute("UPDATE srv_workflows SET last_run_at = ?2 WHERE id = ?1", params![row.id, now_ms()])?;
             Ok(())
@@ -1065,22 +1455,40 @@ impl Server {
         let mut last = from;
         for (seq, space, author, j) in rows {
             last = seq;
-            if author == self.bot.account {
-                continue;
-            }
             let Ok(v) = serde_json::from_str::<Value>(&j) else {
                 continue;
             };
             let Ok(op) = serde_json::from_value::<Op>(v["event"]["op"].clone()) else {
                 continue;
             };
+            // @furnace's own events start nothing, except a task it made for
+            // someone else (a form's response, an issue): never a workflow's.
+            let ours = author == self.bot.account;
+            if ours
+                && (!matches!(op, Op::TaskSet { .. })
+                    || self.with_store(|s| {
+                        Ok(s.conn()
+                            .prepare("SELECT 1 FROM srv_workflow_outputs WHERE seq = ?1")?
+                            .exists([seq])?)
+                    })?)
+            {
+                continue;
+            }
+            let ts = v["event"]["ts"].as_i64().unwrap_or(0);
             let Some((on, ev)) = self
-                .with_store(|s| Ok(context(s, &space, &author, &op)))
+                .with_store(|s| Ok(context(s, &space, &author, ts, &op)))
                 .ok()
                 .flatten()
             else {
                 continue;
             };
+            // A task an agent makes starts nothing, so that agents sorting
+            // tasks can't set each other off.
+            if on == "task_new" && !ours && ev["author"]["agent"] == true
+                || ours && on != "task_new"
+            {
+                continue;
+            }
             let flows = self.with_store(|s| enabled(s, Some(&space), on))?;
             for row in flows.iter().filter(|r| matches(&r.w, &ev)) {
                 if let Err(e) = self.fire(row, on, &ev) {
@@ -1245,7 +1653,7 @@ fn recent(s: &Store, space: &str, w: &Workflow, bot: &str) -> Result<Option<Valu
     }
     if !matches!(
         on,
-        "post" | "comment" | "reaction" | "task_done" | "list_item"
+        "post" | "comment" | "reaction" | "task_done" | "task_new" | "list_item"
     ) {
         return Ok(None);
     }
@@ -1262,7 +1670,8 @@ fn recent(s: &Store, space: &str, w: &Workflow, bot: &str) -> Result<Option<Valu
         let Ok(op) = serde_json::from_value::<Op>(v["event"]["op"].clone()) else {
             continue;
         };
-        if let Some((name, ev)) = context(s, space, &author, &op) {
+        let ts = v["event"]["ts"].as_i64().unwrap_or(0);
+        if let Some((name, ev)) = context(s, space, &author, ts, &op) {
             if name == on {
                 return Ok(Some(ev));
             }
@@ -1295,6 +1704,37 @@ fn resolve(s: &Store, st: &Step, ev: &Value) -> Map<String, Value> {
             (k.clone(), r)
         })
         .collect()
+}
+
+/// A step's filled-in settings, for the person who is asked about it.
+fn shown(with: &Map<String, Value>) -> String {
+    with.iter()
+        .map(|(k, v)| match v {
+            Value::String(t) => format!("{k}: {t}"),
+            x => format!("{k}: {x}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Adds to a run's log, as when a person answered.
+pub(crate) fn add_log(s: &Store, run: &str, ok: bool, more: &[Value]) -> Result<()> {
+    let old: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT log FROM srv_workflow_runs WHERE id = ?1",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old) = old else { return Ok(()) };
+    let mut log: Vec<Value> = serde_json::from_str(&old).unwrap_or_default();
+    log.extend(more.iter().cloned());
+    s.conn().execute(
+        "UPDATE srv_workflow_runs SET ok = ok AND ?2, log = ?3 WHERE id = ?1",
+        params![run, ok, serde_json::to_string(&log)?],
+    )?;
+    Ok(())
 }
 
 /// What a step would do with this event, or why it would fail.
@@ -1386,6 +1826,16 @@ fn preview(
             format!("ask @{handle} on {p}")
         }
         "call_url" => format!("POST the event to {}", f("url")),
+        "merge" => {
+            let p = post()?;
+            let pr =
+                crate::forge_flow::pr_of_post(s, &p)?.context("the post isn't a pull request's")?;
+            ensure!(
+                crate::forge_prs::is_ready(s, &p)?,
+                "it isn't ready to merge"
+            );
+            format!("merge {}#{} “{}”", pr.repo, pr.number, pr.title)
+        }
         other => bail!("unknown step {other}"),
     })
 }
@@ -1501,6 +1951,10 @@ pub fn simulate(srv: &Server, s: &Store, actor: &str, b: &Simulate) -> Result<Va
     }
     let matched = form_matched && matches(&w, &ev);
     let mut failed = false;
+    let level = standing::settings(s, &space)?;
+    if level.stopped {
+        notes.push("workflows are stopped in this space, so it wouldn't run".into());
+    }
     let mut steps = vec![];
     for (i, st) in w.steps.iter().enumerate() {
         let with = resolve(s, st, &ev);
@@ -1516,6 +1970,7 @@ pub fn simulate(srv: &Server, s: &Store, actor: &str, b: &Simulate) -> Result<Va
                 Ok(m) => {
                     v["would_run"] = json!(true);
                     v["would"] = json!(m);
+                    v["asks_first"] = json!(standing::asks_first(&level.level, &w, st, &space));
                 }
                 Err(e) => {
                     failed = true;
@@ -1529,7 +1984,7 @@ pub fn simulate(srv: &Server, s: &Store, actor: &str, b: &Simulate) -> Result<Va
     Ok(json!({
         "id": id, "name": name, "space": space, "trigger": w.trigger.on, "source": source, "event": ev,
         "matched": matched, "conditions": conditions, "steps": steps,
-        "would_act": matched && !failed && enabled, "notes": notes,
+        "would_act": matched && !failed && enabled && !level.stopped, "notes": notes,
     }))
 }
 
@@ -1550,6 +2005,7 @@ pub fn spawn(srv: Shared) {
                 let last = s2.wf_events(from)?;
                 s2.wf_queue()?;
                 s2.wf_schedules()?;
+                s2.with_store(|s| standing::tick(s, now_ms()))?;
                 s2.with_store(|s| s.meta_set("workflow_seq", &last.to_string()))?;
                 Ok::<_, anyhow::Error>(last)
             })
@@ -1755,6 +2211,65 @@ mod tests {
             saved,
             saved + 29 * 60_000
         ));
+    }
+
+    #[test]
+    fn a_calendar_schedule_keeps_local_days_and_times() {
+        let ms = |t: &str| t.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        let tr = |v: Value| serde_json::from_value::<Trigger>(v).unwrap();
+        // Friday 08:30 in Tokyo is Thursday 23:30 UTC.
+        let fri = tr(
+            json!({"on": "schedule", "at": "08:30", "days": ["fri"], "time_zone": "Asia/Tokyo"}),
+        );
+        let saved = ms("2026-12-28T00:00:00Z");
+        let due = ms("2026-12-31T23:30:00Z");
+        assert!(!schedule_due(&fri, None, saved, due - 1));
+        assert!(schedule_due(&fri, None, saved, due));
+        assert!(!schedule_due(&fri, Some(due), saved, due + 60_000));
+        // Not the next day, but late the same day after the server was off.
+        assert!(schedule_due(&fri, None, saved, due + 10 * 3_600_000));
+        assert!(!schedule_due(&fri, None, saved, due + 25 * 3_600_000));
+        // Saved after the time: next week.
+        assert!(!schedule_due(&fri, None, due + 1, due + 60_000));
+        // The 31st is the last day of a shorter month.
+        let last = tr(json!({"on": "schedule", "at": "09:00", "month_day": 31}));
+        assert!(schedule_due(&last, None, saved, ms("2027-02-28T09:00:00Z")));
+        assert!(!schedule_due(
+            &last,
+            None,
+            saved,
+            ms("2027-02-27T09:00:00Z")
+        ));
+        // 02:30 doesn't exist in New York on 14 March 2027: 03:30 there.
+        let gap = tr(json!({"on": "schedule", "at": "02:30", "time_zone": "America/New_York"}));
+        let yesterday = ms("2027-03-13T07:30:00Z");
+        assert!(!schedule_due(
+            &gap,
+            Some(yesterday),
+            saved,
+            ms("2027-03-14T07:29:00Z")
+        ));
+        assert!(schedule_due(
+            &gap,
+            Some(yesterday),
+            saved,
+            ms("2027-03-14T07:30:00Z")
+        ));
+        // What doesn't go together is refused.
+        for t in [
+            json!({"on": "schedule", "at": "09:00", "days": ["friday"]}),
+            json!({"on": "schedule", "at": "09:00", "days": ["fri"], "month_day": 1}),
+            json!({"on": "schedule", "at": "09:00", "month_day": 32}),
+            json!({"on": "schedule", "at": "09:00", "time_zone": "Tokyo"}),
+            json!({"on": "schedule", "every_minutes": 60, "days": ["fri"]}),
+            json!({"on": "post", "needs": ["ready"]}),
+        ] {
+            let w: Workflow = serde_json::from_value(
+                json!({"trigger": t, "steps": [{"do": "react", "emoji": "x"}]}),
+            )
+            .unwrap();
+            assert!(w.check().is_err(), "{t}");
+        }
     }
 
     #[test]

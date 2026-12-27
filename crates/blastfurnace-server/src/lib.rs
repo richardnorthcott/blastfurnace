@@ -101,6 +101,7 @@ pub mod smelter;
 pub mod spend;
 pub mod sprint_auto;
 pub mod sso;
+pub mod standing;
 pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
@@ -506,6 +507,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(budgets::routes())
         .merge(ai_lend::routes())
         .merge(workflow::routes())
+        .merge(standing::routes())
         .merge(routing::routes())
         .merge(reach::routes())
         .merge(forms::routes())
@@ -815,6 +817,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("workflows.forms", 1),
     ("workflows.owner_check", 1),
     ("workflows.simulate", 1),
+    ("workflows.standing", 1),
     ("workload", 1),
     ("worktrees", 1),
 ];
@@ -1423,6 +1426,7 @@ async fn post_events(
                         .and_then(|_| e2ee::guard(s, ev, &s2.bot.account))
                         .and_then(|_| roles::check_event(s, ev))
                         .and_then(|_| signoffs::check_event(s, ev))
+                        .and_then(|_| standing::check_event(s, ev))
                         .and_then(|_| quotas::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })

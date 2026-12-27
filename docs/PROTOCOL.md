@@ -126,5 +126,6 @@ Where each section of this file went:
   - [Intake forms (`forms`)](protocol/workflows.md#intake-forms-forms)
   - [Workflow triggers and simulating (`workflows.bellows`, `workflows.forms`, `workflows.simulate`)](protocol/workflows.md#workflow-triggers-and-simulating-workflowsbellows-workflowsforms-workflowssimulate)
   - [Who a workflow acts for (`workflows.owner_check`)](protocol/workflows.md#who-a-workflow-acts-for-workflowsowner_check)
+  - [Standing work (`workflows.standing`)](protocol/workflows.md#standing-work-workflowsstanding)
   - [Automatic routing (`routing`)](protocol/workflows.md#automatic-routing-routing)
 <!-- generated:protocol-moved end -->
