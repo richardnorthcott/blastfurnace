@@ -8,7 +8,8 @@ that runs agents.
 **Key files** (`src/`): `main.rs` (argument parsing into actions, the
 library key, `help`), `tui.rs` (`blastfurnace tui`), `worker.rs`
 (`blastfurnace worker`: runs Claude Code, Codex and ACP agents for
-Forge Floor).
+Forge Floor), `machine.rs` (`blastfurnace machine`: makes a t3os or other
+Linux PC a node that starts with it).
 
 **Read first:** `docs/RUNNING.md` (CLI). The actions themselves live in
 `crates/blastfurnace-client/src/actions.rs`; add new ones there, not here.

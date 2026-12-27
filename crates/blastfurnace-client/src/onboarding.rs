@@ -366,7 +366,8 @@ fn accept(c: &Client, r: &Value) -> Result<Value> {
             let (sess, r) = c.sign_in_full(
                 &at,
                 json!({"handle": s(r, "handle")?, "name": r["name"].as_str().unwrap_or(""),
-                       "password": s(r, "password")?, "invite": code, "ticket": r["ticket"].as_str()}),
+                       "password": s(r, "password")?, "invite": code, "ticket": r["ticket"].as_str(),
+                       "agent": r["agent"].as_bool().unwrap_or(false)}),
                 true,
             )?;
             joined(c, &sess, &r["spaces"])

@@ -26,7 +26,9 @@
 //! says which of the machine's variables an agent's policy may ask for
 //! (`credentials=ANTHROPIC_API_KEY,…`; none otherwise) and the weakest
 //! isolation it accepts (`min_isolation=none|account|process|container|vm`,
-//! `account` otherwise). No server or space setting goes past these.
+//! `account` otherwise). No server or space setting goes past these. On a
+//! machine with nothing else on it, `whole_machine=on` gives runs all of it
+//! wherever the server and the agent's policy allow no isolation.
 //!
 //! With `acp=goose,claude` (or `acp=all`) the node runs ACP agents instead
 //! (or as well): coding agents that speak the Agent Client Protocol, listed
@@ -117,9 +119,14 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             .collect()
     };
     // What this machine's owner allows, whatever a server or a space asks.
+    let whole_machine = args
+        .get("whole_machine")
+        .is_some_and(|v| v.as_bool().unwrap_or_else(|| v.as_str() == Some("on")));
     let rules = blastfurnace_client::isolation::NodeRules {
+        whole_machine,
         minimum: match get("min_isolation") {
             Some(l) => blastfurnace_proto::policy::Level::parse(&l)?,
+            None if whole_machine => blastfurnace_proto::policy::Level::None,
             None => blastfurnace_client::isolation::NodeRules::default().minimum,
         },
         credentials: list("credentials"),

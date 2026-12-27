@@ -379,6 +379,9 @@ server or a space's admin asks:
 - `min_isolation=none|account|process|container|vm`: the weakest isolation
   it accepts (`account` otherwise). A machine that can't keep runs apart
   needs `min_isolation=none` here as well as the server's `allow_none`.
+- `whole_machine=on`, for a machine with nothing on it but agents: where
+  the server and the agent's policy allow `none`, runs get the whole
+  machine, though it could keep them apart. Every minimum still holds.
 
 #### Coding agents over ACP
 
@@ -396,7 +399,9 @@ or give `acp_config=path`:
   "agents": [
     {"name": "claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp"],
      "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"], "options": {"mode": "default"}},
-    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"]},
+    {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"],
+     "vars": {"DEFAULT_AUTH_REQUEST": "{\"methodId\":\"api-key\"}", "CODEX_ACP_EXTERNAL_SANDBOX": "true"},
+     "options": {"mode": "external-sandbox"}},
     {"name": "goose", "command": "goose", "args": ["acp"], "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"]},
     {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
     {"name": "opencode", "command": "opencode", "args": ["acp"], "loopback": true}
@@ -418,12 +423,6 @@ Notes:
   `OPENCODE_CONFIG_CONTENT`), and list your provider's host in
   `BLASTFURNACE_AI_HOSTS` if a run is refused the network. OpenCode's own
   permission settings are its own; Blastfurnace enforces the run's policy.
-- An agent asks on the run's post only in a mode that asks. Claude Code's
-  adapter can start in the mode you picked for Claude Code itself, such as
-  Auto, where nothing would be asked, so `"options": {"mode": "default"}`
-  above keeps it asking. When `acp.json` names no mode and the agent
-  offers one called `default`, the worker chooses it anyway (from 1.0.3).
-  Name another mode only if you mean the agent to go on without asking.
 - Claude Code and Codex don't speak ACP themselves; their adapters do.
   The ACP registry lists them as `claude-acp`
   (`@agentclientprotocol/claude-agent-acp`, which uses the Claude Agent
@@ -433,6 +432,15 @@ Notes:
   (`goose acp`), Gemini CLI (`gemini --acp`) and OpenCode (`opencode acp`)
   speak it natively. Check each agent's own documentation for the
   current flag.
+- Keep the two adapters' `options` and `vars` above. Claude Code's starts
+  in Auto mode, where a model decides instead of asking on the run's post;
+  `"mode": "default"` brings the questions back. From 1.0.3 the worker
+  chooses an agent's `default` mode anyway when `acp.json` names no mode,
+  so nodes set up from an older guide ask too. An isolated Codex sees no
+  sign-in of yours, so it has to be told to use its key, and on Linux its
+  own sandbox can't start inside the run's, so `external-sandbox` leaves
+  the walls to Blastfurnace (tried on Linux with claude-agent-acp 0.120.1
+  and codex-acp 2.18.0).
 - With a local copy of the ACP registry's `registry.json` (`"registry":
   "/path/registry.json"`), an agent can name its registry id instead:
   `{"name": "claude", "registry": "claude-acp"}` fills in `npx -y
@@ -783,6 +791,76 @@ extension declared in `_meta`, the `file_change` text layout (`+A -D` on
 its second line), and whether a token from `t3 auth session issue` is
 accepted as `token`. There is no `t3 thread` CLI fallback: it only runs
 on the T3 Code machine itself and adds nothing the MCP endpoint lacks.
+
+The above follows the threads a T3 Code environment has. To have a t3os PC
+take runs from Forge Floor, make it
+[an agent machine](#a-t3os-pc-as-an-agent-machine); one PC can do both.
+
+### A t3os PC as an agent machine
+
+[t3os](https://github.com/pingdotgg/t3os) turns a spare PC into a Linux box
+for coding agents, with Claude Code, Codex and Node on it. `blastfurnace
+machine` makes such a PC a node: it shows under Nodes, and Apprentices
+placed there use the PC's own Claude Code and Codex. It works on any Linux
+PC with systemd and Node 22 or later.
+
+1. On your own computer, as a server admin, make an invite for the spaces
+   the PC should work in:
+
+   ```bash
+   blastfurnace invite link --spaces s_… --uses 1
+   ```
+
+2. On the PC (`ssh` to it), install the CLI, from the first release after
+   1.0.2:
+
+   ```bash
+   sudo apt-get install -y bubblewrap libssl-dev
+   cargo install --locked --git https://github.com/richardnorthcott/blastfurnace --tag v… blastfurnace-cli
+   ```
+
+3. Still there, with the link from step 1:
+
+   ```bash
+   blastfurnace machine setup https://blastfurnace.example.com/join/… repo=~/Code/app
+   ```
+
+The PC gets an agent account of its own, named after it (`handle=` and
+`name=` change that), and a systemd service that starts with the PC. Never
+sign it in as yourself: every agent on it could act as you, so setup
+refuses a person's account. `blastfurnace machine status` shows how it is;
+running `setup` again, without a link, picks up a new sign-in, space or
+option; `blastfurnace machine remove` ends it.
+
+| Option | |
+| --- | --- |
+| `space=s_…,s_…` | The spaces it takes runs from (all its account is in, otherwise) |
+| `repo=~/Code/app` | The checkout those runs start from, each in a copy of its own |
+| `ask=off` | Edits and commands go ahead without a card on the run's post |
+| `whole_machine=on` | Runs get the whole PC (below); `off` goes back |
+| `adapters=latest` | The newest ACP adapters, not the versions tried here |
+
+**Kept apart (the default).** A run sees its own copy of the project, not
+the PC's home folder, keys or `sudo`. t3os's agent screens and its Chrome
+don't work in such a run. The AI keys come from where t3os's setup puts
+them, read again each time the service starts: `env` in
+`~/.claude/settings.json` for Claude Code and an API key in
+`~/.codex/auth.json` for Codex. A ChatGPT sign-in for Codex is a file that
+such a run can't have, so Codex is left out then, and `status` says so.
+
+**The whole PC.** With `whole_machine=on` a run has what an agent you start
+there by hand has, `sudo` and every file on the PC included, and Codex can
+use its ChatGPT sign-in. Anyone who may start agents in those spaces then
+has the PC, so keep nothing else on it. A server admin has to allow it too:
+`blastfurnace isolation_set allow_none=true minimum=none`. That is for the
+whole server; other nodes keep their own `min_isolation` (`account` unless
+you changed it), and `agent_policy_set space=…` sets a minimum for a space.
+
+What was checked: setup, runs by Claude Code and Codex with a card, an
+answer and a diff, both kinds of run, `remove`, and what a kept-apart run
+can't read, on a stand-in for t3os 0.0.8 (its layout on Linux with its
+Node, no systemd) with stand-in AI servers. Not yet: a real t3os PC, real
+sign-ins, the service under systemd, agent screens in a whole-PC run.
 
 ### Connecting Linear, Jira, Asana, Trello, monday.com, ClickUp or Kintone
 

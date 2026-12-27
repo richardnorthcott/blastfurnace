@@ -1135,7 +1135,11 @@ names (its AI key), and a shell worker none.
 
 The node's owner has the last word: the worker takes other people's runs
 only in the spaces it was started with, and never runs with less than its
-own `min_isolation`, whatever the server says. A run can't write what
+own `min_isolation`, whatever the server says. A node started with
+`whole_machine=on` (a PC only for agents, `blastfurnace machine`) prefers
+`none` where the server and the policy allow it; it lowers no minimum but
+its own. Such a PC signs in with an agent account of its own, never a
+person's, since any agent on it can read that sign-in. A run can't write what
 holds it (the profile or filter is kept outside its folders), nor git's
 hooks and configuration in a checkout.
 

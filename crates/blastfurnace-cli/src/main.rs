@@ -12,6 +12,8 @@
 //!     blastfurnace worker name="Build Mac" runner=claude-code command='claude -p'
 //!     blastfurnace worker name="Build Mac" runner=codex command='codex exec'
 //!
+//!     blastfurnace machine setup https://bf.example.com/join/CODE   # a t3os PC
+//!
 //!     blastfurnace skills sync --target both --dry-run
 //!
 //!     blastfurnace ui map                 # macOS: the Smithy app's UI map
@@ -29,6 +31,7 @@ use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+mod machine;
 mod tui;
 mod worker;
 
@@ -772,6 +775,14 @@ fn main() {
         };
         if let Err(e) = run() {
             eprintln!("blastfurnace imessage: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if cli.args.first().map(String::as_str) == Some("machine") {
+        let open = || open_library(&home, &*key(&home)?);
+        if let Err(e) = machine::run(&cli.args[1..], &home, &open) {
+            eprintln!("blastfurnace machine: {e:#}");
             std::process::exit(1);
         }
         return;

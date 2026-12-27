@@ -157,6 +157,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   the agent's options; the run waits) until who asked or a reviewer
   answers (`run_permission`, or the card's buttons), or denies after ten
   minutes. Pause, resume and stop reach it like any worker. Feature `acp`.
+- **Agent machines.** `blastfurnace machine setup <invite link>` makes a
+  [t3os](https://github.com/pingdotgg/t3os) PC, or another Linux PC, a node
+  that offers its Claude Code and Codex after every restart
+  ([RUNNING.md](RUNNING.md#a-t3os-pc-as-an-agent-machine)).
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a

@@ -599,3 +599,26 @@ fn cpu_time_cap_stops_a_spinning_program() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_whole_machine_is_only_a_preference() {
+    // What `ready` asks for on a node with `whole_machine`.
+    let whole = |minimum, allow_none| Settings {
+        default: Some(Level::None),
+        minimum,
+        allow_none,
+    };
+    let all: Vec<Box<dyn Backend>> = vec![
+        Box::new(Fake(Level::None, true, false)),
+        Box::new(Fake(Level::Process, true, true)),
+    ];
+    let level = |s: &Settings, p: &Policy| choose(&all, s, p).unwrap().level();
+    let any = Policy::default();
+    assert_eq!(level(&whole(Level::None, true), &any), Level::None);
+    // The server says no, or asks for more.
+    assert_ne!(level(&whole(Level::None, false), &any), Level::None);
+    assert!(level(&whole(Level::Process, true), &any) >= Level::Process);
+    // So does the agent's policy in a space.
+    let min = policy(serde_json::json!({"isolation_min": "process"}));
+    assert!(level(&whole(Level::None, true), &min) >= Level::Process);
+}

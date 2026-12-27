@@ -399,6 +399,11 @@ pub struct NodeRules {
     /// The variables of the node's environment an agent's policy may name.
     #[serde(default)]
     pub credentials: Vec<String>,
+    /// This machine is only for agents (a t3os PC, say): where the server's
+    /// setting and the agent's policy allow no isolation, a run gets the
+    /// whole machine, not the strongest isolation there is.
+    #[serde(default)]
+    pub whole_machine: bool,
 }
 
 impl Default for NodeRules {
@@ -406,6 +411,7 @@ impl Default for NodeRules {
         Self {
             minimum: Level::Account,
             credentials: vec![],
+            whole_machine: false,
         }
     }
 }
@@ -544,7 +550,7 @@ pub fn ready(
             serde_json::from_value(p["effective"].clone())?,
         ))
     };
-    let (settings, mut policy) = match asked() {
+    let (mut settings, mut policy) = match asked() {
         Ok(x) => x,
         Err(_) if old => Default::default(),
         Err(e) => {
@@ -568,6 +574,10 @@ pub fn ready(
         });
     }
     policy.isolation_min = Some(minimum(&settings, &policy).max(rules.minimum));
+    if rules.whole_machine {
+        // Only a preference: `choose` still holds to every minimum.
+        settings.default = Some(Level::None);
+    }
     let mut all = backends();
     let name = match choose(&all, &settings, &policy) {
         Ok(b) => b.name(),

@@ -20,6 +20,14 @@ All notable changes are recorded here. The format follows
   keeps its Tailscale address as the public one while Tailscale is starting.
   A pairing code made on the server's own machine no longer names
   `127.0.0.1`.
+- **t3os PCs as agent machines**: `blastfurnace machine setup <invite link>`
+  makes a [t3os](https://github.com/pingdotgg/t3os) PC (or another Linux PC
+  with systemd and Node) a node with an account of its own that offers its
+  Claude Code and Codex, kept apart by default, after every restart.
+  `blastfurnace worker whole_machine=on` gives runs the whole machine where
+  a server admin allows it (`isolation_set allow_none=true minimum=none`).
+  Tried on a stand-in for t3os, not yet on a real t3os PC.
+- `invite_accept` takes `agent: true` to join as an agent account.
 
 ### Fixed
 - An ACP agent's question about a long command (over about 185 bytes) was
@@ -31,6 +39,8 @@ All notable changes are recorded here. The format follows
   nothing, so its runs showed no permission cards. When `acp.json` names no
   mode, the worker now chooses the agent's `default` mode, which asks; the
   guide's example names it too.
+- The guide's `acp.json` for Codex works with its current adapter: an
+  isolated Codex signs in with its key and can run commands.
 
 ## [1.0.2] - 2026-12-27
 
