@@ -470,7 +470,7 @@ impl Session {
         );
         let n = u64::from_be_bytes(blob[1 + SID..HEAD].try_into().expect("8 bytes"));
         ensure!(
-            n + WINDOW >= self.top && !self.seen.contains(&n) && n < MAX_MESSAGES,
+            n < MAX_MESSAGES && n + WINDOW >= self.top && !self.seen.contains(&n),
             "forbidden: replayed mesh message"
         );
         let plain = self
@@ -554,6 +554,10 @@ mod tests {
         }
         assert!(sb.open(&old).is_err());
         assert!(sb.seen.len() <= WINDOW as usize);
+        // A forged counter at the very top is refused, not a crash.
+        let mut top = sa.seal(b"y").unwrap();
+        top[1 + SID..HEAD].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(sb.open(&top).unwrap_err().to_string().contains("replayed"));
     }
 
     #[test]

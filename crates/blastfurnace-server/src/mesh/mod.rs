@@ -1065,6 +1065,8 @@ async fn take_hello(srv: &Shared, blob: &[u8]) -> Result<()> {
     let hello = wire::open_hello(&seed, &me, blob, now)?;
     let (id, at, from) = (hello.id, hello.at, hello.from.clone());
     let key = srv.with_store(|s| may(s, &from))?;
+    // Its signature first: nobody makes us fetch a card in another's name.
+    let (session, welcome) = hello.welcome(&k, &me, &key)?;
     if srv.with_store(|s| card_of(s, &from))?.is_none() {
         // It knows us, but we don't know where it is on the network.
         fetch_card(srv, &from).await?;
@@ -1072,7 +1074,6 @@ async fn take_hello(srv: &Shared, blob: &[u8]) -> Result<()> {
     let card = srv
         .with_store(|s| card_of(s, &from))?
         .context("not found: no card for that server")?;
-    let (session, welcome) = hello.welcome(&k, &me, &key)?;
     {
         let mut l = srv.mesh.live();
         l.answered
