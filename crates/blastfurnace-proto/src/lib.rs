@@ -31,6 +31,7 @@ pub mod hub;
 pub mod keys;
 pub mod links;
 pub mod machines;
+pub mod mesh;
 pub mod netaddr;
 pub mod newer;
 pub mod noise;
