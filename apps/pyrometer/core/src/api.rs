@@ -10,6 +10,7 @@ use url::Url;
 /// What an admin key starts with. A person's session or an integration
 /// token is refused: this app should hold nothing that can write posts.
 pub const KEY_PREFIX: &str = "bfadm_";
+const UPKEEP: &str = "admin.upkeep";
 pub const TEST_TOKEN_PREFIX: &str = "bfit_";
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// No answer of these routes comes near this; a server that sends more is
@@ -24,6 +25,8 @@ pub enum Fault {
     Refused(String),
     /// The server answered with another error.
     Answered(u16, String),
+    /// It wants a yes first: `[{key, why}]`.
+    Confirm(Value),
 }
 
 impl std::fmt::Display for Fault {
@@ -32,6 +35,7 @@ impl std::fmt::Display for Fault {
             Fault::Unreachable(m) => write!(f, "The server can't be reached: {m}"),
             Fault::Refused(m) => write!(f, "The server refused the key: {m}"),
             Fault::Answered(c, m) => write!(f, "The server answered with an error ({c}): {m}"),
+            Fault::Confirm(_) => write!(f, "The server wants a confirmation first"),
         }
     }
 }
@@ -177,6 +181,9 @@ impl Api {
                 )),
             };
         }
+        if let Some(v) = v.as_ref().filter(|v| v["code"] == "confirm_needed") {
+            return Err(Fault::Confirm(v["warnings"].clone()));
+        }
         let m = v
             .as_ref()
             .and_then(|v| v["error"].as_str())
@@ -228,6 +235,29 @@ impl Api {
     }
     pub async fn settings(&self) -> Result<Value, Fault> {
         self.get("/v1/admin/settings").await
+    }
+    /// Version, restart and updates, or null on a server without
+    /// `admin.upkeep`.
+    pub async fn upkeep(&self) -> Result<Value, Fault> {
+        if self.well_known().await?["features"][UPKEEP].is_null() {
+            return Ok(Value::Null);
+        }
+        self.get("/v1/admin/upkeep").await
+    }
+    /// Has the server ask GitHub for the latest release now.
+    pub async fn check_update(&self) -> Result<Value, Fault> {
+        self.call(reqwest::Method::POST, "/v1/admin/update/check", None)
+            .await
+    }
+    /// Puts one setting back to its default. `Fault::Confirm` when that
+    /// might cut this admin off, until `confirm`.
+    pub async fn restore_setting(&self, key: &str, confirm: bool) -> Result<Value, Fault> {
+        self.call(
+            reqwest::Method::POST,
+            "/v1/admin/settings/restore",
+            Some(json!({"keys": [key], "confirm": confirm})),
+        )
+        .await
     }
     pub async fn set_setting(&self, key: &str, value: Value) -> Result<Value, Fault> {
         let mut values = serde_json::Map::new();

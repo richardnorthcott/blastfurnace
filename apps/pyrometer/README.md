@@ -11,7 +11,11 @@ that reads a furnace's heat from outside. (Working name.)
 - **Tests on demand.** Connection, encryption (including post-quantum key
   exchange), certificate, sign-in, the server's own health checks, speed,
   and a message written and read back. The report can be copied.
-- **The log and the settings** of each server.
+- **The log and the settings** of each server. On servers that offer it (their
+  feature list has `admin.upkeep`), a setting can go back to its default, and
+  Pyrometer says when a new version is out, with the steps to update. Restart
+  opens the server's own dashboard page, because the server asks a person for
+  their password there and refuses an admin key.
 - **Sample servers**, to look around without one.
 
 It is also a small example of an app on the public

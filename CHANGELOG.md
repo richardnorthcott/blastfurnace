@@ -11,7 +11,8 @@ All notable changes are recorded here. The format follows
 - **Pyrometer** ([apps/pyrometer](apps/pyrometer/README.md)), a first version
   of the admin app on the roadmap: watches several servers side by side,
   notifies about trouble while its window is closed, and tests a server on
-  demand. macOS, Windows and Linux.
+  demand. Where a server offers it, settings go back to their defaults and new
+  versions are announced. macOS, Windows and Linux.
 
 ## [1.0.7] - 2026-12-29
 

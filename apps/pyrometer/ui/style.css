@@ -140,9 +140,10 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .log { font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .log td { padding: .3em 1em .3em 0; }
 .log .at, .log .state { white-space: nowrap; }
+ol.steps { margin: 0; padding-left: 1.6em; display: grid; gap: .5em; }
 #settings details { border-top: 1px solid var(--line); padding: .7em 0; }
 #settings details:first-child { border-top: none; }
-#settings form { display: grid; gap: .3em; padding: .8em 0; max-width: 560px; }
+#settings form { display: grid; gap: .3em; padding: .8em 0; max-width: 620px; }
 .control { display: flex; gap: .6em; align-items: center; }
 .control button { flex: none; }
 

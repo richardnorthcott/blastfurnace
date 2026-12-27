@@ -99,19 +99,29 @@ async fn round(sh: &Shared) -> Vec<Notice> {
         let r = match sh.api(&id) {
             Ok(a) => {
                 let t = Instant::now();
-                a.dashboard(history)
+                let r = a
+                    .dashboard(history)
                     .await
-                    .map(|d| (d, t.elapsed().as_millis() as u64))
+                    .map(|d| (d, t.elapsed().as_millis() as u64));
+                // As seldom as the history, and never in the way of it.
+                let upkeep = match (&r, history) {
+                    (Ok(_), true) => a.upkeep().await.ok(),
+                    _ => None,
+                };
+                (r, upkeep)
             }
-            Err(e) => Err(api::Fault::Refused(e)),
+            Err(e) => (Err(api::Fault::Refused(e)), None),
         };
         (id, r)
     }))
     .await;
     let mut b = sh.book();
     let mut out = vec![];
-    for (id, r) in answers {
+    for (id, (r, upkeep)) in answers {
         out.extend(b.absorb(&id, now, r));
+        if let (Some(u), Some(l)) = (upkeep, b.live.get_mut(&id)) {
+            l.upkeep = Some(u).filter(|u| !u.is_null());
+        }
     }
     let down = b
         .servers
@@ -336,6 +346,46 @@ async fn set_setting(sh: App<'_>, id: String, key: String, value: Value) -> Answ
     Ok(r)
 }
 
+/// `{restart_needed}` when done, or `{confirm: [{key, why}]}` when the
+/// server wants a yes first.
+#[tauri::command]
+async fn restore_setting(sh: App<'_>, id: String, key: String, confirm: bool) -> Answer {
+    match sh.api(&id)?.restore_setting(&key, confirm).await {
+        Ok(v) => {
+            sh.wake.notify_one();
+            Ok(v)
+        }
+        Err(api::Fault::Confirm(w)) => Ok(json!({ "confirm": w })),
+        Err(e) => Err(words(e)),
+    }
+}
+
+#[tauri::command]
+async fn check_update(sh: App<'_>, id: String) -> Answer {
+    let u = sh.api(&id)?.check_update().await.map_err(words)?;
+    if let Some(l) = sh.book().live.get_mut(&id) {
+        l.upkeep = Some(u.clone());
+    }
+    Ok(u)
+}
+
+/// Opens the release page a server named, only if it is on GitHub.
+#[tauri::command]
+fn open_release(app: AppHandle, sh: App, id: String) -> Answer<()> {
+    let u = sh
+        .book()
+        .live
+        .get(&id)
+        .and_then(|l| {
+            l.upkeep.as_ref()?["update"]["url"]
+                .as_str()
+                .map(String::from)
+        })
+        .filter(|u| u.starts_with("https://github.com/"))
+        .ok_or("The server gave no release page.")?;
+    app.opener().open_url(u, None::<&str>).map_err(words)
+}
+
 #[tauri::command]
 fn open_dashboard(app: AppHandle, sh: App, id: String) -> Answer<()> {
     let u = address_of(&sh, &id)?.join("dashboard").map_err(words)?;
@@ -435,6 +485,9 @@ pub fn run() {
             logs,
             settings,
             set_setting,
+            restore_setting,
+            check_update,
+            open_release,
             open_dashboard,
         ])
         .setup(|app| {

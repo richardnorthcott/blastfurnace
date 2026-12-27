@@ -80,6 +80,13 @@ function all(now) {
   ];
 }
 
+const upkeep = (install, version, more) => ({ version, install, restart: { possible: true, by: install }, update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.0.3", newer: false, url: null, steps: [], automatic: false }, ...more });
+const UPKEEP = {
+  a: () => upkeep("homebrew", "1.0.3"),
+  b: () => upkeep("homebrew", "1.0.2", { update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.0.3", newer: true, url: "https://github.com/", steps: ["brew update", "brew upgrade blastfurnace", "brew services restart blastfurnace"], automatic: false } }),
+  c: () => upkeep("other", "1.0.3", { restart: { possible: false, why: "Nothing on this machine would start the server again, so it isn't stopped from here.", by_hand: "Stop the server and start it again where it runs" } }),
+};
+
 function tests(s) {
   const c = (id, group, label, outcome, value, detail) => ({ id, group, label, outcome, value, ...(detail && { detail }) });
   const days = s.doc.network.certificates[0].days_left;
@@ -102,14 +109,15 @@ function tests(s) {
 }
 
 const SETTINGS = [
-  { key: "name", label: "Server name", group: "Server", kind: "text", value: "Sample", help: "Shown to people signing in.", restart: true },
-  { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", value: true, help: "The page at /dashboard.", restart: false },
-  { key: "digest_hour", label: "Digest hour", group: "Server", kind: "number", value: 9, min: 0, max: 23, step: 1, restart: false },
-  { key: "sign_in_attempts", label: "Sign-in attempts per address, per 5 minutes", group: "Limits", kind: "number", value: 20, min: 1, max: 10000, step: 1, restart: false },
+  { key: "name", label: "Server name", group: "Server", kind: "text", value: "Sample", default: "Blastfurnace", help: "Shown to people signing in.", restart: true },
+  { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", value: true, default: true, help: "The page at /dashboard.", restart: false },
+  { key: "digest_hour", label: "Digest hour", group: "Server", kind: "number", value: 7, default: 9, min: 0, max: 23, step: 1, restart: false },
+  { key: "sign_in_attempts", label: "Sign-in attempts per address, per 5 minutes", group: "Limits", kind: "number", value: 20, default: 20, min: 1, max: 10000, step: 1, restart: false },
 ];
 
 export function sampleApp(tell) {
   const list = all(Date.now());
+  for (const s of list) s.upkeep = UPKEEP[s.id]();
   const settings = structuredClone(SETTINGS);
   const one = (id) => list.find((s) => s.id === id);
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -133,6 +141,9 @@ export function sampleApp(tell) {
     },
     settings: () => structuredClone({ settings }),
     set_setting: ({ key, value }) => { const f = settings.find((x) => x.key === key); f.value = value; return { restart_needed: f.restart }; },
+    restore_setting: ({ key }) => { const f = settings.find((x) => x.key === key); f.value = f.default; return { restart_needed: f.restart, warnings: [] }; },
+    check_update: async ({ id }) => { await pause(500); const u = one(id).upkeep; u.update.checked_at = Date.now(); return structuredClone(u); },
+    open_release: no,
     add_server: no, replace_key: no, remove_server: no, set_test_token: no, open_dashboard: no,
   };
   return { call: async (name, args) => calls[name](args) };

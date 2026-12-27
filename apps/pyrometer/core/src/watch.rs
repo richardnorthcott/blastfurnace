@@ -54,6 +54,8 @@ pub struct Live {
     pub doc: Option<Value>,
     pub history: Option<Value>,
     pub history_at: i64,
+    /// Version, restart and updates (`admin.upkeep`), where offered.
+    pub upkeep: Option<Value>,
     pub ok_at: Option<i64>,
     pub ms: Option<u64>,
     pub fault: Option<Fault>,
@@ -263,7 +265,7 @@ impl Book {
                 json!({
                     "id": s.id, "name": s.name, "url": s.url, "muted": s.muted,
                     "state": self.state(&s.id),
-                    "doc": l.doc, "history": l.history,
+                    "doc": l.doc, "history": l.history, "upkeep": l.upkeep,
                     "ok_at": l.ok_at, "ms": l.ms,
                     "fault": l.fault.map(|f| f.to_string()),
                     "slots": s.slots, "slot_ms": SLOT_MS,

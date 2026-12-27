@@ -24,9 +24,10 @@ function newer(a, b) {
   return false;
 }
 const version = (s) => s.doc?.server?.version;
-const newest = () => list.map(version).filter(Boolean).reduce((a, b) => (a && !newer(b, a) ? a : b), null);
+// The newest version any server runs or has heard of.
+const newest = () => list.flatMap((s) => [version(s), s.upkeep?.update?.latest]).filter(Boolean).reduce((a, b) => (a && !newer(b, a) ? a : b), null);
 const behind = (s) => version(s) && newer(newest(), version(s));
-const versionWords = (s) => (behind(s) ? `${version(s)}, older than ${newest()}` : version(s) || UNKNOWN);
+const versionWords = (s) => (behind(s) ? `${version(s)} (${newest()} is out)` : version(s) || UNKNOWN);
 
 // --- the frame ----------------------------------------------------------------
 
@@ -143,7 +144,7 @@ function compare(rows) {
   const has = (f) => (s) => (s.doc ? f(s) : UNKNOWN);
   return table("Servers side by side", [
     ["Server", (s) => s.name],
-    ["Version", (s) => (behind(s) ? el("span", {}, `${version(s)} `, el("span", { class: "state warn" }, "Older")) : version(s) || UNKNOWN)],
+    ["Version", (s) => (behind(s) ? el("span", {}, `${version(s)} `, el("span", { class: "state warn" }, `${newest()} is out`)) : version(s) || UNKNOWN)],
     ["Up for", has((s) => span(s.doc.server.uptime_seconds)), true],
     ["Answer time", (s) => (s.ms == null ? UNKNOWN : `${s.ms} ms`), true],
     ["People", has((s) => num(s.doc.counts.people.total)), true],
@@ -198,6 +199,8 @@ function overview(s) {
   const b = d.storage.backup;
   out.push(
     el("ul", { class: "alerts", "aria-label": "Alerts" }, d.alerts.map((a) => el("li", { class: "card" }, sign(a.level), el("span", {}, a.message)))),
+    s.upkeep?.update.newer ? el("div", { class: "card row between" }, el("span", {}, `Version ${s.upkeep.update.latest} of Blastfurnace is out. This server runs ${s.upkeep.version}.`),
+      el("button", { class: "quiet", onclick: () => open(s.id, "settings") }, "How to update")) : null,
     el("section", { class: "card" }, strip(s)),
     el("dl", { class: "tiles" },
       tile("People today", num(d.counts.people.active_24h), `of ${num(d.counts.people.total)}`),
@@ -346,7 +349,40 @@ function settings(s) {
         el("button", { class: "quiet", onclick: () => call("open_dashboard", { id: s.id }).catch((x) => { out.className = "error"; out.textContent = String(x.message || x); }) }, "Open its dashboard page"),
         el("button", { class: "quiet", onclick: () => replaceKey(s) }, "Replace the key"),
         el("button", { class: "quiet", onclick: () => removeServer(s) }, "Remove from the list"))),
-    out, el("h2", {}, "On the server"), box];
+    s.upkeep ? upkeepCard(s) : null, out, el("h2", {}, "On the server"), box];
+}
+
+// Restarting is for a person signed in with their password, which this app
+// neither has nor wants: the server's own page does it.
+function upkeepCard(s) {
+  const box = el("section", { class: "card stack" });
+  const out = el("p", { role: "status" });
+  const fill = (u) => {
+    const up = u.update, r = u.restart;
+    const news = up.newer ? `Version ${up.latest} is out. This server runs ${u.version}. To update, on the server's computer:`
+      : up.latest ? `This server runs ${u.version}, the latest version (checked ${ago(up.checked_at)}).`
+        : `This server runs ${u.version}. It hasn't looked for a newer one.`;
+    box.replaceChildren(...[el("h2", {}, "Version and restart"), el("p", {}, news),
+      up.newer ? el("ol", { class: "steps" }, up.steps.map((t) => el("li", {}, el("code", {}, t)))) : null,
+      r.possible ? null : el("p", { class: "muted" }, `${r.why} To restart it by hand: ${r.by_hand}`),
+      el("div", { class: "row" },
+        r.possible ? el("button", { onclick: () => restart(s, out) }, "Restart the server") : null,
+        el("button", { class: "quiet", onclick: async (e) => {
+          e.target.disabled = true;
+          out.className = "";
+          out.textContent = "The server is asking GitHub…";
+          try { const n = await call("check_update", { id: s.id }); out.textContent = n.update.newer ? "" : "No newer version."; fill(n); } catch (x) { out.className = "error"; out.textContent = String(x.message || x); e.target.disabled = false; }
+        } }, "Check for a new version"),
+        up.newer && up.url ? el("button", { class: "quiet", onclick: () => call("open_release", { id: s.id }).catch((x) => { out.className = "error"; out.textContent = String(x.message || x); }) }, "What is new") : null), out].filter(Boolean));
+  };
+  fill(s.upkeep);
+  return box;
+}
+async function restart(s, out) {
+  const ok = await ask({ title: `Restart ${s.name}?`, yes: "Open its dashboard",
+    body: [el("p", {}, "Restarting needs your own sign-in and password. Its dashboard page opens in your browser: sign in there and press Restart server."), el("p", { class: "muted" }, "Everyone is disconnected for a few seconds. Nothing is lost.")],
+    send: () => call("open_dashboard", { id: s.id }) });
+  if (ok) { out.className = ""; out.textContent = "Its dashboard page is open in your browser."; }
 }
 
 function replaceKey(s) {
@@ -355,6 +391,19 @@ function replaceKey(s) {
 async function removeServer(s) {
   const ok = await ask({ title: `Remove ${s.name} from the list?`, yes: "Remove", body: [el("p", {}, "Pyrometer forgets the server and its key. Nothing changes on the server, where the key keeps working until you revoke it on its dashboard page.")], send: () => call("remove_server", { id: s.id }) });
   if (ok) { at = { page: "all" }; load(); }
+}
+
+async function restoreDefault(s, f, to, out, again) {
+  let r;
+  const send = (confirm) => async () => { r = await call("restore_setting", { id: s.id, key: f.key, confirm }); };
+  let ok = await ask({ title: `Restore the default of “${f.label}”?`, yes: "Restore", body: [el("p", {}, `It goes back to ${to} on ${s.name}.${f.restart ? " It takes effect when the server next starts." : ""}`)], send: send(false) });
+  if (ok && r.confirm) {
+    ok = await ask({ title: "This may cut you off", yes: "Restore anyway", body: r.confirm.map((w) => el("p", {}, w.why)), send: send(true) });
+  }
+  if (!ok) return;
+  out.className = "";
+  out.textContent = `“${f.label}” is back to its default.${r.restart_needed ? " Restart the server to use it." : ""}`;
+  again();
 }
 
 function settingForm(s, f, out, again) {
@@ -376,6 +425,8 @@ function settingForm(s, f, out, again) {
   const words = (v) => (f.kind === "secret" ? "a new value" : v === true ? "on" : v === false ? "off" : v == null || v === "" ? "empty" : `“${f.options?.find((o) => o.value === v)?.label ?? v}”`);
   const save = el("button", { class: "quiet", disabled: true, "aria-label": `Save ${f.label}` }, "Save");
   input.addEventListener("input", () => { save.disabled = read() === (f.value ?? (f.kind === "number" ? null : "")); });
+  const same = JSON.stringify(f.value ?? null) === JSON.stringify(f.default ?? null);
+  const restore = s.upkeep && "default" in f && !f.flag && !same ? el("button", { type: "button", class: "quiet", "aria-label": `Restore the default of ${f.label}`, onclick: () => restoreDefault(s, f, f.kind === "secret" ? "empty" : words(f.default), out, again) }, "Restore default") : null;
   return el("form", {
     onsubmit: async (e) => {
       e.preventDefault();
@@ -387,7 +438,7 @@ function settingForm(s, f, out, again) {
       out.textContent = `Changed “${f.label}”.${r?.restart_needed ? " Restart the server to use it." : ""}`;
       again();
     },
-  }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
+  }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save, restore), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
 }
 
 // --- start --------------------------------------------------------------------------------------------

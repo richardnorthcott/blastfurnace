@@ -142,6 +142,10 @@ async fn a_healthy_server_a_wrong_key_and_a_stopped_server() {
         .unwrap();
     assert_eq!(hour["value"], 7);
 
+    // Either not offered (1.0.3 and before), or a full answer.
+    let up = good.upkeep().await.unwrap();
+    assert!(up.is_null() || up["update"]["steps"].is_array(), "{up}");
+
     let bad = api(&s, Some("bfadm_wrong"));
     assert!(matches!(bad.dashboard(false).await, Err(Fault::Refused(_))));
     let r = checks::run(&bad, MessageTest::default(), |_| {}).await;
@@ -179,4 +183,48 @@ fn addresses() {
     ] {
         assert!(parse_address(bad).is_err(), "{bad}");
     }
+}
+
+/// A stand-in that gives one answer, for what released servers don't do yet.
+async fn canned(status: &str, body: serde_json::Value) -> (Api, tokio::task::JoinHandle<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let body = body.to_string();
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let asked = tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut got = String::new();
+        let mut buf = [0u8; 4096];
+        while !got.contains("}") {
+            let n = s.read(&mut buf).await.unwrap();
+            got.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        s.write_all((head + &body).as_bytes()).await.unwrap();
+        got
+    });
+    let api = Api::new(parse_address(&url).unwrap(), Some("bfadm_x".into())).unwrap();
+    (api, asked)
+}
+
+#[tokio::test]
+async fn a_risky_default_asks_first() {
+    let why = json!([{"key": "public_url", "why": "You reached the server there."}]);
+    let (api, asked) = canned(
+        "409 Conflict",
+        json!({"error": "confirm_needed: look", "code": "confirm_needed", "warnings": why}),
+    )
+    .await;
+    let r = api.restore_setting("public_url", false).await;
+    assert_eq!(r, Err(Fault::Confirm(why)));
+    let asked = asked.await.unwrap();
+    assert!(asked.starts_with("POST /v1/admin/settings/restore "));
+    assert!(asked.contains(r#"{"confirm":false,"keys":["public_url"]}"#));
+
+    let (api, _) = canned("200 OK", json!({"restart_needed": true, "warnings": []})).await;
+    let r = api.restore_setting("public_url", true).await.unwrap();
+    assert_eq!(r["restart_needed"], true);
 }
