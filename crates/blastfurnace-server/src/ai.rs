@@ -640,6 +640,9 @@ impl crate::Server {
         if !cfg.enabled() {
             return Ok(());
         }
+        if !crate::tools_down::up(self) {
+            return Ok(());
+        }
         let device = self.bot.key.public().id();
         let runs = self.with_store(|s| s.runs_on_node(&device))?;
         for run in runs.into_iter().filter(|r| r.state == "queued") {
@@ -843,7 +846,10 @@ pub fn spawn(srv: Shared) {
             // The Scribe writes up finished jobs whatever the AI setting.
             let s3 = srv.clone();
             if let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
-                s3.with_store(|s| crate::library::scribe(&s3, s))
+                if !crate::tools_down::up(&s3) {
+                    return Ok(());
+                }
+                s3.with_store(|s| crate::library::scribe(&s3, s).map(|_| ()))
             })
             .await
             {
@@ -897,6 +903,7 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
     );
     let (acct, space) = (account.to_string(), req.space.clone());
     let (cfg, key, prompt, system) = srv.with_store(|s| {
+        s.tools_up()?;
         let me = s.account(&acct)?.context("no such account")?;
         anyhow::ensure!(!me.agent, "forbidden: agents use runs, not ai_complete");
         match &space {

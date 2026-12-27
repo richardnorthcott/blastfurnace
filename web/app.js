@@ -23,7 +23,7 @@ function fresh() {
   return {
     spaces: [], me: null, seq: 0, needs: [], lanes: null, detail: null, feed: null, members: new Map(),
     status: new Map(), people: null, writing: { mode: "post" }, files: [], drafts: new Map(), images: new Map(),
-    told: null, turn: 0, feedMore: false,
+    told: null, turn: 0, feedMore: false, down: 0,
   };
 }
 
@@ -805,14 +805,28 @@ $("main").addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e
 
 // --- news -----------------------------------------------------------------------------------
 
+// An admin's order that pauses all agents and automated work (`tools_down`):
+// its notice stays on top until it is lifted.
+function drawToolsDown(t) {
+  const rev = t?.rev ?? 0;
+  if (rev === state.down && $("tools-down").hidden === !t?.on) return;
+  state.down = rev;
+  $("tools-down").hidden = !t?.on;
+  if (!t?.on) return;
+  $("tools-down-words").replaceChildren(words(t.message || "All agents and automated work are paused. You can go on writing and working yourself; please don't start agents or automations elsewhere until this is lifted."));
+  const by = t.by?.handle ? `Called by @${t.by.handle} ${when(t.since)}` : "";
+  $("tools-down-by").textContent = t.edited_at ? `${by}, notice changed ${when(t.edited_at)}` : by;
+}
+
 // One request waits at the server for the next events; anything new redraws
 // the page from the views. Trouble backs off, up to half a minute.
 async function listen(mine) {
   let wait = 1000;
   while (session === mine) {
     try {
-      const r = await api("GET", `/v1/events?since=${state.seq}&wait=50&limit=200`);
+      const r = await api("GET", `/v1/events?since=${state.seq}&wait=50&limit=200&tools_down=${state.down}`);
       if (session !== mine) return;
+      drawToolsDown(r.tools_down);
       wait = 1000;
       $("offline").hidden = true;
       if (!r.entries.length) { state.seq = Math.max(state.seq, r.next); continue; }

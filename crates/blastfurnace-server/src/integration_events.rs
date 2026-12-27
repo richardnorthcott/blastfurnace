@@ -883,6 +883,11 @@ async fn tell(srv: Shared, sub: String) -> Result<()> {
 }
 
 async fn pass(srv: &Shared) -> Result<()> {
+    // Automations elsewhere hear nothing while tools are down; what they
+    // missed goes out afterwards, as after any time out of reach.
+    if !crate::tools_down::up(srv) {
+        return Ok(());
+    }
     let s2 = srv.clone();
     let due: Vec<String> = tokio::task::spawn_blocking(move || {
         while s2.with_store(|s| collect(s))? {}

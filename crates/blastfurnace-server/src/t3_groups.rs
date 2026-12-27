@@ -94,6 +94,11 @@ pub(crate) fn follow(cx: &mut Ctx, cur: &mut Value, thread: &Value) -> Result<()
     if cur["grouped"][tid]["state"] == state_name(state) {
         return Ok(());
     }
+    // While tools are down a run can only stop; the next look after that
+    // says how it really ended.
+    if state != RunState::Stopped && cx.store.tools_down()?.on {
+        return Ok(());
+    }
     let Some(post) = cx.link("t3_thread", tid)? else {
         return Ok(());
     };

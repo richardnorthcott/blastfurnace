@@ -1883,8 +1883,8 @@ These features are specified, for now, only in the protocol reference
 `sms.send`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
 `status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
 `tasks.triage`, `tasks.versions`, `tasks.views`, `teams`, `terminals`,
-`time`, `tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`,
-`usergroups`, `workflows.bellows`, `workflows.forms`,
+`time`, `tongs`, `tongs.kintone`, `tools`, `tools_down`, `translate`,
+`unfurl`, `usergroups`, `workflows.bellows`, `workflows.forms`,
 `workflows.owner_check`, `workflows.simulate`, `workflows.standing` and
 `workload`.
 <!-- generated:features-informative end -->

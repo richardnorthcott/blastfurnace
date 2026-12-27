@@ -254,6 +254,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tongs.kintone", 1),
     ("tools", 1),
+    ("tools_down", 1),
     ("translate", 1),
     ("unfurl", 1),
     ("usergroups", 1),
@@ -631,6 +632,7 @@ impl Client {
     pub(crate) fn sign_out_local(&self, wipe: bool) -> Result<()> {
         self.with_store(|s| {
             s.meta_delete("session")?;
+            s.meta_delete(blastfurnace_engine::TOOLS_DOWN_KEY)?;
             if wipe {
                 s.meta_delete("device_key")?;
                 let mut tables = Store::space_tables();
@@ -838,6 +840,8 @@ mod tests_teams;
 mod tests_terminals;
 #[cfg(test)]
 mod tests_time;
+#[cfg(test)]
+mod tests_tools_down;
 #[cfg(test)]
 mod tests_upgrade_050;
 #[cfg(test)]

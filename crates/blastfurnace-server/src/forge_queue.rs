@@ -509,6 +509,15 @@ pub fn kick(srv: &Shared, hook: &str) {
     let (srv, hook) = (srv.clone(), hook.to_string());
     tokio::spawn(async move {
         loop {
+            // Nothing merges by itself while tools are down; the minute's
+            // round takes the queue up again.
+            if !crate::tools_down::up(&srv) {
+                busy()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&hook);
+                break;
+            }
             if let Err(e) = advance(&srv, &hook).await {
                 crate::report!("merge queue {hook}: {e:#}");
             }
@@ -602,6 +611,9 @@ async fn live_checks(t: &Target, sha: &str) -> Result<String, ApiError> {
 /// Merges queued pull requests one at a time while they can be.
 async fn advance(srv: &Shared, hook: &str) -> Result<()> {
     loop {
+        if !crate::tools_down::up(srv) {
+            return Ok(());
+        }
         let (s2, h2) = (srv.clone(), hook.to_string());
         let next = blocking(move || {
             with_ctx(&s2, &h2, |cx| {
@@ -774,7 +786,9 @@ pub fn spawn(srv: Shared) {
                 kick(&srv, &h);
             }
             crate::forge_prs::auto_tick(&srv);
-            crate::sprint_auto::tick(&srv, blastfurnace_proto::now_ms());
+            if crate::tools_down::up(&srv) {
+                crate::sprint_auto::tick(&srv, blastfurnace_proto::now_ms());
+            }
             if let Err(e) =
                 srv.with_store(|s| crate::signoffs::tick(s, blastfurnace_proto::now_ms()))
             {

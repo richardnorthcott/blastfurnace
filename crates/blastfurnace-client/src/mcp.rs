@@ -56,6 +56,10 @@ fn only_reads(caps: &[Cap]) -> bool {
 
 /// Why this connection may not send this request, if it may not.
 fn refusal(c: &Client, access: &Access, action: &str, req: &Value) -> Option<String> {
+    // Tools down: a connection only reads, whoever's account it uses.
+    if !only_reads(capability::of(action)) && c.tools_are_down().unwrap_or(false) {
+        return Some(blastfurnace_engine::TOOLS_DOWN_REFUSAL.to_string());
+    }
     for (cap, param) in capability::of_request(action, req) {
         if access.allow(cap) && !(cap.local() && c.is_server_side()) {
             continue;

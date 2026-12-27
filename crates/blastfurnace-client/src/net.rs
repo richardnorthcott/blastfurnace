@@ -841,6 +841,36 @@ impl Client {
         })
     }
 
+    /// The Tools Down order as the server last said it (feature
+    /// `tools_down`); none from a server without it.
+    pub(crate) fn tools_down_notice(&self) -> Result<Option<Value>> {
+        Ok(self
+            .with_store(|s| s.meta_get(blastfurnace_engine::TOOLS_DOWN_KEY))?
+            .and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    pub(crate) fn tools_are_down(&self) -> Result<bool> {
+        Ok(self.tools_down_notice()?.is_some_and(|t| t["on"] == true))
+    }
+
+    /// Keeps the order; whether it changed. Null: the server shows this
+    /// account none.
+    pub(crate) fn keep_tools_down(&self, v: &Value) -> Result<bool> {
+        let mut v = v.clone();
+        if let Some(o) = v.as_object_mut() {
+            // For the asker alone, or out of date by the next look.
+            for k in ["can_change", "paused_runs", "not_stopped", "resumed_runs"] {
+                o.remove(k);
+            }
+        }
+        let old = self.tools_down_notice()?.unwrap_or(Value::Null);
+        if old == v || (old.is_null() && v["rev"] == 0) {
+            return Ok(false);
+        }
+        self.with_store(|s| s.meta_set(blastfurnace_engine::TOOLS_DOWN_KEY, &v.to_string()))?;
+        Ok(true)
+    }
+
     fn sync_locked(&self, wait: u64) -> Result<Value> {
         let sess = self.require_session()?;
         self.resume_way(&sess);
@@ -873,6 +903,7 @@ impl Client {
         let mut applied = 0;
         let mut notes = Vec::new();
         let mut caps_changed = false;
+        let mut down_changed = false;
         let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
         // A second round when an MLS commit or a stale refusal needs the
         // outbox sent again and the space's state brought up to date.
@@ -892,7 +923,11 @@ impl Client {
                 })?;
                 let r = self.get(
                     &sess,
-                    &format!("/v1/events?since={cursor}&wait={wait}&limit=500"),
+                    &format!(
+                        "/v1/events?since={cursor}&wait={wait}&limit=500&tools_down={}",
+                        self.tools_down_notice()?
+                            .map_or(0, |t| t["rev"].as_i64().unwrap_or(0))
+                    ),
                     Duration::from_secs(wait + 20),
                 )?;
                 if r["directory_version"].as_i64().unwrap_or(0) != dirv {
@@ -908,6 +943,9 @@ impl Client {
                         s.meta_set("chat_mine_at", &blastfurnace_proto::now_ms().to_string())
                     });
                     let _ = crate::chat::refresh_mine(self);
+                }
+                if r.get("tools_down").is_some() && self.keep_tools_down(&r["tools_down"])? {
+                    down_changed = true;
                 }
                 if let Some(d) = r["capabilities"].as_str() {
                     let known = self.with_store(|s| s.meta_get("capabilities_digest"))?;
@@ -972,7 +1010,7 @@ impl Client {
             eprintln!("secrets: {e:#}");
         }
         let (pending, failed) = self.pending_count()?;
-        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "read_marks": read_marks });
+        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "read_marks": read_marks });
         self.tell_newer(&mut out)?;
         Ok(out)
     }

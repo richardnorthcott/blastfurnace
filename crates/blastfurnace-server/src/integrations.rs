@@ -1617,6 +1617,12 @@ async fn deliver(
         hv("x-blastfurnace-timestamp"),
         hv("x-blastfurnace-signature"),
     );
+    if !crate::tools_down::up(&srv) {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            blastfurnace_engine::TOOLS_DOWN_REFUSAL.into(),
+        ));
+    }
     let bearer = hv("authorization");
     let bearer = bearer
         .split_once(' ')

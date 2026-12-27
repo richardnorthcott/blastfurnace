@@ -349,6 +349,9 @@ Answer with JSON only: {\"agent\": \"handle\" or null, \"confidence\": a number 
 
 /// Decides for one message and, on a pick, queues the run.
 pub async fn route(srv: &Shared, m: Message) -> Result<&'static str> {
+    if !crate::tools_down::up(srv) {
+        return Ok("skipped");
+    }
     let prep = srv.with_store(|s| {
         let st = settings(s, &m.space)?;
         let recent: i64 = s.conn().query_row(

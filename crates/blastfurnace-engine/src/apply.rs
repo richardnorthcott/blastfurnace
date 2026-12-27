@@ -325,8 +325,30 @@ impl Store {
             s.event.ts <= blastfurnace_proto::now_ms() + MAX_FUTURE_MS,
             "event is dated in the future"
         );
+        self.check_tools_down(s)?;
         let seq = self.last_seq()? + 1;
         self.apply_at(seq, s, Mode::Host, None, None)
+    }
+
+    /// Order a pause of a run, or a resume, signed by the server's own
+    /// account (feature `tools_down`): in a space it isn't a member of too,
+    /// so without the host's membership checks, which replicas don't repeat.
+    pub fn host_apply_own(&mut self, s: &Signed) -> Result<Applied> {
+        self.verify(s)?;
+        ensure!(
+            self.meta_get(crate::INTEGRATION_KEY)?.as_deref() == Some(&s.event.author)
+                && matches!(
+                    &s.event.op,
+                    Op::RunSet {
+                        state: RunState::Paused | RunState::Queued,
+                        ..
+                    }
+                ),
+            "forbidden: only the server pausing or resuming a run"
+        );
+        self.check_tools_down(s)?;
+        let seq = self.last_seq()? + 1;
+        self.apply_at(seq, s, Mode::Replica, None, None)
     }
 
     /// Apply a log entry received from the host, at the host's sequence

@@ -230,7 +230,7 @@ async fn items_by_ai(srv: &Shared, minutes: &str) -> Vec<Item> {
     }) else {
         return vec![];
     };
-    if !cfg.enabled() {
+    if !cfg.enabled() || !crate::tools_down::up(srv) {
         return vec![];
     }
     let prompt = srv

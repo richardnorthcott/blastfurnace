@@ -187,6 +187,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   pull request needs, and run weekly or monthly. `standing`,
   `standing_set`, `standing_track`, `workflow_approvals`,
   `workflow_answer`.
+- **Tools down.** In an emergency a server admin stops all agent and
+  automated work on the server at once (`tools_down`): runs are paused,
+  workflows, bots and integrations held back, and everyone gets a notice the
+  admin can reword while it holds. It outlives a restart, and only a person
+  lifts it; the paused runs then go on, or wait to be resumed one by one.
+  `tools_down`, `tools_down_order`, `tools_down_notice`, `tools_down_lift`.
 - **Intake forms.** A space admin builds a form (in the server's form
   builder page, or with actions): title, description, up to 20 fields
   (short or long text, choice, multiple choice, email, date, number,

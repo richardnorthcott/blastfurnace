@@ -15,6 +15,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 <!-- generated:protocol-index begin -->
 - [Running the server from an app](admin.md)
   - [Running the server from an app (`admin.*`)](admin.md#running-the-server-from-an-app-admin)
+  - [Tools down (`tools_down`)](admin.md#tools-down-tools_down)
   - [The dashboard (`dashboard`)](admin.md#the-dashboard-dashboard)
   - [Resource budgets (`quotas`)](admin.md#resource-budgets-quotas)
 - [Agents, Forge Floor and ACP](agents.md)

@@ -623,6 +623,9 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("POST", "/v1/admin/settings/restore", true),
     // Stopping the server, for its service manager to start it again.
     ("POST", "/v1/admin/restart", true),
+    // Letting agents and automations go on after an emergency stop (calling
+    // it isn't here: that may be urgent).
+    ("POST", "/v1/admin/tools-down/lift", true),
     // Secrets the server holds for others: AI keys, mail, channel bots.
     ("PUT", "/v1/admin/ai", true),
     ("PUT", "/v1/admin/mail", true),

@@ -2933,6 +2933,10 @@
           "since": {
             "type": "integer"
           },
+          "tools_down": {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+            "type": "integer"
+          },
           "wait": {
             "description": "Seconds to wait for new events (long-poll), at most 55.",
             "minimum": 0,
@@ -5668,6 +5672,23 @@
         ],
         "type": "object"
       },
+      "tools_down.Lift": {
+        "properties": {
+          "resume": {
+            "description": "Whether the runs it paused go on by themselves.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tools_down.Notice": {
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "tuyeres.LimitQ": {
         "properties": {
           "limit": {
@@ -6209,7 +6230,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 742 operations on 593 paths. Of 341 request bodies, 204 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 146 query extractors, 133 are typed. Answers are built with `json!`, so 463 of 664 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 746 operations on 596 paths. Of 344 request bodies, 207 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 146 query extractors, 133 are typed. Answers are built with `json!`, so 465 of 668 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -11162,6 +11183,164 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "sso::r_admin_put"
+      }
+    },
+    "/v1/admin/tools-down": {
+      "post": {
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "post_v1_admin_tools_down",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Notice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Calls tools down: pauses all agent and automated work on the server.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::post_order"
+      },
+      "put": {
+        "description": "Changes the notice while tools are down. An empty one is the standard one.",
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "put_v1_admin_tools_down",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Notice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_change": {
+                      "type": "boolean"
+                    },
+                    "on": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changes the notice while tools are down.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::put_notice"
+      }
+    },
+    "/v1/admin/tools-down/lift": {
+      "post": {
+        "description": "Lifts it. A person's to do: an admin key can't.",
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "post_v1_admin_tools_down_lift",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Lift"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lifts it.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::post_lift"
       }
     },
     "/v1/admin/update/check": {
@@ -19951,6 +20130,16 @@
             }
           },
           {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+            "in": "query",
+            "name": "tools_down",
+            "required": false,
+            "schema": {
+              "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "description": "Seconds to wait for new events (long-poll), at most 55.",
             "in": "query",
             "name": "wait",
@@ -19972,7 +20161,8 @@
                     "directory_version": {},
                     "entries": {},
                     "more": {},
-                    "next": {}
+                    "next": {},
+                    "tools_down": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -37328,6 +37518,16 @@
             }
           },
           {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+            "in": "query",
+            "name": "tools_down",
+            "required": false,
+            "schema": {
+              "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "description": "Seconds to wait for new events (long-poll), at most 55.",
             "in": "query",
             "name": "wait",
@@ -41316,6 +41516,56 @@
         "x-blastfurnace-handler": "tools::post_request"
       }
     },
+    "/v1/tools-down": {
+      "get": {
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "get_v1_tools_down",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_change": {
+                      "type": "boolean"
+                    },
+                    "on": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Whether tools are down, and the notice.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools_down::get_view"
+      }
+    },
     "/v1/tools/{id}/files": {
       "put": {
         "externalDocs": {
@@ -44690,6 +44940,9 @@
     },
     {
       "name": "tools"
+    },
+    {
+      "name": "tools_down"
     },
     {
       "name": "tuyeres"

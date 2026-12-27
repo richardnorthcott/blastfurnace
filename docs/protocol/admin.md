@@ -79,6 +79,71 @@ says how to update this install (`install`: `homebrew`, `docker`,
 `syrup`, `systemd` or `other`); the steps for a downloaded archive check
 its signatures with `scripts/verify-release.sh`.
 
+## Tools down (`tools_down`)
+
+A server admin (Master Smith) stops all agent and automated work on the
+whole server at once, for an emergency, and everyone on the team is told.
+It holds until a server admin lifts it, also across restarts. Stopping one
+space's workflows is a smaller thing
+([Standing work](workflows.md#standing-work-workflowsstanding)).
+
+| Route | |
+|---|---|
+| `GET /v1/tools-down` | `{on, rev, message, by, since, edited_by, edited_at, lifted_by?, lifted_at?, can_change, paused_runs?, not_stopped?}` for anyone signed in; the last two for server admins |
+| `POST /v1/admin/tools-down {message?}` | gives the order. While it holds, giving it again pauses whatever still runs |
+| `PUT /v1/admin/tools-down {message}` | rewords the notice while it holds; `""` for the standard words |
+| `POST /v1/admin/tools-down/lift {resume?: true}` | lifts it; answers as above with `resumed_runs` |
+| `GET /v1/events?…&tools_down=<rev>` | every answer carries `tools_down` (as the first row, without the admin's part); with a `rev` other than the server's it answers at once |
+
+`message` is at most 2,000 characters, and empty means the standard words,
+which an app says in its reader's language. An agent never gives or lifts
+the order, even as a server admin. An admin key can give it and reword the
+notice, but lifting takes a person with a fresh password (`reauth`).
+
+**What stops**
+
+- Runs that are queued, running or waiting for an answer are paused; their
+  nodes hold them as any paused run. No run starts, goes on or finishes,
+  whoever asks. Turns in T3 Code threads are asked to stop there;
+  `not_stopped` lists the ones that didn't confirm.
+- Agents' events are refused, and so are those of devices the server signs
+  for (integrations, connectors, space hooks, bot apps). The error starts
+  `forbidden: tools down`. Over HTTP an integration's or bot app's token,
+  and a space hook, get 503 with `code: tools_down` and `Retry-After`;
+  reading still works.
+- Workflows, standing work, automatic routing, the server's AI, the Scribe,
+  meeting notes by AI, sprints on a schedule, merge queues and merges set to
+  happen when ready, deliveries to outside automations, and agents'
+  scheduled messages.
+- An MCP connection only reads.
+
+**What goes on:** people's own writing and their scheduled messages,
+bridges, reminders, calendars, backups, and what comes in from forges, mail
+and project tools.
+
+**The notice** comes with every answer to `/v1/events`, for an app to show
+on top of everything; as a direct message from `@furnace`, edited when the
+notice is reworded and answered when the order is lifted; and through each
+person's messaging channels. Accounts made from a community's join link
+aren't told.
+
+**Lifting** puts the runs the order paused back in their queues, or with
+`resume: false` leaves them paused, to be resumed one by one. Runs someone
+paused before stay paused. What happened meanwhile starts no workflow, and
+a schedule's time that passed isn't made up for. Turns stopped in T3 Code
+aren't started again.
+
+**Limits.** A node hears of the order on its next sync, seconds later when
+connected; what an agent did before that stays done, and a node that is
+offline hears when it is back. Work people run in other programs, and runs
+in spaces another company's server hosts, aren't this server's to stop: its
+own agents' events there are refused, and its clients show their runs as
+paused.
+
+Client actions: `tools_down` (`cached: true` for what the last sync said),
+`tools_down_order`, `tools_down_notice`, `tools_down_lift`; `sync` answers
+`tools_down_changed`.
+
 ## The dashboard (`dashboard`)
 
 `GET /v1/admin/dashboard` answers a server admin, an admin key or a

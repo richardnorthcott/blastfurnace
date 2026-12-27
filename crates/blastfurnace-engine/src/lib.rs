@@ -25,6 +25,7 @@ mod query;
 mod roles;
 mod schema;
 mod signoffs;
+mod tools_down;
 mod tracking;
 mod versions;
 mod views;
@@ -48,6 +49,7 @@ pub use roles::{EmojiInfo, ModEntry, PollInfo, RoleInfo};
 pub use signoffs::{
     SignoffInfo, SignoffNews, SignoffPerson, SignoffQuery, SignoffRound, SignoffRule,
 };
+pub use tools_down::*;
 pub use tracking::*;
 pub use versions::*;
 pub use views::*;

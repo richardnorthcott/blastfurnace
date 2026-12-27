@@ -1234,6 +1234,9 @@ fn expire(s: &Store, app: &str) -> Result<Vec<Effect>> {
 /// Takes the next invocation off the queue: running, with a fresh
 /// interaction token. Answers the payload for the app.
 fn take_next(srv: &crate::Server, s: &Store, a: &App) -> Result<Option<Value>> {
+    if s.tools_down()?.on {
+        return Ok(None);
+    }
     let Some(id) = queue_order(s, &a.id)?.into_iter().next() else {
         return Ok(None);
     };
@@ -1367,6 +1370,26 @@ fn pump(srv: &crate::Server, s: &Store, app: &str) -> Result<Vec<Effect>> {
 }
 
 /// Placeholder edits for queue positions that changed (the first 10).
+/// Starts what waited in every app's queue (after tools were down).
+pub(crate) fn pump_all(srv: &Shared) {
+    let fx = srv.with_store(|s| {
+        let apps: Vec<String> = s
+            .conn()
+            .prepare("SELECT id FROM srv_apps WHERE state = 'active'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut fx = vec![];
+        for a in apps {
+            fx.extend(pump(srv, s, &a)?);
+        }
+        Ok(fx)
+    });
+    match fx {
+        Ok(fx) => run_effects(srv, fx),
+        Err(e) => crate::report!("apps: {e:#}"),
+    }
+}
+
 fn positions(s: &Store, app: &str) -> Result<Vec<Effect>> {
     let mut fx = vec![];
     for (i, id) in queue_order(s, app)?.into_iter().take(10).enumerate() {
@@ -1546,6 +1569,7 @@ fn record(
     cooldown: Option<u32>,
     cost: i64,
 ) -> Result<Pending> {
+    s.tools_up()?;
     let role = s.role(space, actor)?.context("not found: no such space")?;
     community::check_may_write(s, space, actor)?;
     if role == "guest" {
@@ -3031,14 +3055,15 @@ fn listening(s: &Store) -> Result<Vec<App>> {
 /// limits and the app's queue hold.
 fn mention_wakes(srv: &crate::Server, s: &Store) -> Result<Vec<Pending>> {
     let apps = listening(s)?;
+    let down = s.tools_down()?.on;
     let cur: Option<i64> = s.meta_get("apps_mention_seq")?.and_then(|v| v.parse().ok());
     let top: i64 = s.conn().query_row(
         "SELECT max(coalesce((SELECT max(seq) FROM posts), 0), coalesce((SELECT max(seq) FROM comments), 0))",
         [],
         |r| r.get(0),
     )?;
-    let Some(cur) = cur.filter(|_| !apps.is_empty()) else {
-        // Nothing listens, or a first look: start from now.
+    let Some(cur) = cur.filter(|_| !apps.is_empty() && !down) else {
+        // Nothing listens, tools are down, or a first look: start from now.
         s.meta_set("apps_mention_seq", &top.to_string())?;
         return Ok(vec![]);
     };

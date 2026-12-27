@@ -32,7 +32,7 @@ Flat files, by area (folders have their own README):
   `meetings.rs`, `calendar.rs`; folders `everyday/`, `voice/`.
 - **Getting people in:** folder `onboarding/` (sign-in by email, invites,
   pairing, Git signup).
-- **Work and workflows:** `workflow.rs`, `bellows.rs`, `forms.rs`,
+- **Work and workflows:** `workflow.rs`, `standing.rs`, `tools_down.rs`, `bellows.rs`, `forms.rs`,
   `portfolios.rs`, `spend.rs`, `library.rs`, `files.rs` (folder
   `files/`: OneDrive and SharePoint),
   `attachments.rs`, `desk.rs` (The Counter); folder `desk/`.

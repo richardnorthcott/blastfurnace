@@ -898,6 +898,10 @@ impl Server {
         let mut ok = true;
         let post_of = |ev: &Value| ev["post"]["id"].as_str().map(str::to_string);
         for (i, st) in row.w.steps.iter().enumerate().skip(from) {
+            if !crate::tools_down::up(self) {
+                log.push(json!({ "step": i + 1, "do": st.kind, "ok": true, "result": "not done: tools are down" }));
+                break;
+            }
             // Stopped while it ran: nothing more is done.
             match self.with_store(|s| standing::settings(s, &row.space)) {
                 Ok(st) if !st.stopped => {}
@@ -1330,6 +1334,9 @@ impl Server {
     }
 
     fn fire(self: &Shared, row: &Row, trigger: &str, ev: &Value) -> Result<Value> {
+        if !crate::tools_down::up(self) {
+            return Ok(json!({ "skipped": "tools are down: all automated work is paused" }));
+        }
         // A workflow acts on its owner's say: when they can no longer
         // manage the space (demoted, removed, account turned off), it is
         // turned off before it does anything, and the space's admins hear.
@@ -1551,6 +1558,11 @@ impl Server {
     }
 
     fn wf_schedules(self: &Shared) -> Result<()> {
+        let down = self.with_store(|s| s.tools_down())?;
+        if down.on {
+            return Ok(());
+        }
+        let lifted = down.lifted_at.unwrap_or(0);
         let flows = self.with_store(|s| enabled(s, None, "schedule"))?;
         let now = now_ms();
         for row in flows {
@@ -1561,7 +1573,13 @@ impl Server {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )?)
             })?;
-            let due = schedule_due(&row.w.trigger, last, saved, now);
+            // A time that passed while tools were down isn't made up for.
+            let due = schedule_due(
+                &row.w.trigger,
+                last.map(|l| l.max(lifted)),
+                saved.max(lifted),
+                now,
+            );
             if due {
                 let ev = self.with_store(|s| {
                     let name: String = s
@@ -1589,6 +1607,7 @@ pub fn run_now(
     trigger: &str,
     input: Value,
 ) -> Result<Value> {
+    srv.with_store(|s| s.tools_up())?;
     let row = srv.with_store(|s| {
         let (space, name, created_by, j): (String, String, String, String) = s
             .conn()

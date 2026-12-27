@@ -211,7 +211,15 @@ pub fn send_due(srv: &Shared) -> Result<usize> {
             .query_map([now_ms()], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
         let mut sent = 0;
+        let down = s.tools_down()?.on;
         for (id, j) in due {
+            // An agent's waits until tools are up again; a person's goes.
+            if down
+                && serde_json::from_str::<Signed>(&j)
+                    .is_ok_and(|ev| crate::tools_down::check_event(s, &ev).is_err())
+            {
+                continue;
+            }
             let r: Result<i64> = (|| {
                 let ev: Signed = serde_json::from_str(&j).context("unreadable")?;
                 crate::guard::check_event(s, &ev)?;

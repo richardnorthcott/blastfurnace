@@ -24,6 +24,11 @@ All notable changes are recorded here. The format follows
   yes, or every step does; merging always waits. One switch stops every
   workflow in a space and every run they asked for. See
   [docs/protocol/workflows.md](docs/protocol/workflows.md#standing-work-workflowsstanding).
+- **Tools down** (feature `tools_down`): in an emergency a server admin
+  pauses all agent and automated work on the server at once, and everyone on
+  the team gets a notice, which can be reworded while the order holds. It
+  outlives a restart, and only a person with a fresh password lifts it. See
+  [docs/protocol/admin.md](docs/protocol/admin.md#tools-down-tools_down).
 - Workflows start on a new task (`task_new`) or on what a pull request needs
   (`pull_request`), run weekly or monthly in a time zone, merge a pull
   request on a person's yes, and can have a daily limit (`max_per_day`).

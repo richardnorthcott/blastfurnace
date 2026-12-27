@@ -508,6 +508,7 @@ fn take(s: &Store, actor: &str, id: &str, yes: bool, from_card: Option<&str>) ->
         "invalid: nobody answered in 3 days, so it was dropped"
     );
     if yes {
+        s.tools_up()?;
         ensure!(
             !settings(s, &space)?.stopped,
             "invalid: workflows are stopped in this space; start them again first"

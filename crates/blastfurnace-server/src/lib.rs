@@ -110,6 +110,7 @@ pub mod terminals;
 pub mod tls;
 pub mod tongs;
 pub mod tools;
+pub mod tools_down;
 pub mod tuyeres;
 pub mod unfurl;
 pub mod upkeep;
@@ -265,6 +266,12 @@ impl Server {
 
     pub(crate) fn notify_pub(&self) {
         self.notify();
+    }
+
+    /// Wakes every waiting client, news in the log or not.
+    pub(crate) fn wake_all(&self) {
+        self.notify();
+        self.seq.send_modify(|_| ());
     }
 
     fn notify(&self) {
@@ -508,6 +515,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(standing::routes())
+        .merge(tools_down::routes())
         .merge(routing::routes())
         .merge(reach::routes())
         .merge(forms::routes())
@@ -586,6 +594,10 @@ pub fn router(srv: Shared) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             srv.clone(),
             sessions::fresh_for_sensitive,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            srv.clone(),
+            tools_down::tokens_only_read,
         ))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
         .layer(axum::middleware::from_fn(
@@ -805,6 +817,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tongs", 1),
     ("tongs.kintone", 1),
     ("tools", 1),
+    ("tools_down", 1),
     ("translate", 1),
     ("unfurl", 1),
     ("usergroups", 1),
@@ -1286,6 +1299,9 @@ struct EventsQuery {
     wait: u64,
     #[serde(default)]
     limit: Option<i64>,
+    /// The `tools_down.rev` the caller has: a newer one answers at once.
+    #[serde(default)]
+    tools_down: Option<i64>,
 }
 
 async fn get_events(
@@ -1301,18 +1317,23 @@ async fn get_events(
     loop {
         let s2 = srv.clone();
         let account = a.account.clone();
-        let (entries, last, dir, digest) = blocking(move || {
-            let (entries, last, dir) = s2.with_store(|s| {
+        let (entries, last, dir, down, digest) = blocking(move || {
+            let (entries, last, dir, down) = s2.with_store(|s| {
                 Ok((
                     s.events_for(&account, q.since, limit)?,
                     s.last_seq()?,
                     db::directory_version(s)?,
+                    tools_down::view(s, &account)?,
                 ))
             })?;
-            Ok((entries, last, dir, capabilities_now(&s2).digest))
+            Ok((entries, last, dir, down, capabilities_now(&s2).digest))
         })
         .await?;
-        if !entries.is_empty() || Instant::now() >= deadline {
+        let news = q
+            .tools_down
+            .zip(down["rev"].as_i64())
+            .is_some_and(|(has, now)| has != now);
+        if !entries.is_empty() || news || Instant::now() >= deadline {
             let next = entries.last().map(|e| e.seq).unwrap_or(last.max(q.since));
             return Ok(Json(json!({
                 "entries": entries,
@@ -1320,6 +1341,7 @@ async fn get_events(
                 "more": entries.len() as i64 == limit,
                 "directory_version": dir,
                 "capabilities": digest,
+                "tools_down": down,
             })));
         }
         rx.borrow_and_update();
@@ -1418,8 +1440,13 @@ async fn post_events(
                 let r = if ev.event.author != a.account || ev.event.device != a.device {
                     json!({ "id": ev.id, "error": "forbidden: a device can only send its own account's events" })
                 } else if federation::replica_link(s, &ev.event.space)?.is_some() {
-                    shared.push((out.len(), ev.clone()));
-                    Value::Null
+                    match tools_down::check_event(s, ev) {
+                        Ok(()) => {
+                            shared.push((out.len(), ev.clone()));
+                            Value::Null
+                        }
+                        Err(e) => json!({ "id": ev.id, "error": e.to_string() }),
+                    }
                 } else if let Err(e) =
                     guard::check_event(s, ev)
                         .and_then(|_| federation::host_guard(s, ev))
@@ -1428,6 +1455,7 @@ async fn post_events(
                         .and_then(|_| roles::check_event(s, ev))
                         .and_then(|_| signoffs::check_event(s, ev))
                         .and_then(|_| standing::check_event(s, ev))
+                        .and_then(|_| tools_down::check_event(s, ev))
                         .and_then(|_| quotas::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })
@@ -2474,6 +2502,7 @@ pub async fn serve_staged(
     calendar::spawn(srv.clone());
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
+    tools_down::spawn(srv.clone());
     workflow::spawn(srv.clone());
     integration_events::spawn(srv.clone());
     routing::spawn(srv.clone());

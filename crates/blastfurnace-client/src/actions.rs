@@ -347,6 +347,10 @@ pub const ACTIONS: &[Action] = &[
     ("standing_track", "{space, track: triage|projects|pull_requests, on, agent?, at?, days?, month_day?, time_zone?}: space admins turn a track on, with the agent that does it, or off; the times are the projects track's", &[Cap::PersonsDecision]),
     ("workflow_approvals", "{space?}: workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}]", &[Cap::ReadMessages]),
     ("workflow_answer", "{approval, approve: true|false}: a person who runs the space lets a waiting workflow go on, or not (once, within 3 days); a merge is made as you, at the commit shown; also the card's buttons", &[Cap::PersonsDecision]),
+    ("tools_down", "Tools Down (feature tools_down): whether a server admin has paused all agent and automated work on the server, and the notice for everyone -> {on, rev, message (empty: the standard words), by, since, edited_by?, edited_at?, lifted_by?, lifted_at?, can_change, paused_runs?, not_stopped?: [T3 Code threads that didn't confirm]}. cached: true answers from this device, without the server: what the last sync said", &[Cap::ReadMessages]),
+    ("tools_down_order", "{message?}: call tools down: every agent run, workflow, scheduled job, bot and automation on the server stops at once and stays stopped, also after a restart, until a server admin lifts it; everyone gets the notice (server admins, in person)", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
+    ("tools_down_notice", "{message}: reword the notice while tools are down (\"\": the standard words); everyone sees the new one (server admins, in person)", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
+    ("tools_down_lift", "{resume?: true}: let agents and automated work go on (server admins, in person, with a fresh password); resume: false leaves the runs it paused paused, to be resumed one by one -> as tools_down, with resumed_runs", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
     ("routing_settings", "{space}: automatic routing in a space (feature routing): members get {mode}; space admins {mode: off|auto, threshold, agents, candidates: [{handle, name, picked}] (every agent in the space; picked: routing may choose it), ready, reason?, model?, notice}", &[Cap::ReadMessages]),
     ("routing_set", "{space, mode: off|auto, threshold?: 0..1 (0.6), agents?: [handle]}: space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space)", &[Cap::ManageSpace]),
     ("routing_decisions", "{space}: the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked|none|timeout|error|limit|not_ready|no_node|refused}]", &[Cap::ReadMessages]),
@@ -2398,6 +2402,13 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 q.node = Some(sess.device.clone());
             }
             let mut rows = c.with_store(|st| Ok(serde_json::to_value(st.floor_runs(&sess.account, &q)?)?))?;
+            // While tools are down a node holds everything, also a run whose
+            // pause hasn't reached it (one in another server's space).
+            if c.tools_are_down()? {
+                for row in rows.as_array_mut().into_iter().flatten() {
+                    row["state"] = json!("paused");
+                }
+            }
             crate::worktree::add_paths(c, &mut rows)?;
             Ok(rows)
         }
@@ -3012,6 +3023,23 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "standing" => {
             let sess = c.require_session()?;
             c.get(&sess, &format!("/v1/standing?space={}", pct(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "tools_down" => {
+            let sess = c.require_session()?;
+            if r["cached"] == true {
+                return Ok(c.tools_down_notice()?.unwrap_or_else(|| json!({"on": false, "rev": 0})));
+            }
+            c.get(&sess, "/v1/tools-down", std::time::Duration::from_secs(30))
+        }
+        "tools_down_order" | "tools_down_notice" | "tools_down_lift" => {
+            let sess = c.require_session()?;
+            let v = match action {
+                "tools_down_order" => c.post(&sess, "/v1/admin/tools-down", &json!({"message": r["message"].as_str()}))?,
+                "tools_down_notice" => c.put(&sess, "/v1/admin/tools-down", &json!({"message": s(r, "message")?}))?,
+                _ => c.post(&sess, "/v1/admin/tools-down/lift", &json!({"resume": r["resume"] != false}))?,
+            };
+            c.keep_tools_down(&v)?;
+            Ok(v)
         }
         "standing_set" | "standing_track" => {
             let sess = c.require_session()?;

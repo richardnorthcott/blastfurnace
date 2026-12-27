@@ -1851,6 +1851,52 @@ pub async fn act(srv: &Shared, account: &str, req: &ActReq) -> Result<Value> {
     Ok(json!({"ok": true}))
 }
 
+/// Asks T3 Code to stop the turn under way in every thread shown here as at
+/// work (feature `tools_down`); answers the titles of those it couldn't.
+pub(crate) async fn stop_turns(srv: &Shared) -> Vec<String> {
+    let threads: Vec<(String, String, String)> = srv
+        .with_store(|s| {
+            let mut q = s.conn().prepare(
+                "SELECT l.hook, l.key, p.title FROM srv_forge_links l JOIN srv_t3 t ON t.id = l.hook
+                 JOIN posts p ON p.id = l.post
+                 WHERE l.kind = 't3_thread' AND p.deleted = 0
+                   AND json_extract(p.card, '$.kind') = 't3_thread'
+                   AND EXISTS (SELECT 1 FROM json_each(p.card, '$.fields') f
+                               WHERE json_extract(f.value, '$.label') = 'State'
+                                 AND (json_extract(f.value, '$.value') = 'Working'
+                                      OR json_extract(f.value, '$.value') LIKE 'Waiting%'))",
+            )?;
+            let v = q
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(v)
+        })
+        .unwrap_or_default();
+    let mut left = vec![];
+    for (id, tid, title) in threads {
+        let r = async {
+            let c = load(srv, &id)?;
+            let mut mcp = Mcp::open(srv, &c.base, &token_of(&c)?).await?;
+            mcp.tool(
+                "t3_thread_interrupt",
+                json!({"threadId": tid, "reason": "Tools down: an admin paused all agents"}),
+            )
+            .await?;
+            drop(mcp);
+            sync_one(srv, &id, &tid).await
+        };
+        match tokio::time::timeout(Duration::from_secs(20), r).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                record_error(srv, &id, &e);
+                left.push(title);
+            }
+            Err(_) => left.push(title),
+        }
+    }
+    left
+}
+
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(35)).await;

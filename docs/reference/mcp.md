@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 217 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 218 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -68,9 +68,9 @@ do what the connection may not do itself.
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 80 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 83 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 47 |
+| `person` | Answer in a person's place | denied | 50 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -306,6 +306,7 @@ don't edit by hand.
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
 | `standing` | `{space}` | the space's standing work (feature workflows.standing): {level: work\|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track: triage\|projects\|pull_requests, on, agent?, schedule?, workflows}], waiting, can_edit} |  | read-only | yes | yes |
 | `workflow_approvals` | `{space?}` | workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}] |  | read-only | yes | yes |
+| `tools_down` |  | Tools Down (feature tools_down): whether a server admin has paused all agent and automated work on the server, and the notice for everyone -> {on, rev, message (empty: the standard words), by, since, edited_by?, edited_at?, lifted_by?, lifted_at?, can_change, paused_runs?, not_stopped?: [T3 Code threads that didn't confirm]}. cached: true answers from this device, without the server: what the last sync said |  | read-only | no | yes |
 | `routing_settings` | `{space}` | automatic routing in a space (feature routing): members get {mode}; space admins {mode: off\|auto, threshold, agents, candidates: [{handle, name, picked}] (every agent in the space; picked: routing may choose it), ready, reason?, model?, notice} |  | read-only | yes | yes |
 | `routing_set` | `{space, mode: off\|auto, threshold?: 0..1 (0.6), agents?: [handle]}` | space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space) | `manage_space` |  | yes | yes |
 | `routing_decisions` | `{space}` | the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked\|none\|timeout\|error\|limit\|not_ready\|no_node\|refused}] |  | read-only | yes | yes |
@@ -666,7 +667,8 @@ A `tools/call` for one answers "no tool called …".
 `teams_connect`, `teams_disconnect`, `teams_link_me`, `teams_manifest`,
 `teams_people`, `terminal_allow`, `terminal_close`, `terminal_devices`,
 `terminal_open`, `terminal_read`, `terminal_resize`, `terminal_revoke`,
-`terminal_write`, `terminals`, `tool_projects`, `tool_update`, `unlock`,
+`terminal_write`, `terminals`, `tool_projects`, `tool_update`,
+`tools_down_lift`, `tools_down_notice`, `tools_down_order`, `unlock`,
 `verify_clear`, `verify_confirm`, `verify_scan`, `voice_settings`,
 `weld_accept`, `weld_decline`, `weld_gateway`, `weld_requests`,
 `workflow_answer` and `worktree_remove`.

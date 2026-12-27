@@ -1096,6 +1096,9 @@ type WaitingRow = (
 
 /// Merges the waiting pull requests that are ready, in the background.
 pub fn auto_tick(srv: &Shared) {
+    if !crate::tools_down::up(srv) {
+        return;
+    }
     let due: Vec<(String, String, String, String)> = srv
         .with_store(|s| {
             let mut q = s.conn().prepare(
