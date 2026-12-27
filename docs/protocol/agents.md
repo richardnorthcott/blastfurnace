@@ -1225,10 +1225,14 @@ at a **level**, weakest first: `none` (the node's own account), `account`
 `container`; Windows Sandbox, configuration only), `cloud` (Boat).
 
 **The setting** (`isolation_settings`, `isolation_set`, server admins in
-person): `{default: level|null, minimum: level, allow_none: bool}`. A new
-server: `{default: null, minimum: account, allow_none: false}`, which is
-the strongest level the node can enforce and never none. `none` needs
-`allow_none`, and every such run carries a warning in its gaps.
+person): `{default: level|null, minimum: level, allow_none: bool,
+allow_scion: bool}`. A new server: `{default: null, minimum: account,
+allow_none: false, allow_scion: false}`, which is the strongest level the
+node can enforce and never none. `none` needs `allow_none`, and every such
+run carries a warning in its gaps. Scion crews (backend `scion`) need
+`allow_scion`: a node refuses their runs without it, since only Scion
+vouches for its containers. A server that doesn't send `allow_scion`
+counts as false.
 
 **A policy per agent**, `{isolation_min?, files?: {read?, write?},
 network?: none|ai_only|open|[hosts], credentials?: [names], max_minutes?,

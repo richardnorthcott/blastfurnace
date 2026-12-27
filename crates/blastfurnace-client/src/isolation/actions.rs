@@ -64,7 +64,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "isolation_settings" => c.get(&sess, "/v1/isolation", T),
         "isolation_set" => {
             let mut b = serde_json::Map::new();
-            for k in ["default", "minimum", "allow_none"] {
+            for k in ["default", "minimum", "allow_none", "allow_scion"] {
                 if let Some(v) = r.get(k) {
                     b.insert(k.into(), v.clone());
                 }

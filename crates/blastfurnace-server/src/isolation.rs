@@ -82,6 +82,8 @@ pub struct SetB {
     pub minimum: Option<Level>,
     #[serde(default)]
     pub allow_none: Option<bool>,
+    #[serde(default)]
+    pub allow_scion: Option<bool>,
 }
 
 /// `isolation_set`.
@@ -105,6 +107,9 @@ pub fn set(s: &Store, who: &str, device: &str, b: SetB) -> Result<Value> {
             }
         }
     }
+    if let Some(a) = b.allow_scion {
+        st.allow_scion = a;
+    }
     st.validate()?;
     s.conn().execute(
         "INSERT INTO srv_isolation(k, v) VALUES ('settings', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
@@ -120,12 +125,18 @@ pub fn settings_json(s: &Store, st: &Settings, who: &str, device: &str) -> Resul
         "default": st.default,
         "minimum": st.minimum,
         "allow_none": st.allow_none,
+        "allow_scion": st.allow_scion,
         "can_change": may_change(s, who, device)?,
     });
+    let mut warn = vec![];
     if st.allow_none {
-        v["warning"] = json!(
-            "Runs may go without isolation: an agent on such a run can do anything its node's account can"
-        );
+        warn.push("Runs may go without isolation: an agent on such a run can do anything its node's account can");
+    }
+    if st.allow_scion {
+        warn.push("Scion crews may run: Blastfurnace takes Scion's word for how their containers are kept apart, and their agents don't ask before they use a tool");
+    }
+    if !warn.is_empty() {
+        v["warning"] = json!(warn.join(". "));
     }
     Ok(v)
 }

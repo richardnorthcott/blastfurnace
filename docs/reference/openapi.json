@@ -2866,6 +2866,9 @@
           "allow_none": {
             "type": "boolean"
           },
+          "allow_scion": {
+            "type": "boolean"
+          },
           "default": {
             "description": "Rust type `Level`, not described here"
           },
@@ -26284,6 +26287,7 @@
                 "schema": {
                   "properties": {
                     "allow_none": {},
+                    "allow_scion": {},
                     "can_change": {},
                     "default": {},
                     "minimum": {},

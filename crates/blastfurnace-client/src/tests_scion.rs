@@ -285,6 +285,20 @@ fn a_scion_crew_is_one_apprentice() {
     };
     let good = "TEST_SCION_TOKEN";
 
+    // 0. Off until a server admin accepts Scion's word for its containers:
+    // refused, and nothing starts there.
+    let r0 = start(&aiko, &space, "SCENARIO:crew Not yet");
+    assert_eq!(spawn(&r0, good).join().unwrap(), Outcome::Failed);
+    assert!(hub.lock().unwrap().calls.is_empty());
+    let why = floor_run(&aiko, &r0).to_string();
+    assert!(why.contains("allow_scion"), "{why}");
+    let st = ok(
+        &aiko,
+        json!({"action": "isolation_set", "allow_scion": true}),
+    );
+    assert_eq!(st["allow_scion"], true);
+    assert!(st["warning"].as_str().unwrap().contains("Scion"), "{st}");
+
     // 1. A crew: each agent a step, the answer from RESULT on, and a hub
     // that is busy for a moment doesn't end the run.
     let r1 = start(&aiko, &space, "SCENARIO:crew Build it");

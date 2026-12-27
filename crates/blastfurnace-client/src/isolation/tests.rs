@@ -71,6 +71,7 @@ fn a_node_that_cant_meet_the_minimum_refuses() {
         minimum: Level::None,
         allow_none: true,
         default: None,
+        ..Default::default()
     };
     assert_eq!(
         choose(&only_none, &allow, &Policy::default())
@@ -86,6 +87,7 @@ fn a_node_that_cant_meet_the_minimum_refuses() {
         default: Some(Level::None),
         minimum: Level::None,
         allow_none: true,
+        ..Default::default()
     };
     assert_eq!(
         choose(&all, &d, &Policy::default()).unwrap().level(),
@@ -607,6 +609,7 @@ fn a_whole_machine_is_only_a_preference() {
         default: Some(Level::None),
         minimum,
         allow_none,
+        ..Default::default()
     };
     let all: Vec<Box<dyn Backend>> = vec![
         Box::new(Fake(Level::None, true, false)),

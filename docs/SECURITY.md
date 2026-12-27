@@ -972,6 +972,10 @@ named in `acp.json`, and Scion runs the agents in its own containers.
 - The hub's access token comes from the worker's environment and goes to
   that hub only, over HTTPS (HTTP only to this machine or a Tailscale
   address), and never through a redirect. It isn't given to agents.
+- Off until a server admin sets `allow_scion` (`isolation_set`): a node
+  refuses a Scion run before calling the hub. With it on, Scion's word for
+  its containers meets a minimum of up to `container`, and the setting
+  carries a warning.
 - The node can't check Scion's containers, their network or their
   credentials, and Scion's agents don't ask before they use a tool. Every
   run records that (backend `scion`, network open). A policy that needs no

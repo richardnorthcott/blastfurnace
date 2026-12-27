@@ -16,7 +16,9 @@ All notable changes are recorded here. The format follows
   the run reaches all of them. Runs show the isolation backend `scion`,
   with what this node can't check there, and are refused where the policy
   allows no network. Scion's agents can also read and post through the
-  server's `/mcp`. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
+  server's `/mcp`. Off until a server admin allows Scion crews
+  (`isolation_set allow_scion=true`), since Blastfurnace can't check how
+  Scion keeps its agents apart. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
 
 ### Fixed
 - A wrong current password in Change Password no longer signs the device

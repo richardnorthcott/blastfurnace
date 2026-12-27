@@ -627,6 +627,11 @@ pub(crate) fn ready_for(
     }
     let mut all = backends();
     if scion {
+        if !settings.allow_scion {
+            return Ok(Err(
+                "a server admin hasn't allowed Scion crews (isolation_set allow_scion=true). Blastfurnace can't check how Scion keeps its agents apart, so their runs don't count as isolated until an admin accepts Scion's word for it".into(),
+            ));
+        }
         // Scion gives its agents their credentials; this node none.
         policy.credentials = Some(vec![]);
         withheld.clear();

@@ -480,6 +480,12 @@ agent, the lead, which may start others. Each is a step on the run. The
 lead's questions and its answer come to the post, and pausing or stopping
 the run does the same to every agent it started.
 
+Scion crews are off until a server admin allows them with
+`isolation_set allow_scion=true`. Blastfurnace can't check how Scion keeps
+its agents apart, so a Scion run would otherwise count as container
+isolation on Scion's word alone. Until then, a run says so and starts
+nothing in Scion.
+
 1. In Scion, set the project up and check that `scion start` works in it.
    Then make an access token for that project:
 

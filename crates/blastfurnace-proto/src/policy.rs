@@ -323,6 +323,10 @@ pub struct Settings {
     /// `none` may be used at all: an admin's explicit choice.
     #[serde(default)]
     pub allow_none: bool,
+    /// Scion crews may run at all: Blastfurnace can't check how Scion keeps
+    /// its agents apart, so its word counts only once an admin says so.
+    #[serde(default)]
+    pub allow_scion: bool,
 }
 
 fn account() -> Level {
@@ -337,6 +341,7 @@ impl Default for Settings {
             default: None,
             minimum: Level::Account,
             allow_none: false,
+            allow_scion: false,
         }
     }
 }
