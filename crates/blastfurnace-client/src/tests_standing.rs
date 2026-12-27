@@ -362,15 +362,66 @@ fn stopping_a_space_stops_every_workflow() {
         json!({"trigger": {"on": "manual"}, "standing": true, "max_per_day": 1,
                "steps": [{"do": "call_url", "url": "https://hooks.example/x"}]}),
     );
-    ok(
-        &aiko,
-        json!({"action": "workflow_run", "id": ask, "post": p}),
-    );
+    for _ in 0..3 {
+        ok(
+            &aiko,
+            json!({"action": "workflow_run", "id": ask, "post": p}),
+        );
+    }
     let r = ok(
         &aiko,
         json!({"action": "workflow_run", "id": out, "post": p}),
     );
     let id = r["log"][0]["approval"].as_str().unwrap().to_string();
+    // Of the three runs asked for, one stays queued, one is under way (its
+    // node says what it's doing, so its summary no longer names the
+    // workflow) and one is paused.
+    ok(&aiko, json!({"action": "sync"}));
+    let runs: Vec<(String, String, String)> = aiko
+        .with_store(|s| {
+            let mut q = s.conn().prepare(
+                "SELECT id, post, agent FROM runs WHERE space = ?1 ORDER BY created_at, id",
+            )?;
+            let v = q
+                .query_map([&space], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        })
+        .unwrap();
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    let (run, post_id, agent) = runs[1].clone();
+    aiko.submit_now(
+        &space,
+        blastfurnace_proto::Op::RunSet {
+            run,
+            post: post_id,
+            request_comment: None,
+            agent,
+            state: blastfurnace_proto::RunState::Running,
+            steps: vec![],
+            summary: Some("Reading the logs".into()),
+            result_comment: None,
+            node: None,
+        },
+    )
+    .unwrap();
+    ok(
+        &aiko,
+        json!({"action": "run_control", "run": runs[2].0, "do": "pause"}),
+    );
+    let states = |c: &Client| -> Vec<String> {
+        ok(c, json!({"action": "sync"}));
+        runs.iter()
+            .map(|(id, _, _)| {
+                c.with_store(|s| {
+                    Ok(s.conn()
+                        .query_row("SELECT state FROM runs WHERE id = ?1", [id], |r| r.get(0))?)
+                })
+                .unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(states(&aiko), ["queued", "running", "paused"]);
 
     err(
         &scout,
@@ -382,7 +433,9 @@ fn stopping_a_space_stops_every_workflow() {
     );
     assert_eq!(v["stopped"], true, "{v}");
     assert_eq!(v["stopped_by"]["handle"], "aiko", "{v}");
-    assert_eq!(v["runs_stopped"], 1, "the queued run: {v}");
+    assert_eq!(v["runs_stopped"], 3, "queued, under way and paused: {v}");
+    assert_eq!(v["runs_under_way"], 0, "{v}");
+    assert_eq!(states(&aiko), ["stopped", "stopped", "stopped"]);
     let r = ok(
         &aiko,
         json!({"action": "workflow_run", "id": ask, "post": p}),
@@ -394,15 +447,17 @@ fn stopping_a_space_stops_every_workflow() {
     );
     assert!(e.to_string().contains("stopped"), "{e}");
 
-    // Started again: the question can be answered, and the day's limit holds.
+    // Started again: the question that waited was dropped, so nothing it
+    // asked for goes ahead, and the day's limit holds.
     ok(
         &aiko,
         json!({"action": "standing_set", "space": space, "stopped": false}),
     );
-    ok(
+    let e = err(
         &aiko,
-        json!({"action": "workflow_answer", "approval": id, "approve": false}),
+        json!({"action": "workflow_answer", "approval": id, "approve": true}),
     );
+    assert!(e.to_string().contains("stopped already"), "{e}");
     let r = ok(
         &aiko,
         json!({"action": "workflow_run", "id": out, "post": p}),
@@ -413,4 +468,97 @@ fn stopping_a_space_stops_every_workflow() {
         json!({"action": "workflow_run", "id": ask, "post": p}),
     );
     assert_eq!(r["ok"], true, "{r}");
+}
+
+#[test]
+fn an_agent_that_runs_the_space_cant_let_standing_work_loose() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, _scout, space) = ops(&url, &dir);
+    let pilot = client(&dir, "pilot");
+    ok(
+        &pilot,
+        json!({"action": "register", "server": url, "handle": "pilot", "name": "Pilot", "password": "another agent's password", "agent": true}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "pilot", "role": "admin"}),
+    );
+    ok(&pilot, json!({"action": "sync"}));
+    // Off until a person turns it on.
+    let v = ok(&pilot, json!({"action": "standing", "space": space}));
+    assert!(
+        v["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["on"] == false),
+        "{v}"
+    );
+    let e = err(
+        &pilot,
+        json!({"action": "standing_track", "space": space, "track": "pull_requests", "on": true, "agent": "scout"}),
+    );
+    assert!(e.to_string().contains("not an agent"), "{e}");
+    ok(
+        &aiko,
+        json!({"action": "standing_set", "space": space, "level": "suggest"}),
+    );
+    err(
+        &pilot,
+        json!({"action": "standing_set", "space": space, "level": "work"}),
+    );
+    // It may stop the space's workflows, but not start them again.
+    ok(
+        &pilot,
+        json!({"action": "standing_set", "space": space, "stopped": true}),
+    );
+    err(
+        &pilot,
+        json!({"action": "standing_set", "space": space, "stopped": false}),
+    );
+    let v = ok(&aiko, json!({"action": "standing", "space": space}));
+    assert_eq!(
+        (&v["level"], &v["stopped"]),
+        (&json!("suggest"), &json!(true)),
+        "{v}"
+    );
+    // A person can turn it off again.
+    ok(
+        &aiko,
+        json!({"action": "standing_track", "space": space, "track": "pull_requests", "on": false}),
+    );
+}
+
+#[test]
+fn a_button_answers_only_the_question_it_was_put_on() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, _scout, space) = ops(&url, &dir);
+    let p = post(&aiko, &space, "Release");
+    let wf = save(
+        &aiko,
+        &space,
+        "Tell others",
+        json!({"trigger": {"on": "manual"}, "standing": true,
+               "steps": [{"do": "call_url", "url": "https://hooks.example/x"}]}),
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "workflow_run", "id": wf, "post": p}),
+    );
+    let id = r["log"][0]["approval"].as_str().unwrap().to_string();
+    // Anyone can put a card on a post: a card elsewhere with a button for
+    // this question can't answer it.
+    let other = post(&aiko, &space, "Harmless");
+    let e = err(
+        &aiko,
+        json!({"action": "workflow_answer", "approval": id, "approve": true, "post": other}),
+    );
+    assert!(e.to_string().contains("isn't on the question"), "{e}");
+    ok(
+        &aiko,
+        json!({"action": "workflow_answer", "approval": id, "approve": false, "post": p}),
+    );
 }

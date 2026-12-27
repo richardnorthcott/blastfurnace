@@ -17,9 +17,10 @@
 //! said it, at the commit they were shown.
 //!
 //! **Stopping.** `stopped` stops every workflow in the space, standing or
-//! not: nothing starts, a yes can't be used, and runs workflows asked for
-//! that haven't started are stopped. Runs under way are left to whoever
-//! wants to stop them.
+//! not: nothing starts, the questions waiting for a yes are dropped, and
+//! every run a workflow asked for that hasn't finished is stopped, under
+//! way or not. Turning a track on, letting standing work ask less often
+//! and starting workflows again are a person's to do, never an agent's.
 //!
 //! **Tracks** are standing workflows the server knows how to make: triage,
 //! projects and pull requests. Each is off until a space admin turns it on
@@ -49,6 +50,7 @@ CREATE TABLE IF NOT EXISTS srv_workflow_approvals(
     run TEXT NOT NULL,
     space TEXT NOT NULL,
     post TEXT,
+    card_post TEXT,
     name TEXT NOT NULL,
     json TEXT NOT NULL,
     event TEXT NOT NULL,
@@ -63,6 +65,13 @@ CREATE TABLE IF NOT EXISTS srv_workflow_approvals(
     answered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS srv_workflow_approvals_s ON srv_workflow_approvals(space, state, asked_at);
+CREATE TABLE IF NOT EXISTS srv_workflow_agent_runs(
+    run TEXT PRIMARY KEY,
+    workflow TEXT NOT NULL,
+    space TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS srv_workflow_agent_runs_s ON srv_workflow_agent_runs(space);
 CREATE TABLE IF NOT EXISTS srv_workflow_tries(
     workflow TEXT NOT NULL,
     post TEXT NOT NULL,
@@ -333,6 +342,10 @@ pub(crate) fn ask(srv: &Server, s: &mut Store, a: &Ask) -> Result<String> {
     let id = new_id("wa");
     let now = now_ms();
     let post = a.ev["post"]["id"].as_str();
+    // The post the card goes on: a button pressed on any other card can't
+    // answer this question.
+    let dm_post = new_id("p");
+    let card_post = post.unwrap_or(&dm_post);
     if let Some(p) = post {
         // A newer question about the same thing takes the older one's place.
         s.conn().execute(
@@ -342,11 +355,12 @@ pub(crate) fn ask(srv: &Server, s: &mut Store, a: &Ask) -> Result<String> {
         )?;
     }
     s.conn().execute(
-        "INSERT INTO srv_workflow_approvals(id, workflow, run, space, post, name, json, event, step, would, text, head, asked_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        "INSERT INTO srv_workflow_approvals(id, workflow, run, space, post, card_post, name, json, event, step, would, text, head, asked_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?15, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id, a.workflow, a.run, a.space, post, a.name, serde_json::to_string(a.w)?,
-            serde_json::to_string(a.ev)?, a.step as i64, a.would, a.text, a.head, now, now + APPROVAL_LASTS
+            serde_json::to_string(a.ev)?, a.step as i64, a.would, a.text, a.head, now, now + APPROVAL_LASTS,
+            card_post
         ],
     )?;
     let button = |bid: &str, label: &str, yes: bool| CardAction {
@@ -400,7 +414,7 @@ pub(crate) fn ask(srv: &Server, s: &mut Store, a: &Ask) -> Result<String> {
         Some(_) => a.space.to_string(),
         None => srv.bot_dm(s, a.owner)?,
     };
-    srv.wf_apply(s, &place, op(&new_id("p")))?;
+    srv.wf_apply(s, &place, op(&dm_post))?;
     Ok(id)
 }
 
@@ -417,7 +431,7 @@ struct Waiting {
 }
 
 /// Takes a yes or no, once.
-fn take(s: &Store, actor: &str, id: &str, yes: bool) -> Result<Waiting> {
+fn take(s: &Store, actor: &str, id: &str, yes: bool, from_card: Option<&str>) -> Result<Waiting> {
     type Row = (
         String,
         String,
@@ -430,11 +444,12 @@ fn take(s: &Store, actor: &str, id: &str, yes: bool) -> Result<Waiting> {
         Option<String>,
         String,
         i64,
+        Option<String>,
     );
-    let (workflow, run, space, post, name, j, ev, step, head, state, until): Row = s
+    let (workflow, run, space, post, name, j, ev, step, head, state, until, card_post): Row = s
         .conn()
         .query_row(
-            "SELECT workflow, run, space, post, name, json, event, step, head, state, expires_at
+            "SELECT workflow, run, space, post, name, json, event, step, head, state, expires_at, card_post
              FROM srv_workflow_approvals WHERE id = ?1",
             [id],
             |r| {
@@ -450,6 +465,7 @@ fn take(s: &Store, actor: &str, id: &str, yes: bool) -> Result<Waiting> {
                     r.get(8)?,
                     r.get(9)?,
                     r.get(10)?,
+                    r.get(11)?,
                 ))
             },
         )
@@ -460,6 +476,12 @@ fn take(s: &Store, actor: &str, id: &str, yes: bool) -> Result<Waiting> {
         workflow::can_manage(s, &space, actor)? && !s.person(actor)?.agent,
         "forbidden: a person who runs the space answers this"
     );
+    if let Some(p) = from_card {
+        ensure!(
+            card_post.as_deref() == Some(p),
+            "forbidden: this button isn't on the question it answers"
+        );
+    }
     let now = now_ms();
     ensure!(state == "pending", "invalid: this was {state} already");
     ensure!(
@@ -517,8 +539,15 @@ fn take(s: &Store, actor: &str, id: &str, yes: bool) -> Result<Waiting> {
 
 /// A person's answer: on a yes the workflow goes on from the step it
 /// stopped at, as it was when it asked.
-pub fn answer(srv: &Shared, actor: &str, id: &str, yes: bool) -> Result<Value> {
-    let a = srv.with_store(|s| take(s, actor, id, yes))?;
+/// `from_card`: the post of the card whose button was pressed, if one was.
+pub fn answer(
+    srv: &Shared,
+    actor: &str,
+    id: &str,
+    yes: bool,
+    from_card: Option<&str>,
+) -> Result<Value> {
+    let a = srv.with_store(|s| take(s, actor, id, yes, from_card))?;
     let who = srv.with_store(|s| Ok(s.person(actor)?.handle))?;
     let out = if yes {
         srv.go_on(
@@ -785,6 +814,9 @@ fn set_track(srv: &Server, s: &mut Store, actor: &str, b: &SetTrack) -> Result<V
         "invalid: a track is one of {}",
         TRACKS.join(", ")
     );
+    if b.on {
+        person_only(s, actor)?;
+    }
     let have = track_rows(s, &b.space, &b.track)?;
     if !b.on {
         for r in &have {
@@ -908,15 +940,35 @@ pub struct Put {
     stopped: Option<bool>,
 }
 
-/// Runs the space's workflows asked for, in these states.
-fn asked_runs(s: &Store, space: &str, state: &str) -> Result<Vec<(String, String, String)>> {
+/// Runs the space's workflows asked for that haven't finished: (run, post,
+/// agent, state, steps).
+type OpenRun = (String, String, String, String, String);
+
+fn open_runs(s: &Store, space: &str) -> Result<Vec<OpenRun>> {
+    // Runs kept when a workflow asked for them, and, from before that was
+    // kept, runs whose summary still says a workflow asked.
     let mut q = s.conn().prepare(
-        "SELECT id, post, agent FROM runs WHERE space = ?1 AND state = ?2 AND summary LIKE 'Asked by the workflow “%'",
+        "SELECT id, post, agent, state, steps FROM runs
+         WHERE space = ?1 AND state IN ('queued', 'running', 'needs_approval', 'paused')
+           AND (id IN (SELECT run FROM srv_workflow_agent_runs WHERE space = ?1)
+                OR summary LIKE 'Asked by the workflow “%')",
     )?;
     let v = q
-        .query_map([space, state], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([space], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(v)
+}
+
+/// Whether `actor` is a person, not an agent: turning standing work on, or
+/// letting it do more, is a person's to decide.
+fn person_only(s: &Store, actor: &str) -> Result<()> {
+    ensure!(
+        !s.person(actor)?.agent,
+        "forbidden: a person who runs the space decides this, not an agent"
+    );
+    Ok(())
 }
 
 fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
@@ -933,18 +985,29 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
         );
         st.level = l.clone();
     }
+    if let Some(l) = &b.level {
+        // Asking less often is a person's call; asking more never is barred.
+        if l != "suggest" {
+            person_only(s, actor)?;
+        }
+    }
     let mut runs_stopped = 0;
     if let Some(stop) = b.stopped {
+        if !stop && st.stopped {
+            person_only(s, actor)?;
+        }
         if stop != st.stopped {
             st.stopped = stop;
             st.stopped_by = stop.then(|| actor.to_string());
             st.stopped_at = stop.then(now_ms);
         }
     }
-    // Kept first, so nothing starts while the queued runs are stopped.
+    // Kept first, so nothing starts while the runs are stopped.
     s.meta_set(&key(&b.space), &serde_json::to_string(&st)?)?;
     if b.stopped == Some(true) {
-        for (run, post, agent) in asked_runs(s, &b.space, "queued")? {
+        // Every run a workflow asked for that hasn't finished stops, under
+        // way or not: its node sees the run stopped and ends the agent.
+        for (run, post, agent, _, steps) in open_runs(s, &b.space)? {
             srv.wf_apply(
                 s,
                 &b.space,
@@ -954,7 +1017,7 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
                     request_comment: None,
                     agent,
                     state: RunState::Stopped,
-                    steps: vec![],
+                    steps: serde_json::from_str(&steps).unwrap_or_default(),
                     summary: Some("Stopped with the space's workflows".into()),
                     result_comment: None,
                     node: None,
@@ -962,6 +1025,12 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
             )?;
             runs_stopped += 1;
         }
+        // And nothing waits for a yes any more.
+        s.conn().execute(
+            "UPDATE srv_workflow_approvals SET state = 'stopped', answered_by = ?2, answered_at = ?3
+             WHERE space = ?1 AND state = 'pending'",
+            params![b.space, actor, now_ms()],
+        )?;
     }
     db::audit(
         s,
@@ -971,7 +1040,7 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
     )?;
     let mut v = view(s, actor, &b.space)?;
     v["runs_stopped"] = json!(runs_stopped);
-    v["runs_under_way"] = json!(asked_runs(s, &b.space, "running")?.len());
+    v["runs_under_way"] = json!(open_runs(s, &b.space)?.len());
     Ok(v)
 }
 
@@ -998,6 +1067,9 @@ struct MaybeSpaceQ {
 #[derive(Deserialize)]
 struct Answer {
     approve: bool,
+    /// Sent when a card's button was pressed: the card's post.
+    #[serde(default)]
+    post: Option<String>,
 }
 
 /// A space's standing work, for its members.
@@ -1050,7 +1122,7 @@ async fn post_answer(
 ) -> ApiResult {
     let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || answer(&srv, &a.account, &id, b.approve)).await?,
+        blocking(move || answer(&srv, &a.account, &id, b.approve, b.post.as_deref())).await?,
     ))
 }
 

@@ -1147,11 +1147,12 @@ impl Server {
                                 card: None,
                             },
                         )?;
+                        let run = new_id("r");
                         self.wf_apply(
                             s,
                             &row.space,
                             Op::RunSet {
-                                run: new_id("r"),
+                                run: run.clone(),
                                 post,
                                 request_comment: Some(comment),
                                 agent,
@@ -1161,7 +1162,14 @@ impl Server {
                                 result_comment: None,
                                 node: Some(node),
                             },
-                        )
+                        )?;
+                        // Kept, so that stopping the space's workflows finds
+                        // it whatever its summary says by then.
+                        s.conn().execute(
+                            "INSERT OR IGNORE INTO srv_workflow_agent_runs(run, workflow, space, at) VALUES (?1, ?2, ?3, ?4)",
+                            params![run, row.id, row.space, now_ms()],
+                        )?;
+                        Ok(())
                     })?;
                     Ok(format!("asked @{handle}"))
                 }

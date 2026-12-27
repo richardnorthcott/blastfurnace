@@ -3011,7 +3011,13 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "workflow_answer" => {
             let sess = c.require_session()?;
             let yes = r.get("approve").and_then(Value::as_bool).context("approve is true or false")?;
-            c.post(&sess, &format!("/v1/workflow-approvals/{}", pct(s(r, "approval")?)), &json!({"approve": yes}))
+            // From a card's button, the card's post goes too: the server
+            // answers only the question that card was put on.
+            let mut b = json!({"approve": yes});
+            if let Some(p) = os(r, "post") {
+                b["post"] = json!(p);
+            }
+            c.post(&sess, &format!("/v1/workflow-approvals/{}", pct(s(r, "approval")?)), &b)
         }
         "routing_settings" | "routing_decisions" => {
             let sess = c.require_session()?;
