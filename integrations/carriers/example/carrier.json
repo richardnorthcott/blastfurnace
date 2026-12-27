@@ -1,0 +1,8 @@
+{
+  "carrier": "example",
+  "title": "Example",
+  "about": "Carries messages through a folder that both servers can write to. For trying things out, and to copy when writing a carrier. Options: folder (an absolute path), limits.",
+  "interface": 1,
+  "run": "example.py",
+  "python": {}
+}

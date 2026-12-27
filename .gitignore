@@ -11,3 +11,4 @@ web/blastfurnace.wasm
 /.claude/worktrees
 /dist
 /db_key
+/integrations/carriers/*/__pycache__/

@@ -1,0 +1,8 @@
+{
+  "carrier": "reticulum",
+  "title": "Reticulum",
+  "about": "Uses the Reticulum installed on this computer: over a local network, LoRa radio, serial lines or a mix. Options: connect (nodes, host:port), listen (addresses to take connections at, ip:port), slow (true when the way goes over radio).",
+  "interface": 1,
+  "run": "blastfurnace-reticulum.py",
+  "python": { "beside": ["rnsd"] }
+}
