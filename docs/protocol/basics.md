@@ -77,6 +77,7 @@ Part of the [protocol reference](README.md).
 | `signoff_set` | signoff, post, ask, rules, policy?, due_at?, again?, cancelled? (see [Sign-offs](chat.md#sign-offs-signoffs)) |
 | `signoff_answer` | signoff, round, digest, decision: approve\|reject\|withdraw, note? |
 | `signoff_policy_set` | policy, name, rules, due_days?, removed? |
+| `anchoring_set` | section? (counter, forecourt), mode? (off, marked, all), note? (see [Anchoring](#anchoring)) |
 | `time_set` | entry, task?, post?, started_at, minutes?, note? (see [Time tracking](#time-tracking-and-workload-time-workload)) |
 | `time_delete` | entry |
 
@@ -369,6 +370,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET /v1/bellows`, `PUT /v1/bellows/level`, `PUT /v1/bellows/me`, `POST /v1/bellows/reminders`, `DELETE /v1/bellows/reminders/{id}`, `POST /v1/bellows/nudges/{id}`, `POST /v1/bellows/tick`, `GET/POST /v1/slag`, `DELETE /v1/slag/{id}` | The Bellows, reminders and the Slag list; see [The Bellows](bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders) |
 | `GET /web`, `GET /web/`, `GET /web/app.js`, `GET /web/agents.js`, `GET /web/text.js`, `GET /web/bf.js`, `GET /web/style.css`, `GET /web/blastfurnace.wasm` | The web client's page and files (no sign-in; the page signs in itself with a device key it makes in the browser). `blastfurnace.wasm` is read from the first of `BLASTFURNACE_WEB_DIR`, `web/` in the data folder, `web/` beside the program, `../share/blastfurnace/web` from the program, and `web/` in the working folder; without one it is 404 |
 | `GET/POST /v1/anchor` | Anchored threads and proofs; mark a thread |
+| `GET /v1/anchor/settings?space=` | Which of a space's threads get proofs, who set it, every change |
 | `POST /v1/dht`, `GET /v1/company`, `GET /v1/resolve` | Discovery (ping, find_node, find_value, store); this server's signed record; find another company |
 | `GET/PUT /v1/desk`, `GET /v1/desks`, `GET/PUT /v1/desk/ticket`, `POST /v1/desk/reply`, `POST /v1/desk/link`, `GET /v1/desk/report`, `GET /v1/desk/report.csv` | The Counter, for staff (see The Counter and The Forecourt) |
 | `/v1/public/desk/{slug}…`, `GET /desk/{slug}`, `GET /desk/{slug}/widget.js`, `GET /desk/{slug}/sdk.js` | The Counter and The Forecourt, for the public (stamps, tickets, customer links, forum and votes, mail in, the widget) |
@@ -552,6 +554,19 @@ The OAuth metadata for `/mcp` names the address the request came to when
 that is one of these two, and otherwise the public one.
 
 ## Anchoring
+
+**Which threads** (`anchoring.switches`, spec §11.9). A space admin sets
+`anchoring_set {section?, mode, note?}`: `off`, `marked` (the threads
+someone marks, and releases; the default) or `all` (every thread, again
+whenever it changed, before each publication). The nearest setting wins:
+The Counter or The Forecourt of a support desk, then the space, then the
+server's default (the admin setting `anchor_default`). Leaving `mode` out
+follows the level above again. Turning proofs off stops new ones; those
+already in a batch are still published and always check. Each change is a
+signed event, and `GET /v1/anchor` and `.bfproof` packages carry them, so a
+thread without a proof says who turned them off and when. Client actions:
+`anchor_settings {space}`, and `anchor_set {space|portfolio, mode,
+section?, note?}`, where `portfolio` sets each of its spaces you run.
 
 Each anchored thread's hash is a leaf in a Merkle tree; the root, prefixed
 `BLASTFURNACE1`, is written to a chain by the host's own command. Proofs are kept,

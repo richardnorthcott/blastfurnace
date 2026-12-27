@@ -370,6 +370,8 @@ pub const ACTIONS: &[Action] = &[
     ("find_company", "{id: c_…}: find a company's servers through Blastfurnace's discovery table, checked against its key", &[Cap::ReadMessages]),
     ("anchor", "{post}: snapshot an important thread for anchoring on the host's blockchain (space admins and checkers)", &[Cap::ActOutside]),
     ("anchors", "{post}: a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending|submitted|confirmed|finalized|failed|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network", &[Cap::ReadMessages]),
+    ("anchor_settings", "{space}: which of a space's threads get blockchain proofs -> {settings: {mode: off|marked|all, set_on, by, at, note, own}, sections: {counter, forecourt} (a support desk's), server_default, can_set, threads: {all, with_proof, waiting}, chains, history}", &[Cap::ReadMessages]),
+    ("anchor_set", "{space?|portfolio?, mode: off|marked|all|default, section?: counter|forecourt, note?}: a space admin turns blockchain proofs off, on for the threads someone marks, or on for every thread (again whenever it changed), for a space or every space of a portfolio, or for a desk's Counter or Forecourt alone; default follows the level above. Proofs already made stay", &[Cap::ManageSpace, Cap::ActOutside]),
     ("anchor_verify", "{post}: check the anchored snapshots against this device's own copy of the thread", &[Cap::ReadMessages]),
     ("anchor_export", "{post, upto_seq, events?}: a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them", &[Cap::ReadMessages]),
     ("bfproof_check", "{file | json}: check a .bfproof package someone sent, on this device with no server: the thread, its proof, each network's receipt on its own, the signed events and the origin's identity -> {ok, receipts, events, origin, problems, cannot_check, …}; then look up the block hashes it names", &[Cap::ReadMessages]),
@@ -3206,6 +3208,54 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             let _ = c.sync_if_idle();
             c.post(&sess, "/v1/anchor", &json!({"post": s(r, "post")?}))
+        }
+        "anchor_settings" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let _ = c.sync_if_idle();
+            c.get(&sess, &format!("/v1/anchor/settings?space={}", pct(space)), std::time::Duration::from_secs(20))
+        }
+        "anchor_set" => {
+            let sess = c.require_session()?;
+            let caps = c
+                .with_store(|st| st.meta_get("server_capabilities"))?
+                .and_then(|x| serde_json::from_str::<Value>(&x).ok());
+            ensure!(
+                caps.is_none_or(|c| c["features"]["anchoring.switches"].as_u64().unwrap_or(0) > 0),
+                "unsupported: this server can't switch blockchain proofs per space; it needs a newer Blastfurnace"
+            );
+            let mode = match s(r, "mode")? {
+                "default" => None,
+                m => Some(blastfurnace_proto::ProofMode::parse(m).context("invalid: mode is off, marked, all or default")?),
+            };
+            let section = match os(r, "section").as_deref() {
+                None => None,
+                Some("counter") => Some(blastfurnace_proto::ProofSection::Counter),
+                Some("forecourt") => Some(blastfurnace_proto::ProofSection::Forecourt),
+                Some(_) => bail!("invalid: section is counter or forecourt"),
+            };
+            let op = Op::AnchoringSet { section, mode, note: os(r, "note").unwrap_or_default() };
+            op.validate().map_err(|e| anyhow!("invalid: {e}"))?;
+            if let Some(space) = os(r, "space") {
+                return c.submit_now(&space, op);
+            }
+            let id = os(r, "portfolio").context("invalid: give space or portfolio")?;
+            let v = c.get(&sess, &format!("/v1/portfolios/{}", pct(&id)), std::time::Duration::from_secs(30))?;
+            // Each space keeps its own signed record; one that this person
+            // doesn't run is named, not passed over.
+            let (mut set, mut skipped) = (vec![], vec![]);
+            for sp in v["spaces"].as_array().into_iter().flatten() {
+                let Some(id) = sp["space"].as_str() else { continue };
+                if c.with_store(|st| st.can(&sess.account, id, "manage.space"))? {
+                    c.submit(id, op.clone())?;
+                    set.push(json!({"space": id, "name": sp["name"]}));
+                } else {
+                    skipped.push(json!({"space": id, "name": sp["name"]}));
+                }
+            }
+            ensure!(!set.is_empty(), "forbidden: you aren't an admin of any space in this portfolio");
+            let sent = c.push(&sess).is_ok();
+            Ok(json!({"set": set, "skipped": skipped, "hidden": v["hidden"], "sent": sent}))
         }
         "bfproof_check" => {
             // Offline: no session and no server.

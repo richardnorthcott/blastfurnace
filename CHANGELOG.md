@@ -7,6 +7,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Blockchain proofs on or off by project** (feature `anchoring.switches`,
+  spec §11.9): each space or project, and a support desk's Counter and
+  Forecourt, can have proofs off, on for the threads someone marks (as
+  before, and still the default) or on for every thread, taken again
+  whenever it changed. The server has its own default (Settings ▸
+  Anchoring), and `anchor_set` can set a whole portfolio. Each change is a
+  signed event, and a thread's proofs and its `.bfproof` say who turned them
+  off and when. Proofs already made still check. Devices on an older version
+  keep the change as an item that needs a newer one.
+
 ## [1.0.4] - 2026-12-28
 
 ### Added

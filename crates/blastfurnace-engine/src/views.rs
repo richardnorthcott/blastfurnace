@@ -6,7 +6,7 @@
 
 use crate::{Person, Store, TaskQuery, TaskRow};
 use anyhow::{Context, Result};
-use blastfurnace_proto::TaskFilter;
+use blastfurnace_proto::{ProofMode, ProofSection, TaskFilter};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -437,5 +437,47 @@ impl Store {
             *time.entry(s.clone()).or_default() += (until - since).max(0);
         }
         Ok(json!({"task": task, "entries": entries, "time_in_status": time}))
+    }
+}
+
+/// One change of a proofs switch (`anchoring.switches`).
+#[derive(Debug, Clone)]
+pub struct AnchoringSwitch {
+    pub seq: i64,
+    /// `None`: the space itself.
+    pub section: Option<ProofSection>,
+    /// `None`: follow the level above again.
+    pub mode: Option<ProofMode>,
+    pub note: String,
+    pub by: String,
+    pub at: i64,
+    pub event: String,
+}
+
+impl Store {
+    /// Every change of a space's proofs switches, oldest first; the last
+    /// one of a section holds.
+    pub fn anchoring_switches(&self, space: &str) -> Result<Vec<AnchoringSwitch>> {
+        let mut st = self.conn().prepare_cached(
+            "SELECT seq, section, mode, note, by, at, event FROM anchoring_switches WHERE space = ?1 ORDER BY seq",
+        )?;
+        let v = st
+            .query_map([space], |r| {
+                Ok(AnchoringSwitch {
+                    seq: r.get(0)?,
+                    section: match r.get::<_, String>(1)?.as_str() {
+                        "counter" => Some(ProofSection::Counter),
+                        "forecourt" => Some(ProofSection::Forecourt),
+                        _ => None,
+                    },
+                    mode: ProofMode::parse(&r.get::<_, String>(2)?),
+                    note: r.get(3)?,
+                    by: r.get(4)?,
+                    at: r.get(5)?,
+                    event: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(v)
     }
 }

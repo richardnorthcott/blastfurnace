@@ -212,6 +212,13 @@ fn tap(cx: &mut Ctx, r: &Release, out: &mut Published) -> Result<()> {
             &out.post,
             "This release record goes into the next anchoring batch".into(),
         )?;
+    } else if settings(cx.store, cx.space)?.anchor_releases == Some(true) {
+        let why = crate::proof_switch::of_space(cx.store, cx.space, None)?.why_off(cx.store);
+        note_id(
+            cx,
+            &out.post,
+            format!("This release record isn't anchored: {why}"),
+        )?;
     }
     let scribe = agent_in(cx.store, cx.space, settings(cx.store, cx.space)?.scribe)?;
     if let Some(agent) = scribe {

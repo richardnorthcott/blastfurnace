@@ -1235,6 +1235,17 @@ sign-offs can follow.
 | `due_days` | integer | omit when absent | 1 to 365 |
 | `removed` | boolean | omit when false | |
 
+### 5.20 Proofs switches
+
+*Feature: `anchoring.switches`.* **`anchoring_set`**: which of a space's
+threads get blockchain proofs ([§11.9](#119-which-threads)).
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `section` | string | omit when absent | `counter` or `forecourt`: that part of the space alone. Absent: the space |
+| `mode` | string | omit when absent | `off`, `marked` or `all`. Absent: follow the level above again |
+| `note` | string | omit when empty | why, at most 500 bytes; refused in an end-to-end encrypted space, where it would travel in the clear |
+
 ## 6. Applying events
 
 ### 6.1 Hosts and replicas
@@ -1298,6 +1309,7 @@ starts `forbidden:`.
 | `react`, `node_set`, `run_set`, `run_review`, `run_artifacts`, `run_check` | members, and see [§6.10](#610-runs-on-nodes) |
 | `commission_set`, `commission_run`, `commission_review` | see [§6.10](#610-runs-on-nodes); an `agent`'s `commission_review` is refused by host and replica alike |
 | `signoff_set`, `signoff_answer`, `signoff_policy_set` | see [§6.13](#613-sign-offs); checked by host and replica alike |
+| `anchoring_set` | managers; checked by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
 | `delete` | the author of the post or comment while a member, or managers |
@@ -1825,6 +1837,7 @@ the core ops whether or not it does.
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 | `anchoring.receipts` | One receipt per network for each batch, with states and evidence | [§11.5](#115-receipts) |
+| `anchoring.switches` | `anchoring_set`: proofs off, for marked threads or for every thread, by space and by a desk's sections | [§5.20](#520-proofs-switches), [§11.9](#119-which-threads) |
 | `anchoring.multi_provider` | Publishing to several networks, each on its own schedule | [§11.4](#114-destinations-and-proof-levels) |
 | `anchoring.hierarchical` | Proof levels from a batch's root to a published root | [§11.4](#114-destinations-and-proof-levels) |
 | `anchoring.export` | `.bfproof` packages | [§11.7](#117-exports-bfproof) |
@@ -2842,6 +2855,53 @@ rotations, revocations: [{key_id, at, reason}], domain, at, sig}`.
 so it survives domain changes, restores from backup and key rotations;
 the rotations (§14.4, every one kept) lead from `first_key` to `key`.
 Retired and revoked keys stay listed.
+
+### 11.9 Which threads
+
+*Feature: `anchoring.switches`.* Each thread has one **mode**, the nearest
+that is set: its section's, its space's, then the server's default, which
+is `marked` until a server admin changes it. A thread is in the section
+`counter` when it is a ticket of the space's support desk, and in
+`forecourt` once that ticket is public.
+
+| Mode | Meaning |
+| --- | --- |
+| `off` | No snapshot is taken: `POST /v1/anchor` answers 409, and releases aren't anchored |
+| `marked` | The threads someone marks (§11.6), and releases where the space anchors them |
+| `all` | Also, before each publication, every thread with an event since its last snapshot |
+
+- Turning proofs off changes nothing already in a batch: a batch's root is
+  fixed, and leaving a leaf out would break its neighbours' proofs. So a
+  batch made before is still published, and its receipts still checked.
+  Snapshots not yet in a batch wait (`held`), and go on if proofs come
+  back on.
+- A snapshot covers its thread from the start. Events written while proofs
+  were off are in the next snapshot after they come on, which proves they
+  existed by then, not when they were written.
+- With `all`, only the space's host takes snapshots, not a partner's
+  server that keeps a copy.
+- A space's changes are signed events in its log. The server's default is
+  kept by the server, each change with who and when, and in its audit log.
+
+**`GET /v1/anchor`** also answers `proofs: {mode, set_on: server|space|counter|forecourt,
+section, by, at, note, event}` for the thread, `switches` (every change
+that bears on it, newest first: `{on, mode, by, at, note, event}`, with
+`default` for one taken back), and `held: true` on a snapshot that waits
+for the switch.
+
+**`GET /v1/anchor/settings?space=`** (members and server admins):
+`{space, can_set, server_default, settings, sections, history, threads:
+{all, with_proof, waiting}, chains: [{network_id, ready}]}`. `settings`
+and each of `sections` (`counter`, `forecourt`; empty without a desk) are
+as `proofs` above, with `own`: what is set there itself, or null.
+
+A **`.bfproof`** carries `switches: {space, section, now, signed, keys,
+server}`: the space's signed `anchoring_set` events that bear on the
+thread, the device keys that signed them, and the server's own record. A
+verifier checks each signed one as in §11.7 step 4 and MUST report one
+that doesn't check as a problem; the server's record is the origin's word.
+A thread, or a stretch of one, without a proof isn't evidence of
+tampering: a verifier or report SHOULD show the switches beside it.
 
 ## 12. Security considerations
 

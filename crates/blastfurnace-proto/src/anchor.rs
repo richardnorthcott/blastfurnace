@@ -706,13 +706,71 @@ pub fn check_bfproof(v: &serde_json::Value) -> serde_json::Value {
             json!({"server_id": v["origin"]["server_id"], "checked": false, "error": e})
         }
     };
+    let switches = check_switches(&v["switches"], &mut problems, &mut cannot);
     let verified = receipts.iter().filter(|r| r["verified"] == true).count();
     json!({
         "ok": problems.is_empty() && verified > 0,
         "thread_matches": thread_ok, "leaf_matches": leaf_ok, "proof_reaches_root": proof_ok,
         "receipts": receipts, "verified_receipts": verified, "events": events_report,
-        "problems": problems, "cannot_check": cannot, "origin": origin,
+        "problems": problems, "cannot_check": cannot, "origin": origin, "switches": switches,
     })
+}
+
+/// The proofs switches a `.bfproof` carries (spec §11.9): each of the
+/// space's changes checked against the key that signed it, then the
+/// server's own record, oldest first. Null for a package without them.
+fn check_switches(
+    w: &serde_json::Value,
+    problems: &mut Vec<String>,
+    cannot: &mut Vec<String>,
+) -> serde_json::Value {
+    use serde_json::json;
+    if !w.is_object() {
+        return serde_json::Value::Null;
+    }
+    let mut out = vec![];
+    for e in w["signed"].as_array().into_iter().flatten() {
+        let id = e["id"].as_str().unwrap_or("");
+        let checked = serde_json::from_value::<crate::Signed>(e.clone())
+            .ok()
+            .and_then(|sg| {
+                let k = &w["keys"][&sg.event.device];
+                let key = crate::PublicDeviceKey::from_b64(k["public"].as_str()?).ok()?;
+                sg.verify(&key).ok()?;
+                (k["account"] == sg.event.author && w["space"] == sg.event.space).then_some(sg)
+            });
+        let Some(sg) = checked else {
+            problems.push(format!(
+                "the change of the proofs switch {id} doesn't check"
+            ));
+            continue;
+        };
+        let crate::Op::AnchoringSet {
+            section,
+            mode,
+            note,
+        } = &sg.event.op
+        else {
+            problems.push(format!("{id} isn't a change of the proofs switch"));
+            continue;
+        };
+        out.push(
+            json!({"on": section.map_or("space", crate::ProofSection::as_str),
+            "mode": mode.map_or("default", crate::ProofMode::as_str), "note": note,
+            "by": sg.event.author, "at": sg.event.ts, "signed": true}),
+        );
+    }
+    let server = w["server"].as_array().cloned().unwrap_or_default();
+    if !server.is_empty() {
+        cannot.push(
+            "when the server's default for proofs changed: it is the origin's own record".into(),
+        );
+    }
+    out.extend(server.into_iter().map(|d| {
+        json!({"on": "server", "mode": d["mode"], "note": "", "by": d["by"], "at": d["at"], "signed": false})
+    }));
+    out.sort_by_key(|x| x["at"].as_i64().unwrap_or(0));
+    json!(out)
 }
 
 /// For tests: a made-up block with a transaction carrying `payload` at

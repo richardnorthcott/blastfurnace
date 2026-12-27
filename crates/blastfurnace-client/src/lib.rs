@@ -103,6 +103,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("anchoring.hierarchical", 1),
     ("anchoring.multi_provider", 1),
     ("anchoring.receipts", 1),
+    ("anchoring.switches", 1),
     ("anchoring.verification", 1),
     ("apps", 1),
     ("apps.commands", 1),

@@ -402,3 +402,286 @@ fn live_testnet_round_trip() {
     println!("receipt: {}", c["receipts"][0]);
     assert_eq!(c["ok"], true, "{c}");
 }
+
+/// Two test networks (or none), with a round to run on them.
+fn chain_of(store: &blastfurnace_engine::Store) -> std::sync::Arc<Vec<TestNet>> {
+    sa::set_config(
+        store,
+        &sa::Config {
+            command: "unused".into(),
+            ..sa::Config::default()
+        },
+    )
+    .unwrap();
+    std::sync::Arc::new(vec![TestNet {
+        chain: "bch".into(),
+        network: "mainnet".into(),
+        sent: Mutex::new(vec![]),
+    }])
+}
+
+fn round(store: &blastfurnace_engine::Store, nets: &std::sync::Arc<Vec<TestNet>>) {
+    let n = nets.clone();
+    let providers = move |_: &Chain| -> Option<Box<dyn AnchorProvider>> {
+        Some(Box::new(Shared(n.clone(), 0)))
+    };
+    sa::tick_with(store, &providers, true).unwrap();
+    store
+        .conn()
+        .execute("UPDATE srv_anchor_publications SET checked_at = NULL", [])
+        .unwrap();
+    // Not due: only checks what's settling.
+    sa::tick_with(store, &providers, false).unwrap();
+}
+
+/// `anchoring.switches`: off, marked and every thread, per space and per
+/// section of a desk, with proofs made before a switch still checking.
+#[test]
+fn proofs_are_switched_per_space_and_section() {
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    for (c, h) in [(&aiko, "aiko"), (&ken, "ken")] {
+        ok(
+            c,
+            json!({"action": "register", "server": url, "handle": h, "name": h, "password": "correct horse battery"}),
+        );
+    }
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap().to_string();
+    let space_of = |name: &str| {
+        text(
+            &ok(&aiko, json!({"action": "create_space", "name": name})),
+            "space",
+        )
+    };
+    let post_in = |space: &str, title: &str| {
+        text(
+            &ok(
+                &aiko,
+                json!({"action": "post", "space": space, "title": title, "body": "words"}),
+            ),
+            "post",
+        )
+    };
+    let (work, desk) = (space_of("Work"), space_of("Support"));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": work, "handle": "ken"}),
+    );
+    let old = post_in(&work, "Before any switch");
+    let store = blastfurnace_engine::Store::open(&sd.path().join("server.db"), &[9u8; 32]).unwrap();
+    let nets = chain_of(&store);
+
+    // As before the switches: only what someone marks.
+    let st = ok(&aiko, json!({"action": "anchor_settings", "space": work}));
+    assert_eq!(
+        (&st["settings"]["mode"], &st["settings"]["set_on"]),
+        (&json!("marked"), &json!("server")),
+        "{st}"
+    );
+    round(&store, &nets);
+    assert!(nets[0].sent.lock().unwrap().is_empty());
+    let upto = ok(&aiko, json!({"action": "anchor", "post": old}))["upto_seq"]
+        .as_i64()
+        .unwrap();
+    round(&store, &nets);
+    assert_eq!(nets[0].sent.lock().unwrap().len(), 1);
+
+    // A snapshot marked, then proofs off before its batch: it waits.
+    let late = post_in(&work, "Marked, then off");
+    ok(&aiko, json!({"action": "anchor", "post": late}));
+    // Only admins switch.
+    ok(&ken, json!({"action": "sync"}));
+    let e = crate::tests::err(
+        &ken,
+        json!({"action": "anchor_set", "space": work, "mode": "off"}),
+    );
+    assert!(e.to_string().contains("admin"), "{e}");
+    crate::tests::err(
+        &aiko,
+        json!({"action": "anchor_set", "space": work, "mode": "sometimes"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "anchor_set", "space": work, "mode": "off", "note": "client asked"}),
+    );
+    let e = crate::tests::err(&aiko, json!({"action": "anchor", "post": old}));
+    assert!(
+        e.to_string()
+            .contains("off for this space, set by @aiko on 20"),
+        "{e}"
+    );
+    round(&store, &nets);
+    assert_eq!(nets[0].sent.lock().unwrap().len(), 1, "nothing new written");
+    let a = ok(&aiko, json!({"action": "anchors", "post": late}));
+    assert_eq!(a["anchors"][0]["held"], true, "{a}");
+    assert_eq!(a["proofs"]["mode"], "off");
+    assert_eq!(a["proofs"]["note"], "client asked");
+    assert_eq!(a["switches"][0]["mode"], "off");
+
+    // The proof made before still checks, and says when they went off.
+    let pkg = |post: &str, upto: i64| {
+        ok(
+            &aiko,
+            json!({"action": "anchor_export", "post": post, "upto_seq": upto, "events": true}),
+        )
+    };
+    let p = pkg(&old, upto);
+    let r = pa::check_bfproof(&p);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["switches"][0]["mode"], "off");
+    assert_eq!(r["switches"][0]["signed"], true);
+    // A changed switch in the package is found.
+    let mut bad = p.clone();
+    bad["switches"]["signed"][0]["event"]["ts"] = json!(5);
+    let r = pa::check_bfproof(&bad);
+    assert_eq!(r["ok"], false);
+    assert!(r["problems"].to_string().contains("proofs switch"), "{r}");
+    // Nothing to export says why.
+    let e = crate::tests::err(
+        &aiko,
+        json!({"action": "anchor_export", "post": late, "upto_seq": 1}),
+    );
+    assert!(e.to_string().contains("proofs are off"), "{e}");
+
+    // On for every thread: what waited goes on, and each thread follows,
+    // with the same hash the slow reading of the whole log gives.
+    let c1 = text(
+        &ok(
+            &aiko,
+            json!({"action": "comment", "post": late, "body": "one"}),
+        ),
+        "comment",
+    );
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": late, "parent": c1, "body": "two"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "react", "target": c1, "emoji": "👍"}),
+    );
+    let branch = text(
+        &ok(
+            &aiko,
+            json!({"action": "branch", "post": late, "comment": c1, "title": "Split off", "move": true}),
+        ),
+        "post",
+    );
+    ok(&aiko, json!({"action": "delete", "target": c1}));
+    ok(
+        &aiko,
+        json!({"action": "anchor_set", "space": work, "mode": "all"}),
+    );
+    round(&store, &nets);
+    for post in [&old, &late, &branch] {
+        let v = ok(&aiko, json!({"action": "anchor_verify", "post": post}));
+        for a in v["anchors"].as_array().unwrap() {
+            assert_eq!(a["verified"]["thread_matches"], true, "{v}");
+            assert_eq!(a["verified"]["verified_receipts"], 1, "{v}");
+        }
+        let last = v["anchors"].as_array().unwrap().last().unwrap()["upto_seq"]
+            .as_i64()
+            .unwrap();
+        assert_eq!(pa::check_bfproof(&pkg(post, last))["ok"], true);
+    }
+    // `old` has a snapshot already and nothing new on it.
+    let count = |post: &str| {
+        ok(&aiko, json!({"action": "anchors", "post": post}))["anchors"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((count(&old), count(&late), count(&branch)), (1, 2, 1));
+    // Nothing changed: nothing written. A comment: only that thread.
+    let n = nets[0].sent.lock().unwrap().len();
+    round(&store, &nets);
+    assert_eq!(nets[0].sent.lock().unwrap().len(), n);
+    ok(
+        &aiko,
+        json!({"action": "comment", "post": old, "body": "more"}),
+    );
+    round(&store, &nets);
+    assert_eq!(nets[0].sent.lock().unwrap().len(), n + 1);
+    assert_eq!((count(&old), count(&late)), (2, 2));
+    let st = ok(&aiko, json!({"action": "anchor_settings", "space": work}));
+    assert_eq!(
+        st["threads"],
+        json!({"all": 3, "with_proof": 3, "waiting": 0})
+    );
+    assert_eq!(st["history"].as_array().unwrap().len(), 2);
+    assert_eq!(st["can_set"], true);
+
+    // A desk: The Counter off, The Forecourt every thread, the rest of
+    // the space as the server's default.
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": desk, "handle": "furnace", "role": "agent"}),
+    );
+    ok(
+        &aiko,
+        json!({"action": "counter_setup", "space": desk, "slug": "help", "name": "Help", "open": true, "forecourt": true}),
+    );
+    let (private, public, plain) = (
+        post_in(&desk, "A ticket"),
+        post_in(&desk, "A topic"),
+        post_in(&desk, "Staff notes"),
+    );
+    for (i, (p, on)) in [(&private, 0), (&public, 1)].into_iter().enumerate() {
+        store
+            .conn()
+            .execute(
+                "INSERT INTO srv_tickets(id, space, number, post, token_hash, name, email, kind, subject, status, priority, public, created_at, updated_at, sla_due)
+                 VALUES ('tk' || ?1, ?2, ?1, ?3, 'h' || ?1, 'n', 'e@example.org', 'question', 's', 'new', 'normal', ?4, 1, 1, 1)",
+                rusqlite::params![i as i64, desk, p, on],
+            )
+            .unwrap();
+    }
+    for (section, mode) in [("counter", "off"), ("forecourt", "all")] {
+        ok(
+            &aiko,
+            json!({"action": "anchor_set", "space": desk, "section": section, "mode": mode}),
+        );
+    }
+    let e = crate::tests::err(&aiko, json!({"action": "anchor", "post": private}));
+    assert!(e.to_string().contains("The Counter"), "{e}");
+    ok(&aiko, json!({"action": "anchor", "post": plain}));
+    round(&store, &nets);
+    assert_eq!((count(&private), count(&public), count(&plain)), (0, 1, 1));
+    let st = ok(&aiko, json!({"action": "anchor_settings", "space": desk}));
+    assert_eq!(st["sections"]["counter"]["mode"], "off");
+    assert_eq!(st["sections"]["forecourt"]["set_on"], "forecourt");
+    assert_eq!(st["settings"]["own"], Value::Null);
+    let p = ok(&aiko, json!({"action": "anchors", "post": private}));
+    assert_eq!(p["proofs"]["section"], "counter");
+    assert_eq!(p["switches"].as_array().unwrap().len(), 1, "{p}");
+
+    // The server's default, and a portfolio in one go.
+    ok(
+        &aiko,
+        json!({"action": "set_admin_settings", "values": {"anchor_default": "off"}}),
+    );
+    let e = crate::tests::err(&aiko, json!({"action": "anchor", "post": plain}));
+    assert!(e.to_string().contains("on this server"), "{e}");
+    let pf = text(
+        &ok(
+            &aiko,
+            json!({"action": "set_portfolio", "name": "All", "spaces": [work, desk]}),
+        ),
+        "portfolio",
+    );
+    let r = ok(
+        &aiko,
+        json!({"action": "anchor_set", "portfolio": pf, "mode": "default"}),
+    );
+    assert_eq!(r["set"].as_array().unwrap().len(), 2, "{r}");
+    let st = ok(&aiko, json!({"action": "anchor_settings", "space": work}));
+    assert_eq!(
+        (&st["settings"]["mode"], &st["settings"]["set_on"]),
+        (&json!("off"), &json!("server"))
+    );
+    // Outsiders see nothing.
+    let e = crate::tests::err(&ken, json!({"action": "anchor_settings", "space": desk}));
+    assert!(e.to_string().contains("not found"), "{e}");
+}

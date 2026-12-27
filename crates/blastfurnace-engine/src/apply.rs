@@ -3268,6 +3268,35 @@ fn apply(
                 ],
             )?;
         }
+        Op::AnchoringSet {
+            section,
+            mode,
+            note,
+        } => {
+            chk(
+                may("manage.space"),
+                "only space admins turn blockchain proofs on or off",
+            )?;
+            // The op isn't sealed, so its words would travel in the clear.
+            ensure!(
+                !e2ee || note.is_empty(),
+                "e2ee: leave the note out in an end-to-end encrypted space"
+            );
+            c.execute(
+                "INSERT INTO anchoring_switches(seq, space, section, mode, note, by, at, event)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    seq,
+                    space,
+                    section.map_or("", |s| s.as_str()),
+                    mode.map_or("", |m| m.as_str()),
+                    note,
+                    me,
+                    ts,
+                    s.id
+                ],
+            )?;
+        }
         Op::SprintScheduleSet {
             on,
             length_days,

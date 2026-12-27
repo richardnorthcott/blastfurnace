@@ -865,6 +865,23 @@ CREATE TABLE signoff_policies(
 );
 CREATE INDEX signoff_policies_space ON signoff_policies(space);
 "#,
+    // 30: which threads get blockchain proofs (`anchoring.switches`): every
+    // change, so a stretch without them can be explained. The latest row
+    // of a section ('' for the space itself) holds; mode '' follows the
+    // level above.
+    r#"
+CREATE TABLE anchoring_switches(
+    seq INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    section TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    note TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    event TEXT NOT NULL
+);
+CREATE INDEX anchoring_switches_space ON anchoring_switches(space, section, seq);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

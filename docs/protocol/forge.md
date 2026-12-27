@@ -419,7 +419,8 @@ Then, once published:
   the next anchoring batch (as `anchor` would, marked by the server) and a
   note says so. The space anchors when `forge_settings anchor_releases` is
   true, or, left unset, when any thread in the space has been marked for
-  anchoring before.
+  anchoring before. It never does while the space's blockchain proofs are
+  off; if `anchor_releases` is true, the note says so.
 - **The Scribe's retrospective.** If the space has a Scribe agent
   (`forge_settings scribe`), the server asks it for a run: a comment
   `@scribe please write a short retrospective of <repo> <tag>: what

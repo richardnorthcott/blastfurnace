@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 213 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 214 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -60,8 +60,8 @@ do what the connection may not do itself.
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 13 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
-| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 13 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 116 |
+| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 14 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 117 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
@@ -331,6 +331,8 @@ don't edit by hand.
 | `find_company` | `{id: c_…}` | find a company's servers through Blastfurnace's discovery table, checked against its key |  | read-only | no | yes |
 | `anchor` | `{post}` | snapshot an important thread for anchoring on the host's blockchain (space admins and checkers) | `outside` |  | yes | yes |
 | `anchors` | `{post}` | a thread's snapshots: leaf, Merkle proof to its batch's fixed root, proof_version, and one receipt per network (state pending\|submitted\|confirmed\|finalized\|failed\|orphaned, confirmation, txid, block, evidence, proof levels); the older state, chain and txid fields come from the batch's primary network |  | read-only | yes | yes |
+| `anchor_settings` | `{space}` | which of a space's threads get blockchain proofs -> {settings: {mode: off\|marked\|all, set_on, by, at, note, own}, sections: {counter, forecourt} (a support desk's), server_default, can_set, threads: {all, with_proof, waiting}, chains, history} |  | read-only | yes | yes |
+| `anchor_set` | `{space?\|portfolio?, mode: off\|marked\|all\|default, section?: counter\|forecourt, note?}` | a space admin turns blockchain proofs off, on for the threads someone marks, or on for every thread (again whenever it changed), for a space or every space of a portfolio, or for a desk's Counter or Forecourt alone; default follows the level above. Proofs already made stay | `manage_space` and `outside` |  | no | yes |
 | `anchor_verify` | `{post}` | check the anchored snapshots against this device's own copy of the thread |  | read-only | yes | yes |
 | `anchor_export` | `{post, upto_seq, events?}` | a .bfproof package for one snapshot, to check without this server (anchor-check); events adds the thread's signed events and the device keys that signed them |  | read-only | yes | yes |
 | `bfproof_check` | `{file \| json}` | check a .bfproof package someone sent, on this device with no server: the thread, its proof, each network's receipt on its own, the signed events and the origin's identity -> {ok, receipts, events, origin, problems, cannot_check, …}; then look up the block hashes it names |  | read-only | no | yes, without `file` |

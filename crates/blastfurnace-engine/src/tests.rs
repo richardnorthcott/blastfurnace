@@ -1491,7 +1491,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
@@ -1558,7 +1558,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // and nothing after them.
     host.conn
         .execute_batch(
-            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -1584,14 +1584,14 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
     // 18 kept entries, 19 sandboxes and policies, 20 search rows, 21 log
-    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces, 29 sign-offs).
-    assert_eq!(latest, "29");
+    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces, 29 sign-offs, 30 proof switches).
+    assert_eq!(latest, "30");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
     host.conn
         .execute_batch(
-            "DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -2114,3 +2114,61 @@ fn writing_words_doesnt_read_the_whole_search_index() {
 }
 #[path = "security_tests.rs"]
 mod security_tests;
+
+#[test]
+fn proofs_switches_are_the_admins_and_keep_their_history() {
+    use blastfurnace_proto::{ProofMode, ProofSection};
+    let mut s = Store::memory().unwrap();
+    let aiko = User::new(&s, "aiko");
+    let ken = User::new(&s, "ken");
+    space(&mut s, &aiko, "s_work");
+    add(&mut s, &aiko, "s_work", &ken);
+    let set = |section, mode, note: &str| Op::AnchoringSet {
+        section,
+        mode,
+        note: note.into(),
+    };
+    let e = s
+        .host_apply(&ken.ev("s_work", set(None, Some(ProofMode::Off), "")))
+        .unwrap_err();
+    assert!(e.to_string().contains("only space admins"), "{e}");
+    s.host_apply(&aiko.ev("s_work", set(None, Some(ProofMode::Off), "quiet")))
+        .unwrap();
+    s.host_apply(&aiko.ev(
+        "s_work",
+        set(Some(ProofSection::Forecourt), Some(ProofMode::All), ""),
+    ))
+    .unwrap();
+    s.host_apply(&aiko.ev("s_work", set(None, None, "")))
+        .unwrap();
+    let v = s.anchoring_switches("s_work").unwrap();
+    assert_eq!(
+        v.iter().map(|x| (x.section, x.mode)).collect::<Vec<_>>(),
+        vec![
+            (None, Some(ProofMode::Off)),
+            (Some(ProofSection::Forecourt), Some(ProofMode::All)),
+            (None, None)
+        ]
+    );
+    assert_eq!((v[0].note.as_str(), v[0].by == aiko.id), ("quiet", true));
+    assert!(set(None, None, &"x".repeat(501)).validate().is_err());
+
+    // Encrypted spaces: the switch, but no words in the clear.
+    s.host_apply(&aiko.ev(
+        "s_sealed",
+        Op::SpaceCreate {
+            name: "Board".into(),
+            topic: String::new(),
+            space_kind: SpaceKind::Closed,
+            project: false,
+            e2ee: true,
+        },
+    ))
+    .unwrap();
+    let e = s
+        .host_apply(&aiko.ev("s_sealed", set(None, Some(ProofMode::Off), "words")))
+        .unwrap_err();
+    assert!(e.to_string().contains("e2ee"), "{e}");
+    s.host_apply(&aiko.ev("s_sealed", set(None, Some(ProofMode::Off), "")))
+        .unwrap();
+}

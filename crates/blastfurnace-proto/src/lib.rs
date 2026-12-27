@@ -221,6 +221,56 @@ pub enum PostState {
     Resolved,
 }
 
+/// Which threads get blockchain proofs (feature `anchoring.switches`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofMode {
+    /// None: nothing new goes into a batch.
+    Off,
+    /// The threads someone marks, and releases where they are anchored.
+    #[default]
+    Marked,
+    /// Every thread, again whenever it changed.
+    All,
+}
+
+impl ProofMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProofMode::Off => "off",
+            ProofMode::Marked => "marked",
+            ProofMode::All => "all",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "off" => ProofMode::Off,
+            "marked" => ProofMode::Marked,
+            "all" => ProofMode::All,
+            _ => return None,
+        })
+    }
+}
+
+/// A part of a space with its own proofs switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofSection {
+    /// The support desk's tickets that aren't public.
+    Counter,
+    /// The user forum: the desk's public topics.
+    Forecourt,
+}
+
+impl ProofSection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProofSection::Counter => "counter",
+            ProofSection::Forecourt => "forecourt",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CommentKind {
@@ -1221,6 +1271,19 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rules: Vec<TriageRule>,
     },
+    /// Which of a space's threads get blockchain proofs (feature
+    /// `anchoring.switches`), set by a space admin: for the space, or for
+    /// one `section` of it. Without `mode`, the space follows the server's
+    /// default again, and a section its space. Every change stays in the
+    /// log, so a stretch without proofs has a signed reason.
+    AnchoringSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<ProofSection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<ProofMode>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
     /// Decide on a task waiting in triage (feature `tasks.triage`):
     /// `accept` (it joins the space's tasks), `decline` (it's cancelled)
     /// or `snooze` (out of the queue until `until`). Duplicates are
@@ -1670,6 +1733,7 @@ impl Op {
             Op::TimeSet { note, .. } => vec![note],
             Op::ViewSet { name, filter, .. } => vec![name, &mut filter.text],
             Op::TriageSet { rules, .. } => rules.iter_mut().map(|r| &mut r.text).collect(),
+            Op::AnchoringSet { note, .. } => vec![note],
             _ => vec![],
         }
     }
@@ -1747,6 +1811,7 @@ impl Op {
             Op::ViewSet { .. } => "view_set",
             Op::ViewFollow { .. } => "view_follow",
             Op::TriageSet { .. } => "triage_set",
+            Op::AnchoringSet { .. } => "anchoring_set",
             Op::SprintScheduleSet { .. } => "sprint_schedule_set",
             Op::TaskRulesSet { .. } => "task_rules_set",
             Op::TaskTriage { .. } => "task_triage",
@@ -2574,6 +2639,10 @@ impl Op {
                 Ok(())
             }
             Op::ViewFollow { view, .. } => check_id(view),
+            Op::AnchoringSet { note, .. } => {
+                ensure!(note.len() <= 500, "a note is at most 500 bytes");
+                Ok(())
+            }
             Op::TriageSet {
                 rota,
                 rota_days,

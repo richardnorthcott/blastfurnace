@@ -2886,6 +2886,17 @@
         "type": "object",
         "x-blastfurnace-shape": "partly-loose"
       },
+      "lib.AnchorSpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
       "lib.CalQ": {
         "properties": {
           "days": {
@@ -6019,7 +6030,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 736 operations on 588 paths. Of 338 request bodies, 201 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 461 of 658 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 737 operations on 589 paths. Of 338 request bodies, 201 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 144 query extractors, 131 are typed. Answers are built with `json!`, so 462 of 659 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -12191,7 +12202,9 @@
                 "schema": {
                   "properties": {
                     "anchors": {},
-                    "chain": {}
+                    "chain": {},
+                    "proofs": {},
+                    "switches": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -12327,7 +12340,8 @@
                     "redactions": {},
                     "snapshot": {
                       "type": "object"
-                    }
+                    },
+                    "switches": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -12354,6 +12368,66 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::get_anchor_export"
+      }
+    },
+    "/v1/anchor/settings": {
+      "get": {
+        "externalDocs": {
+          "description": "11.9 Which threads",
+          "url": "../spec/blastfurnace-protocol-1.0.md#119-which-threads"
+        },
+        "operationId": "get_v1_anchor_settings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_set": {},
+                    "history": {},
+                    "sections": {},
+                    "server_default": {},
+                    "settings": {},
+                    "space": {},
+                    "threads": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A space's blockchain proofs switches (spec §11.9).",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_anchor_settings"
       }
     },
     "/v1/app": {

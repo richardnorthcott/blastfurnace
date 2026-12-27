@@ -135,6 +135,7 @@ doc comment, if it has one.
 | `/v1/ai/usage` | GET: `get_usage` | [Lending AI (ai.lend)](../protocol/agents.md#lending-ai-ailend) | [ai_lend.rs](../../crates/blastfurnace-server/src/ai_lend.rs) |
 | `/v1/anchor` | GET: `get_anchor`<br>POST: `post_anchor` | [11.6 API](../spec/blastfurnace-protocol-1.0.md#116-api)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/anchor/export` | GET: `get_anchor_export` | [11.6 API](../spec/blastfurnace-protocol-1.0.md#116-api)<br>[Anchoring](../protocol/basics.md#anchoring) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/anchor/settings` | GET: `get_anchor_settings` | [11.9 Which threads](../spec/blastfurnace-protocol-1.0.md#119-which-threads)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/app` | GET: `r_me` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/app/interactions` | GET: `r_poll` | [9.5 App webhooks and interaction tokens](../spec/blastfurnace-protocol-1.0.md#95-app-webhooks-and-interaction-tokens)<br>[Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/app/manifest` | PUT: `r_app_manifest` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |

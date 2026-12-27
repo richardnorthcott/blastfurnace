@@ -271,9 +271,13 @@ pub(crate) fn settings(s: &Store, space: &str) -> Result<Settings> {
         .unwrap_or_default())
 }
 
-/// Whether the space anchors its releases: as set, else when any of its
-/// threads has been marked for anchoring.
+/// Whether the space anchors its releases: never while its blockchain
+/// proofs are off; as set, else when any of its threads has been marked
+/// for anchoring.
 pub(crate) fn anchors(s: &Store, space: &str) -> Result<bool> {
+    if crate::proof_switch::of_space(s, space, None)?.mode == blastfurnace_proto::ProofMode::Off {
+        return Ok(false);
+    }
     if let Some(v) = settings(s, space)?.anchor_releases {
         return Ok(v);
     }

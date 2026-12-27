@@ -440,7 +440,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Second lock**: chosen spaces and posts hidden on a device until opened
   with Touch ID, a passcode or the recovery phrase. `lock_setup`, `lock`, `unlock`.
 - **Anchoring**: Merkle roots of important threads written to a blockchain
-  (BCH by default). `anchor`, `anchor_verify`.
+  (BCH by default). `anchor`, `anchor_verify`. Proofs can be off, on for
+  marked threads or on for every thread, for each space or project and for
+  The Counter and The Forecourt alone; each change is signed.
+  `anchor_settings`, `anchor_set`.
 - **Discovery**: company ids from post-quantum keys, signed records in
   Blastfurnace's own DHT. `company`, `find_company`. A server can also
   publish a signpost on BitTorrent's public DHT (`--signpost`, off by

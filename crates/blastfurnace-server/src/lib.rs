@@ -79,6 +79,7 @@ pub mod outside;
 pub mod passkey;
 pub mod perms;
 pub mod portfolios;
+pub mod proof_switch;
 pub mod quotas;
 pub mod radicle;
 pub mod reach;
@@ -473,6 +474,7 @@ pub fn router(srv: Shared) -> Router {
         .route("/v1/resolve", get(resolve_company))
         .route("/v1/anchor", get(get_anchor).post(post_anchor))
         .route("/v1/anchor/export", get(get_anchor_export))
+        .route("/v1/anchor/settings", get(get_anchor_settings))
         .route("/v1/server/identity", get(get_server_identity))
         .route(
             "/v1/admin/anchor",
@@ -651,6 +653,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("anchoring.hierarchical", 1),
     ("anchoring.multi_provider", 1),
     ("anchoring.receipts", 1),
+    ("anchoring.switches", 1),
     ("anchoring.verification", 1),
     ("apps", 1),
     ("apps.commands", 1),
@@ -1888,6 +1891,24 @@ struct ExportQ {
     upto_seq: i64,
     #[serde(default)]
     events: bool,
+}
+
+#[derive(Deserialize)]
+struct AnchorSpaceQ {
+    space: String,
+}
+
+/// A space's blockchain proofs switches (spec §11.9).
+async fn get_anchor_settings(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<AnchorSpaceQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    Ok(Json(
+        blocking(move || srv.with_store(|s| proof_switch::settings(s, &a.account, &q.space)))
+            .await?,
+    ))
 }
 
 /// A `.bfproof` package for one snapshot (spec §11.7).

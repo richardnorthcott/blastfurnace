@@ -305,6 +305,14 @@ pub struct Chain {
 }
 
 impl Chain {
+    /// Whether something is set that could write to it.
+    pub fn ready(&self) -> bool {
+        !self.command.trim().is_empty()
+            || (self.chain == "algorand"
+                && !self.algod.trim().is_empty()
+                && !self.key_file.trim().is_empty())
+    }
+
     pub fn finality(&self) -> i64 {
         i64::from(if self.finality > 0 {
             self.finality
@@ -511,6 +519,7 @@ pub fn mark(s: &Store, account: &str, post: &str) -> Result<Value> {
         can_mark(s, &space, account)?,
         "forbidden: space admins and checkers mark threads for anchoring"
     );
+    crate::proof_switch::ensure_on(s, &space, post)?;
     let upto = s.last_seq()?;
     let ids = s.thread_events(post, upto)?;
     let th = anchor::thread_hash(&ids);
@@ -780,17 +789,25 @@ pub fn wallets(cfg: &Config) -> Vec<Value> {
 // MARK: batching
 
 /// Gathers the waiting leaves into a batch. A malformed leaf is refused
-/// (kept out, with its error) rather than replaced. Returns the batch id
-/// and the payload.
+/// (kept out, with its error) rather than replaced. A thread whose proofs
+/// were turned off since keeps waiting, and goes on if they are turned on
+/// again. Returns the batch id and the payload.
 pub fn batch(s: &Store) -> Result<Option<(String, Vec<u8>)>> {
     let mut q = s.conn().prepare(
-        "SELECT post, upto_seq, leaf FROM srv_anchor_leaves WHERE batch IS NULL AND error IS NULL ORDER BY marked_at LIMIT 10000",
+        "SELECT post, upto_seq, leaf, space FROM srv_anchor_leaves WHERE batch IS NULL AND error IS NULL ORDER BY marked_at",
     )?;
-    let rows: Vec<(String, i64, String)> = q
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    let rows: Vec<(String, i64, String, String)> = q
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<Result<_, _>>()?;
+    let mut look = crate::proof_switch::Lookup::new(s)?;
     let mut good = vec![];
-    for (post, upto, leaf) in rows {
+    for (post, upto, leaf, space) in rows {
+        if good.len() == 10_000 {
+            break;
+        }
+        if look.mode(s, &space, &post)? == blastfurnace_proto::ProofMode::Off {
+            continue;
+        }
         match hash32(&leaf) {
             Ok(l) => good.push((post, upto, l)),
             Err(e) => {
@@ -833,27 +850,7 @@ pub fn batch(s: &Store) -> Result<Option<(String, Vec<u8>)>> {
 /// provider, network and request id are kept before anything is sent.
 /// `None` when nothing is new or one is still pending.
 pub fn plan(s: &Store, c: &Chain, now: bool) -> Result<Option<String>> {
-    let pending: Option<String> = s
-        .conn()
-        .query_row(
-            "SELECT request_id FROM srv_anchor_publications WHERE chain = ?1 AND network = ?2 AND state = 'pending'",
-            params![c.chain, c.network],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if pending.is_some() {
-        return Ok(None);
-    }
-    let last: Option<i64> = s
-        .conn()
-        .query_row(
-            "SELECT MAX(created_at) FROM srv_anchor_publications WHERE chain = ?1 AND network = ?2",
-            params![c.chain, c.network],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    if !now && last.is_some_and(|l| now_ms() - l < c.every_minutes as i64 * 60_000) {
+    if !due(s, c, now)? {
         return Ok(None);
     }
     let mut q = s.conn().prepare(
@@ -905,6 +902,32 @@ pub fn plan(s: &Store, c: &Chain, now: bool) -> Result<Option<String>> {
     }
     tx.commit()?;
     Ok(Some(request))
+}
+
+/// Whether a destination may publish: nothing of its is still pending, and
+/// its time has come (or `now`).
+fn due(s: &Store, c: &Chain, now: bool) -> Result<bool> {
+    let pending: Option<String> = s
+        .conn()
+        .query_row(
+            "SELECT request_id FROM srv_anchor_publications WHERE chain = ?1 AND network = ?2 AND state = 'pending'",
+            params![c.chain, c.network],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if pending.is_some() {
+        return Ok(false);
+    }
+    let last: Option<i64> = s
+        .conn()
+        .query_row(
+            "SELECT MAX(created_at) FROM srv_anchor_publications WHERE chain = ?1 AND network = ?2",
+            params![c.chain, c.network],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(now || last.is_none_or(|l| now_ms() - l >= c.every_minutes as i64 * 60_000))
 }
 
 fn attempt(
@@ -1212,11 +1235,27 @@ pub fn check_due(srv: &impl Db, c: &Chain, p: &dyn AnchorProvider) -> Result<()>
 /// destination isn't due.
 pub fn tick_with(srv: &impl Db, providers: &Providers, now: bool) -> Result<Vec<String>> {
     let cfg = srv.with(config)?;
+    // No provider: batches and proofs wait for one.
+    let dests: Vec<(Chain, Box<dyn AnchorProvider>)> = cfg
+        .chains()
+        .into_iter()
+        .filter_map(|c| providers(&c).map(|p| (c, p)))
+        .collect();
+    // Where proofs are on for every thread, snapshot what changed, once
+    // something is about to be published.
+    if srv.with(|s| {
+        for (c, _) in &dests {
+            if due(s, c, now)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })? {
+        crate::proof_switch::auto_mark(srv)?;
+    }
     srv.with(|s| batch(s).map(|_| ()))?;
     let mut made = vec![];
-    for c in cfg.chains() {
-        // No provider: batches and proofs wait for one.
-        let Some(p) = providers(&c) else { continue };
+    for (c, p) in dests {
         if let Some(id) = srv.with(|s| plan(s, &c, now))? {
             made.push(format!("{} {id}", p.network_id()));
         }
@@ -1442,7 +1481,14 @@ pub fn proofs(s: &Store, account: &str, post: &str) -> Result<Value> {
             "post": post, "proof_version": format.unwrap_or(PROOF_VERSION), "receipts": receipts,
         }));
     }
-    Ok(json!({ "anchors": out, "chain": cfg.chain }))
+    let (now, switches) = crate::proof_switch::for_post(s, &space, post)?;
+    if now["mode"] == "off" {
+        // Waiting for the switch, not for a chain.
+        for a in out.iter_mut().filter(|a| a["batch"].is_null()) {
+            a["held"] = json!(true);
+        }
+    }
+    Ok(json!({ "anchors": out, "chain": cfg.chain, "proofs": now, "switches": switches }))
 }
 
 /// A `.bfproof` package (spec §11.7) for one snapshot of a thread: what an
@@ -1452,13 +1498,25 @@ pub fn proofs(s: &Store, account: &str, post: &str) -> Result<Value> {
 /// (`redactions` says which).
 pub fn export(s: &Store, account: &str, post: &str, upto: i64, events: bool) -> Result<Value> {
     let all = proofs(s, account, post)?;
+    let space: String =
+        s.conn()
+            .query_row("SELECT space FROM posts WHERE id = ?1", [post], |r| {
+                r.get(0)
+            })?;
     let snap = all["anchors"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|a| a["upto_seq"] == upto)
         .cloned()
-        .ok_or_else(|| anyhow!("not found: no snapshot of {post} at {upto}"))?;
+        .ok_or_else(|| {
+            let why = crate::proof_switch::of_post(s, &space, post)
+                .ok()
+                .filter(|e| e.mode == blastfurnace_proto::ProofMode::Off)
+                .map(|e| format!(" ({})", e.why_off(s)))
+                .unwrap_or_default();
+            anyhow!("not found: no snapshot of {post} at {upto}{why}")
+        })?;
     ensure!(
         snap["batch"].is_string(),
         "conflict: the snapshot isn't in a batch yet"
@@ -1485,6 +1543,7 @@ pub fn export(s: &Store, account: &str, post: &str, upto: i64, events: bool) -> 
         "batch": {"id": snap["batch"], "root": snap["root"], "format": snap["proof_version"]},
         "proof": snap["proof"],
         "receipts": snap["receipts"],
+        "switches": crate::proof_switch::for_export(s, &space, post)?,
     });
     if events {
         let mut evs = vec![];

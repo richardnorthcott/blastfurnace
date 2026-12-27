@@ -885,6 +885,7 @@ const FIELDS: &[Field] = &[
     Field { key: "automation_days", label: "Keys and tokens last (days)", group: "Sessions", kind: "number", restart: false, help: "How long a new admin key, integration token, app token or agent sign-in lasts unless asked for less. Rotate before it ends. 1 to 365.", options: &[] },
     Field { key: "automation_max_days", label: "Keys and tokens last at most (days)", group: "Sessions", kind: "number", restart: false, help: "Nobody can make a key or token that lasts longer. 1 to 365.", options: &[] },
     Field { key: "automation_overlap_minutes", label: "Old key works after rotating (minutes)", group: "Sessions", kind: "number", restart: false, help: "After a key or token is rotated the old one keeps working this long, so automation can switch. 1 to 1440.", options: &[] },
+    Field { key: "anchor_default", label: "Blockchain proofs", group: "Anchoring", kind: "choice", restart: false, help: "For every space that hasn't its own setting. Every thread: each one is recorded again whenever it changed. Only a hash is ever written, never words.", options: &[("off", "Off"), ("marked", "Threads someone marks"), ("all", "Every thread")] },
     Field { key: "anchor_chain", label: "Anchor chain", group: "Anchoring", kind: "text", restart: false, help: "bch, btc, eth… The program that writes to the chain is set on the server's machine.", options: &[] },
     Field { key: "anchor_every_minutes", label: "Minutes between anchor batches", group: "Anchoring", kind: "number", restart: false, help: "", options: &[] },
     Field { key: "anchor_explorer", label: "Transaction link", group: "Anchoring", kind: "text", restart: false, help: "For chains without a built-in one, with {txid}.", options: &[] },
@@ -967,6 +968,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "ai_asks_per_hour" => json!(ai_asks_per_hour()),
         "unfurls_per_hour" => json!(unfurls_per_hour()),
         "digest_hour" => json!(digest_hour()),
+        "anchor_default" => json!(crate::proof_switch::default_mode(s)?.as_str()),
         "anchor_chain" => json!(crate::anchor::config(s)?.chain),
         "anchor_every_minutes" => json!(crate::anchor::config(s)?.every_minutes),
         "anchor_explorer" => json!(crate::anchor::config(s)?.explorer),
@@ -1068,6 +1070,7 @@ pub fn default_of(key: &str) -> Value {
         "unfurls_per_hour" => json!(120),
         "digest_hour" => json!(9),
         "log_retention_days" => json!(90),
+        "anchor_default" => json!("marked"),
         "anchor_chain" => json!(anchor.chain),
         "anchor_every_minutes" => json!(anchor.every_minutes),
         "anchor_explorer" => json!(anchor.explorer),
@@ -1314,6 +1317,13 @@ pub fn set_settings(
             }
             k if crate::sessions::setting(k).is_some() => {
                 saved.insert(k.to_string(), clean.clone());
+            }
+            "anchor_default" => {
+                let mode = clean
+                    .as_str()
+                    .and_then(blastfurnace_proto::ProofMode::parse)
+                    .context("invalid: anchor_default is off, marked or all")?;
+                crate::proof_switch::set_default(s, actor, mode)?;
             }
             "anchor_chain" => {
                 anchor.chain = clean.as_str().unwrap_or("bch").to_string();
