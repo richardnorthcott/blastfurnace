@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-27
+
 ### Added
 - **Tailscale as a way in** (feature `reach`): invites, pairing codes and
   connector addresses can be made for the server's Tailscale address (`via:
@@ -1846,7 +1848,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.8...v1.0.0
