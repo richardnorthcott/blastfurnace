@@ -7,6 +7,18 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Standing work** (feature `workflows.standing`): recurring work a space
+  hands to an agent. Three tracks, off until a space admin turns them on:
+  triage of new tasks, a status update on chosen days, and pull requests
+  that need work. Steps that reach outside the space wait for a person's
+  yes, or every step does; merging always waits. One switch stops every
+  workflow in a space. See
+  [docs/protocol/workflows.md](docs/protocol/workflows.md#standing-work-workflowsstanding).
+- Workflows start on a new task (`task_new`) or on what a pull request needs
+  (`pull_request`), run weekly or monthly in a time zone, merge a pull
+  request on a person's yes, and can have a daily limit (`max_per_day`).
+
 ## [1.0.3] - 2026-12-27
 
 ### Added

@@ -52,7 +52,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
 use blastfurnace_proto::{now_ms, Card, PostState};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -149,7 +149,35 @@ pub fn priority_of(labels: &[String], title: &str, task: Option<i64>) -> i64 {
         .unwrap_or(0)
 }
 
+/// What the forge last said about a pull request.
+fn status(s: &Store, post: &str) -> Result<crate::standing::PrStatus> {
+    Ok(s.conn()
+        .query_row(
+            "SELECT checks, review, mergeable FROM srv_forge_pr_status WHERE post = ?1",
+            [post],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get::<_, Option<i64>>(2)?.map(|m| m != 0),
+                ))
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// Whether what the forge last said lets it be merged now.
+pub(crate) fn is_ready(s: &Store, post: &str) -> Result<bool> {
+    let (c, r, m) = status(s, post)?;
+    Ok(ready(c.as_deref(), r.as_deref(), m))
+}
+
 fn set(s: &Store, post: &str, column: &str, v: rusqlite::types::Value) -> Result<()> {
+    let was = status(s, post)?;
+    // A reviewer's verdict comes once per review, so asking for changes
+    // twice is two asks; checks and mergeability are repeated as they are.
+    let again = column == "review";
     s.conn().execute(
         &format!(
             "INSERT INTO srv_forge_pr_status(post, {column}, at) VALUES (?1, ?2, ?3)
@@ -157,7 +185,7 @@ fn set(s: &Store, post: &str, column: &str, v: rusqlite::types::Value) -> Result
         ),
         params![post, v, now_ms()],
     )?;
-    Ok(())
+    crate::standing::pr_changed(s, post, &was, &status(s, post)?, again)
 }
 
 /// The pull request's CI: pending, passed or failed (None: unknown, as
@@ -1096,7 +1124,7 @@ pub fn auto_tick(srv: &Shared) {
     for (post, account, method, head) in due {
         let srv = srv.clone();
         tokio::spawn(async move {
-            let r = auto_merge_now(&srv, &account, &post, &method, &head).await;
+            let r = merge_at(&srv, &account, &post, &method, &head).await;
             let _ = srv.with_store(|s| {
                 match &r {
                     Ok(()) => {
@@ -1117,7 +1145,17 @@ pub fn auto_tick(srv: &Shared) {
     }
 }
 
-async fn auto_merge_now(
+/// The head commit of an open pull request, read as `account`.
+pub(crate) async fn open_head(srv: &Shared, account: &str, post: &str) -> Result<String, ApiError> {
+    let (s2, acct, p) = (srv.clone(), account.to_string(), post.to_string());
+    let t = blocking(move || s2.with_store(|s| target(s, &acct, &p))).await?;
+    let info = read_info(&t, "").await?;
+    check_open(&t.name(), &info, true)?;
+    Ok(info.head_sha)
+}
+
+/// Merges as `account`, only while the head commit is still `head`.
+pub(crate) async fn merge_at(
     srv: &Shared,
     account: &str,
     post: &str,

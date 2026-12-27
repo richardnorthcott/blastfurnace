@@ -968,6 +968,7 @@ first (below):
 | `t3_action` | reply in, answer a question in, or stop the turn of the T3 Code thread the post came from (*feature `t3code`*) | every press whose `do` isn't `reply` |
 | `tool_action` | act on the tool item (Linear, Jira, …) the post came from | every press whose `do` isn't `comment` |
 | `voice_join` | join the huddle the card is for; a client MUST check that the room's `card_post` or `post` is the card's post (*feature `voice`*) | no; the app starts sending audio only once the person is in the call |
+| `workflow_answer` | let the workflow step the card is for go on, or not; servers MUST take it only from a person who runs the workflow's space, once (*feature `workflows.standing`*) | every press whose `approve` isn't `false` |
 <!-- generated:card-actions end -->
 
 Clients MUST check this when they make an event and hosts when they take a
@@ -1862,8 +1863,8 @@ These features are specified, for now, only in the protocol reference
 `t3code`, `tasks.numbers`, `tasks.subtask_rules`, `tasks.triage`,
 `tasks.views`, `teams`, `terminals`, `time`, `tongs`, `tongs.kintone`,
 `tools`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.owner_check`, `workflows.simulate` and
-`workload`.
+`workflows.forms`, `workflows.owner_check`, `workflows.simulate`,
+`workflows.standing` and `workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

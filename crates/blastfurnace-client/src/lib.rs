@@ -262,6 +262,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("workflows.forms", 1),
     ("workflows.owner_check", 1),
     ("workflows.simulate", 1),
+    ("workflows.standing", 1),
     ("workload", 1),
     ("worktrees", 1),
 ];
@@ -824,6 +825,8 @@ mod tests_sharepoint;
 mod tests_signoffs;
 #[cfg(test)]
 mod tests_sso;
+#[cfg(test)]
+mod tests_standing;
 #[cfg(test)]
 mod tests_teams;
 #[cfg(all(test, unix))]

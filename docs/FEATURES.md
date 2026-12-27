@@ -174,6 +174,19 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   their text filled in, and does nothing. `workflows`, `workflow_save`,
   `workflow_runs`, `workflow_run`, `workflow_simulate`
   (`workflows.simulate`, `workflows.bellows`, `workflows.forms`).
+- **Standing work.** Recurring work a space hands to an agent
+  (`workflows.standing`), in three tracks, each off until a space admin
+  turns it on: **triage** (a new task is sorted), **projects** (a status
+  update on chosen days, in local time) and **pull requests** (failed checks,
+  conflicts and requested changes are fixed; ready ones are put up for
+  merging). A space chooses whether it works by itself, asking only before
+  it reaches outside the space, or asks before every step. Merging always
+  waits for a person's yes. One switch stops every workflow in the space; a
+  track runs 20 times a day at most and tries a pull request twice before
+  leaving it to people. Workflows can also start on a new task or on what a
+  pull request needs, and run weekly or monthly. `standing`,
+  `standing_set`, `standing_track`, `workflow_approvals`,
+  `workflow_answer`.
 - **Intake forms.** A space admin builds a form (in the server's form
   builder page, or with actions): title, description, up to 20 fields
   (short or long text, choice, multiple choice, email, date, number,

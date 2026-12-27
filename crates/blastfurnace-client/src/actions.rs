@@ -333,11 +333,16 @@ pub const ACTIONS: &[Action] = &[
     ("files_sync", "{id}: fetch changes now", &[Cap::ManageSpace]),
     ("files_disconnect", "{id}: disconnect and take its cards out of the Library", &[Cap::ManageSpace]),
     ("workflows", "{space?}: workflows you can see, with their webhook secret if you run the space", &[Cap::ReadMessages]),
-    ("workflow_save", "{id?, space, name, workflow: {trigger: {on: post|comment|reaction|task_done|list_item|schedule|webhook|manual|bellows_nudge|reminder_due|bellows_level|form_submitted, every_minutes?, at?, form?}, when?: [{field, op, value}], steps: [{do: comment|react|resolve|reopen|create_post|add_list_item|assign_task|ask_agent|call_url, ...}]}, enabled?}: make or change a workflow (space admins); text takes {{post.title}} and other event fields", &[Cap::ManageSpace]),
+    ("workflow_save", "{id?, space, name, workflow: {trigger: {on: post|comment|reaction|task_done|list_item|schedule|webhook|manual|bellows_nudge|reminder_due|bellows_level|form_submitted|task_new|pull_request, every_minutes?, at?, time_zone?, days?: [mon…sun], month_day?, form?, needs?: [checks_failed|conflict|changes_requested|ready]}, when?: [{field, op, value}], steps: [{do: comment|react|resolve|reopen|create_post|add_list_item|assign_task|ask_agent|call_url|merge, ...}], standing?, max_per_day?}, enabled?}: make or change a workflow (space admins); text takes {{post.title}} and other event fields", &[Cap::ManageSpace]),
     ("workflow_remove", "{id}", &[Cap::ManageSpace]),
     ("workflow_runs", "{id}: the last 50 runs and what each step did", &[Cap::ReadMessages]),
     ("workflow_run", "{id, post?, input?}: run it now (space admins)", &[Cap::StartAgents]),
     ("workflow_simulate", "{id?, space?, workflow?, event?, post?}: try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins)", &[Cap::ReadMessages]),
+    ("standing", "{space}: the space's standing work (feature workflows.standing): {level: work|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track: triage|projects|pull_requests, on, agent?, schedule?, workflows}], waiting, can_edit}", &[Cap::ReadMessages]),
+    ("standing_set", "{space, level?: work|suggest, stopped?}: space admins set how much standing work does before it asks (work: steps that reach outside the space, and merging, wait for a yes; suggest: every step does), or stop every workflow in the space, with the runs they asked for that haven't started -> the same, with runs_stopped and runs_under_way", &[Cap::PersonsDecision]),
+    ("standing_track", "{space, track: triage|projects|pull_requests, on, agent?, at?, days?, month_day?, time_zone?}: space admins turn a track on, with the agent that does it, or off; the times are the projects track's", &[Cap::PersonsDecision]),
+    ("workflow_approvals", "{space?}: workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}]", &[Cap::ReadMessages]),
+    ("workflow_answer", "{approval, approve: true|false}: a person who runs the space lets a waiting workflow go on, or not (once, within 3 days); a merge is made as you, at the commit shown; also the card's buttons", &[Cap::PersonsDecision]),
     ("routing_settings", "{space}: automatic routing in a space (feature routing): members get {mode}; space admins {mode: off|auto, threshold, agents, candidates: [{handle, name, picked}] (every agent in the space; picked: routing may choose it), ready, reason?, model?, notice}", &[Cap::ReadMessages]),
     ("routing_set", "{space, mode: off|auto, threshold?: 0..1 (0.6), agents?: [handle]}: space admins turn routing on or off: a person's message that tags nobody goes to the one agent the server's AI names, or to none (empty agents: any agent in the space)", &[Cap::ManageSpace]),
     ("routing_decisions", "{space}: the last 100 routing decisions (space admins): [{id, post, comment?, at, agent?, confidence?, run?, outcome: picked|none|timeout|error|limit|not_ready|no_node|refused}]", &[Cap::ReadMessages]),
@@ -2979,6 +2984,34 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             let input = r.get("input").cloned().unwrap_or_else(|| json!({"post": os(r, "post")}));
             c.post(&sess, &format!("/v1/workflows/{}", s(r, "id")?), &input)
+        }
+        "standing" => {
+            let sess = c.require_session()?;
+            c.get(&sess, &format!("/v1/standing?space={}", pct(s(r, "space")?)), std::time::Duration::from_secs(20))
+        }
+        "standing_set" | "standing_track" => {
+            let sess = c.require_session()?;
+            let (path, keys): (_, &[&str]) = match action {
+                "standing_set" => ("/v1/standing", &["space", "level", "stopped"]),
+                _ => ("/v1/standing/track", &["space", "track", "on", "agent", "at", "days", "month_day", "time_zone"]),
+            };
+            let mut b = json!({});
+            for k in keys {
+                if let Some(v) = r.get(*k).filter(|v| !v.is_null()) {
+                    b[*k] = v.clone();
+                }
+            }
+            c.put(&sess, path, &b)
+        }
+        "workflow_approvals" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", pct(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/workflow-approvals{q}"), std::time::Duration::from_secs(20))
+        }
+        "workflow_answer" => {
+            let sess = c.require_session()?;
+            let yes = r.get("approve").and_then(Value::as_bool).context("approve is true or false")?;
+            c.post(&sess, &format!("/v1/workflow-approvals/{}", pct(s(r, "approval")?)), &json!({"approve": yes}))
         }
         "routing_settings" | "routing_decisions" => {
             let sess = c.require_session()?;

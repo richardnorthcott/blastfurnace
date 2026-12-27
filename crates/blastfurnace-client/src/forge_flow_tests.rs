@@ -1114,3 +1114,136 @@ fn releases_become_posts_with_their_changes() {
         .iter()
         .any(|b| b == "Published by aiko-gh"));
 }
+
+/// The pull request track (feature `workflows.standing`): the agent is
+/// asked when a pull request needs work, twice at most, and a ready one is
+/// merged only on a person's yes, at the commit they were shown.
+#[test]
+fn the_pull_request_track_fixes_twice_and_asks_before_merging() {
+    let (url, _sd) = start_server();
+    let forge = mock_forge();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space, hook) = setup(&url, &dir, &forge, "gitea");
+    let smith = agent(&dir, &url, &aiko, &space, "smith");
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    ok(
+        &aiko,
+        json!({"action": "offer_node", "name": "Aiko's Mac", "runners": []}),
+    );
+    let v = ok(
+        &aiko,
+        json!({"action": "standing_track", "space": space, "track": "pull_requests", "on": true, "agent": "smith"}),
+    );
+    let flows = v["tracks"][2]["workflows"].as_array().unwrap().clone();
+    assert_eq!(flows.len(), 2, "{v}");
+    let runs = || {
+        ok(&aiko, json!({"action": "sync"}));
+        ok(&aiko, json!({"action": "runs", "space": space}))
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let asked = |p: &str| {
+        ok(&aiko, json!({"action": "sync"}));
+        comment_bodies(&aiko, p)
+            .iter()
+            .filter(|b| b.starts_with("@smith This pull request needs work: checks_failed"))
+            .count()
+    };
+
+    forge.add(1, "fix/a", "main");
+    hook.pr("opened", 1, "fix/a", "main", "", json!({}));
+    let p1 = post_titled(&aiko, &space, "enfour/butter#1: Change 1");
+    for n in 1..=2 {
+        hook.status(1, "failure");
+        wait_for("the agent to be asked", || asked(&p1) == n);
+        // Said again while it's at work: nothing more.
+        hook.status(1, "failure");
+        for r in runs().iter().filter(|r| r["state"] == "queued") {
+            ok(
+                &aiko,
+                json!({"action": "run_control", "run": r["id"], "do": "stop"}),
+            );
+        }
+        ok(&aiko, json!({"action": "sync"}));
+        hook.status(1, "pending");
+    }
+    // A third time it is left to people, and says so.
+    hook.status(1, "failure");
+    let left = |p: &str| {
+        ok(&aiko, json!({"action": "sync"}));
+        comment_bodies(&aiko, p)
+            .iter()
+            .filter(|b| b.contains("leaves this pull request to people now"))
+            .count()
+    };
+    wait_for("it to give up", || left(&p1) == 1);
+    assert_eq!(asked(&p1), 2);
+
+    // A ready one: nothing is merged until a person says yes.
+    forge.add(2, "fix/b", "main");
+    hook.pr("opened", 2, "fix/b", "main", "", json!({}));
+    let p2 = post_titled(&aiko, &space, "enfour/butter#2: Change 2");
+    hook.status(2, "success");
+    let question = || {
+        ok(
+            &aiko,
+            json!({"action": "workflow_approvals", "space": space}),
+        )
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["post"] == p2.as_str())
+        .cloned()
+    };
+    wait_for("the question", || question().is_some());
+    let q = question().unwrap();
+    assert_eq!(q["head"], sha(2), "{q}");
+    let merges = || {
+        forge
+            .writes(0)
+            .iter()
+            .filter(|w| w.ends_with("/merge"))
+            .count()
+    };
+    assert_eq!(merges(), 0);
+    let yes =
+        |a: &Value| json!({"action": "workflow_answer", "approval": a["id"], "approve": true});
+    err(&smith, yes(&q));
+
+    // Its checks fail after all: the yes doesn't merge it.
+    hook.status(2, "failure");
+    let r = ok(&aiko, yes(&q));
+    assert_eq!(r["result"]["ok"], false, "{r}");
+    assert_eq!(merges(), 0);
+
+    // Ready again, but a commit came in that nobody was shown.
+    hook.status(2, "success");
+    wait_for("another question", || question().is_some());
+    let q = question().unwrap();
+    forge.set(
+        2,
+        "head",
+        json!({"ref": "fix/b", "sha": sha(99), "repo": {"full_name": "enfour/butter"}}),
+    );
+    let r = ok(&aiko, yes(&q));
+    assert_eq!(r["result"]["ok"], false, "{r}");
+    assert!(r.to_string().contains("new commits"), "{r}");
+    assert_eq!(merges(), 0);
+    forge.set(
+        2,
+        "head",
+        json!({"ref": "fix/b", "sha": sha(2), "repo": {"full_name": "enfour/butter"}}),
+    );
+
+    hook.status(2, "pending");
+    hook.status(2, "success");
+    wait_for("the last question", || question().is_some());
+    let r = ok(&aiko, yes(&question().unwrap()));
+    assert_eq!(r["result"]["ok"], true, "{r}");
+    assert_eq!(merges(), 1);
+}

@@ -375,6 +375,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET/POST /v1/spend`, `GET /v1/spend/lines`, `POST /v1/spend/import`, `GET/PUT /v1/spend/prices`, `DELETE /v1/spend/line/{id}` | Spend |
 | `GET/PUT /v1/workflows`, `GET/POST/DELETE /v1/workflows/{id}` | Workflows: list, save, runs, run now, remove |
 | `POST /v1/workflows/simulate` | Try a workflow without acting (`workflows.simulate`); see below |
+| `GET/PUT /v1/standing`, `PUT /v1/standing/track`, `GET /v1/workflow-approvals`, `POST /v1/workflow-approvals/{id}` | Standing work: a space's level, stopping its workflows, its tracks, and the steps waiting for a yes (`workflows.standing`); see below |
 | `POST /v1/workflow-hook/{id}` | Start a webhook workflow, signed as a space hook's delivery is (`X-Blastfurnace-Timestamp`, HMAC-SHA256 of timestamp + "." + body); each delivery once (`workflows` 2) |
 | `GET/POST /v1/forms`, `PUT/DELETE /v1/forms/{id}`, `GET /v1/forms/{id}/submissions`, `POST /v1/forms/{id}/submit`, `POST /v1/forms/grant` | Intake forms (`forms`); see below |
 | `/v1/public/form/{slug}…`, `GET /form/{slug}`, `GET /forms/builder` | Forms for the public, and the hosted pages |

@@ -1464,6 +1464,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "t3_action",
     "tool_action",
     "voice_join",
+    "workflow_answer",
 ];
 
 impl Card {
