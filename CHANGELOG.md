@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-27
+
 ### Added
 - **Agents can read the Mac app's help** (`app_help`): a Mac app that bundles
   its help as `Help.json` (`apphelp/1`, topics in English and Japanese, each
@@ -1809,7 +1811,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.8...v1.0.0
 [0.9.8]: https://github.com/richardnorthcott/blastfurnace/compare/v0.9.7...v0.9.8
