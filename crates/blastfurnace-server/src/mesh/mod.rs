@@ -72,6 +72,8 @@ const SETTLING: Duration = Duration::from_secs(10 * 60);
 const HELLOS_PER_MINUTE: usize = 30;
 /// A carrier that a message was lost on is tried last for so long.
 const DOUBT: Duration = Duration::from_secs(10 * 60);
+const NEW_HERE: &str =
+    "a new address can take some minutes until others find it, so try again later";
 const TOO_LARGE: &str = "too large for this network; it waits for a direct connection";
 /// The most carriers in the settings, and the size of one's options.
 const MAX_CARRIERS: usize = wire::MAX_ADDRESSES;
@@ -280,6 +282,11 @@ impl Mesh {
 }
 
 impl Live {
+    /// Whether a carrier started a short while ago.
+    fn settling(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed() < SETTLING)
+    }
+
     fn limits(&self) -> HashMap<String, Limits> {
         self.running
             .iter()
@@ -855,22 +862,27 @@ pub async fn send(
         if let Some(u) = l.backoff.get(&domain).and_then(|b| b.until) {
             ensure!(
                 u <= Instant::now(),
-                "offline: {domain} didn't answer; it is tried again soon"
+                "offline: {domain} didn't answer; {}",
+                if l.settling() {
+                    NEW_HERE
+                } else {
+                    "it is tried again soon"
+                }
             );
         }
     }
     let patience = patience(&limits, bytes.len());
-    let out = exchange(srv, &card, method, path, bytes, patience).await;
+    let mut out = exchange(srv, &card, method, path, bytes, patience).await;
     let why = out.as_ref().err().map(|e| e.to_string());
     if why.as_ref().is_some_and(|e| e.contains(TOO_LARGE)) {
         // Smaller batches from now on ([`batch_for`]).
         srv.with_store(|s| down(s, &domain, true))?;
     } else if why.is_some_and(|e| e.starts_with("offline: ")) {
         let mut l = srv.mesh.live();
-        let new = l.since.is_some_and(|t| t.elapsed() < SETTLING);
+        let new = l.settling();
         let b = l.backoff.entry(domain).or_default();
         b.fails += 1;
-        // A new address may take a network a minute or so to make known, as
+        // A new address may take a network some minutes to make known, as
         // Reticulum's does: soon after a start, ask again quickly.
         let wait = if new {
             15
@@ -878,6 +890,9 @@ pub async fn send(
             (30u64 << b.fails.min(7)).min(1800)
         };
         b.until = Some(Instant::now() + Duration::from_secs(wait));
+        if new {
+            out = out.map_err(|e| anyhow!("{e}; {NEW_HERE}"));
+        }
     } else {
         srv.with_store(|s| {
             // Not again each time, or the direct way is never tried again.

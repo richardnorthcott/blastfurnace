@@ -823,11 +823,12 @@ pub async fn send(
     let mesh_first = srv
         .with_store(|s| Ok(crate::mesh::prefers_url(s, peer_url)))
         .unwrap_or(false);
+    let mut over_mesh = None;
     if mesh_first {
         match crate::mesh::send(srv, peer_url, method, path, &bytes).await {
             Ok(Some(v)) => return Ok(v),
             Ok(None) => {}
-            Err(e) if e.to_string().starts_with("offline: ") => {}
+            Err(e) if e.to_string().starts_with("offline: ") => over_mesh = Some(e),
             Err(e) => return Err(e),
         }
     }
@@ -838,6 +839,8 @@ pub async fn send(
                 None => Err(e),
             }
         }
+        // The direct way was known to be shut: say why the other failed.
+        Err(e) if e.to_string().starts_with("offline: ") => Err(over_mesh.unwrap_or(e)),
         r => r,
     }
 }

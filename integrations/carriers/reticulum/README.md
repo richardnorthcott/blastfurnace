@@ -42,7 +42,7 @@ opens its own `Link` to the other, and each message is one `Resource` on it,
 not compressed. The other side takes no compressed resource and none over
 `max`. The server keeps the private key of the identity, so the address stays.
 
-A new address takes Reticulum some seconds to minutes of proof of work, once.
+A new address takes Reticulum seconds to several minutes of proof of work, once.
 Until then others can't find it.
 
 ## What it was tested with

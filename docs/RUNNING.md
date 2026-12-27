@@ -1384,9 +1384,10 @@ Do this while the servers can still reach each other, and they fetch each
 other's cards. Otherwise swap the output of `carrier_card` by hand, give it
 to `carrier_peer`, and compare the fingerprints.
 
-- **The first minutes:** a new address takes some proof of work, usually less
-  than a minute on a computer and longer on a small board. Until then the
-  other server can't find it, and messages wait.
+- **The first minutes:** a new address takes Reticulum some proof of work,
+  once. That is luck: seconds, or five minutes and more on a Mac, and longer
+  on a small board. Until then the other server can't find it, messages wait,
+  and an invitation says to try again later.
 - **Nodes between the servers** may be older: 1.1.2 and later worked in tests,
   and 0.9.4 didn't.
 - **LoRa:** set the radio up in Reticulum itself, use it as above, and set

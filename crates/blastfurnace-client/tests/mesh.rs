@@ -836,6 +836,23 @@ fn several_carriers_and_one_way_networks() {
     }
     assert!(running(&aiko, "sat"));
 
+    // With nobody to be found, soon after a start, it says to wait.
+    ok(
+        &aiko,
+        json!({"action": "carrier_settings", "carrier": "sat", "enabled": false}),
+    );
+    wait("sat to stop", || !running(&aiko, "sat"));
+    let other = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Too soon", "kind": "closed"}),
+    )["space"]
+        .clone();
+    let e = err(
+        &aiko,
+        json!({"action": "federation_invite", "space": other, "domain": "beta.test"}),
+    );
+    assert!(e.contains("some minutes"), "{e}");
+
     alpha.stop();
     beta.stop();
 }
