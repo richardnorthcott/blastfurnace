@@ -7,8 +7,10 @@ tasks there. It works with any Blastfurnace server that has the feature
 
 ## Installation
 
-On your own n8n, build the package and install it in n8n's folder for
-community nodes, then restart n8n:
+On your own n8n, an owner or admin opens **Settings**, then **Community
+nodes**, then **Install**, and enters `n8n-nodes-smithy`.
+
+To build and install it by hand instead, then restart n8n:
 
 ```bash
 cd integrations/n8n
