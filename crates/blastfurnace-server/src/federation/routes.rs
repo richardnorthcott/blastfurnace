@@ -245,7 +245,8 @@ async fn s2s_pull(
         .pop()
         .context("not found")?;
         let limit = q.limit.unwrap_or(MAX_ENTRIES).clamp(1, MAX_ENTRIES);
-        let (entries, next, more) = entries_for(s, &l, q.since.max(0), limit)?;
+        let (entries, next, more) =
+            entries_within(s, &l, q.since.max(0), limit, crate::mesh::batch_here(s))?;
         let me = settings(s).domain;
         let (accounts, devices) = directory_for(s, &me, &entry_events(&entries))?;
         Ok(

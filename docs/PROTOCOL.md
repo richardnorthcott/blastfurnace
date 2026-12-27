@@ -59,6 +59,7 @@ Where each section of this file went:
   - [Federation (`federation`)](protocol/federation.md#federation-federation)
   - [Weld (`weld`)](protocol/federation.md#weld-weld)
   - [Hub (`hub`)](protocol/federation.md#hub-hub)
+  - [Carriers (`carriers`)](protocol/federation.md#carriers-carriers)
 - [Flux: Buzz and Nostr](protocol/flux.md)
   - [Flux: Buzz and Nostr (`flux`)](protocol/flux.md#flux-buzz-and-nostr-flux)
 - [Forge and pull requests](protocol/forge.md)

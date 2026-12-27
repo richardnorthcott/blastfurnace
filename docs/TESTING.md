@@ -55,7 +55,8 @@ scripts/smoke.sh --release                         # the programs as people inst
 | `#[cfg(test)]` modules beside the code | One function or rule |
 | `crates/blastfurnace-engine/src/` | Who may do what, events in any order, database upgrades |
 | `crates/blastfurnace-client/src/tests*.rs` | End to end: a real server and clients in one process, and every connector against its stand-in |
-| `crates/blastfurnace-client/tests/` | Several servers: federation, hubs, Weld |
+| `crates/blastfurnace-client/tests/` | Several servers: federation, hubs, Weld, carriers (Reticulum against a switch, or over the real thing with a Python that has it in `RETICULUM_PYTHON`; several and one-way ones with the example) |
+| `integrations/carriers/reticulum/test_carrier.py` | The Reticulum carrier: version checks, and two of them over the installed Reticulum |
 | `crates/blastfurnace-conformance/` | The protocol from outside, over HTTP, against any server |
 | `docs/spec/vectors.json` | Test vectors for other implementations |
 

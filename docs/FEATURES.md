@@ -674,6 +674,13 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   apps can be listed in the hub's directory so any server finds them.
   Servers still find each other and federate directly without one.
   Feature `hub`.
+- **Shared spaces without the internet.** When two companies' servers can't
+  reach each other, posts and other small events go over another network:
+  Reticulum on a local network or radio such as LoRa, or whatever someone
+  writes a carrier for, such as a satellite service. Everything is sealed
+  with post-quantum keys first, and files wait for a direct connection. Off
+  by default; uses the Reticulum you install (`carriers`,
+  `carrier_settings`, `carrier_card`, `carrier_peer`). Feature `carriers`.
 - **The Smelter: bring your history.** Import a Slack workspace export
   (channels to spaces, messages to posts, thread replies to comments,
   reactions, files as links, people matched to accounts), a Discord

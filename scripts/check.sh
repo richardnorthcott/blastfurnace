@@ -90,6 +90,19 @@ fi
 
 step "tests"
 cargo test -j "$JOBS" --workspace --locked -- --test-threads "$THREADS"
+# The Reticulum carrier, and two servers over the installed Reticulum.
+# RETICULUM_PYTHON is a Python that has it.
+RP="$(command -v "${RETICULUM_PYTHON:-python3}" || true)"
+if [ -z "$RP" ]; then
+    skip "Reticulum carrier" "python3 isn't installed"
+else
+    "$RP" integrations/carriers/reticulum/test_carrier.py
+    if "$RP" integrations/carriers/reticulum/blastfurnace-reticulum.py --check | grep -q '"state": "ready"'; then
+        RETICULUM_PYTHON="$RP" cargo test -j "$JOBS" -p blastfurnace-client --test mesh --locked
+    else
+        skip "servers over Reticulum" "Reticulum isn't installed (pip install rns)"
+    fi
+fi
 
 step "smoke test (the built server, client and conformance suite)"
 scripts/smoke.sh

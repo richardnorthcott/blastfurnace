@@ -1310,6 +1310,72 @@ service off (the hub forgets the server) or `hub_settings url=""`. The
 hub sees who talks to whom and when, even though it can't read relayed
 requests; see [SECURITY.md](SECURITY.md#hub).
 
+### When the internet is down (Reticulum)
+
+Servers of linked companies can go on sharing posts over a
+[Reticulum](https://reticulum.network) network: a local network without
+internet, or radio. Posts, comments and other small events travel, sealed
+with post-quantum keys; files wait for a direct connection.
+
+Blastfurnace uses the Reticulum that you install yourself. It isn't part of
+Blastfurnace, and has [its own licence](https://github.com/markqvist/Reticulum/blob/master/LICENSE).
+Each server's computer needs:
+
+1. Python 3.8 or later, and Reticulum 1.6.1 or later, but before 2.0. Install
+   it as the user the server runs as, or for everyone:
+
+   ```bash
+   pipx install rns        # or: pip install rns
+   ```
+
+2. The [Reticulum carrier](../integrations/carriers/reticulum/README.md): a
+   `carriers` folder beside `blastfurnace-server` with `reticulum` in it, or
+   its full path in `BLASTFURNACE_CARRIERS`. It isn't part of the downloads
+   yet: copy `integrations/carriers/` from the source.
+
+`blastfurnace carriers` says whether they were found, and what to do if not.
+The server looks in its `PATH` and the usual places; `BLASTFURNACE_PYTHON` can
+give the full path of the Python that has Reticulum, for example in a virtual
+environment.
+
+Then turn it on at both servers (federation must be on). One listens and the
+other connects, or both connect to a Reticulum node you run:
+
+```bash
+blastfurnace carrier_settings carrier=reticulum enabled=true options='{"listen": ["0.0.0.0:4242"]}'
+blastfurnace carrier_settings carrier=reticulum enabled=true options='{"connect": ["192.168.1.20:4242"]}'
+blastfurnace carriers
+```
+
+If Reticulum already runs on the server's computer (`rnsd`, as the same user),
+leave both out, and its own interfaces are used, radio included:
+
+```bash
+blastfurnace carrier_settings carrier=reticulum enabled=true options='{"listen": null, "connect": null}'
+```
+
+Do this while the servers can still reach each other, and they fetch each
+other's cards. Otherwise swap the output of `carrier_card` by hand, give it
+to `carrier_peer`, and compare the fingerprints.
+
+- **The first minutes:** a new address takes some proof of work, usually less
+  than a minute on a computer and longer on a small board. Until then the
+  other server can't find it, and messages wait.
+- **Nodes between the servers** may be older: 1.1.2 and later worked in tests,
+  and 0.9.4 didn't.
+- **LoRa:** set the radio up in Reticulum itself, use it as above, and set
+  the option `"slow": true` at both servers. A short post is about 6 KB: some 20 seconds of
+  airtime at 3.1 kbit/s, and 2 minutes at 0.5 kbit/s. The first contact of
+  a day adds about 10 KB. These are from a simulated link, not a radio.
+  Mind the airtime your country allows.
+- After a server restarts, messages to it may wait a few minutes while the
+  other side notices and opens a new session.
+
+**Other networks,** such as a satellite service, need a carrier of their own.
+Anyone can write one, in any language:
+[integrations/carriers](../integrations/carriers/README.md) has the interface
+and an example. Several can be on at once.
+
 ### Messaging channels (Tuyeres)
 
 A server admin sets up each channel with `set_channel_adapter kind=…`

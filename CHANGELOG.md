@@ -7,6 +7,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Shared spaces without the internet** (feature `carriers`, spec §18): when
+  two companies' servers can't reach each other, posts and other small events
+  go over another network, sealed with post-quantum keys first. Off by default
+  (`carrier_settings`). The first carrier uses the Reticulum you install
+  yourself (1.6.1 or later) and says so when that is missing or doesn't fit.
+  Others can be added without changing the server, for example for a satellite
+  service: `integrations/carriers` has the interface and an example.
+
 ## [1.0.3] - 2026-12-27
 
 ### Added

@@ -4048,33 +4048,6 @@
         },
         "type": "object"
       },
-      "routing.Message": {
-        "description": "A message routing may look at.",
-        "properties": {
-          "author": {
-            "type": "string"
-          },
-          "comment": {
-            "type": "string"
-          },
-          "post": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "author",
-          "post",
-          "space",
-          "text"
-        ],
-        "type": "object"
-      },
       "routing.PutRouting": {
         "properties": {
           "agents": {
@@ -6021,7 +5994,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 728 operations on 580 paths. Of 334 request bodies, 200 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 458 of 651 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 732 operations on 584 paths. Of 336 request bodies, 199 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 460 of 655 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -8075,6 +8048,200 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "lib::audit"
+      }
+    },
+    "/v1/admin/carriers": {
+      "get": {
+        "externalDocs": {
+          "description": "Carriers (carriers)",
+          "url": "../protocol/federation.md#carriers-carriers"
+        },
+        "operationId": "get_v1_admin_carriers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mesh"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "mesh::routes::admin_get"
+      }
+    },
+    "/v1/admin/carriers/card": {
+      "get": {
+        "externalDocs": {
+          "description": "Carriers (carriers)",
+          "url": "../protocol/federation.md#carriers-carriers"
+        },
+        "operationId": "get_v1_admin_carriers_card",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "card": {},
+                    "fingerprint": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The card to hand to another server's admin.",
+        "tags": [
+          "mesh"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "mesh::routes::admin_card"
+      }
+    },
+    "/v1/admin/carriers/peers": {
+      "post": {
+        "externalDocs": {
+          "description": "Carriers (carriers)",
+          "url": "../protocol/federation.md#carriers-carriers"
+        },
+        "operationId": "post_v1_admin_carriers_peers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "addresses": {},
+                    "domain": {},
+                    "fingerprint": {},
+                    "key_id": {},
+                    "known": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mesh"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "mesh::routes::admin_peer"
+      }
+    },
+    "/v1/admin/carriers/settings/{carrier}": {
+      "put": {
+        "externalDocs": {
+          "description": "Carriers (carriers)",
+          "url": "../protocol/federation.md#carriers-carriers"
+        },
+        "operationId": "put_v1_admin_carriers_settings_carrier",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "carrier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "x-blastfurnace-shape": "loose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mesh"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "mesh::routes::admin_put"
       }
     },
     "/v1/admin/certificate": {
@@ -18999,7 +19166,8 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/routing.Message"
+                "description": "Rust type `blastfurnace_proto::dht::Message`, not described here",
+                "x-blastfurnace-shape": "loose"
               }
             }
           },
@@ -43729,6 +43897,9 @@
     },
     {
       "name": "meetings"
+    },
+    {
+      "name": "mesh"
     },
     {
       "name": "mfa"

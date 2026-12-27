@@ -463,3 +463,68 @@ Weld's gateway traffic, mirroring a hub's blocklist to other servers, a
 web page for invite links (a hub's own), sending wake-ups for a space's
 mentions only, and per-space choice of whether to use the relay.
 
+## Carriers (`carriers`)
+
+Federation between servers that can't reach each other over the internet,
+through another network such as [Reticulum](https://reticulum.network). A
+**carrier** is a program that takes the messages; anyone can write one
+([integrations/carriers](../../integrations/carriers/README.md)). The rules
+between servers are in
+[§18 of the spec](../spec/blastfurnace-protocol-1.0.md#18-federation-over-other-networks).
+Each is off by default; server admins only.
+
+```json
+{"action": "carrier_settings", "carrier": "reticulum", "enabled": true,
+ "options": {"connect": ["192.168.1.20:4242"]}}
+```
+
+Options are the carrier's own. Those not named stay as they are, and `null`
+takes one away. For Reticulum, `connect` names nodes (TCP) and `listen` takes
+connections from others; with neither, the Reticulum already running on the
+server's computer (`rnsd`) is used. `slow: true` is for ways that go over
+radio.
+
+`carriers` (`GET /v1/admin/carriers`) lists those installed or set up:
+
+```json
+{"carriers": [{"carrier": "reticulum", "title": "Reticulum", "about": "…",
+   "enabled": true, "options": {"connect": ["192.168.1.20:4242"]},
+   "state": "ready", "version": "1.6.2", "message": null,
+   "running": true, "address": "f1cb358087be9392b9d4a2bc39b319df",
+   "library": "Reticulum 1.6.2", "last_error": null,
+   "limits": {"max": 1048576, "bits_per_second": 0, "delay_seconds": 0,
+              "cost": "free", "direction": "both"}}],
+ "counts": {"sent": 4, "received": 7, "refused": 0, "bytes_sent": 41200, "bytes_received": 39800},
+ "peers": [{"domain": "beta.example", "addresses": {"reticulum": "…"}, "via": "reticulum",
+            "card_at": 1798176486388, "used_at": 1798176488701, "session": true, "in_use": true}]}
+```
+
+`state` says whether the carrier has what it needs: `ready`, `missing`, `old`
+or `new` (a later major version than is known to work), `no_python`,
+`not_installed` (the carrier itself), or `broken`. `message` says what to do.
+A secret option shows as `{"set": true}`.
+
+With several on, the server takes a free one before a paid one, then the one
+with the shorter delay, then the faster, and the next when that fails. Over a
+paid or slow one it sends less at a time, and asks a host for news every 30
+minutes instead of every 2.
+
+Linked servers fetch each other's **cards** while they can reach each other,
+so nothing more is needed when the connection fails later. Servers that never
+met begin with the admins swapping cards, and swap them again after turning on
+another carrier:
+
+```json
+{"action": "carrier_card"} → {"card": {…}, "fingerprint": "61788 84750 …"}
+{"action": "carrier_peer", "card": {…}} → {"domain": "beta.example", "fingerprint": "…", "known": false, …}
+```
+
+Then `federation_invite` works as usual. A link's `via_carrier` names the
+carrier its traffic last went over, in the last day, or is `null`.
+
+| Route | |
+| --- | --- |
+| `GET /v1/admin/carriers` | status |
+| `PUT /v1/admin/carriers/settings/{carrier}` `{enabled?, options?}` | settings |
+| `GET /v1/admin/carriers/card` | this server's card |
+| `POST /v1/admin/carriers/peers` `{card}` | add a server by its card |

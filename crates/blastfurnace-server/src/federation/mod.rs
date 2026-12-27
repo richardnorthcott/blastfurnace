@@ -651,7 +651,7 @@ fn special_use(domain: &str) -> bool {
 /// address goes through [`client_for`]'s checks; errors say what failed
 /// (`forbidden:` a private network, `not found:` no record), never the
 /// connection's own error.
-async fn probe(srv: &Shared, url: &str) -> Result<(Value, Value)> {
+pub(crate) async fn probe(srv: &Shared, url: &str) -> Result<(Value, Value)> {
     let c = client_for(srv, url, Duration::from_secs(8)).await?;
     let gone = || anyhow!("not found: {url} didn't answer as a Blastfurnace server");
     let r = c
@@ -688,7 +688,14 @@ pub async fn discover(srv: &Shared, target: &str) -> Result<Peer> {
         Err(e) if !target.trim().starts_with("c_") => {
             match crate::hub::discover(srv, target).await {
                 Ok(Some(p)) => Ok(p),
-                _ => Err(e),
+                // Or it is known by its contact card.
+                _ => {
+                    let d = normalize_domain(target);
+                    match srv.with_store(|s| crate::mesh::discover(s, &d)) {
+                        Ok(Some(p)) => Ok(p),
+                        _ => Err(e),
+                    }
+                }
             }
         }
         Err(e) => Err(e),
@@ -799,7 +806,8 @@ fn peer_from(domain: &str, probed: &str, f: &Value) -> Result<Peer> {
 /// When the peer can't be reached and this server uses a hub's relay, the
 /// request goes through the relay instead (spec §16.5), signed and sealed
 /// to the peer; after a failed direct attempt the relay is used first for
-/// a while.
+/// a while. When that fails too and a carrier is on, small requests go over
+/// it (spec §18).
 pub async fn send(
     srv: &Shared,
     peer_url: &str,
@@ -812,22 +820,58 @@ pub async fn send(
         Some(b) => serde_json::to_vec(b)?,
         None => Vec::new(),
     };
+    let mesh_first = srv
+        .with_store(|s| Ok(crate::mesh::prefers_url(s, peer_url)))
+        .unwrap_or(false);
+    if mesh_first {
+        match crate::mesh::send(srv, peer_url, method, path, &bytes).await {
+            Ok(Some(v)) => return Ok(v),
+            Ok(None) => {}
+            Err(e) if e.to_string().starts_with("offline: ") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    match send_online(srv, peer_url, method, path, &bytes).await {
+        Err(e) if !mesh_first && e.to_string().starts_with("offline: ") => {
+            match crate::mesh::send(srv, peer_url, method, path, &bytes).await? {
+                Some(v) => Ok(v),
+                None => Err(e),
+            }
+        }
+        r => r,
+    }
+}
+
+/// Send a request over the internet: directly, or through the hub's relay.
+async fn send_online(
+    srv: &Shared,
+    peer_url: &str,
+    method: &str,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Value> {
     let relay_first = srv
         .with_store(|s| Ok(crate::hub::prefer_relay(s, peer_url)))
         .unwrap_or(false);
     if relay_first {
-        if let Some(v) = crate::hub::relay_send(srv, peer_url, method, path, &bytes).await? {
+        if let Some(v) = crate::hub::relay_send(srv, peer_url, method, path, bytes).await? {
             return Ok(v);
         }
     }
-    match send_direct(srv, peer_url, method, path, bytes.clone()).await? {
-        Ok(v) => Ok(v),
+    match send_direct(srv, peer_url, method, path, bytes.to_vec()).await? {
+        Ok(v) => {
+            let _ = srv.with_store(|s| {
+                crate::mesh::reached_directly(s, peer_url);
+                Ok(())
+            });
+            Ok(v)
+        }
         Err(unreachable) => {
             let _ = srv.with_store(|s| crate::hub::direct_failed(s, peer_url));
             if relay_first {
                 return Err(unreachable);
             }
-            match crate::hub::relay_send(srv, peer_url, method, path, &bytes).await? {
+            match crate::hub::relay_send(srv, peer_url, method, path, bytes).await? {
                 Some(v) => Ok(v),
                 None => Err(unreachable),
             }
@@ -957,6 +1001,24 @@ pub async fn verify_max(
     let st = srv.with_store(|s| Ok(settings(s)))?;
     ensure!(st.enabled, "not found");
     ensure!(body.len() <= max, "invalid: request too large");
+    // Taken from an open carrier session: the sender proved its pinned
+    // key when the session opened, and each message is sealed in it.
+    if let Some(domain) = crate::mesh::sender() {
+        let url = srv.with_store(|s| {
+            let p = pinned(s, &domain)?
+                .with_context(|| format!("forbidden: {domain} has no link with this server"))?;
+            ensure!(
+                !blocked(s, "domain", &domain)? && !blocked(s, "key", &p.key_id)?,
+                "forbidden: blocked"
+            );
+            Ok(p.url)
+        })?;
+        ensure!(
+            rate_ok(&st.domain, &domain, st.rate_per_5min),
+            "slow down: too many requests from {domain}"
+        );
+        return Ok(Sender { domain, url });
+    }
     let hv = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
     let target = format!("{}{path_and_query}", st.url.trim_end_matches('/'));
     // A request taken from a hub's relay may have waited there: it carries
@@ -1554,6 +1616,27 @@ pub fn entries_for(
     Ok((out, next, more))
 }
 
+/// [`entries_for`], no more than a batch over a carrier holds.
+pub fn entries_within(
+    s: &Store,
+    l: &Link,
+    since: i64,
+    limit: i64,
+    batch: Option<crate::mesh::Batch>,
+) -> Result<(Vec<LogEntry>, i64, bool)> {
+    let limit = batch.map_or(limit, |b| b.entries.min(limit));
+    let (mut entries, mut next, mut more) = entries_for(s, l, since, limit)?;
+    if let Some(b) = batch {
+        let n = crate::mesh::fit(&entries, b);
+        if n < entries.len() {
+            entries.truncate(n);
+            next = entries.last().map_or(since, |e| e.seq);
+            more = true;
+        }
+    }
+    Ok((entries, next, more))
+}
+
 fn entry_events(entries: &[LogEntry]) -> Vec<&Signed> {
     let mut v: Vec<&Signed> = entries.iter().map(|e| &e.event).collect();
     v.extend(entries.iter().filter_map(|e| e.redaction.as_ref()));
@@ -1638,15 +1721,17 @@ pub async fn pull(srv: &Shared, link_id: &str) -> Result<usize> {
             l.role == "partner" && l.state == "active",
             "invalid: link isn't active"
         );
-        let url = srv
-            .with_store(|s| Ok(pinned(s, &l.peer)?.map(|p| p.url)))?
-            .context("no peer")?;
+        let (url, limit) = srv.with_store(|s| {
+            let limit = crate::mesh::batch_for(s, &l.peer).map_or(MAX_ENTRIES, |b| b.entries);
+            Ok((pinned(s, &l.peer)?.map(|p| p.url), limit))
+        })?;
+        let url = url.context("no peer")?;
         let r = send(
             srv,
             &url,
             "GET",
             &format!(
-                "/v1/federation/spaces/{}/events?since={}&limit={MAX_ENTRIES}",
+                "/v1/federation/spaces/{}/events?since={}&limit={limit}",
                 l.space, l.cursor
             ),
             None,
@@ -1680,7 +1765,8 @@ pub async fn push(srv: &Shared, link_id: &str) -> Result<usize> {
         "invalid: link isn't active"
     );
     let (entries, next, accounts, devices) = srv.with_store(|s| {
-        let (entries, next, _) = entries_for(s, &l, l.cursor, 500)?;
+        let b = crate::mesh::batch_for(s, &l.peer);
+        let (entries, next, _) = entries_within(s, &l, l.cursor, 500, b)?;
         let (a, d) = directory_for(s, &me, &entry_events(&entries))?;
         Ok((entries, next, a, d))
     })?;
@@ -1704,6 +1790,10 @@ pub async fn push(srv: &Shared, link_id: &str) -> Result<usize> {
                     &[&cursor, &none],
                 )
             })?;
+            // The rest of a small batch follows without waiting for news.
+            if srv.with_store(|s| Ok(crate::mesh::batch_for(s, &l.peer).is_some()))? {
+                srv.stir.send_replace(());
+            }
             Ok(entries.len())
         }
         Err(e) => {
@@ -1754,13 +1844,26 @@ pub async fn forward(srv: &Shared, link_id: &str) -> Result<HashMap<String, Outc
                 .collect::<rusqlite::Result<_>>()?;
             Ok(rows)
         })?;
-        if batch.is_empty() {
-            return Ok(out);
-        }
-        let events: Vec<Signed> = batch
+        let mut batch = batch;
+        let mut events: Vec<Signed> = batch
             .iter()
             .map(|(_, j)| serde_json::from_str(j))
             .collect::<Result<_, _>>()?;
+        if let Some(b) = srv.with_store(|s| Ok(crate::mesh::batch_for(s, &l.peer)))? {
+            // Files wait for a direct connection; text doesn't wait for them.
+            let waits = |e: &Signed| matches!(e.event.op, Op::Attach { on: true, .. });
+            events.retain(|e| {
+                if waits(e) {
+                    out.insert(e.id.clone(), Outcome::Queued);
+                }
+                !waits(e)
+            });
+            events.truncate(crate::mesh::fit(&events, b));
+            batch.retain(|(id, _)| events.iter().any(|e| e.id == *id));
+        }
+        if batch.is_empty() {
+            return Ok(out);
+        }
         let (accounts, devices) =
             srv.with_store(|s| directory_for(s, &me, &events.iter().collect::<Vec<_>>()))?;
         let accounts: Vec<Value> = accounts.into_iter().filter(|a| a["home"] == me).collect();
@@ -1909,6 +2012,15 @@ pub async fn from_clients(srv: &Shared, events: Vec<(usize, Signed)>) -> Vec<(us
     let links: BTreeSet<String> = queued.iter().map(|q| q.2.clone()).collect();
     let mut outcomes = HashMap::new();
     for l in &links {
+        // Nobody waits for an answer over a carrier: the replication round
+        // forwards these.
+        let far = srv.with_store(|s| {
+            Ok(link(s, l)?.is_some_and(|l| crate::mesh::batch_for(s, &l.peer).is_some()))
+        });
+        if far.unwrap_or(false) {
+            srv.stir.send_replace(());
+            continue;
+        }
         match forward(srv, l).await {
             Ok(m) => outcomes.extend(m),
             Err(e) => crate::admin::log("warning", format!("federation: forwarding failed: {e}")),
@@ -1963,59 +2075,103 @@ pub fn remove_company(srv: &Server, l: &Link, state: &str) -> Result<usize> {
     Ok(n)
 }
 
+/// What a round of replication did.
+#[derive(Default)]
+struct Done {
+    pushed: usize,
+    forwarded: usize,
+    pulled: usize,
+    errors: Vec<Value>,
+}
+
+/// One link's part of a round.
+async fn replicate(srv: &Shared, l: &Link, all: bool, done: &mut Done) {
+    let due = all || l.next_try <= now_ms();
+    let every = srv
+        .with_store(|s| Ok(crate::mesh::batch_for(s, &l.peer)))
+        .ok()
+        .flatten()
+        .map_or(30_000, |b| b.pull_every_ms);
+    if l.role == "host" {
+        let behind = srv
+            .with_store(|s| {
+                Ok(s.conn().query_row(
+                    "SELECT coalesce(max(seq), 0) FROM events WHERE space = ?1",
+                    [&l.space],
+                    |r| r.get::<_, i64>(0),
+                )? > l.cursor)
+            })
+            .unwrap_or(false);
+        if behind && due {
+            match push(srv, &l.id).await {
+                Ok(n) => done.pushed += n,
+                Err(e) => done
+                    .errors
+                    .push(json!({"link": l.id, "error": e.to_string()})),
+            }
+        }
+    } else {
+        let waiting: bool = srv
+            .with_store(|s| {
+                Ok(s.conn().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM fed_outbox WHERE link = ?1 AND error IS NULL)",
+                    [&l.id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap_or(false);
+        if waiting && due {
+            if let Ok(m) = forward(srv, &l.id).await {
+                done.forwarded += m
+                    .values()
+                    .filter(|o| matches!(o, Outcome::Accepted(_)))
+                    .count();
+            }
+        }
+        if all || now_ms() - l.pulled_at > every {
+            match pull(srv, &l.id).await {
+                Ok(n) => done.pulled += n,
+                Err(e) => done
+                    .errors
+                    .push(json!({"link": l.id, "error": e.to_string()})),
+            }
+        }
+    }
+}
+
 /// One round of replication: push to partners, forward queued events to
 /// hosts, and pull from hosts. `all` ignores waits and backoff.
 pub async fn round(srv: &Shared, all: bool) -> Value {
-    let now = now_ms();
     let links = match srv.with_store(|s| links_where(s, "state = 'active'", &[])) {
         Ok(l) => l,
         Err(_) => return json!({}),
     };
-    let (mut pushed, mut forwarded, mut pulled, mut errors) = (0, 0, 0, vec![]);
+    let mut done = Done::default();
     for l in links {
-        let due = all || l.next_try <= now;
-        if l.role == "host" {
-            let behind = srv
-                .with_store(|s| {
-                    Ok(s.conn().query_row(
-                        "SELECT coalesce(max(seq), 0) FROM events WHERE space = ?1",
-                        [&l.space],
-                        |r| r.get::<_, i64>(0),
-                    )? > l.cursor)
-                })
-                .unwrap_or(false);
-            if behind && due {
-                match push(srv, &l.id).await {
-                    Ok(n) => pushed += n,
-                    Err(e) => errors.push(json!({"link": l.id, "error": e.to_string()})),
-                }
+        let far = srv
+            .with_store(|s| Ok(crate::mesh::batch_for(s, &l.peer).is_some()))
+            .unwrap_or(false);
+        if far {
+            // Over a carrier a round may take minutes: on its own, so that
+            // other links don't wait for it.
+            if let Some(claim) = crate::mesh::Mesh::claim(srv, &l.id) {
+                let srv = srv.clone();
+                tokio::spawn(async move {
+                    let mut done = Done::default();
+                    crate::mesh::patiently(replicate(&srv, &l, all, &mut done)).await;
+                    drop(claim);
+                });
             }
         } else {
-            let waiting: bool = srv
-                .with_store(|s| {
-                    Ok(s.conn().query_row(
-                        "SELECT EXISTS(SELECT 1 FROM fed_outbox WHERE link = ?1 AND error IS NULL)",
-                        [&l.id],
-                        |r| r.get(0),
-                    )?)
-                })
-                .unwrap_or(false);
-            if waiting && due {
-                if let Ok(m) = forward(srv, &l.id).await {
-                    forwarded += m
-                        .values()
-                        .filter(|o| matches!(o, Outcome::Accepted(_)))
-                        .count();
-                }
-            }
-            if all || now - l.pulled_at > 30_000 {
-                match pull(srv, &l.id).await {
-                    Ok(n) => pulled += n,
-                    Err(e) => errors.push(json!({"link": l.id, "error": e.to_string()})),
-                }
-            }
+            replicate(srv, &l, all, &mut done).await;
         }
     }
+    let Done {
+        pushed,
+        forwarded,
+        pulled,
+        errors,
+    } = done;
     let mirrored = forks::mirror_all(srv, all).await;
     json!({"pushed": pushed, "forwarded": forwarded, "pulled": pulled, "mirrored": mirrored,
            "errors": errors})
@@ -2061,6 +2217,7 @@ pub fn link_json(s: &Store, l: &Link) -> Result<Value> {
     });
     v["peer_key_id"] = json!(pinned(s, &l.peer)?.map(|p| p.key_id));
     v["via_hub"] = json!(crate::hub::via_hub(s, &l.peer));
+    v["via_carrier"] = json!(crate::mesh::via(s, &l.peer));
     Ok(v)
 }
 

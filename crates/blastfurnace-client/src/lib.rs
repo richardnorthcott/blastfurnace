@@ -123,6 +123,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("calendar.subjects", 1),
     ("cards", 1),
     ("cards.links", 1),
+    ("carriers", 1),
     ("categories", 1),
     ("changes", 1),
     ("channels", 1),

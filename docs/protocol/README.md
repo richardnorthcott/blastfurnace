@@ -65,6 +65,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Federation (`federation`)](federation.md#federation-federation)
   - [Weld (`weld`)](federation.md#weld-weld)
   - [Hub (`hub`)](federation.md#hub-hub)
+  - [Carriers (`carriers`)](federation.md#carriers-carriers)
 - [Flux: Buzz and Nostr](flux.md)
   - [Flux: Buzz and Nostr (`flux`)](flux.md#flux-buzz-and-nostr-flux)
 - [Forge and pull requests](forge.md)

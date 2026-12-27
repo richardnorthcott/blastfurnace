@@ -640,6 +640,8 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("POST", "/v1/admin/federation/rotate", true),
     ("PUT", "/v1/admin/hub", true),
     ("POST", "/v1/admin/hub/publish", true),
+    ("PUT", "/v1/admin/carriers/settings/*", true),
+    ("POST", "/v1/admin/carriers/peers", true),
     ("POST", "/v1/admin/weld/requests/*/accept", true),
     ("PUT", "/v1/admin/weld/gateway", true),
     ("POST", "/v1/admin/weld/gateway/installs", true),

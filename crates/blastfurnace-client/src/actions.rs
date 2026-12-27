@@ -677,6 +677,10 @@ pub const ACTIONS: &[Action] = &[
     ("hub_report", "{domain | key, reason?: spam|harassment|abuse|illegal|security|other, details?}: send an abuse report through the hub to that server's admin (server admins; needs the reports service) -> {id, delivered}", &[Cap::ActOutside]),
     ("hub_push_register", "{platform: apns|fcm|webpush, token}: register this device for content-free wake-ups through the hub (needs the push service); the server keeps only the hub's opaque handle -> {registered, platform}", &[Cap::ManageCredentials]),
     ("hub_sync", "Publish, fetch the blocklist and reports, and take relayed messages now instead of waiting (server admins) -> hub_status with sync: {published, blocklist, reports, relayed}", &[Cap::ManageAdministrators]),
+    ("carriers", "Carriers (server admins, spec §18): programs that take this server's messages to other companies' servers over another network, such as Reticulum, when the internet is down -> {carriers: [{carrier, title, about, enabled, options, state: ready|missing|old|new|no_python|not_installed|broken, version, message, running, address, library, limits: {max, bits_per_second, delay_seconds, cost: free|paid, direction: both|send|receive}, last_error}], counts, peers: [{domain, addresses, via, session, in_use, used_at, card_at}]}. All are off until turned on. Posts and other small events travel, sealed with post-quantum keys first; files wait for a direct connection. `state` and `message` say whether a carrier has what it needs", &[Cap::ManageAdministrators]),
+    ("carrier_settings", "{carrier, enabled?, options?: {name: value}}: turn a carrier on or off, and change its options (server admins; needs federation on). Options not named stay, null takes one away, and secret ones are never shown again. reticulum has connect: [host:port] (nodes to connect to), listen: [ip:port] (where to take connections) and slow: true (the way goes over radio such as LoRa); with neither connect nor listen, the Reticulum already running on the server's computer (rnsd) is used -> carriers", &[Cap::ManageAdministrators]),
+    ("carrier_card", "This server's signed contact card, with its address on each carrier's network, to hand to another server's admin when the two can't meet on the internet (server admins) -> {card, fingerprint}. Linked servers fetch each other's cards by themselves while they can", &[Cap::ManageAdministrators]),
+    ("carrier_peer", "{card}: add a server by the card its admin handed over (server admins). Pins its federation key: compare the fingerprint with that admin before inviting or accepting -> {domain, addresses, key_id, fingerprint, known}", &[Cap::ManageAdministrators]),
     ("weld_status", "Weld (a space linked with another company's Slack channel): {admin, company_name, domain, gateway: {enabled, product, app_name}, active, pending_requests, invited}", &[Cap::ReadMessages]),
     ("weld_gateway", "{enabled?, product?, app_name?, client_id?, client_secret?, signing_secret?, listed?, bot_token?}: run this server as a Weld gateway, the Slack-facing end (server admins). With no settings, shows them (never secrets) with the Slack app manifest, the install, events, commands and redirect addresses, installs and links; bot_token adds a Slack workspace's install by hand (a self-run app) -> {enabled, product, app_name, manifest, install_url, events_url, commands_url, installs, links, queued}", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
     ("weld_invite", "{space, gateway?, company_name?, retention_days?, days?}: weld a space with a channel in another company's Slack (server admins): gateway is the domain of the server running the Slack app, or direct for this server's own; adds @furnace to the space. company_name is how you're named in Slack; retention_days how long their messages stay (365). -> {link, code, expires_at, app_name, install, how}: give code to the Slack workspace's admin, who runs /weld connect <code> in the channel", &[Cap::ManageSpace]),
@@ -4658,6 +4662,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),
+        "carriers" | "carrier_settings" | "carrier_card" | "carrier_peer" => carriers(c, action, r),
         other => {
             let _ = normalize_server;
             bail!("unknown action {other:?}; try {{\"action\": \"help\"}}")
@@ -4826,6 +4831,37 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
             Ok(out)
         }
         other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
+    }
+}
+
+/// Carriers (spec §18): the server does the work; these call its routes.
+fn carriers(c: &Client, action: &str, r: &Value) -> Result<Value> {
+    let sess = c.require_session()?;
+    let t = Duration::from_secs(30);
+    match action {
+        "carriers" => c.get(&sess, "/v1/admin/carriers", t),
+        "carrier_settings" => {
+            let name = r["carrier"].as_str().unwrap_or("");
+            ensure!(
+                blastfurnace_proto::mesh::valid_carrier(name),
+                "invalid: carrier is a name such as reticulum"
+            );
+            let mut b = json!({});
+            for k in ["enabled", "options"] {
+                if let Some(v) = r.get(k).filter(|v| !v.is_null()) {
+                    b[k] = v.clone();
+                }
+            }
+            c.put(&sess, &format!("/v1/admin/carriers/settings/{name}"), &b)
+        }
+        "carrier_card" => c.get(&sess, "/v1/admin/carriers/card", t),
+        "carrier_peer" => c.post_long(
+            &sess,
+            "/v1/admin/carriers/peers",
+            &json!({"card": r["card"]}),
+            t,
+        ),
+        _ => bail!("unknown action {action}"),
     }
 }
 

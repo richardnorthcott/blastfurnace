@@ -68,7 +68,7 @@ do what the connection may not do itself.
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 72 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 76 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
 | `person` | Answer in a person's place | denied | 44 |
 <!-- generated:mcp-capabilities end -->
@@ -606,7 +606,8 @@ A `tools/call` for one answers "no tool called …".
 `agent_policy_set`, `agent_transcript_read`, `agent_transcripts`,
 `ai_borrow_answer`, `ai_offer_revoke`, `ai_offer_set`, `app_approve`,
 `app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`, `book`,
-`booking_cancel`, `calendar_connect`, `calendar_link`, `category`,
+`booking_cancel`, `calendar_connect`, `calendar_link`, `carrier_card`,
+`carrier_peer`, `carrier_settings`, `carriers`, `category`,
 `change_password`, `channel_adapters`, `channel_link_code`,
 `code_workspace_read`, `commission`, `commission_control`,
 `commission_review`, `commission_run`, `community_approve`,

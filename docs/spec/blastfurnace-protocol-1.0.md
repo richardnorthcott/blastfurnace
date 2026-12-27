@@ -43,6 +43,7 @@ one for what it covers.
 15. [Weld](#15-weld)
 16. [Hub](#16-hub)
 17. [End-to-end encrypted spaces](#17-end-to-end-encrypted-spaces)
+18. [Federation over other networks](#18-federation-over-other-networks)
 - [Appendix A. Test vectors](#appendix-a-test-vectors)
 - [Appendix B. Known differences and open questions](#appendix-b-known-differences-and-open-questions)
 
@@ -255,6 +256,9 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-hub-relay-reply-v1` | the canonical bytes of a relayed reply with `sig` empty | [§16.5](#165-relay) |
 | `blastfurnace-hub-blocklist-v1` | the canonical bytes of a hub's blocklist with `sig` empty | [§16.7](#167-blocklist-and-reports) |
 | `blastfurnace-hub-listing-v1` | the canonical bytes of a directory listing with `sig` empty, by the listing server's federation key | [§16.9](#169-listings) |
+| `blastfurnace-mesh-card-v1` | the canonical bytes of a contact card with `sig` empty, by the federation key | [§18.1](#181-cards) |
+| `blastfurnace-mesh-hello-v1` | a mesh hello's fields and the SHA-256 of the relay key it is sealed to, by the federation key | [§18.2](#182-sessions) |
+| `blastfurnace-mesh-welcome-v1` | a mesh welcome's fields, by the federation key | [§18.2](#182-sessions) |
 | `blastfurnace-mls-credential-v1` | a device id, `0x00`, and an MLS leaf's signature public key | [§17.1](#171-cipher-suite-and-credentials) |
 | `blastfurnace-device-log-v1` | the canonical bytes of a device log entry | [protocol/onboarding.md](../protocol/onboarding.md#your-devices-log-deviceslog) |
 | `blastfurnace-verify-v1` | the canonical bytes of a verification statement | [protocol/onboarding.md](../protocol/onboarding.md#verifying-a-person-devicesverify) |
@@ -291,6 +295,8 @@ received.
 | `blastfurnace-federation-relay-v1` | the `tag` of a request sent through a hub's relay | [§16.5](#165-relay) |
 | `blastfurnace-hub-v1` | the `tag` of a request a server sends a hub | [§16.2](#162-requests-and-answers) |
 | `blastfurnace-hub-relay-v1` | the HPKE `info` of a sealed relay message | [§16.5](#165-relay) |
+| `blastfurnace-mesh-hello-v1`, `blastfurnace-mesh-welcome-v1` | the HPKE `info` of a sealed mesh hello and welcome | [§18.2](#182-sessions) |
+| `blastfurnace-mesh-keys-v1` | the HKDF `info` of a mesh session's keys | [§18.2](#182-sessions) |
 | `blastfurnace-e2ee-v1` | the prefix of an MLS message's authenticated data | [§17.2](#172-sealed-events) |
 | `blastfurnace-name-v1` | hashed into a name key | [§10.3](#103-names) |
 | `blastfurnace-bootstrap-v1` | the BEP 44 salt of a signpost | [§10.5](#105-signposts) |
@@ -1813,6 +1819,7 @@ the core ops whether or not it does.
 | `federation` | Spaces shared between companies' servers; version 2 adds files in shared spaces, voice relayed to a room's home, and fork links | [§14](#14-federation) |
 | `weld` | A space linked with another company's Slack channel | [§15](#15-weld) |
 | `hub` | The client side of the optional hub protocol; version 2 adds listings of communities and apps | [§16](#16-hub) |
+| `carriers` | Federation over other networks than the internet, such as Reticulum | [§18](#18-federation-over-other-networks) |
 | `e2ee` | End-to-end encrypted spaces: `space_create.e2ee`, sealed events, `mls_commit`, key packages | [§17](#17-end-to-end-encrypted-spaces) |
 | `signpost` | Present when the server publishes a BEP 44 signpost | [§10.5](#105-signposts) |
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
@@ -4077,6 +4084,142 @@ dates, statuses, priorities, goal links), reactions and their emoji, the
 sizes of sealed messages, and the timing of commits. They don't see
 titles, bodies, comments, task and goal titles, labels, card values or
 list values.
+
+## 18. Federation over other networks
+
+*Feature: `carriers`.* Two servers that can't reach each other over the
+internet MAY carry federation requests ([§14](#14-federation)) over another
+network: [Reticulum](https://reticulum.network) over radio or a local
+network, a satellite service, or anything else that takes messages of a few
+kilobytes. What a server uses to reach such a network is a **carrier**. Each
+is off until a server's admin turns it on.
+
+A network's own encryption is seldom post-quantum, and whoever runs it, or a
+node on the way, may be anyone. A server therefore MUST NOT give a carrier
+anything but the messages of [§18.2](#182-sessions), which are sealed and
+authenticated between the two servers' pinned federation keys.
+
+### 18.1 Cards
+
+A server's **card** says where it is on other networks:
+
+| Field | |
+| --- | --- |
+| `v` | `1` |
+| `domain`, `url` | its federation domain and ordinary address |
+| `key` | its federation public key ([§14.1](#141-terms)) |
+| `addresses` | where it receives: an object of 1 to 16 members, from a carrier's name (1 to 32 of `a-z`, `0-9` and `-`, not at either end) to an address of 1 to 256 visible ASCII characters |
+| `relay_key` | its X-Wing relay key, the same as in [§16.3](#163-profiles-and-the-directory) |
+| `at` | when it was signed, ms |
+| `sig` | the federation key's signature, context `blastfurnace-mesh-card-v1`, over the canonical JSON with `sig` empty |
+
+Two servers can use a carrier whose name both know. A server MUST ignore
+names it doesn't know, and treat addresses as untrusted input. While a
+carrier that receives is on, a server publishes its card as
+`federation.carriers` in its well-known document, and linked servers fetch
+it from there. Admins of servers that never met MAY hand each other their
+cards. A server accepts a card only when its signature verifies, its key is
+the one pinned for its domain, and it isn't older than the one held. A card
+an admin adds for a domain that isn't pinned yet pins its key; the admins
+MUST be shown the key's fingerprint to compare.
+
+### 18.2 Sessions
+
+Every message starts with a type byte. Below, `field(x)` is the length of
+`x` in 2 bytes, then `x`; integers are big-endian; `seal(k, info, aad, m)`
+is HPKE X-Wing as in [§16.5](#165-relay), its 1120-byte `enc` followed by
+the ciphertext.
+
+**Hello** (type 1), from the server that starts:
+
+```text
+body    = field(from) field(to) field(at i64) field(sid, 16 bytes)
+          field(secret_i, 32 bytes) field(fresh X-Wing public key)
+sig     = the federation key over body || SHA-256(to's relay key),
+          context blastfurnace-mesh-hello-v1
+message = 01 || seal(to's relay key, "blastfurnace-mesh-hello-v1", 01,
+                     body || field(sig))
+```
+
+The receiver refuses a hello that isn't addressed to it, is dated more than
+24 hours from its clock, that it answered before, whose sender is blocked
+or has no pinned key, or whose signature doesn't verify with that key.
+
+**Welcome** (type 2), the answer:
+
+```text
+body    = field(from) field(to) field(SHA-256(hello message))
+          field(secret_r, 32 bytes)
+sig     = the federation key over body, context blastfurnace-mesh-welcome-v1
+head    = 02 || sid
+message = head || seal(the fresh key, "blastfurnace-mesh-welcome-v1", head,
+                       body || field(sig))
+```
+
+The starter checks it the same way, and then forgets the fresh private key.
+Both derive two keys with HKDF-SHA-256, the starter's for sending first:
+
+```text
+salt = SHA-256(SHA-256(hello message) || SHA-256(welcome message))
+okm  = HKDF(salt, secret_i || secret_r, "blastfurnace-mesh-keys-v1", 64)
+```
+
+**Data** (type 3):
+
+```text
+head    = 03 || sid || n u64
+message = head || AES-256-GCM(key, nonce = 00000000 || n, aad = head, m)
+```
+
+`n` counts a sender's messages from 0. A receiver refuses an `n` it has
+seen, or one more than 1024 behind the newest. The answering server MUST
+NOT send in a session before a data message in it has opened, so a
+recorded hello gains nothing. A session SHOULD be replaced after 24 hours,
+MUST be after 2^32 messages, and is never stored.
+
+### 18.3 Requests
+
+The plaintext `m` is JSON compressed with raw DEFLATE; a receiver MUST limit
+what it unpacks to. A request is `{"r": id, "m": method, "p": path, "b":
+body}` and its answer `{"a": id, "s": status, "b": body}`, with `id` a
+random 32-bit number and `b` left out when there is none.
+
+There are no HTTP signatures: the session shows who sent the request. The
+receiver otherwise treats it as one from that server
+([§14.3](#143-signed-requests)): blocks and rate limits apply. Only
+these paths under `/v1/federation/` are carried: `invites`, `accept`,
+`decline`, `events`, `push`, `link` and `spaces/{id}/events`. Any other is
+answered 404. Files, voice and avatars wait for a direct connection, and a
+server SHOULD send the text around them without waiting.
+
+A server uses a carrier only when the direct attempt, and the hub's relay
+where that is on, have failed; it SHOULD try the direct way again after 10
+minutes.
+
+### 18.4 Carriers
+
+A session belongs to two servers, not to a carrier. Any message of
+[§18.2](#182-sessions) MAY go by any carrier that both servers have, and the
+answer MAY come back by another, so two networks that each go one way can
+serve together. A message can arrive twice, late or out of order; the rules
+for `n` and for hellos cover that.
+
+A server SHOULD prefer a carrier that is free to one that costs money, and
+SHOULD send less and ask less often over one that is slow or paid. It MUST
+refuse a message of more than 1 MiB. An answer too large for every carrier to
+the other server is sent as status 502.
+
+How a server and a carrier program talk to each other is up to the server;
+Blastfurnace's way is in
+[integrations/carriers](../../integrations/carriers/README.md).
+
+### 18.5 Reticulum
+
+The carrier `reticulum`. The address is a Reticulum destination hash, 32
+lowercase hex digits, of a single destination named `blastfurnace.mesh`.
+Each server opens its own link to the other's destination, and sends each
+message on it as one resource, not compressed. A receiver MUST refuse a
+compressed resource, and one of more than 1 MiB.
 
 ## Appendix A. Test vectors
 

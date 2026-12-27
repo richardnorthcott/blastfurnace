@@ -71,6 +71,7 @@ pub mod machines;
 pub mod mail;
 pub mod mcp;
 pub mod meetings;
+pub mod mesh;
 pub mod mfa;
 pub mod onboarding;
 pub mod outbound;
@@ -180,6 +181,8 @@ pub struct Server {
     pub(crate) dash: dashboard::Live,
     /// How the server stands on its Tailscale network.
     pub(crate) tailnet: Mutex<reach::Tailnet>,
+    /// What goes on over other networks than the internet.
+    pub(crate) mesh: mesh::Mesh,
     /// Whether the server has its first admin (`setup`).
     setup: watch::Sender<bool>,
 }
@@ -211,6 +214,7 @@ impl Server {
             voice: voice::Live::default(),
             dash: dashboard::Live::default(),
             tailnet: Mutex::default(),
+            mesh: mesh::Mesh::default(),
             setup,
         }))
     }
@@ -562,6 +566,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(federation::routes::routes())
         .merge(e2ee::routes())
         .merge(hub::routes::routes())
+        .merge(mesh::routes::routes())
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(mail::routes())
@@ -664,6 +669,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("calendar.subjects", 1),
     ("cards", 1),
     ("cards.links", 1),
+    ("carriers", 1),
     ("categories", 1),
     ("changes", 1),
     ("channels", 1),
@@ -860,6 +866,9 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
     }
     if let Ok(Some(f)) = srv.with_store(|s| Ok(federation::well_known(s))) {
         v["federation"] = f;
+        if let Ok(Some(c)) = srv.with_store(|s| Ok(mesh::card(&srv, s))) {
+            v["federation"]["carriers"] = json!(c);
+        }
     }
     if let Ok(Some(w)) = srv.with_store(|s| Ok(weld::well_known(&srv, s))) {
         v["weld"] = w;
@@ -2459,6 +2468,7 @@ pub async fn serve_staged(
     apps::spawn_mentions(srv.clone());
     federation::spawn(srv.clone());
     hub::spawn(srv.clone());
+    mesh::spawn(srv.clone());
     weld::spawn(srv.clone());
     mail::spawn(srv.clone());
     desk::sla::spawn(srv.clone());

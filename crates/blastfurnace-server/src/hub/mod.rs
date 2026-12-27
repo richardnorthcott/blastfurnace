@@ -230,7 +230,7 @@ fn hub_key(st: &Settings) -> Result<PublicDeviceKey> {
 }
 
 /// This server's relay key seed, made on first use.
-fn relay_seed(s: &Store) -> Result<Vec<u8>> {
+pub(crate) fn relay_seed(s: &Store) -> Result<Vec<u8>> {
     if let Some(k) = s.meta_get("hub_relay_seed")? {
         return unb64(&k);
     }
@@ -686,7 +686,7 @@ fn waiting() -> &'static Mutex<Waiting> {
     W.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn peer_of_url(s: &Store, url: &str) -> Result<Option<String>> {
+pub(crate) fn peer_of_url(s: &Store, url: &str) -> Result<Option<String>> {
     Ok(s.conn()
         .query_row(
             "SELECT domain FROM fed_peers WHERE url = ?1",

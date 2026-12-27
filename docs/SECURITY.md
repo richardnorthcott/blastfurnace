@@ -193,7 +193,7 @@ second factor too. Without it the answer is 403
 They are: making or rotating admin keys; changing admins (`/v1/admin/maesters`)
 and server settings, sign-up, directory, firewall, anchor, AI, mail and
 channel settings; federation (settings, accepting requests, links, blocks,
-key rotation); hub settings and publishing; Weld requests and gateway;
+key rotation); hub settings and publishing; carrier settings and cards; Weld requests and gateway;
 connecting, changing or disconnecting a sandbox provider, the isolation setting and the
 server's floor for agents' policies; downloading log segments; exporting a whole space or community
 (`scope` other than `mine`). Admin keys are exempt (a supervisor has no
@@ -1883,6 +1883,37 @@ a key they pinned. The hub sees who searches for what (the server's
 domain and the query, not the person), and a listing is public by
 design: anyone can read it. Joining or installing goes to the listed
 server, never through the hub.
+
+## Carriers
+
+Off by default (spec §18). A carrier's network, such as Reticulum or a
+satellite service, may be anyone's, and its own encryption is seldom
+post-quantum. So a carrier is given only what the two servers sealed between
+them: a session opened with both pinned federation keys (Ed25519 and
+ML-DSA-65) and fresh X-Wing keys (ML-KEM-768 and X25519), then AES-256-GCM.
+Recorded traffic stays closed if a server's keys are stolen later. Changed,
+repeated and forged messages are refused, and only linked servers that aren't
+blocked are answered. This is the same for every carrier, whoever wrote it.
+
+**What the network sees:** the servers' addresses on it, that they talk, when
+and how much. A server publishes its addresses in its well-known document
+while carriers are on. Messages are compressed before they are sealed, so
+their size says a little about how repetitive the text is.
+
+**A carrier is a program of its own,** started by the server and with the
+server's user's rights. It is given its options, the text it asked to have
+kept (such as its own key), sealed messages, and little of the environment
+(the home and temporary folders). A fault in it can't change the server's
+memory, but it, and what it uses, such as Reticulum, could read that user's
+files like anything you install: get carriers from a source you trust. An
+admin can turn on only what is installed. Settings can't name a program to
+run: the machine's owner puts carriers beside the server or names their folder
+with `BLASTFURNACE_CARRIERS`, and a Python with `BLASTFURNACE_PYTHON`.
+Options that a carrier calls secret aren't shown again, and the audit log
+names changed options without their values.
+
+**Cards added by hand** pin a federation key. The admins must compare the
+fingerprint, as nothing else vouches for a server that was never reached.
 
 ## Outbound requests
 

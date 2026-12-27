@@ -15,7 +15,8 @@ Flat files, by area (folders have their own README):
   people gave), `logs.rs`, `admin.rs`,
   `dashboard.rs` (its page is `web/dashboard.*`).
 - **Discovery and trust:** `dht.rs`, `signpost.rs`, `anchor.rs`,
-  `e2ee.rs`; folders `federation/`, `hub/`, `weld/`, `flux/`.
+  `e2ee.rs`; folders `federation/`, `hub/`, `mesh/`
+  (carriers), `weld/`, `flux/`.
 - **Forge and pull requests:** `forge.rs` (webhooks), `forge_write.rs`,
   `forge_prs.rs`, `forge_flow.rs`, `forge_stacks.rs`, `forge_queue.rs`,
   `forge_releases.rs`, `radicle.rs`, `changes.rs` (jj).
