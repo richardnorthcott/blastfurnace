@@ -27,6 +27,10 @@ All notable changes are recorded here. The format follows
   long.
 - The CLI refused every documented option written as `--name` after a
   command (`invite link --spaces`, `run check --kind`, …).
+- Claude Code's current ACP adapter can start in Auto mode, where it asks
+  nothing, so its runs showed no permission cards. When `acp.json` names no
+  mode, the worker now chooses the agent's `default` mode, which asks; the
+  guide's example names it too.
 
 ## [1.0.2] - 2026-12-27
 

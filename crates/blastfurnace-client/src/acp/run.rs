@@ -46,7 +46,7 @@ use crate::Client;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -705,6 +705,22 @@ fn values(option: &Value) -> Vec<&Value> {
 
 /// The option called `what` (its id, or its category), the value meant by
 /// `want` (a value, or its name), and whether it is that already.
+/// The mode that asks before edits and commands, when `acp.json` names no
+/// mode and the agent starts in another one: an adapter may start in the
+/// mode its owner picked for themselves (Claude Code's Auto, say), where
+/// nothing would come to the run's post to be answered.
+fn asks_first(offered: &Value, options: &BTreeMap<String, String>) -> Option<String> {
+    if options.contains_key("mode") {
+        return None;
+    }
+    let o = offered
+        .as_array()?
+        .iter()
+        .find(|o| o["id"] == "mode" || o["category"] == "mode")?;
+    let has = values(o).iter().any(|v| v["value"] == "default");
+    (has && o["currentValue"] != "default").then(|| "default".to_string())
+}
+
 fn option_for(offered: &Value, what: &str, want: &str) -> Result<(String, String, bool)> {
     let all = || offered.as_array().into_iter().flatten();
     let o = all()
@@ -987,12 +1003,14 @@ impl Driver<'_> {
                 .c
                 .with_store(|s| s.meta_set(&choices_key(&self.agent.name), &offered.to_string()));
         }
+        let asks = asks_first(&offered, &self.agent.options);
         let wanted = self
             .agent
             .model
             .iter()
             .map(|m| ("model", m))
-            .chain(self.agent.options.iter().map(|(k, v)| (k.as_str(), v)));
+            .chain(self.agent.options.iter().map(|(k, v)| (k.as_str(), v)))
+            .chain(asks.iter().map(|v| ("mode", v)));
         for (what, value) in wanted {
             let (id, value, now) = option_for(&offered, what, value)?;
             if now {
@@ -1690,6 +1708,30 @@ fn pick(options: &[Opt], kind: &str) -> Option<Opt> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_that_starts_in_auto_is_set_to_ask() {
+        let offered = |current: &str| {
+            json!([{"id": "mode", "category": "mode", "type": "select", "currentValue": current,
+                    "options": [{"value": "auto", "name": "Auto"}, {"value": "default", "name": "Manual"},
+                                {"value": "acceptEdits", "name": "Accept edits"}]}])
+        };
+        let none = BTreeMap::new();
+        assert_eq!(
+            asks_first(&offered("auto"), &none).as_deref(),
+            Some("default")
+        );
+        assert_eq!(asks_first(&offered("default"), &none), None);
+        // What acp.json says wins.
+        let mut chosen = BTreeMap::new();
+        chosen.insert("mode".to_string(), "acceptEdits".to_string());
+        assert_eq!(asks_first(&offered("auto"), &chosen), None);
+        // An agent without a mode called default is left as it is.
+        let codex = json!([{"id": "mode", "currentValue": "auto",
+                            "options": [{"value": "read-only"}, {"value": "auto"}]}]);
+        assert_eq!(asks_first(&codex, &none), None);
+        assert_eq!(asks_first(&Value::Null, &none), None);
+    }
 
     #[test]
     fn what_is_cut_fits_a_card() {

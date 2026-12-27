@@ -395,7 +395,7 @@ or give `acp_config=path`:
 {
   "agents": [
     {"name": "claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp"],
-     "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"]},
+     "env": ["ANTHROPIC_API_KEY"], "handles": ["builder"], "options": {"mode": "default"}},
     {"name": "codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"], "env": ["OPENAI_API_KEY"]},
     {"name": "goose", "command": "goose", "args": ["acp"], "env": ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"]},
     {"name": "gemini", "command": "gemini", "args": ["--acp"], "env": ["GEMINI_API_KEY"]},
@@ -418,6 +418,12 @@ Notes:
   `OPENCODE_CONFIG_CONTENT`), and list your provider's host in
   `BLASTFURNACE_AI_HOSTS` if a run is refused the network. OpenCode's own
   permission settings are its own; Blastfurnace enforces the run's policy.
+- An agent asks on the run's post only in a mode that asks. Claude Code's
+  adapter can start in the mode you picked for Claude Code itself, such as
+  Auto, where nothing would be asked, so `"options": {"mode": "default"}`
+  above keeps it asking. When `acp.json` names no mode and the agent
+  offers one called `default`, the worker chooses it anyway (from 1.0.3).
+  Name another mode only if you mean the agent to go on without asking.
 - Claude Code and Codex don't speak ACP themselves; their adapters do.
   The ACP registry lists them as `claude-acp`
   (`@agentclientprotocol/claude-agent-acp`, which uses the Claude Agent
