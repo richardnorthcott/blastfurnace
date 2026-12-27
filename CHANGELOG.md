@@ -7,6 +7,11 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A wrong current password in Change Password no longer signs the device
+  out: the server now answers 403, not 401, which apps read as a lost
+  session.
+
 ## [1.0.4] - 2026-12-28
 
 ### Added

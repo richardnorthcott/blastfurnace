@@ -1248,7 +1248,9 @@ async fn change_password(
         srv.with_store(|s| {
             let handle = s.account(&a.account)?.context("no such account")?.handle;
             if db::check_password_ahead(s, &handle, &req.old, &ahead)?.is_none() {
-                anyhow::bail!("unauthorized: the current password is wrong");
+                // Not "unauthorized": the core reads that as a lost session and
+                // signs this device out over a typo.
+                anyhow::bail!("forbidden: the current password is wrong");
             }
             db::set_password(s, &a.account, &req.new)?;
             db::audit(s, &a.account, "password_changed", "")
