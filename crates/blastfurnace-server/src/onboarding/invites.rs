@@ -902,6 +902,30 @@ fn revoke(s: &Store, me: &str, id: &str) -> Result<()> {
     db::audit(s, me, "invite_revoked", &format!("{id} by {by}"))
 }
 
+/// Why an invite link no longer works, in plain words, if it was one:
+/// used, withdrawn or expired. Only for whoever holds the code.
+pub fn dead_reason(s: &Store, code: &str) -> Result<Option<&'static str>> {
+    let i = s
+        .conn()
+        .query_row(
+            &format!("SELECT {FIELDS} FROM srv_invites WHERE hash = ?1"),
+            [sha(code.trim())],
+            row,
+        )
+        .optional()?;
+    let Some(i) = i else { return Ok(None) };
+    let used = i.uses >= i.max_uses || (i.max_uses == 1 && i.used);
+    Ok(Some(if i.revoked || !may_bring(s, &i.by, &i.spaces)? {
+        "This invite was withdrawn."
+    } else if used {
+        "This invite has already been used."
+    } else if i.expires_at <= now_ms() {
+        "This invite has expired."
+    } else {
+        return Ok(None);
+    }))
+}
+
 /// What an invite link leads to, for whoever holds it.
 pub fn info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Option<Value>> {
     let Some(i) = by_code(s, code)? else {
@@ -1088,5 +1112,28 @@ mod tests {
         // Only https.
         v["get_app"]["url"] = json!("javascript:alert(1)");
         assert!(!page_body(&v).contains("New here?"));
+    }
+
+    #[test]
+    fn a_dead_invite_says_why_in_plain_words() {
+        let s = Store::memory().unwrap();
+        crate::db::migrate(&s).unwrap();
+        assert_eq!(dead_reason(&s, "nothing").unwrap(), None);
+        let now = now_ms();
+        for (code, uses, revoked, expires, want) in [
+            ("used", 1, None, now + 60_000, "already been used"),
+            ("gone", 0, Some(now), now + 60_000, "withdrawn"),
+            ("late", 0, None, now - 1, "expired"),
+        ] {
+            s.conn()
+                .execute(
+                    "INSERT INTO srv_invites(hash, id, created_by, email, name, spaces, role, max_uses, uses, created_at, expires_at, revoked_at)
+                     VALUES (?1, ?2, 'cli', '', '', '[]', 'member', 1, ?3, ?4, ?5, ?6)",
+                    params![sha(code), format!("i_{code}"), uses, now, expires, revoked],
+                )
+                .unwrap();
+            let why = dead_reason(&s, code).unwrap().unwrap();
+            assert!(why.contains(want), "{code}: {why}");
+        }
     }
 }

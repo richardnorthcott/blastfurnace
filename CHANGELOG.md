@@ -38,6 +38,10 @@ All notable changes are recorded here. The format follows
   don't put any task off until a space admin says so. See
   [docs/protocol/projects.md](docs/protocol/projects.md#versions-and-putting-tasks-off-tasksversions).
 
+### Changed
+- An invite link that was used, withdrawn or has expired now says which, in
+  plain words, and asks the person to get a new invite from whoever sent it.
+
 ## [1.0.4] - 2026-12-28
 
 ### Added

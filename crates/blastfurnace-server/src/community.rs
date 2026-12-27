@@ -2507,7 +2507,24 @@ async fn r_join_page(
                 ),
             )
         }
-        Err(e) => format!("<h1>Can't join</h1><p>{}</p>", esc(&e.1)),
+        Err(e) => {
+            let (b3, c3) = (srv.clone(), code.clone());
+            let dead = blocking(move || {
+                b3.with_store(|s| crate::onboarding::invites::dead_reason(s, &c3))
+            })
+            .await
+            .ok()
+            .flatten();
+            match dead {
+                Some(why) => format!(
+                    "<h1>This invite doesn't work any more</h1><p>{why} Ask whoever sent it for a new invite.</p>"
+                ),
+                None if e.0 == StatusCode::NOT_FOUND => "<h1>This link doesn't work</h1>\
+                    <p>It may have been mistyped, used, withdrawn or expired. Ask whoever sent it for a new invite.</p>"
+                    .to_string(),
+                None => format!("<h1>Can't join</h1><p>{}</p>", esc(&e.1)),
+            }
+        }
     };
     (
         status,
