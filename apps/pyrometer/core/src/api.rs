@@ -1,0 +1,242 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! One Blastfurnace server's admin API, reached with an admin key.
+
+use serde_json::{json, Value};
+use std::time::Duration;
+use url::Url;
+
+/// What an admin key starts with. A person's session or an integration
+/// token is refused: this app should hold nothing that can write posts.
+pub const KEY_PREFIX: &str = "bfadm_";
+pub const TEST_TOKEN_PREFIX: &str = "bfit_";
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// No answer of these routes comes near this; a server that sends more is
+/// broken or isn't Blastfurnace.
+const MAX_BODY: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fault {
+    /// No answer: the network, the address or the certificate.
+    Unreachable(String),
+    /// The key is wrong, ended or was revoked.
+    Refused(String),
+    /// The server answered with another error.
+    Answered(u16, String),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Unreachable(m) => write!(f, "The server can't be reached: {m}"),
+            Fault::Refused(m) => write!(f, "The server refused the key: {m}"),
+            Fault::Answered(c, m) => write!(f, "The server answered with an error ({c}): {m}"),
+        }
+    }
+}
+impl std::error::Error for Fault {}
+
+/// The origin of a typed address. `https` is assumed; plain `http` is only
+/// for this machine, since the key would travel in the clear.
+pub fn parse_address(typed: &str) -> Result<Url, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type the server's address.".into());
+    }
+    let full = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("https://{t}")
+    };
+    let mut u = Url::parse(&full).map_err(|_| "That isn't a web address.".to_string())?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("Leave the name and password out of the address.".into());
+    }
+    if u.host_str().is_none_or(str::is_empty) {
+        return Err("That isn't a web address.".into());
+    }
+    match u.scheme() {
+        "https" => {}
+        "http" if is_loopback(&u) => {}
+        "http" => {
+            return Err(
+                "Use https://. Plain http:// would show the admin key to the network; it is only allowed for a server on this computer.".into(),
+            )
+        }
+        _ => return Err("The address starts with https://".into()),
+    }
+    u.set_path("/");
+    u.set_query(None);
+    u.set_fragment(None);
+    Ok(u)
+}
+
+pub fn is_loopback(u: &Url) -> bool {
+    match u.host() {
+        Some(url::Host::Domain(d)) => d == "localhost",
+        Some(url::Host::Ipv4(a)) => a.is_loopback(),
+        Some(url::Host::Ipv6(a)) => a.is_loopback(),
+        None => false,
+    }
+}
+
+/// The deepest cause of an error, which is the part that says why.
+fn why(e: &dyn std::error::Error) -> String {
+    let mut last = e;
+    while let Some(next) = last.source() {
+        last = next;
+    }
+    plain(&last.to_string())
+}
+
+/// The usual certificate troubles, in words that say what to do.
+pub(crate) fn plain(e: &str) -> String {
+    let m = if e.contains("UnknownIssuer") {
+        "this computer doesn't trust the server's certificate. Use one from a known authority, or add your own authority to this computer's trusted certificates"
+    } else if e.contains("NotValidForName") {
+        "the server's certificate is for another address"
+    } else if e.contains("certificate: Expired") || e.contains("certificate: certificate expired") {
+        "the server's certificate has ended"
+    } else {
+        return e.into();
+    };
+    m.into()
+}
+
+#[derive(Clone)]
+pub struct Api {
+    pub base: Url,
+    http: reqwest::Client,
+    key: Option<String>,
+}
+
+impl Api {
+    pub fn new(base: Url, key: Option<String>) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            // A redirect could carry the key somewhere else.
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(TIMEOUT)
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(concat!("Pyrometer/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        Ok(Self { base, http, key })
+    }
+
+    /// The same server, asked with another token or none.
+    pub fn with_key(&self, key: Option<String>) -> Self {
+        Self {
+            key,
+            ..self.clone()
+        }
+    }
+
+    pub async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, Fault> {
+        let url = self
+            .base
+            .join(path)
+            .map_err(|e| Fault::Unreachable(e.to_string()))?;
+        let mut rq = self.http.request(method, url);
+        if let Some(k) = &self.key {
+            rq = rq.bearer_auth(k);
+        }
+        if let Some(b) = &body {
+            rq = rq.json(b);
+        }
+        let mut r = rq.send().await.map_err(|e| {
+            Fault::Unreachable(if e.is_timeout() {
+                "it took too long to answer".into()
+            } else {
+                why(&e)
+            })
+        })?;
+        let status = r.status();
+        let mut bytes = vec![];
+        while let Some(c) = r.chunk().await.map_err(|e| Fault::Unreachable(why(&e)))? {
+            if bytes.len() + c.len() > MAX_BODY {
+                return Err(Fault::Answered(
+                    status.as_u16(),
+                    "the answer is too long".into(),
+                ));
+            }
+            bytes.extend_from_slice(&c);
+        }
+        let v: Option<Value> = serde_json::from_slice(&bytes).ok();
+        if status.is_success() {
+            return match v {
+                Some(v) => Ok(v),
+                None if bytes.is_empty() => Ok(Value::Null),
+                None => Err(Fault::Answered(
+                    status.as_u16(),
+                    "that isn't a Blastfurnace server's answer".into(),
+                )),
+            };
+        }
+        let m = v
+            .as_ref()
+            .and_then(|v| v["error"].as_str())
+            .unwrap_or(status.canonical_reason().unwrap_or("no reason given"))
+            .chars()
+            .take(300)
+            .collect::<String>();
+        Err(match status.as_u16() {
+            401 | 403 => Fault::Refused(m),
+            c => Fault::Answered(c, m),
+        })
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value, Fault> {
+        self.call(reqwest::Method::GET, path, None).await
+    }
+
+    pub async fn well_known(&self) -> Result<Value, Fault> {
+        let v = self.with_key(None).get("/.well-known/blastfurnace").await?;
+        if !v["features"].is_object() {
+            return Err(Fault::Answered(
+                200,
+                "there is a web server here, but it isn't Blastfurnace".into(),
+            ));
+        }
+        Ok(v)
+    }
+
+    pub async fn dashboard(&self, history: bool) -> Result<Value, Fault> {
+        self.get(&format!("/v1/admin/dashboard?history={history}"))
+            .await
+    }
+    pub async fn health(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/health").await
+    }
+    pub async fn keys(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/keys").await
+    }
+    pub async fn logs(&self, level: &str, limit: u32) -> Result<Value, Fault> {
+        let level = match level {
+            "error" | "warn" | "info" => level,
+            _ => "info",
+        };
+        self.get(&format!(
+            "/v1/admin/logs?level={level}&limit={}",
+            limit.min(500)
+        ))
+        .await
+    }
+    pub async fn settings(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/settings").await
+    }
+    pub async fn set_setting(&self, key: &str, value: Value) -> Result<Value, Fault> {
+        let mut values = serde_json::Map::new();
+        values.insert(key.into(), value);
+        self.call(
+            reqwest::Method::PUT,
+            "/v1/admin/settings",
+            Some(json!({ "values": values })),
+        )
+        .await
+    }
+}
