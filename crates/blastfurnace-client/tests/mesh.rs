@@ -847,11 +847,17 @@ fn several_carriers_and_one_way_networks() {
         json!({"action": "create_space", "name": "Too soon", "kind": "closed"}),
     )["space"]
         .clone();
-    let e = err(
-        &aiko,
-        json!({"action": "federation_invite", "space": other, "domain": "beta.test"}),
-    );
-    assert!(e.contains("some minutes"), "{e}");
+    // Trying again doesn't pile up failed links.
+    for _ in 0..3 {
+        let e = err(
+            &aiko,
+            json!({"action": "federation_invite", "space": other, "domain": "beta.test"}),
+        );
+        assert!(e.contains("some minutes"), "{e}");
+        let l = ok(&aiko, json!({"action": "federation_links", "space": other}));
+        assert_eq!(l["links"].as_array().unwrap().len(), 1, "{l}");
+        assert_eq!(l["links"][0]["state"], "failed", "{l}");
+    }
 
     alpha.stop();
     beta.stop();

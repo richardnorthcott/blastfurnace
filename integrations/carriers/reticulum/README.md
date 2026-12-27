@@ -49,7 +49,9 @@ Until then others can't find it.
 
 On 2026-12-27, on Linux: Reticulum 1.6.1 and 1.6.2, connected directly, and
 1.6.2 through nodes that ran 1.1.2, 1.5.4, 1.6.1 and 1.6.2. A node that ran
-0.9.4 didn't carry the links. Not yet tested: macOS, Windows, a real radio.
+0.9.4 didn't carry the links. Between two Macs (macOS 27.3, Apple's Python 3.9
+and Python 3.15) with Reticulum 1.6.2, over a VPN. Not yet tested: Windows, a
+real radio.
 
 ## Tests
 

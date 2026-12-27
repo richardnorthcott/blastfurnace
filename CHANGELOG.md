@@ -36,6 +36,10 @@ All notable changes are recorded here. The format follows
   "signed out" answer to a request made with the old session deleted the
   new one. Now only the session it was about is forgotten.
 
+### Fixed
+- Inviting a company again after an invitation that didn't get there replaces
+  the failed link instead of adding another.
+
 ## [1.0.3] - 2026-12-27
 
 ### Added

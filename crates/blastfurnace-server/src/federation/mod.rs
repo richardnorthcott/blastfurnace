@@ -2265,6 +2265,11 @@ pub fn make_invite(
     }
     .sign(&k);
     let code = fed::verification_code(&id, &inv.host_key, &peer.key);
+    // This one takes the place of tries that never got there.
+    s.conn().execute(
+        "DELETE FROM fed_links WHERE space = ?1 AND peer = ?2 AND role = 'host' AND state = 'failed'",
+        [space, &peer.domain],
+    )?;
     s.conn().execute(
         "INSERT INTO fed_links(id, space, space_name, role, peer, state, rules, backfill, backfill_from,
                                code, invite, expires_at, created_by, created_at, updated_at)
