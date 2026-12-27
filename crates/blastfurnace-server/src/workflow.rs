@@ -898,6 +898,19 @@ impl Server {
         let mut ok = true;
         let post_of = |ev: &Value| ev["post"]["id"].as_str().map(str::to_string);
         for (i, st) in row.w.steps.iter().enumerate().skip(from) {
+            // Stopped while it ran: nothing more is done.
+            match self.with_store(|s| standing::settings(s, &row.space)) {
+                Ok(st) if !st.stopped => {}
+                Ok(_) => {
+                    log.push(json!({ "step": i + 1, "do": st.kind, "ok": true, "result": "not done: workflows were stopped in this space" }));
+                    break;
+                }
+                Err(e) => {
+                    ok = false;
+                    log.push(json!({ "step": i + 1, "do": st.kind, "ok": false, "error": format!("{e:#}") }));
+                    break;
+                }
+            }
             let said = yes.filter(|_| i == from);
             if said.is_none() {
                 match self.ask_first(row, ev, run, i) {
@@ -1133,7 +1146,14 @@ impl Server {
                             p
                         }
                     };
+                    let asked = new_id("r");
                     self.with_store(|s| {
+                        // Under the same lock as the stop, so that none slips past it.
+                        ensure!(
+                            !standing::settings(s, &row.space)?.stopped,
+                            "workflows were stopped in this space"
+                        );
+                        standing::asked(s, &asked, &row.space)?;
                         self.wf_apply(
                             s,
                             &row.space,
@@ -1147,12 +1167,11 @@ impl Server {
                                 card: None,
                             },
                         )?;
-                        let run = new_id("r");
                         self.wf_apply(
                             s,
                             &row.space,
                             Op::RunSet {
-                                run: run.clone(),
+                                run: asked,
                                 post,
                                 request_comment: Some(comment),
                                 agent,
@@ -1162,14 +1181,7 @@ impl Server {
                                 result_comment: None,
                                 node: Some(node),
                             },
-                        )?;
-                        // Kept, so that stopping the space's workflows finds
-                        // it whatever its summary says by then.
-                        s.conn().execute(
-                            "INSERT OR IGNORE INTO srv_workflow_agent_runs(run, workflow, space, at) VALUES (?1, ?2, ?3, ?4)",
-                            params![run, row.id, row.space, now_ms()],
-                        )?;
-                        Ok(())
+                        )
                     })?;
                     Ok(format!("asked @{handle}"))
                 }

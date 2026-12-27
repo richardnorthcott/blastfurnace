@@ -422,6 +422,13 @@ fn stopping_a_space_stops_every_workflow() {
             .collect()
     };
     assert_eq!(states(&aiko), ["queued", "running", "paused"]);
+    let own = ok(
+        &aiko,
+        json!({"action": "agent_start", "space": space, "post": p, "ask": "mine", "agents": ["scout"]}),
+    )["runs"][0]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| panic!("a run id"));
 
     err(
         &scout,
@@ -436,6 +443,20 @@ fn stopping_a_space_stops_every_workflow() {
     assert_eq!(v["runs_stopped"], 3, "queued, under way and paused: {v}");
     assert_eq!(v["runs_under_way"], 0, "{v}");
     assert_eq!(states(&aiko), ["stopped", "stopped", "stopped"]);
+    // A run a person asked for isn't the workflows'.
+    let own_state = |c: &Client| -> String {
+        c.with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT state FROM runs WHERE id = ?1", [&own], |r| r.get(0))?)
+        })
+        .unwrap()
+    };
+    assert_eq!(own_state(&aiko), "queued");
+    // Its node can't carry on with a stopped one while the stop holds.
+    err(
+        &aiko,
+        json!({"action": "run", "run": runs[1].0, "post": p, "agent": "scout", "state": "running"}),
+    );
     let r = ok(
         &aiko,
         json!({"action": "workflow_run", "id": ask, "post": p}),

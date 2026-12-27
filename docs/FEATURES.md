@@ -181,7 +181,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   conflicts and requested changes are fixed; ready ones are put up for
   merging). A space chooses whether it works by itself, asking only before
   it reaches outside the space, or asks before every step. Merging always
-  waits for a person's yes. One switch stops every workflow in the space; a
+  waits for a person's yes. One switch stops every workflow in the space and the runs they asked for; a
   track runs 20 times a day at most and tries a pull request twice before
   leaving it to people. Workflows can also start on a new task or on what a
   pull request needs, and run weekly or monthly. `standing`,

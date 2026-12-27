@@ -17,10 +17,11 @@
 //! said it, at the commit they were shown.
 //!
 //! **Stopping.** `stopped` stops every workflow in the space, standing or
-//! not: nothing starts, the questions waiting for a yes are dropped, and
-//! every run a workflow asked for that hasn't finished is stopped, under
-//! way or not. Turning a track on, letting standing work ask less often
-//! and starting workflows again are a person's to do, never an agent's.
+//! not: nothing starts, a workflow at work does no further step, the
+//! questions waiting for a yes are dropped, and every run a workflow asked
+//! for that hasn't finished is stopped, under way or not. Turning a track
+//! on, letting standing work ask less often and starting workflows again
+//! are a person's to do, never an agent's.
 //!
 //! **Tracks** are standing workflows the server knows how to make: triage,
 //! projects and pull requests. Each is off until a space admin turns it on
@@ -65,13 +66,10 @@ CREATE TABLE IF NOT EXISTS srv_workflow_approvals(
     answered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS srv_workflow_approvals_s ON srv_workflow_approvals(space, state, asked_at);
-CREATE TABLE IF NOT EXISTS srv_workflow_agent_runs(
+CREATE TABLE IF NOT EXISTS srv_workflow_asked(
     run TEXT PRIMARY KEY,
-    workflow TEXT NOT NULL,
-    space TEXT NOT NULL,
-    at INTEGER NOT NULL
+    space TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS srv_workflow_agent_runs_s ON srv_workflow_agent_runs(space);
 CREATE TABLE IF NOT EXISTS srv_workflow_tries(
     workflow TEXT NOT NULL,
     post TEXT NOT NULL,
@@ -276,7 +274,25 @@ pub(crate) fn hold_pr(s: &Store, workflow: &str, ev: &Value) -> Result<Option<(S
     Ok(None)
 }
 
-// MARK: What agents may not do
+// MARK: What is refused
+
+/// While a space's workflows are stopped, a stopped run they asked for stays
+/// stopped: a machine that hasn't heard yet can't report it as going on, not
+/// even one of an admin's.
+fn stays_stopped(s: &Store, space: &str, run: &str) -> Result<()> {
+    let ended = s
+        .conn()
+        .prepare(
+            "SELECT 1 FROM runs r JOIN srv_workflow_asked a ON a.run = r.id
+             WHERE r.id = ?1 AND r.state = 'stopped'",
+        )?
+        .exists([run])?;
+    ensure!(
+        !ended || !settings(s, space)?.stopped,
+        "forbidden: this space's workflows are stopped, with the runs they asked for"
+    );
+    Ok(())
+}
 
 /// With the triage track on, sorting is an agent's but turning a report
 /// away is a person's: agents can't decline or cancel a task that waits in
@@ -290,6 +306,9 @@ pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
             status: TaskStatus::Cancelled,
             ..
         } => task,
+        Op::RunSet { run, state, .. } if *state != RunState::Stopped => {
+            return stays_stopped(s, &e.space, run)
+        }
         _ => return Ok(()),
     };
     if s.role(&e.space, &e.author)?.as_deref() != Some("agent") {
@@ -940,23 +959,29 @@ pub struct Put {
     stopped: Option<bool>,
 }
 
-/// Runs the space's workflows asked for that haven't finished: (run, post,
-/// agent, state, steps).
-type OpenRun = (String, String, String, String, String);
+/// Notes a run a workflow asked for: what an agent reports later can replace
+/// the words that say so.
+pub(crate) fn asked(s: &Store, run: &str, space: &str) -> Result<()> {
+    s.conn().execute(
+        "INSERT OR IGNORE INTO srv_workflow_asked(run, space) VALUES (?1, ?2)",
+        [run, space],
+    )?;
+    Ok(())
+}
 
-fn open_runs(s: &Store, space: &str) -> Result<Vec<OpenRun>> {
-    // Runs kept when a workflow asked for them, and, from before that was
-    // kept, runs whose summary still says a workflow asked.
+/// The runs the space's workflows asked for that haven't ended.
+fn asked_runs(s: &Store, space: &str) -> Result<Vec<String>> {
     let mut q = s.conn().prepare(
-        "SELECT id, post, agent, state, steps FROM runs
-         WHERE space = ?1 AND state IN ('queued', 'running', 'needs_approval', 'paused')
-           AND (id IN (SELECT run FROM srv_workflow_agent_runs WHERE space = ?1)
-                OR summary LIKE 'Asked by the workflow “%')",
+        "SELECT r.id FROM runs r JOIN srv_workflow_asked a ON a.run = r.id
+         WHERE r.space = ?1 AND r.state IN ('queued', 'running', 'needs_approval', 'paused')
+         UNION
+         -- From before runs were noted: those whose summary still says so.
+         SELECT id FROM runs WHERE space = ?1
+           AND state IN ('queued', 'running', 'needs_approval', 'paused')
+           AND summary LIKE 'Asked by the workflow “%'",
     )?;
     let v = q
-        .query_map([space], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
+        .query_map([space], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(v)
 }
@@ -1007,22 +1032,14 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
     if b.stopped == Some(true) {
         // Every run a workflow asked for that hasn't finished stops, under
         // way or not: its node sees the run stopped and ends the agent.
-        for (run, post, agent, _, steps) in open_runs(s, &b.space)? {
-            srv.wf_apply(
-                s,
-                &b.space,
-                Op::RunSet {
-                    run,
-                    post,
-                    request_comment: None,
-                    agent,
-                    state: RunState::Stopped,
-                    steps: serde_json::from_str(&steps).unwrap_or_default(),
-                    summary: Some("Stopped with the space's workflows".into()),
-                    result_comment: None,
-                    node: None,
-                },
-            )?;
+        for run in asked_runs(s, &b.space)? {
+            // One that follows another program (T3 Code) is stopped there.
+            let Ok(plan) = s.plan_run_control(actor, &run, "stop", None) else {
+                continue;
+            };
+            for op in plan.ops {
+                srv.wf_apply(s, &b.space, op)?;
+            }
             runs_stopped += 1;
         }
         // And nothing waits for a yes any more.
@@ -1040,7 +1057,7 @@ fn set(srv: &Server, s: &mut Store, actor: &str, b: &Put) -> Result<Value> {
     )?;
     let mut v = view(s, actor, &b.space)?;
     v["runs_stopped"] = json!(runs_stopped);
-    v["runs_under_way"] = json!(open_runs(s, &b.space)?.len());
+    v["runs_under_way"] = json!(asked_runs(s, &b.space)?.len());
     Ok(v)
 }
 
