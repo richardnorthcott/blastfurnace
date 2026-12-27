@@ -143,7 +143,7 @@ async function api(method, path, body, token = session?.token) {
       return api(method, path, body, token);
     }
   }
-  if (!r.ok) { const e = new HttpError(r.status, v.error || r.statusText); e.code = v.code; throw e; }
+  if (!r.ok) { const e = new HttpError(r.status, v.error || r.statusText); e.code = v.code; e.warnings = v.warnings; throw e; }
   return v;
 }
 
@@ -560,10 +560,11 @@ async function act(button, title, text, yes, f) {
 async function loadAdmin() {
   $("admin").hidden = false;
   try {
-    const [st, keys] = await Promise.all([api("GET", "/v1/admin/settings"), api("GET", "/v1/admin/keys")]);
+    const [st, keys, up] = await Promise.all([api("GET", "/v1/admin/settings"), api("GET", "/v1/admin/keys"), api("GET", "/v1/admin/upkeep")]);
     if (!session) return;
     showSettings(st.settings);
     showKeys(keys);
+    showUpkeep(up);
   } catch (err) {
     $("admin-result").className = "error";
     $("admin-result").textContent = `Settings couldn't be read: ${err.message}`;
@@ -584,6 +585,39 @@ $("fed-sync").addEventListener("click", (e) => act(e.target, "Sync with partners
     const r = await api("POST", "/v1/admin/federation/sync");
     const failed = new Set((r.errors || []).map((x) => x.link)).size;
     return failed ? `The sync ran, but ${failed === 1 ? "1 partner link" : `${num(failed)} partner links`} failed. See Federation above.` : "Synced with partners.";
+  }));
+
+// The version, whether there's a newer one and how to update, and whether
+// the server can restart itself (only where a service manager starts it
+// again; elsewhere the button is off and says how).
+let upkeep = null;
+function showUpkeep(u) {
+  upkeep = u;
+  const up = u.update || {};
+  const parts = [`This server runs Blastfurnace ${u.version}.`];
+  if (up.newer) parts.push(`Version ${up.latest} is out. To update:`);
+  else if (up.latest) parts.push(`That's the latest (looked ${ago(up.checked_at)}).`);
+  else if (!up.check_on) parts.push("It doesn't look for new versions by itself (see Look for new versions in Settings).");
+  if (!u.restart?.possible) parts.push(`Restarting from here is off, because nothing would start the server again. Restart it where it runs: ${u.restart?.by_hand || ""}.`);
+  $("upkeep-text").textContent = parts.join(" ");
+  const steps = up.newer ? up.steps || [] : [];
+  $("update-steps").replaceChildren(...steps.map((t) => el("li", {}, el("code", {}, t))),
+    ...(up.url ? [el("li", {}, el("a", { href: up.url, rel: "noopener noreferrer", target: "_blank" }, "What's new in this release"))] : []));
+  $("update-steps").hidden = !steps.length;
+  $("restart").disabled = !u.restart?.possible;
+}
+
+$("update-check").addEventListener("click", (e) => act(e.target, "Look for a new version?",
+  "The server asks GitHub for the latest Blastfurnace release. Nothing about this server is sent.", "Check", async () => {
+    const u = await api("POST", "/v1/admin/update/check");
+    showUpkeep(u);
+    return u.update.newer ? `Version ${u.update.latest} is out. The steps are under Version and restart.` : `This is the latest version (${u.version}).`;
+  }));
+
+$("restart").addEventListener("click", (e) => act(e.target, "Restart the server?",
+  `Everyone is disconnected for a few seconds while ${upkeep?.restart?.by || "the service manager"} starts it again. Settings that wait for a restart take effect. Nothing is lost.`, "Restart", async () => {
+    await api("POST", "/v1/admin/restart", { confirm: true });
+    return "Restarting. This page reconnects by itself.";
   }));
 
 function showKeys(keys) {
@@ -627,6 +661,22 @@ function settingForm(f) {
   const words = (v) => (f.kind === "secret" ? "a new value" : v === true ? "on" : v === false ? "off" : v == null || v === "" ? "empty"
     : `“${f.options?.find((o) => o.value === v)?.label ?? v}”`);
   const save = el("button", { class: "quiet", disabled: true, "aria-label": `Save ${f.label}` }, "Save");
+  const atDefault = JSON.stringify(f.value ?? "") === JSON.stringify(f.default ?? "");
+  const reset = atDefault || f.flag || !("default" in f) ? null : el("button", { type: "button", class: "quiet", "aria-label": `Restore the default of ${f.label}` }, "Restore default");
+  reset?.addEventListener("click", () => act(reset, `Put “${f.label}” back to its default?`,
+    `From ${words(f.value)} to ${words(f.default)}.${f.restart ? " It takes effect when the server next starts." : ""}`, "Restore", async () => {
+      let r;
+      try {
+        r = await api("POST", "/v1/admin/settings/restore", { keys: [f.key] });
+      } catch (err) {
+        if (err.code !== "confirm_needed") throw err;
+        const why = (err.warnings || []).map((w) => w.why).join(" ");
+        if (!(await ask("Are you sure?", why, "Restore anyway"))) return "Not changed.";
+        r = await api("POST", "/v1/admin/settings/restore", { keys: [f.key], confirm: true });
+      }
+      showSettings((await api("GET", "/v1/admin/settings")).settings);
+      return `“${f.label}” is back to its default.${r.restart_needed ? " Restart the server to use it." : ""}`;
+    }));
   input.addEventListener("input", () => { save.disabled = read() === (f.value ?? (f.kind === "number" ? null : "")); });
   return el("form", {
     onsubmit: (e) => {
@@ -639,7 +689,7 @@ function settingForm(f) {
         return `Changed “${f.label}”.${r.restart_needed ? " Restart the server to use it." : ""}`;
       });
     },
-  }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
+  }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save, reset), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
 }
 
 // --- start ---------------------------------------------------------------------------------------

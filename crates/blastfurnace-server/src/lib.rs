@@ -109,6 +109,7 @@ pub mod tongs;
 pub mod tools;
 pub mod tuyeres;
 pub mod unfurl;
+pub mod upkeep;
 pub mod voice;
 pub mod web;
 pub mod weld;
@@ -545,6 +546,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(passkey::routes())
         .merge(quotas::routes())
         .merge(dashboard::routes())
+        .merge(upkeep::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
         .merge(sso::routes())
@@ -632,6 +634,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("admin.keys", 1),
     ("admin.logs", 1),
     ("admin.settings", 1),
+    ("admin.upkeep", 1),
     ("agent_transcripts", 1),
     ("agents.outside", 1),
     ("agents.secret_requests", 1),
@@ -2411,7 +2414,10 @@ pub(crate) type Stop = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 
 
 fn on_ctrl_c() -> Stop {
     Box::pin(async {
-        let _ = tokio::signal::ctrl_c().await;
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = upkeep::stopping() => {}
+        }
     })
 }
 
@@ -2463,6 +2469,7 @@ pub async fn serve_staged(
     mail::spawn(srv.clone());
     desk::sla::spawn(srv.clone());
     dashboard::spawn(srv.clone());
+    upkeep::spawn(srv.clone());
     for (l, tls) in now.iter().chain(&stand_in) {
         if let (None, Ok(a)) = (tls, l.local_addr()) {
             let ip = if a.ip().is_unspecified() {
@@ -2498,6 +2505,7 @@ pub async fn serve_staged(
                 tokio::select! {
                     _ = s.setup_finished() => {}
                     _ = tokio::signal::ctrl_c() => {}
+                    _ = upkeep::stopping() => {}
                 }
             });
             if let Err(e) = serve_one(app, l, tls, stop).await {
@@ -2511,6 +2519,10 @@ pub async fn serve_staged(
             tokio::select! {
                 _ = s.setup_finished() => {}
                 _ = tokio::signal::ctrl_c() => {
+                    let _ = tx.send(Ok(()));
+                    return;
+                }
+                _ = upkeep::stopping() => {
                     let _ = tx.send(Ok(()));
                     return;
                 }
@@ -2530,7 +2542,13 @@ pub async fn serve_staged(
         });
     }
     drop(tx);
-    rx.recv().await.unwrap_or(Ok(()))
+    let r = rx.recv().await.unwrap_or(Ok(()));
+    if upkeep::restarting() {
+        // An admin asked for a restart: the service manager starts it again.
+        crate::report!("restart: stopped; starting again");
+        std::process::exit(upkeep::RESTART_STATUS);
+    }
+    r
 }
 
 /// Serves one listener until `stop`.

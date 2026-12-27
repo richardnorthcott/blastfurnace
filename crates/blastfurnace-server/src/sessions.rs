@@ -620,6 +620,9 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("PUT", "/v1/admin/directory", true),
     ("PUT", "/v1/admin/firewall", true),
     ("PUT", "/v1/admin/anchor", true),
+    ("POST", "/v1/admin/settings/restore", true),
+    // Stopping the server, for its service manager to start it again.
+    ("POST", "/v1/admin/restart", true),
     // Secrets the server holds for others: AI keys, mail, channel bots.
     ("PUT", "/v1/admin/ai", true),
     ("PUT", "/v1/admin/mail", true),

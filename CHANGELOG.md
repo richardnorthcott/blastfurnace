@@ -7,6 +7,28 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Restart, defaults and new versions from the admin page** (feature
+  `admin.upkeep`): a Restart Server button, only where a service manager
+  starts the server again (Homebrew's service, or `BLASTFURNACE_SUPERVISOR`;
+  elsewhere it says how to restart by hand); Restore default beside each
+  setting, which asks again where the default may cut off how you reach
+  the server; and, with the new `update_check` setting (off by default), a
+  notice when a newer Blastfurnace is out, with the steps for this install.
+  Settings now say their `default`. Routes and actions:
+  [docs/protocol/admin.md](docs/protocol/admin.md#restart-defaults-and-new-versions-adminupkeep).
+- **An app for newcomers on invite pages**: the settings "App for
+  newcomers" and "Where to get it" (`newcomer_app_name`, `newcomer_app_url`)
+  make the page an invite or community link opens suggest that app to
+  people who have none yet. The page no longer tells everyone to install
+  Blastfurnace; it offers the app, opening the link in an app that's
+  installed, and the command line.
+
+### Fixed
+- Signing out and quickly back in could leave a device signed out: a late
+  "signed out" answer to a request made with the old session deleted the
+  new one. Now only the session it was about is forgotten.
+
 ## [1.0.3] - 2026-12-27
 
 ### Added

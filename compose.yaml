@@ -38,6 +38,9 @@ services:
     # trying it out. For real use add compose.secrets.yaml, which keeps the
     # key out of it.
     restart: unless-stopped
+    environment:
+      # Docker starts it again, so the admin page may restart it.
+      BLASTFURNACE_SUPERVISOR: docker
 
 volumes:
   furnace-data:

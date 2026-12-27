@@ -213,6 +213,12 @@ blastfurnace invite list
 blastfurnace invite revoke iv_…
 ```
 
+The page an invite link opens offers to open it in an app that's
+installed, and the command line. To suggest the app your team uses to
+people who have none yet, set "App for newcomers" and "Where to get it"
+in the server's settings (`newcomer_app_name`, `newcomer_app_url`, an
+https address).
+
 Who may register without an invite (nobody, until you say so): addresses at
 your own mail domains, and people in a Git organization or with write
 access to a repository.
@@ -659,6 +665,26 @@ be reachable by everyone:
   session tokens would travel in the clear.
 - Turn the page off with the setting "Dashboard page" (`dashboard_page`)
   if you don't use it. Apps still read the numbers through the API.
+
+**Restarting and updating.** Under Version and restart, the page shows the
+version, and, if you turn on "Look for new versions" (`update_check`; it
+asks GitHub once a day and sends nothing about the server), when a newer
+one is out and the steps to update this install. The server never updates
+itself. Restart Server works where something starts the server again:
+Homebrew's service (`brew services start blastfurnace`) does, and so do
+the Docker Compose file and a systemd unit with `Restart=always` once you
+tell the server so with `BLASTFURNACE_SUPERVISOR`:
+
+```ini
+[Service]
+Restart=always
+Environment=BLASTFURNACE_SUPERVISOR=systemd
+```
+
+Anywhere else the button is off and the page says how to restart by hand.
+Each setting has Restore default; where the default could cut off the way
+you reach the server (the public address or HTTPS address you're using,
+Tailscale) or sign people out, it asks again first.
 
 ### Meeting notes
 

@@ -87,7 +87,9 @@ impl Client {
                         .body(reqwest::blocking::Body::sized(g.take(left), left))
                         .timeout(Duration::from_secs(3600)),
                 );
-                let last = self.on_signed_out(r).map_err(|e| fail(&id, e))?;
+                let last = self
+                    .on_signed_out(&sess.token, r)
+                    .map_err(|e| fail(&id, e))?;
                 ensure!(
                     last["size"].as_u64() == Some(total),
                     "the server didn't take the whole file"
@@ -117,7 +119,9 @@ impl Client {
                     .body(buf[..n].to_vec())
                     .timeout(Duration::from_secs(120)),
             );
-            let last = self.on_signed_out(r).map_err(|e| fail(&id, e))?;
+            let last = self
+                .on_signed_out(&sess.token, r)
+                .map_err(|e| fail(&id, e))?;
             id = last["upload"].as_str().map(str::to_string);
             ensure!(id.is_some(), "the server didn't take the upload");
             stream = last["stream"].as_bool().unwrap_or(false);
@@ -274,12 +278,15 @@ impl Client {
                 .as_str()
                 .unwrap_or("the server refused")
                 .to_string();
-            return self.on_signed_out(Err(match status.as_u16() {
-                401 => anyhow!("signed_out: {}", msg.trim_start_matches("unauthorized: ")),
-                404 => anyhow!("not found: no such file"),
-                416 => anyhow!("invalid: that range is outside the file"),
-                _ => anyhow!("{msg}"),
-            }));
+            return self.on_signed_out(
+                &sess.token,
+                Err(match status.as_u16() {
+                    401 => anyhow!("signed_out: {}", msg.trim_start_matches("unauthorized: ")),
+                    404 => anyhow!("not found: no such file"),
+                    416 => anyhow!("invalid: that range is outside the file"),
+                    _ => anyhow!("{msg}"),
+                }),
+            );
         }
         let header = |k: &str| {
             resp.headers()

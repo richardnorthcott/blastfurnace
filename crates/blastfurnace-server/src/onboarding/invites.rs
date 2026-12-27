@@ -915,6 +915,7 @@ pub fn info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Op
     v["name"] = json!(srv.config.name);
     v["server"] = json!(base);
     v["app_link"] = json!(links(base, code).1);
+    v["get_app"] = crate::admin::newcomer_app(s);
     Ok(Some(v))
 }
 
@@ -936,10 +937,28 @@ pub fn page_body(v: &Value) -> String {
         format!("You'll be added to {}.", names.join(", "))
     };
     format!(
-        "<h1>Join {}</h1><p>{from}{spaces}</p><p><a class=button href=\"{}\">Open in Blastfurnace</a></p>\
-         <p>Or install Blastfurnace and run <code>blastfurnace join</code> with this page's address.</p>",
+        "<h1>Join {}</h1><p>{from}{spaces}</p>{}",
         esc(v["name"].as_str().unwrap_or("")),
+        ways_in(v, "blastfurnace join <this page's address>"),
+    )
+}
+
+/// How to take up a link: open it in an app that's installed; get the app
+/// an admin suggests for newcomers; or the command line.
+pub fn ways_in(v: &Value, command: &str) -> String {
+    let get = match (v["get_app"]["name"].as_str(), v["get_app"]["url"].as_str()) {
+        (Some(n), Some(u)) if u.starts_with("https://") => format!(
+            "<p>New here? <a class=button href=\"{}\">Get {}</a>, then open this link again. It makes your account with it.</p>",
+            esc(u),
+            esc(n)
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "{get}<p><a class=button href=\"{}\">Open in your app</a></p>\
+         <p>Or, with the command line client: <code>{}</code></p>",
         esc(v["app_link"].as_str().unwrap_or("")),
+        esc(command),
     )
 }
 
@@ -1046,4 +1065,28 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/invites/accept", post(r_accept))
         .route("/v1/invites/{id}", delete(r_revoke))
         .route("/v1/invites/stop/{token}", get(r_stop_page).post(r_stop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_suggests_the_app_an_admin_named() {
+        let mut v = json!({"name": "Studio", "app_link": "blastfurnace://join?server=x&code=y",
+                           "from": {"name": "Aiko"}, "spaces": [{"name": "Design"}]});
+        let plain = page_body(&v);
+        assert!(plain.contains("Open in your app"));
+        assert!(!plain.contains("New here?"));
+        v["get_app"] = json!({"name": "Smithy <b>", "url": "https://apps.example/smithy?a=1&b=2"});
+        let page = page_body(&v);
+        assert!(page.contains("Get Smithy &lt;b&gt;"), "{page}");
+        assert!(
+            page.contains("https://apps.example/smithy?a=1&amp;b=2"),
+            "{page}"
+        );
+        // Only https.
+        v["get_app"]["url"] = json!("javascript:alert(1)");
+        assert!(!page_body(&v).contains("New here?"));
+    }
 }

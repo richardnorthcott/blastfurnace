@@ -568,7 +568,11 @@ pub const ACTIONS: &[Action] = &[
     ("admin_health", "Server admins: the server's health, {status: ok|warning|error, checks: [{id, label, value, status: ok|warning|error|off, detail?}]}", &[Cap::ManageAdministrators]),
     ("admin_dashboard", "{history?: false}: the server's state in one document, to draw a dashboard from: {state: ok|warn|critical, alerts: [{level, code, message, link}], server, storage, network, counts, events, runs, queues, connectors, federation, ai, audit, problems, history: {step_ms, samples}} (server admins); null is what the server can't measure; history: false leaves the week of samples out", &[Cap::ManageAdministrators]),
     ("dashboard_link", "{embed?}: a link that opens the server's dashboard page read-only in a web view or browser, without signing in: works once, for a minute -> {url, path, expires_in, read_only}; embed: true hides the page's own header (server admins)", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
-    ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, options?: [{value, label}], help?, restart}]}", &[Cap::ManageAdministrators]),
+    ("admin_settings", "Server admins: every server setting, {settings: [{key, label, group, kind: bool|text|number|choice|secret, value, default, options?: [{value, label}], help?, restart}]}", &[Cap::ManageAdministrators]),
+    ("settings_restore", "{keys: [key], confirm?}: put server settings back to their defaults (server admins; a fresh password). Where that may cut off how you reach the server or sign people out, it's refused with code confirm_needed and warnings [{key, why}] until confirm: true -> {restart_needed, warnings}", &[Cap::ManageAdministrators]),
+    ("server_upkeep", "Server admins: the server's version, whether it can restart itself and why not, and what's known of newer versions with the steps to update this install -> {version, install: homebrew|docker|syrup|systemd|other, restart: {possible, by?, why?, by_hand?}, update: {check_on, checked_at, latest, newer, url, steps}}", &[Cap::ManageAdministrators]),
+    ("server_update_check", "Server admins: ask GitHub for the latest Blastfurnace release now (nothing about the server is sent) -> as server_upkeep", &[Cap::ManageAdministrators]),
+    ("server_restart", "{confirm: true}: restart the server (server admins, in person, with a fresh password; audited). Only where a service manager starts it again (Homebrew's service, or BLASTFURNACE_SUPERVISOR); otherwise refused, saying how to restart it by hand -> {ok, by}", &[Cap::ManageAdministrators]),
     ("quotas", "{subject?}: resource budgets (feature quotas): the server's defaults, and for subject (an account, agent or integration id; yours by default; others' for server admins) its limits, its own settings and what it uses -> {defaults, set, limits, used}", &[Cap::ReadMessages]),
     ("quota_set", "{subject, key, value}: give one account, agent or integration its own budget (server admins); value null goes back to the default, 0 is no cap. Keys: writes_per_minute, agent_writes_per_minute, integration_writes_per_minute, storage_gb, agent_runs_per_day, agent_run_minutes_per_day", &[Cap::ManageAdministrators]),
     ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start", &[Cap::ManageAdministrators]),
@@ -4049,6 +4053,24 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 v["url"] = json!(format!("{}{p}", sess.server.trim_end_matches('/')));
             }
             Ok(v)
+        }
+        "settings_restore" => {
+            let sess = c.require_session()?;
+            let keys = r.get("keys").filter(|v| v.is_array()).cloned().context("invalid: keys is [key]")?;
+            c.post(&sess, "/v1/admin/settings/restore", &json!({"keys": keys, "confirm": r["confirm"] == true}))
+        }
+        "server_upkeep" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/admin/upkeep", std::time::Duration::from_secs(30))
+        }
+        "server_update_check" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/admin/update/check", &json!({}))
+        }
+        "server_restart" => {
+            let sess = c.require_session()?;
+            ensure!(r["confirm"] == true, "invalid: send confirm: true to restart the server");
+            c.post(&sess, "/v1/admin/restart", &json!({"confirm": true}))
         }
         "set_admin_settings" => {
             let sess = c.require_session()?;

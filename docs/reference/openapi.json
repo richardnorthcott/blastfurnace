@@ -5615,6 +5615,31 @@
         ],
         "type": "object"
       },
+      "upkeep.ConfirmB": {
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "upkeep.RestoreB": {
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
       "voice.JoinB": {
         "properties": {
           "as": {
@@ -6021,7 +6046,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 728 operations on 580 paths. Of 334 request bodies, 200 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 458 of 651 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 732 operations on 584 paths. Of 336 request bodies, 202 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 459 of 654 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -10181,6 +10206,60 @@
         "x-blastfurnace-handler": "quotas::put"
       }
     },
+    "/v1/admin/restart": {
+      "post": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "post_v1_admin_restart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/upkeep.ConfirmB"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "by": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "upkeep"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "upkeep::restart_route"
+      }
+    },
     "/v1/admin/scim/tokens": {
       "get": {
         "externalDocs": {
@@ -10514,6 +10593,46 @@
         "x-blastfurnace-handler": "admin::set_settings_route"
       }
     },
+    "/v1/admin/settings/restore": {
+      "post": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "post_v1_admin_settings_restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/upkeep.RestoreB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "upkeep"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "upkeep::restore_route"
+      }
+    },
     "/v1/admin/signup": {
       "get": {
         "externalDocs": {
@@ -10686,6 +10805,82 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "sso::r_admin_put"
+      }
+    },
+    "/v1/admin/update/check": {
+      "post": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "post_v1_admin_update_check",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "upkeep"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "upkeep::check_route"
+      }
+    },
+    "/v1/admin/upkeep": {
+      "get": {
+        "externalDocs": {
+          "description": "Running the server from an app (admin.*)",
+          "url": "../protocol/admin.md#running-the-server-from-an-app-admin"
+        },
+        "operationId": "get_v1_admin_upkeep",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "upkeep"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "upkeep::state_route"
       }
     },
     "/v1/admin/voice": {
@@ -43810,6 +44005,9 @@
     },
     {
       "name": "unfurl"
+    },
+    {
+      "name": "upkeep"
     },
     {
       "name": "voice"

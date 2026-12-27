@@ -91,6 +91,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("admin.keys", 1),
     ("admin.logs", 1),
     ("admin.settings", 1),
+    ("admin.upkeep", 1),
     ("agent_transcripts", 1),
     ("agents.outside", 1),
     ("agents.secret_requests", 1),
@@ -832,6 +833,8 @@ mod tests_terminals;
 mod tests_time;
 #[cfg(test)]
 mod tests_upgrade_050;
+#[cfg(test)]
+mod tests_upkeep;
 #[cfg(test)]
 mod tests_voice;
 #[cfg(test)]

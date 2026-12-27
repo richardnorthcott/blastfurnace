@@ -2457,7 +2457,14 @@ async fn r_join_page(
     let c2 = code.clone();
     let base = crate::reach::base_for(&srv, &h, &uri);
     let b2 = base.clone();
-    let r = blocking(move || s2.with_store(|s| link_info(&s2, s, &b2, &c2))).await;
+    let r = blocking(move || {
+        s2.with_store(|s| {
+            let mut v = link_info(&s2, s, &b2, &c2)?;
+            v["get_app"] = crate::admin::newcomer_app(s);
+            Ok(v)
+        })
+    })
+    .await;
     let status = match &r {
         Ok(_) => StatusCode::OK,
         Err(e) => e.0,
@@ -2475,11 +2482,10 @@ async fn r_join_page(
                 .as_str()
                 .map(|m| format!("<p class=moved>This community has moved to {}.</p>", esc(m)))
                 .unwrap_or_default();
+            let mut ways = v.clone();
+            ways["app_link"] = json!(app_link);
             format!(
-                "<h1>{}</h1><p>{}</p>{moved}<p>{} members · you join as a {}</p>{}\
-                 <p><a class=button href=\"{}\">Open in Blastfurnace</a></p>\
-                 <p>Or install Blastfurnace and run <code>blastfurnace join {}</code>. \
-                 No account yet? The app makes one with this link.</p>",
+                "<h1>{}</h1><p>{}</p>{moved}<p>{} members · you join as a {}</p>{}{}",
                 esc(v["name"].as_str().unwrap_or("")),
                 esc(v["description"]
                     .as_str()
@@ -2495,8 +2501,10 @@ async fn r_join_page(
                 } else {
                     String::new()
                 },
-                esc(&app_link),
-                esc(&join_url(&srv, &code)),
+                crate::onboarding::invites::ways_in(
+                    &ways,
+                    &format!("blastfurnace join {}", join_url(&srv, &code))
+                ),
             )
         }
         Err(e) => format!("<h1>Can't join</h1><p>{}</p>", esc(&e.1)),
