@@ -470,6 +470,96 @@ Notes:
   `permission_timeout_secs` (600) with no answer.
 - `acp_agents local=true` shows what the worker would offer.
 
+#### Scion crews
+
+[Scion](https://googlecloudplatform.github.io/scion/overview/) is Google's
+open-source platform for teams of coding agents (Claude Code, Codex, Gemini
+and others), each in a container, on your machine or on servers. A Scion
+project can be an Apprentice: mention it, and the run starts one Scion
+agent, the lead, which may start others. Each is a step on the run. The
+lead's questions and its answer come to the post, and pausing or stopping
+the run does the same to every agent it started.
+
+1. In Scion, set the project up and check that `scion start` works in it.
+   Then make an access token for that project:
+
+   ```bash
+   scion hub token create --project osaka --name blastfurnace --expires 90d --scopes \
+   project:read,agent:create,agent:read,agent:list,agent:message,agent:lifecycle,inbox:read,template:read,template:list,harness_config:read,harness_config:list,skill:read,skill:list
+   ```
+
+2. Add the project to `acp.json`:
+
+   ```json
+   {"agents": [
+     {"name": "crew", "title": "Osaka crew", "handles": ["crew"],
+      "scion": {"hub": "https://scion.example.com", "harness": "claude"}}
+   ]}
+   ```
+
+   `project` (an id or slug) is needed only with a token for more than one.
+   `template` and `harness` choose what the lead starts from, `model` beside
+   `scion` its model. `http://` works only for a hub on the same machine or
+   on Tailscale.
+
+3. Run the worker with the token in its environment:
+
+   ```bash
+   SCION_HUB_TOKEN=scion_pat_… blastfurnace worker name="Scion box" acp=crew
+   ```
+
+   `"token_env"` names another variable. The token goes to the hub only,
+   never to an agent or a post.
+
+Good to know:
+
+- **What Scion's agents may do is set in Scion.** They don't ask before
+  they use a tool, and this node can't check their containers. Each run says
+  so. A policy with no network, or one that asks for a virtual machine,
+  refuses the run, and a crew can't work on a lent AI.
+- The ask and its thread go to Scion, where the project's other members can
+  read them. The team's memory notes and skills don't.
+- The agents work in the Scion project's own workspace. `repos` and working
+  copies don't apply, so there is no patch on the post: have the project's
+  template push a branch or open a pull request.
+- When a run ends, its agents are suspended, not deleted, so you can look
+  at them or carry on in Scion (`scion list`, `scion delete`). Stopping a
+  run stops them.
+- If the worker itself goes away in the middle of a run, the agents go on
+  in Scion until you stop them there.
+- Scion is before its 1.0 and may change. This was checked with its source
+  of 26 December 2026 (`ddc7dc85`), on Docker with Claude Code.
+
+**Scion's agents can read and post here too**, whoever started them. As an
+admin of the space, connect them as an outside agent and keep the `token`
+it shows once as a secret in Scion:
+
+```bash
+blastfurnace outside_agent_add space=s_… name="Scion" platform=mcp
+printf %s "bfapp_…" | scion hub secret set --project SMITHY_TOKEN -
+```
+
+Then name the server in the template they start from
+(`.scion/templates/<name>/scion-agent.yaml`) and run
+`scion templates sync <name>`:
+
+```yaml
+schema_version: "1"
+default_harness_config: claude
+secrets:
+  - key: SMITHY_TOKEN
+mcp_servers:
+  smithy:
+    transport: streamable-http
+    scope: global
+    url: https://your-server.example/mcp
+    headers:
+      Authorization: "Bearer ${SMITHY_TOKEN}"
+```
+
+They act as that one agent, in that space, and may read and post like any
+connected agent.
+
 #### A working copy for each run
 
 When the checkout is a Git repository, each run works in its own copy, on

@@ -379,6 +379,9 @@ pub fn minimum(settings: &Settings, policy: &Policy) -> Level {
 /// Its level is `none`, and it meets every minimum.
 pub const NO_PROGRAMS: &str = "no_programs";
 
+/// The backend of a run whose agents Scion runs in containers of its own.
+pub const SCION: &str = "scion";
+
 /// Which of a node's offers a run would get, or why it can't run there.
 pub fn choose_offer(
     offers: &[Offer],
@@ -423,7 +426,7 @@ pub fn choose_offer(
 pub fn can_be_offline(backend: &str) -> bool {
     !matches!(
         backend,
-        "none" | "account" | "container" | "boat" | NO_PROGRAMS
+        "none" | "account" | "container" | "boat" | NO_PROGRAMS | SCION
     )
 }
 
@@ -469,6 +472,18 @@ pub fn standing_gaps(backend: &str, f: &SandboxFacts) -> Vec<Gap> {
             "this node says it runs no programs; it signs that, and nobody else checks it",
             "the thread goes to its AI and the answer is posted",
         )),
+        SCION => {
+            v.push(Gap::because(
+                "Scion keeps its agents in containers; this node can't check how",
+                "they run on Scion's machines, with Scion's settings",
+            ));
+            v.push(Gap::new(
+                "the ask and its thread go to Scion, where the project's members can read them",
+            ));
+            v.push(Gap::new(
+                "its agents don't ask before they use a tool, and get their credentials from Scion",
+            ));
+        }
         "none" => v.push(Gap::new(
             "no isolation: the agent can do anything this node's account can (an admin allowed none)",
         )),
@@ -717,7 +732,13 @@ impl Enforced {
         };
         let mut e = Self::new(level, backend, &network);
         let own = matches!(backend, "sandbox-exec" | "bubblewrap");
-        if level != Level::None {
+        if backend == SCION {
+            // Nothing of this node's.
+            e.files = Files {
+                read: Some(vec![]),
+                write: Some(vec![]),
+            };
+        } else if level != Level::None {
             let all = || vec![".".to_string()];
             e.files = Files {
                 read: Some(if own { p.read_paths() } else { all() }),

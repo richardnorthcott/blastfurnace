@@ -161,6 +161,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   [t3os](https://github.com/pingdotgg/t3os) PC, or another Linux PC, a node
   that offers its Claude Code and Codex after every restart
   ([RUNNING.md](RUNNING.md#a-t3os-pc-as-an-agent-machine)).
+- **Scion crews.** A project of Google's Scion (teams of coding agents in
+  containers) can be an Apprentice: its agents show as steps, ask and
+  answer on the post, and stop with the run. They can read and post through
+  `/mcp` too.
 - **Workflows.** When something happens in a space (a post, comment,
   reaction, task done, list item, schedule, a signed webhook, by hand, a
   Bellows nudge, a reminder coming due, a Bellows level changing, or a

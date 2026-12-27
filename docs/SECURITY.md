@@ -964,6 +964,25 @@ the node keeps it to the run:
   or refused (see Agent isolation below). Only an admin's explicit
   `allow_none` lets a run go without, and such runs show a warning.
 
+### Scion crews
+
+A `scion` agent starts nothing on the node: the node calls the Scion hub
+named in `acp.json`, and Scion runs the agents in its own containers.
+
+- The hub's access token comes from the worker's environment and goes to
+  that hub only, over HTTPS (HTTP only to this machine or a Tailscale
+  address), and never through a redirect. It isn't given to agents.
+- The node can't check Scion's containers, their network or their
+  credentials, and Scion's agents don't ask before they use a tool. Every
+  run records that (backend `scion`, network open). A policy that needs no
+  network or a stronger level refuses the run, as does a lent AI.
+- The project's members can read what its agents are told, so the prompt
+  holds the ask and its thread, but no memory notes, skills or machines.
+- Only messages the run's own lead sent are taken as its words. They pass
+  the secret firewall like any answer.
+- Stopping a run stops the lead first, then every agent that descends from
+  it, and the post names any that couldn't be stopped.
+
 ## Secrets agents ask for
 
 `agents.secret_requests`

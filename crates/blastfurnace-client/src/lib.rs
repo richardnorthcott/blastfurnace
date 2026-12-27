@@ -823,6 +823,8 @@ mod tests_routing;
 #[cfg(test)]
 mod tests_sandboxes;
 #[cfg(test)]
+mod tests_scion;
+#[cfg(test)]
 mod tests_secrets;
 #[cfg(test)]
 mod tests_security;

@@ -695,6 +695,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `options` | Other session options to set, by id or category: `{"effort": "high"}` |
 | `spend` | `true` adds the cost the agent reports (ACP `usage_update`) to Spend when a run ends. Off by default: on a flat plan that cost isn't what anyone pays. Never for a lent AI's run |
 | `registry` | An ACP registry id: `npx` and `uvx` entries give command and args (`npx -y <package> …`), any entry its `env` and name; a `binary` entry needs `command` (where it's installed) and gives args |
+| `scion` | The agent is a project of [Scion](https://github.com/GoogleCloudPlatform/scion) instead of a program here: `{hub, project?, template?, harness?, token_env?}`. Goes with `name`, `title`, `handles` and `model` only. See [RUNNING.md](../RUNNING.md#scion-crews). |
 | `registry` (top) | A local copy of the ACP registry's `registry.json`; never fetched |
 | `repos` | The checkout runs in a space work from, by space id (not its name, which anyone can give a space of theirs); each run gets a copy of its own, like `cwd`. Else a private folder per run, sealed into the encrypted log and shredded afterwards |
 | `permissions` | `allow`, `ask` or `deny` by ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`); `default` for the rest. Unnamed `read`, `search` and `think` are allowed; the rest ask |

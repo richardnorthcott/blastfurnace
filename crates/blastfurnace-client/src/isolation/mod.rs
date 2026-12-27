@@ -32,6 +32,7 @@ pub mod proxy;
 pub mod windows;
 
 use anyhow::{bail, Context, Result};
+use blastfurnace_proto::policy::SCION;
 pub use blastfurnace_proto::policy::{
     minimum, offer_gaps, Enforced, Files, Gap, Level, Limits, Network, NetworkKind, Offer, Policy,
     Settings,
@@ -120,6 +121,41 @@ impl Backend for NoIsolation {
         Ok(Prepared {
             prefix: vec![],
             enforced: Enforced::expected(Level::None, "none", &plan.policy),
+            files: vec![],
+        })
+    }
+}
+
+/// Agents that Scion runs in containers of its own, here or elsewhere
+/// (`crate::acp::scion`): this node wraps nothing and says so.
+struct Scion;
+
+impl Backend for Scion {
+    fn level(&self) -> Level {
+        Level::Container
+    }
+    fn name(&self) -> &'static str {
+        SCION
+    }
+    fn offer(&self) -> Offer {
+        Offer {
+            level: Level::Container,
+            backend: SCION.into(),
+            ready: true,
+            reason: None,
+            gaps: offer_gaps(SCION),
+        }
+    }
+    fn can_be_offline(&self) -> bool {
+        false
+    }
+    fn can_hold_to_proxy(&self) -> bool {
+        false
+    }
+    fn prepare(&self, plan: &Plan, _scratch: &Path, _proxy: Option<u16>) -> Result<Prepared> {
+        Ok(Prepared {
+            prefix: vec![],
+            enforced: Enforced::expected(Level::Container, SCION, &plan.policy),
             files: vec![],
         })
     }
@@ -533,6 +569,17 @@ pub fn ready(
     space: &str,
     own_env: &[String],
 ) -> Result<std::result::Result<Ready, String>> {
+    ready_for(c, run, space, own_env, false)
+}
+
+/// [`ready`], for a run whose agents Scion runs when `scion` is set.
+pub(crate) fn ready_for(
+    c: &crate::Client,
+    run: &serde_json::Value,
+    space: &str,
+    own_env: &[String],
+    scion: bool,
+) -> Result<std::result::Result<Ready, String>> {
     // A server without the feature has no limits to give: the strict
     // default. One that has it must answer, or the run is refused: a limit
     // that couldn't be read is never taken for no limit.
@@ -579,6 +626,12 @@ pub fn ready(
         settings.default = Some(Level::None);
     }
     let mut all = backends();
+    if scion {
+        // Scion gives its agents their credentials; this node none.
+        policy.credentials = Some(vec![]);
+        withheld.clear();
+        all = vec![Box::new(Scion)];
+    }
     let name = match choose(&all, &settings, &policy) {
         Ok(b) => b.name(),
         Err(why) => return Ok(Err(why)),
@@ -637,7 +690,7 @@ impl Ready {
             loopback: self.loopback,
         };
         let mut w = Wrapper::new(self.backend.as_ref(), &plan, &|k| std::env::var(k).ok())?;
-        if self.backend.level() > Level::None {
+        if self.backend.level() > Level::None && self.backend.name() != SCION {
             w.enforced.gaps.push(Gap::because(
                 "the agent can't call blastfurnace itself",
                 "the node's own folder and key stay outside the sandbox",
@@ -784,7 +837,10 @@ impl Wrapper {
         let op = blastfurnace_proto::Op::RunSandbox {
             run: run_id.into(),
             sandbox: sandbox_id(run_id),
-            name: format!("This node ({})", self.enforced.isolation.backend),
+            name: match self.enforced.isolation.backend.as_str() {
+                SCION => "Scion".into(),
+                b => format!("This node ({b})"),
+            },
             local: true,
             state: state.into(),
             ends_at: None,

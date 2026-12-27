@@ -7,6 +7,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Scion crews as Apprentices**: `scion` in `acp.json` hands an
+  Apprentice's runs to a project of [Scion](https://github.com/GoogleCloudPlatform/scion),
+  Google's open-source platform for teams of coding agents in containers.
+  A run starts one Scion agent, which may start more; each is a step on the
+  run, questions and answers go through the post, and pausing or stopping
+  the run reaches all of them. Runs show the isolation backend `scion`,
+  with what this node can't check there, and are refused where the policy
+  allows no network. Scion's agents can also read and post through the
+  server's `/mcp`. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
+
 ### Fixed
 - A wrong current password in Change Password no longer signs the device
   out: the server now answers 403, not 401, which apps read as a lost

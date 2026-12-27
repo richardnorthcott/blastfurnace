@@ -191,20 +191,6 @@ fn control(c: &Client, run: &str) -> Control {
     }
 }
 
-/// Signals the agent's whole process group.
-fn signal(pid: u32, sig: &str) {
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args([&format!("-{sig}"), "--", &format!("-{pid}")])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-    #[cfg(not(unix))]
-    let _ = (pid, sig);
-}
-
 fn cut(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -297,10 +283,14 @@ pub fn work_lent(
     let result = (|| -> Result<(Driver<'_>, Option<Value>)> {
         // Kept apart as the server's setting and the agent's policy say,
         // or refused (feature `isolation`).
-        let mut ready = match crate::isolation::ready(c, run, &space, &agent.env)? {
-            Ok(w) => w,
-            Err(why) => anyhow::bail!("refused: {why}"),
-        };
+        if agent.scion.is_some() && lent_terms.is_some() {
+            bail!("refused: a Scion crew can't work on a lent AI's terms: Scion's agents don't ask before they use a tool");
+        }
+        let mut ready =
+            match crate::isolation::ready_for(c, run, &space, &agent.env, agent.scion.is_some())? {
+                Ok(w) => w,
+                Err(why) => anyhow::bail!("refused: {why}"),
+            };
         ready.loopback = agent.loopback;
         let copy = match private {
             true => None,
@@ -375,20 +365,22 @@ pub fn work_lent(
             iso.with_env(&env);
             env = iso.env.clone();
         }
-        let asks = Desk::open(
-            c,
-            run,
-            &space,
-            &iso.home,
-            env.iter().map(|(k, _)| k.clone()).collect(),
-            iso.enforced.isolation.backend == "account",
-        );
-        if let (Some(var), Some(note)) = (asks.var(), asks.note()) {
+        let asks = agent.scion.is_none().then(|| {
+            Desk::open(
+                c,
+                run,
+                &space,
+                &iso.home,
+                env.iter().map(|(k, _)| k.clone()).collect(),
+                iso.enforced.isolation.backend == "account",
+            )
+        });
+        if let Some((var, note)) = asks.as_ref().and_then(|a| a.var().zip(a.note())) {
             prompt = format!("{note}\n{prompt}");
             iso.with_env(std::slice::from_ref(&var));
             env.push(var);
         }
-        *desk.borrow_mut() = Some(asks);
+        *desk.borrow_mut() = asks;
         let limit = match (limit, iso.enforced.limits.max_minutes) {
             (Some(s), Some(m)) => Some(s.min(m as u64 * 60)),
             (s, m) => s.or(m.map(|m| m as u64 * 60)),
@@ -415,21 +407,31 @@ pub fn work_lent(
         if let Some(t) = gone.borrow().as_ref().and_then(|g| g.copy.as_ref()) {
             setup = t.set_up(c, wrapped)?;
         }
-        let mut cmd = wrapped(agent.command.as_deref().unwrap_or(""), &agent.args);
-        cmd.current_dir(&sb.root);
-        if isolated {
-            sb.iso = Some(iso.clone());
-        }
-        // Its own process group, so pausing or stopping reaches everything
-        // it starts.
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let conn = Conn::spawn(cmd).with_context(|| {
-            format!("couldn't start {}", agent.command.as_deref().unwrap_or(""))
-        })?;
+        let conn = if let Some(s) = &agent.scion {
+            let job = super::scion::Job {
+                scion: s.clone(),
+                model: agent.model.clone(),
+                run: run_id.clone(),
+                token: std::env::var(&s.token_env).ok(),
+            };
+            Conn::here(move |rx, tx| super::scion::serve(job, rx, tx))
+        } else {
+            let mut cmd = wrapped(agent.command.as_deref().unwrap_or(""), &agent.args);
+            cmd.current_dir(&sb.root);
+            if isolated {
+                sb.iso = Some(iso.clone());
+            }
+            // Its own process group, so pausing or stopping reaches everything
+            // it starts.
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                cmd.process_group(0);
+            }
+            Conn::spawn(cmd).with_context(|| {
+                format!("couldn't start {}", agent.command.as_deref().unwrap_or(""))
+            })?
+        };
         let mut d = Driver {
             c,
             lent: lent_terms,
@@ -816,7 +818,7 @@ impl Driver<'_> {
                 return Ok(None);
             }
             if self.inbox.is_empty() && r["stopReason"] == "end_turn" {
-                if let Some(q) = self.question() {
+                if let Some(q) = self.question(r["_meta"]["asks"] == true) {
                     if !self.ask(&q)? {
                         return Ok(None);
                     }
@@ -894,14 +896,15 @@ impl Driver<'_> {
         }
     }
 
-    /// The agent's last words this turn, when they end with a question.
-    fn question(&self) -> Option<String> {
+    /// The agent's last words this turn, when they end with a question or
+    /// it says that it `asks`.
+    fn question(&self, asks: bool) -> Option<String> {
         if self.cfg.question_timeout_secs == 0 || self.lent.is_some() {
             return None;
         }
         let t = self.cur.trim();
         let last = t.lines().rev().find(|l| !l.trim().is_empty())?.trim_end();
-        (last.ends_with('?') || last.ends_with('？')).then(|| cut(&scrub(self.c, t), 4000))
+        (asks || last.ends_with('?') || last.ends_with('？')).then(|| cut(&scrub(self.c, t), 4000))
     }
 
     /// Posts the agent's question and waits for a message. `false`:
@@ -1003,6 +1006,10 @@ impl Driver<'_> {
                 .c
                 .with_store(|s| s.meta_set(&choices_key(&self.agent.name), &offered.to_string()));
         }
+        if self.agent.scion.is_some() {
+            // Its lead was started with the model.
+            return Ok(true);
+        }
         let asks = asks_first(&offered, &self.agent.options);
         let wanted = self
             .agent
@@ -1102,7 +1109,11 @@ impl Driver<'_> {
                 return;
             }
         }
-        let pgid = self.conn.pid();
+        let Some(pgid) = self.conn.pid() else {
+            self.conn
+                .respond_error(&id, METHOD_NOT_FOUND, "nothing of it runs here");
+            return;
+        };
         let r = match method {
             "session/request_permission" => {
                 self.permission(id, params);
@@ -1280,7 +1291,7 @@ impl Driver<'_> {
             Control::Drop => return Ok(false),
             Control::Hold => {
                 if !self.held {
-                    signal(self.conn.pid(), "STOP");
+                    self.conn.pause(true);
                     self.held = true;
                 }
                 if let Some(w) = &mut self.waiting {
@@ -1293,7 +1304,7 @@ impl Driver<'_> {
         };
         let resumed = self.held;
         if self.held {
-            signal(self.conn.pid(), "CONT");
+            self.conn.pause(false);
             self.held = false;
         }
         self.ask_desk();
@@ -1629,7 +1640,7 @@ impl Driver<'_> {
     /// Stopped or handed on: cancel the turn, give the agent a moment, end it.
     fn stop(&mut self) {
         if self.held {
-            signal(self.conn.pid(), "CONT");
+            self.conn.pause(false);
             self.held = false;
         }
         if let Some(w) = self.waiting.take() {
@@ -1670,21 +1681,17 @@ impl Driver<'_> {
     /// Ends the agent and everything it started.
     fn end(&mut self) {
         self.terms.kill_all();
-        self.conn.close_input();
-        if self.conn.child.try_wait().ok().flatten().is_none() {
-            signal(self.conn.pid(), "CONT");
-            signal(self.conn.pid(), "TERM");
-            let since = Instant::now();
-            while since.elapsed() < Duration::from_secs(2) {
-                if self.conn.child.try_wait().ok().flatten().is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+        let left = self.conn.end();
+        if !left.is_empty() {
+            let body = format!(
+                "Couldn't stop everything this run started. Still there, and maybe working: {}. Stop them in Scion.",
+                left.join(", ")
+            );
+            let body = blastfurnace_proto::firewall::redact(&scrub(self.c, &body)).0;
+            let _ = self
+                .c
+                .call(&json!({"action": "comment", "post": self.post, "body": body}));
         }
-        signal(self.conn.pid(), "KILL");
-        let _ = self.conn.child.kill();
-        let _ = self.conn.child.wait();
         // Nothing of its reads them now.
         if let Some(d) = self.desk.borrow_mut().as_mut() {
             d.close();

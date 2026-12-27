@@ -13,9 +13,10 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// The longest line read from an agent (a file it sends us to write, say).
 const MAX_LINE: usize = 16 << 20;
@@ -44,9 +45,23 @@ pub(crate) enum Incoming {
     Closed,
 }
 
+/// What is at the other end.
+enum Peer {
+    /// A program, in its own process group.
+    Program {
+        child: Child,
+        stdin: Option<ChildStdin>,
+    },
+    /// This node itself, speaking for agents that run elsewhere
+    /// ([`super::scion`]). It answers what it couldn't stop.
+    Here {
+        tx: Option<Sender<Value>>,
+        thread: Option<JoinHandle<Vec<String>>>,
+    },
+}
+
 pub(crate) struct Conn {
-    pub child: Child,
-    stdin: Option<ChildStdin>,
+    peer: Peer,
     rx: Receiver<Incoming>,
     next_id: u64,
     /// The end of its stderr, and any non-JSON lines it printed.
@@ -154,20 +169,98 @@ impl Conn {
             }
         });
         Ok(Conn {
-            stdin: child.stdin.take(),
-            child,
+            peer: Peer::Program {
+                stdin: child.stdin.take(),
+                child,
+            },
             rx,
             next_id: 0,
             stderr,
         })
     }
 
-    pub fn pid(&self) -> u32 {
-        self.child.id()
+    /// An agent that isn't a program here: `f` gets what is sent to it and
+    /// says what comes back, until its input closes.
+    pub fn here(
+        f: impl FnOnce(Receiver<Value>, Sender<Incoming>) -> Vec<String> + Send + 'static,
+    ) -> Conn {
+        let (tx, inbox) = channel();
+        let (out, rx) = channel();
+        Conn {
+            peer: Peer::Here {
+                tx: Some(tx),
+                thread: Some(std::thread::spawn(move || f(inbox, out))),
+            },
+            rx,
+            next_id: 0,
+            stderr: Default::default(),
+        }
+    }
+
+    /// The program's process group; None when it isn't one.
+    pub fn pid(&self) -> Option<u32> {
+        match &self.peer {
+            Peer::Program { child, .. } => Some(child.id()),
+            Peer::Here { .. } => None,
+        }
+    }
+
+    /// Suspends the agent and everything it started, or lets it go on.
+    pub fn pause(&mut self, on: bool) {
+        match self.pid() {
+            Some(pid) => signal(pid, if on { "STOP" } else { "CONT" }),
+            None => {
+                let _ = self.notify(super::scion::PAUSE, json!({ "on": on }));
+            }
+        }
+    }
+
+    /// Ends the agent and everything it started. Answers what couldn't be
+    /// stopped.
+    pub fn end(&mut self) -> Vec<String> {
+        match &mut self.peer {
+            Peer::Program { child, stdin } => {
+                // Its input closed tells a well-behaved agent to quit.
+                *stdin = None;
+                let pid = child.id();
+                if child.try_wait().ok().flatten().is_none() {
+                    signal(pid, "CONT");
+                    signal(pid, "TERM");
+                    let since = Instant::now();
+                    while since.elapsed() < Duration::from_secs(2) {
+                        if child.try_wait().ok().flatten().is_some() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                signal(pid, "KILL");
+                let _ = child.kill();
+                let _ = child.wait();
+                vec![]
+            }
+            Peer::Here { tx, thread } => {
+                *tx = None;
+                thread
+                    .take()
+                    .map(|t| {
+                        t.join()
+                            .unwrap_or_else(|_| vec!["its agents (an error here)".into()])
+                    })
+                    .unwrap_or_default()
+            }
+        }
     }
 
     fn send(&mut self, v: &Value) -> Result<()> {
-        let stdin = self.stdin.as_mut().context("the agent's input is closed")?;
+        let stdin = match &mut self.peer {
+            Peer::Program { stdin, .. } => stdin,
+            Peer::Here { tx, .. } => {
+                let tx = tx.as_ref().context("the agent's input is closed")?;
+                return tx.send(v.clone()).context("couldn't write to the agent");
+            }
+        };
+        let stdin = stdin.as_mut().context("the agent's input is closed")?;
         let mut line = serde_json::to_vec(v)?;
         line.push(b'\n');
         stdin
@@ -209,17 +302,26 @@ impl Conn {
         }
     }
 
-    /// Closes its input, which tells a well-behaved agent to quit.
-    pub fn close_input(&mut self) {
-        self.stdin = None;
-    }
-
     pub fn stderr_text(&self) -> String {
         self.stderr
             .lock()
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default()
     }
+}
+
+/// Signals an agent's whole process group.
+fn signal(pid: u32, sig: &str) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args([&format!("-{sig}"), "--", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, sig);
 }
 
 /// JSON-RPC error codes.

@@ -19,6 +19,7 @@
 pub(crate) mod rpc;
 pub mod run;
 pub(crate) mod sandbox;
+pub mod scion;
 
 use crate::Client;
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -99,6 +100,11 @@ pub struct AgentConfig {
     /// Other session options to set, by id (`effort`, `mode`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
+    /// A Scion project whose agents do the work instead of a program on
+    /// this node: goes with `name`, `title`, `handles` and `model` only.
+    /// See [`scion`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scion: Option<scion::ScionConfig>,
     /// Add the cost the agent reports to the team's Spend. Off unless
     /// asked for: on a flat plan that cost isn't what anyone pays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -228,6 +234,7 @@ impl AcpConfig {
         };
         let mut seen = std::collections::HashSet::new();
         for a in &mut self.agents {
+            scion::check(a)?;
             if let Some(id) = a.registry.clone() {
                 let reg = registry.as_ref().ok_or_else(|| {
                     anyhow!(
@@ -248,7 +255,7 @@ impl AcpConfig {
                 a.name
             );
             ensure!(
-                a.command.as_deref().is_some_and(|c| !c.trim().is_empty()),
+                a.scion.is_some() || a.command.as_deref().is_some_and(|c| !c.trim().is_empty()),
                 "agent {} needs a command",
                 a.name
             );
@@ -303,6 +310,10 @@ impl AcpConfig {
     /// The checkout for a run of `agent` in a space, by its id: anyone can
     /// give a space of theirs the name of one listed here.
     pub fn repo_for(&self, agent: &AgentConfig, space: &str) -> Option<PathBuf> {
+        if agent.scion.is_some() {
+            // Scion's agents work in their project's own checkout.
+            return None;
+        }
         agent.cwd.clone().or_else(|| self.repos.get(space).cloned())
     }
 
@@ -405,7 +416,7 @@ pub(crate) fn agents_action(c: &Client, r: &Value) -> Result<Value> {
             .map(|a| {
                 json!({"name": a.name, "title": a.display(), "runner": a.runner(), "command": a.command,
                        "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry,
-                       "loopback": a.loopback, "model": a.model, "options": a.options, "spend": a.spend,
+                       "loopback": a.loopback, "scion": a.scion, "model": a.model, "options": a.options, "spend": a.spend,
                        "choices": run::choices(c, &a.name)})
             })
             .collect();
@@ -801,12 +812,17 @@ pub(crate) fn prompt(
     copy: Option<&str>,
 ) -> String {
     let mut p = String::new();
-    if let Ok(m) = c.call(&json!({"action": "memory_context"})) {
+    // A Scion project's other members can read what its agents are told, and
+    // its agents can't call this node: no memory, skills or machines.
+    let here = agent.scion.is_none();
+    let memory = here.then(|| c.call(&json!({"action": "memory_context"})));
+    if let Some(Ok(m)) = memory {
         if let Some(ctx) = m["context"].as_str().filter(|x| !x.trim().is_empty()) {
             p.push_str(&format!("# Memory\n{ctx}\n\n"));
         }
     }
-    if let Ok(list) = c.call(&json!({"action": "skills_list", "run": run["id"]})) {
+    let skills = here.then(|| c.call(&json!({"action": "skills_list", "run": run["id"]})));
+    if let Some(Ok(list)) = skills {
         let rows: Vec<String> = list
             .as_array()
             .into_iter()
@@ -826,16 +842,23 @@ pub(crate) fn prompt(
             ));
         }
     }
-    p.push_str(&crate::machines::for_run(c, run, detail));
+    if here {
+        p.push_str(&crate::machines::for_run(c, run, detail));
+    }
     let ask_id = run["request_comment"].as_str();
     let handle = run["agent"]["handle"].as_str().unwrap_or("apprentice");
+    let place = match here {
+        true => format!(
+            " in {}. Work only in that folder.{} Your last message is posted as your answer.",
+            root.display(),
+            copy.map(|t| format!(" {t}")).unwrap_or_default()
+        ),
+        false => ", in your Scion project's workspace.".into(),
+    };
     p.push_str(&format!(
-        "# Your run\nYou are @{handle}, an Apprentice in Blastfurnace, working as {} on run {} in {}. \
-         Work only in that folder.{} Your last message is posted as your answer.\n\n{}\n\n",
+        "# Your run\nYou are @{handle}, an Apprentice in Blastfurnace, working as {} on run {}{place}\n\n{}\n\n",
         agent.display(),
         run["id"].as_str().unwrap_or(""),
-        root.display(),
-        copy.map(|t| format!(" {t}")).unwrap_or_default(),
         blastfurnace_proto::untrusted::NOTE
     ));
     let card = |v: &Value| blastfurnace_proto::untrusted::card_source(v.get("card"));
