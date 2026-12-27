@@ -209,7 +209,8 @@ fn cut(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
-    let mut n = max.saturating_sub(1);
+    // The mark is three bytes long, and cards count bytes.
+    let mut n = max.saturating_sub("…".len());
     while !s.is_char_boundary(n) {
         n -= 1;
     }
@@ -1689,6 +1690,17 @@ fn pick(options: &[Opt], kind: &str) -> Option<Opt> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_cut_fits_a_card() {
+        assert_eq!(cut("short", 60), "short");
+        for long in ["a".repeat(500), "鉄".repeat(200)] {
+            for max in [60, 200, 400] {
+                let c = cut(&long, max);
+                assert!(c.len() <= max && c.ends_with('…'), "{} of {max}", c.len());
+            }
+        }
+    }
 
     #[test]
     fn a_model_is_chosen_from_what_the_agent_offers() {

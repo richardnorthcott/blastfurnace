@@ -21,6 +21,13 @@ All notable changes are recorded here. The format follows
   A pairing code made on the server's own machine no longer names
   `127.0.0.1`.
 
+### Fixed
+- An ACP agent's question about a long command (over about 185 bytes) was
+  refused without anyone being asked, because its card was two bytes too
+  long.
+- The CLI refused every documented option written as `--name` after a
+  command (`invite link --spaces`, `run check --kind`, …).
+
 ## [1.0.2] - 2026-12-27
 
 ### Added

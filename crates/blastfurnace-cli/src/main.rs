@@ -46,7 +46,26 @@ struct Cli {
     #[arg(long, short)]
     pretty: bool,
     /// An action name followed by key=value pairs, a JSON object, or `-` to read JSON from stdin.
+    // Options after the first word belong to it (`invite link --spaces …`).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     args: Vec<String>,
+}
+
+impl Cli {
+    /// `blastfurnace feed --pretty` works as well as `--pretty feed`.
+    fn read(args: impl IntoIterator<Item = std::ffi::OsString>) -> Self {
+        let mut cli = Cli::parse_from(args);
+        if cli
+            .args
+            .last()
+            .is_some_and(|a| a == "--pretty" || a == "-p")
+            && cli.args.len() > 1
+        {
+            cli.args.pop();
+            cli.pretty = true;
+        }
+        cli
+    }
 }
 
 fn default_home() -> PathBuf {
@@ -589,7 +608,7 @@ fn skills_request(args: &[String]) -> Result<Option<Value>> {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::read(std::env::args_os());
     let home = cli.home.unwrap_or_else(default_home);
     // Agents run in their own folder, where a relative one means another.
     let home = std::path::absolute(&home).unwrap_or(home);
@@ -796,6 +815,21 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn options_after_the_first_word_belong_to_it() {
+        let read = |a: &[&str]| Cli::read(a.iter().map(std::ffi::OsString::from));
+        let c = read(&["bf", "invite", "link", "--spaces", "s_1", "--uses", "1"]);
+        assert_eq!(
+            request(&c.args).unwrap(),
+            json!({"action": "invite_link", "spaces": ["s_1"], "uses": 1})
+        );
+        assert!(!c.pretty);
+        let c = read(&["bf", "--home", "/tmp/x", "feed", "--pretty"]);
+        assert_eq!(c.args, ["feed"]);
+        assert!(c.pretty && c.home.is_some());
+        assert_eq!(read(&["bf", "-p", "-"]).args, ["-"]);
     }
 
     #[test]
