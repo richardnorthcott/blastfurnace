@@ -2886,6 +2886,17 @@
         "type": "object",
         "x-blastfurnace-shape": "partly-loose"
       },
+      "lib.AnchorSpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
       "lib.CalQ": {
         "properties": {
           "days": {
@@ -2920,6 +2931,10 @@
             "type": "integer"
           },
           "since": {
+            "type": "integer"
+          },
+          "tools_down": {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
             "type": "integer"
           },
           "wait": {
@@ -4326,7 +4341,7 @@
       "secrets.AskB": {
         "properties": {
           "request": {
-            "description": "Rust type `Ask`, not described here"
+            "$ref": "#/components/schemas/standing.Ask"
           }
         },
         "required": [
@@ -4929,6 +4944,149 @@
         ],
         "type": "object"
       },
+      "standing.Answer": {
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "post": {
+            "description": "Sent when a card's button was pressed: the card's post.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "standing.Ask": {
+        "description": "One step that waits for a yes.",
+        "properties": {
+          "ev": {},
+          "head": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "step": {
+            "description": "Counted from 0.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "The step's settings with the event filled in: what is approved.",
+            "type": "string"
+          },
+          "w": {
+            "$ref": "#/components/schemas/workflow.Workflow"
+          },
+          "workflow": {
+            "type": "string"
+          },
+          "would": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ev",
+          "name",
+          "owner",
+          "run",
+          "space",
+          "step",
+          "text",
+          "w",
+          "workflow",
+          "would"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "standing.MaybeSpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "standing.Put": {
+        "properties": {
+          "level": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "standing.SetTrack": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "at": {
+            "description": "The projects track's schedule; what is left out keeps.",
+            "type": "string"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "month_day": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "space": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "on",
+          "space",
+          "track"
+        ],
+        "type": "object"
+      },
+      "standing.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
       "t3code.ActReq": {
         "properties": {
           "body": {
@@ -5514,6 +5672,23 @@
         ],
         "type": "object"
       },
+      "tools_down.Lift": {
+        "properties": {
+          "resume": {
+            "description": "Whether the runs it paused go on by themselves.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "tools_down.Notice": {
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "tuyeres.LimitQ": {
         "properties": {
           "limit": {
@@ -5948,8 +6123,15 @@
       "workflow.Trigger": {
         "properties": {
           "at": {
-            "description": "…or a daily time, \"HH:MM\" UTC.",
+            "description": "…or a time, \"HH:MM\", every day unless `days` or `month_day` says otherwise.",
             "type": "string"
+          },
+          "days": {
+            "description": "Only on these days: mon, tue, wed, thu, fri, sat, sun.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "every_minutes": {
             "description": "For schedule: minutes between runs (at least 5)…",
@@ -5960,7 +6142,23 @@
             "description": "For form_submitted: only this form's responses.",
             "type": "string"
           },
+          "month_day": {
+            "description": "Only on this day of the month (1 to 31; the last day in a shorter month).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "needs": {
+            "description": "For pull_request: only these needs ([`standing::NEEDS`]).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "on": {
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "The time zone of `at`, an IANA name such as `Asia/Tokyo` (UTC if absent).",
             "type": "string"
           }
         },
@@ -5971,11 +6169,24 @@
       },
       "workflow.Workflow": {
         "properties": {
+          "max_per_day": {
+            "description": "The most runs in 24 hours. Absent when saving keeps what it was.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "standing": {
+            "description": "Standing work: the space's level says which steps wait for a yes ([`standing`]). Absent when saving keeps what it was.",
+            "type": "boolean"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/workflow.Step"
             },
             "type": "array"
+          },
+          "track": {
+            "description": "The track it belongs to; the server's to set.",
+            "type": "string"
           },
           "trigger": {
             "$ref": "#/components/schemas/workflow.Trigger"
@@ -6019,7 +6230,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 736 operations on 588 paths. Of 338 request bodies, 201 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 143 query extractors, 130 are typed. Answers are built with `json!`, so 461 of 658 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 746 operations on 596 paths. Of 344 request bodies, 207 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 146 query extractors, 133 are typed. Answers are built with `json!`, so 465 of 668 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -10974,6 +11185,164 @@
         "x-blastfurnace-handler": "sso::r_admin_put"
       }
     },
+    "/v1/admin/tools-down": {
+      "post": {
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "post_v1_admin_tools_down",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Notice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Calls tools down: pauses all agent and automated work on the server.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::post_order"
+      },
+      "put": {
+        "description": "Changes the notice while tools are down. An empty one is the standard one.",
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "put_v1_admin_tools_down",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Notice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_change": {
+                      "type": "boolean"
+                    },
+                    "on": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Changes the notice while tools are down.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::put_notice"
+      }
+    },
+    "/v1/admin/tools-down/lift": {
+      "post": {
+        "description": "Lifts it. A person's to do: an admin key can't.",
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "post_v1_admin_tools_down_lift",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tools_down.Lift"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lifts it.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "tools_down::post_lift"
+      }
+    },
     "/v1/admin/update/check": {
       "post": {
         "externalDocs": {
@@ -12191,7 +12560,9 @@
                 "schema": {
                   "properties": {
                     "anchors": {},
-                    "chain": {}
+                    "chain": {},
+                    "proofs": {},
+                    "switches": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -12327,7 +12698,8 @@
                     "redactions": {},
                     "snapshot": {
                       "type": "object"
-                    }
+                    },
+                    "switches": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -12354,6 +12726,66 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::get_anchor_export"
+      }
+    },
+    "/v1/anchor/settings": {
+      "get": {
+        "externalDocs": {
+          "description": "11.9 Which threads",
+          "url": "../spec/blastfurnace-protocol-1.0.md#119-which-threads"
+        },
+        "operationId": "get_v1_anchor_settings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_set": {},
+                    "history": {},
+                    "sections": {},
+                    "server_default": {},
+                    "settings": {},
+                    "space": {},
+                    "threads": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A space's blockchain proofs switches (spec §11.9).",
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::get_anchor_settings"
       }
     },
     "/v1/app": {
@@ -19698,6 +20130,16 @@
             }
           },
           {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+            "in": "query",
+            "name": "tools_down",
+            "required": false,
+            "schema": {
+              "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "description": "Seconds to wait for new events (long-poll), at most 55.",
             "in": "query",
             "name": "wait",
@@ -19719,7 +20161,8 @@
                     "directory_version": {},
                     "entries": {},
                     "more": {},
-                    "next": {}
+                    "next": {},
+                    "tools_down": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -37075,6 +37518,16 @@
             }
           },
           {
+            "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+            "in": "query",
+            "name": "tools_down",
+            "required": false,
+            "schema": {
+              "description": "The `tools_down.rev` the caller has: a newer one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "description": "Seconds to wait for new events (long-poll), at most 55.",
             "in": "query",
             "name": "wait",
@@ -38501,6 +38954,161 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "spend::put_price"
+      }
+    },
+    "/v1/standing": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_v1_standing",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_edit": {},
+                    "level": {},
+                    "space": {},
+                    "stopped": {},
+                    "stopped_at": {},
+                    "stopped_by": {},
+                    "tracks": {},
+                    "waiting": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A space's standing work, for its members.",
+        "tags": [
+          "standing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "standing::get_view"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_standing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/standing.Put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sets the space's level, or stops and starts its workflows.",
+        "tags": [
+          "standing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "standing::put_settings"
+      }
+    },
+    "/v1/standing/track": {
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_standing_track",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/standing.SetTrack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Turns a track on or off.",
+        "tags": [
+          "standing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "standing::put_track"
       }
     },
     "/v1/status": {
@@ -40908,6 +41516,56 @@
         "x-blastfurnace-handler": "tools::post_request"
       }
     },
+    "/v1/tools-down": {
+      "get": {
+        "externalDocs": {
+          "description": "Tools down (tools_down)",
+          "url": "../protocol/admin.md#tools-down-tools_down"
+        },
+        "operationId": "get_v1_tools_down",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_change": {
+                      "type": "boolean"
+                    },
+                    "on": {
+                      "type": "boolean"
+                    },
+                    "rev": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Whether tools are down, and the notice.",
+        "tags": [
+          "tools_down"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "tools_down::get_view"
+      }
+    },
     "/v1/tools/{id}/files": {
       "put": {
         "externalDocs": {
@@ -43239,6 +43897,119 @@
         "x-blastfurnace-handler": "weld::routes::slack_oauth"
       }
     },
+    "/v1/workflow-approvals": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_v1_workflow_approvals",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The steps waiting for a yes in the spaces the caller runs.",
+        "tags": [
+          "standing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "standing::get_approvals"
+      }
+    },
+    "/v1/workflow-approvals/{id}": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_workflow_approvals_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/standing.Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approved": {},
+                    "id": {},
+                    "result": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Answers one, once; on a yes the workflow goes on.",
+        "tags": [
+          "standing"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "standing::post_answer"
+      }
+    },
     "/v1/workflow-hook/{id}": {
       "post": {
         "description": "An outside system starts a webhook workflow, signed as a space hook's delivery is: the time in X-Blastfurnace-Timestamp, and the HMAC-SHA256 of time, \".\" and body with the workflow's secret in X-Blastfurnace-Signature. Each delivery starts it once.",
@@ -43378,12 +44149,8 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "id": {},
-                    "webhook": {}
-                  },
                   "type": "object",
-                  "x-blastfurnace-shape": "keys"
+                  "x-blastfurnace-shape": "loose"
                 }
               }
             },
@@ -44157,6 +44924,9 @@
       "name": "sso"
     },
     {
+      "name": "standing"
+    },
+    {
       "name": "t3code"
     },
     {
@@ -44170,6 +44940,9 @@
     },
     {
       "name": "tools"
+    },
+    {
+      "name": "tools_down"
     },
     {
       "name": "tuyeres"

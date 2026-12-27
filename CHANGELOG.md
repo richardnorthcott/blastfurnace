@@ -7,7 +7,31 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-28
+
 ### Added
+- **Shared spaces without the internet** (feature `carriers`, spec §18): when
+  two companies' servers can't reach each other, posts and other small events
+  go over another network, sealed with post-quantum keys first. Off by default
+  (`carrier_settings`). The first carrier uses the Reticulum you install
+  yourself (1.6.1 or later) and says so when that is missing or doesn't fit.
+  Others can be added without changing the server, for example for a satellite
+  service: `integrations/carriers` has the interface and an example.
+- **Restart, defaults and new versions from the admin page** (feature
+  `admin.upkeep`): a Restart Server button, only where a service manager
+  starts the server again (Homebrew's service, or `BLASTFURNACE_SUPERVISOR`;
+  elsewhere it says how to restart by hand); Restore default beside each
+  setting, which asks again where the default may cut off how you reach
+  the server; and, with the new `update_check` setting (off by default), a
+  notice when a newer Blastfurnace is out, with the steps for this install.
+  Settings now say their `default`. Routes and actions:
+  [docs/protocol/admin.md](docs/protocol/admin.md#restart-defaults-and-new-versions-adminupkeep).
+- **An app for newcomers on invite pages**: the settings "App for
+  newcomers" and "Where to get it" (`newcomer_app_name`, `newcomer_app_url`)
+  make the page an invite or community link opens suggest that app to
+  people who have none yet. The page no longer tells everyone to install
+  Blastfurnace; it offers the app, opening the link in an app that's
+  installed, and the command line.
 - **Blockchain proofs on or off by project** (feature `anchoring.switches`,
   spec §11.9): each space or project, and a support desk's Counter and
   Forecourt, can have proofs off, on for the threads someone marks (as
@@ -46,32 +70,6 @@ All notable changes are recorded here. The format follows
 ### Changed
 - An invite link that was used, withdrawn or has expired now says which, in
   plain words, and asks the person to get a new invite from whoever sent it.
-
-## [1.0.4] - 2026-12-28
-
-### Added
-- **Shared spaces without the internet** (feature `carriers`, spec §18): when
-  two companies' servers can't reach each other, posts and other small events
-  go over another network, sealed with post-quantum keys first. Off by default
-  (`carrier_settings`). The first carrier uses the Reticulum you install
-  yourself (1.6.1 or later) and says so when that is missing or doesn't fit.
-  Others can be added without changing the server, for example for a satellite
-  service: `integrations/carriers` has the interface and an example.
-- **Restart, defaults and new versions from the admin page** (feature
-  `admin.upkeep`): a Restart Server button, only where a service manager
-  starts the server again (Homebrew's service, or `BLASTFURNACE_SUPERVISOR`;
-  elsewhere it says how to restart by hand); Restore default beside each
-  setting, which asks again where the default may cut off how you reach
-  the server; and, with the new `update_check` setting (off by default), a
-  notice when a newer Blastfurnace is out, with the steps for this install.
-  Settings now say their `default`. Routes and actions:
-  [docs/protocol/admin.md](docs/protocol/admin.md#restart-defaults-and-new-versions-adminupkeep).
-- **An app for newcomers on invite pages**: the settings "App for
-  newcomers" and "Where to get it" (`newcomer_app_name`, `newcomer_app_url`)
-  make the page an invite or community link opens suggest that app to
-  people who have none yet. The page no longer tells everyone to install
-  Blastfurnace; it offers the app, opening the link in an app that's
-  installed, and the command line.
 
 ### Fixed
 - Signing out and quickly back in could leave a device signed out: a late
