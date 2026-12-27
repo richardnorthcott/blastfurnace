@@ -81,7 +81,7 @@ impl Client {
                 .bearer_auth(&sess.token)
                 .timeout(patient(timeout)),
         );
-        self.on_signed_out(r)
+        self.on_signed_out(&sess.token, r)
     }
 
     /// A GET whose answer is text rather than JSON (a CSV export).
@@ -131,7 +131,7 @@ impl Client {
                 .json(body)
                 .timeout(patient(timeout)),
         );
-        self.on_signed_out(r)
+        self.on_signed_out(&sess.token, r)
     }
 
     pub(crate) fn delete(&self, sess: &Session, path: &str) -> Result<Value> {
@@ -141,7 +141,7 @@ impl Client {
                 .bearer_auth(&sess.token)
                 .timeout(patient(Duration::from_secs(30))),
         );
-        self.on_signed_out(r)
+        self.on_signed_out(&sess.token, r)
     }
 
     pub(crate) fn put(&self, sess: &Session, path: &str, body: &Value) -> Result<Value> {
@@ -152,7 +152,7 @@ impl Client {
                 .json(body)
                 .timeout(patient(Duration::from_secs(30))),
         );
-        self.on_signed_out(r)
+        self.on_signed_out(&sess.token, r)
     }
 
     /// Sends a file on this device to the Smelter, in pieces that fit under
@@ -189,7 +189,7 @@ impl Client {
                     .body(buf[..n].to_vec())
                     .timeout(patient(Duration::from_secs(120))),
             );
-            last = self.on_signed_out(r)?;
+            last = self.on_signed_out(&sess.token, r)?;
             id = last["upload"].as_str().map(str::to_string);
             ensure!(id.is_some(), "the server didn't take the upload");
             sent += n as u64;
@@ -221,7 +221,7 @@ impl Client {
                 .json(body)
                 .timeout(patient(Duration::from_secs(30))),
         );
-        self.on_signed_out(r)
+        self.on_signed_out(&sess.token, r)
     }
 
     /// One JSON-RPC message through the server's MCP proxy. Returns the
@@ -288,10 +288,13 @@ impl Client {
 
     /// When the server says the session ended, forget the token (keep the
     /// library and device key so signing in again picks up where it was).
-    pub(crate) fn on_signed_out(&self, r: Result<Value>) -> Result<Value> {
+    /// Forgets the session when the server says `token` is signed out, but
+    /// only while it is still this device's session: a late answer to a
+    /// request made before signing out and in again must not end the new one.
+    pub(crate) fn on_signed_out(&self, token: &str, r: Result<Value>) -> Result<Value> {
         if let Err(e) = &r {
             if e.to_string().starts_with("signed_out:") {
-                let _ = self.with_store(|s| s.meta_delete("session"));
+                let _ = self.with_store(|s| forget_session_if(s, token));
             }
         }
         r
@@ -986,4 +989,17 @@ pub(crate) fn device_name() -> String {
         .or_else(|| std::env::var("HOSTNAME").ok())
         .unwrap_or_else(|| "This device".into());
     format!("Blastfurnace on {host}")
+}
+
+/// Deletes the stored session if its token is `token`. One statement, so a
+/// session stored meanwhile by another thread is never the one deleted.
+pub(crate) fn forget_session_if(s: &blastfurnace_engine::Store, token: &str) -> Result<()> {
+    if let Some(j) = s.meta_get("session")? {
+        let same = serde_json::from_str::<Session>(&j).is_ok_and(|x| x.token == token);
+        if same {
+            s.conn()
+                .execute("DELETE FROM meta WHERE k = 'session' AND v = ?1", [&j])?;
+        }
+    }
+    Ok(())
 }

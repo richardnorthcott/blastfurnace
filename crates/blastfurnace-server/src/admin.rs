@@ -852,6 +852,9 @@ const FIELDS: &[Field] = &[
     Field { key: "agent_runs_per_day", label: "Runs each agent starts a day", group: "Budgets", kind: "number", restart: false, help: "Runs one agent may start in 24 hours; 0 for no cap.", options: &[] },
     Field { key: "agent_run_minutes_per_day", label: "Minutes each agent runs a day", group: "Budgets", kind: "number", restart: false, help: "Minutes one agent's runs may run in 24 hours; 0 for no cap.", options: &[] },
     Field { key: "admin_mfa", label: "Admins' second factor", group: "Server", kind: "choice", restart: false, help: "Required: admins need an authenticator app's code (and recovery codes) before sensitive admin changes; until they turn one on, those changes are refused. Admin keys are exempt.", options: &[("optional", "Optional"), ("required", "Required")] },
+    Field { key: "update_check", label: "Look for new versions", group: "Server", kind: "bool", restart: false, help: "Once a day the server asks GitHub for the latest Blastfurnace release, sending nothing about itself, and the admin page says when there's a newer one. Off: only when an admin presses Check.", options: &[] },
+    Field { key: "newcomer_app_name", label: "App for newcomers", group: "Server", kind: "text", restart: false, help: "The app an invite link's page suggests to people who have none yet, such as the one your team uses. Empty: the page suggests no app.", options: &[] },
+    Field { key: "newcomer_app_url", label: "Where to get it", group: "Server", kind: "text", restart: false, help: "Its download or web page (https://…).", options: &[] },
     Field { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", restart: false, help: "The status page this server shows admins at /dashboard. Off: the page, its links and their sessions stop working; apps still read the same numbers through the API.", options: &[] },
     Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: true, help: "Who can create an account.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
     Field { key: "tailscale", label: "Tailscale", group: "Network", kind: "choice", restart: true, help: "Serve HTTPS on this machine's tailnet with Tailscale's certificate.", options: &[("auto", "When connected"), ("on", "Always (fail if it can't)"), ("off", "Off")] },
@@ -946,6 +949,8 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
         "outbound_lan_allow" => json!(crate::outbound::Lan::of(s).to_text()),
         "counter_gravatar_default" => json!(crate::avatars::gravatar_default(s)),
         "dashboard_page" => json!(crate::dashboard::page_on(s)),
+        "update_check" => json!(crate::upkeep::check_on(s)),
+        "newcomer_app_name" | "newcomer_app_url" => saved.get(key).cloned().unwrap_or(json!("")),
         k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
             json!(crate::quotas::default_of(s, k))
         }
@@ -990,6 +995,7 @@ pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
         let mut v = json!({
             "key": f.key, "label": f.label, "group": f.group, "kind": f.kind,
             "value": current(srv, s, f.key)?, "restart": f.restart,
+            "default": default_of(f.key),
         });
         if flags.iter().any(|k| k == f.key) {
             v["flag"] = json!(true);
@@ -1013,6 +1019,147 @@ pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
         out.push(v);
     }
     Ok(json!({"settings": out}))
+}
+
+/// The app an invite link's page suggests to newcomers: `{name, url}`, or
+/// null where an admin named none.
+pub fn newcomer_app(s: &Store) -> Value {
+    let saved = saved(s);
+    let get = |k: &str| {
+        saved
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let (name, url) = (get("newcomer_app_name"), get("newcomer_app_url"));
+    if name.is_empty() || !url.starts_with("https://") {
+        return Value::Null;
+    }
+    json!({"name": name, "url": url})
+}
+
+/// A setting's value when nobody has set it: what the server uses with
+/// nothing saved and no flag given at start.
+pub fn default_of(key: &str) -> Value {
+    if let Some(b) = crate::quotas::BUDGETS.iter().find(|b| b.0 == key) {
+        return json!(b.1);
+    }
+    if let Some(st) = crate::sessions::setting(key) {
+        return json!(st.default);
+    }
+    let algorand = crate::anchor::algorand();
+    let anchor = crate::anchor::Config::default();
+    match key {
+        "name" => json!("Blastfurnace"),
+        "registration" => json!("invite"),
+        "tailscale" => json!("auto"),
+        "bonjour" | "dashboard_page" => json!(true),
+        "tailscale_port" => Value::Null,
+        "pq_only" | "signpost" | "counter_gravatar_default" | "update_check" => json!(false),
+        "admin_mfa" => json!("optional"),
+        "link_schemes" => json!(blastfurnace_proto::links::DEFAULT_LINK_SCHEMES.join(", ")),
+        "upload_limit_mb" => json!(4),
+        "file_limit_mb" => json!(25),
+        "video_limit_mb" => json!(500),
+        "sign_in_attempts" => json!(20),
+        "ai_asks_per_hour" => json!(60),
+        "unfurls_per_hour" => json!(120),
+        "digest_hour" => json!(9),
+        "log_retention_days" => json!(90),
+        "anchor_chain" => json!(anchor.chain),
+        "anchor_every_minutes" => json!(anchor.every_minutes),
+        "anchor_explorer" => json!(anchor.explorer),
+        "anchor_multi_chain" => json!(anchor.multi_chain),
+        "anchor_second_chain" => json!(algorand.chain),
+        "anchor_second_every_minutes" => json!(algorand.every_minutes),
+        // public_url, https_listen, outbound_lan_allow, dht_peers.
+        _ => json!(""),
+    }
+}
+
+/// Why putting `key` back to its default needs a second look: it may cut
+/// off the way this admin reached the server (`host`, from the request),
+/// or sign people out. `None`: nothing to say.
+pub fn restore_warning(
+    srv: &crate::Server,
+    s: &Store,
+    key: &str,
+    host: &str,
+) -> Result<Option<String>> {
+    let now = current(srv, s, key)?;
+    let def = default_of(key);
+    if now == def {
+        return Ok(None);
+    }
+    let host = host.trim().to_ascii_lowercase();
+    let port_of = |h: &str| h.rsplit_once(':').map(|(_, p)| p.to_string());
+    Ok(match key {
+        "https_listen" => {
+            let at = now.as_str().unwrap_or("");
+            let same = port_of(at).is_some() && port_of(at) == port_of(&host);
+            Some(if same {
+                format!("You're connected through {at}. After the next start the server stops answering there, and you'd need another way in.")
+            } else {
+                format!("After the next start the server stops answering at {at}.")
+            })
+        }
+        "public_url" => {
+            let url = now.as_str().unwrap_or("");
+            let theirs = url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            Some(if !theirs.is_empty() && (theirs == host || theirs.split(':').next() == host.split(':').next()) {
+                format!("You reached the server at {url}. After the next start it works out its address by itself, and invites, apps and connectors made for {url} may stop reaching it.")
+            } else {
+                format!("Invites, apps and connectors made for {url} may stop reaching the server after the next start.")
+            })
+        }
+        "tailscale" if host.ends_with(".ts.net") || host.starts_with("100.") => {
+            Some("You're connected over Tailscale; check that it still answers there after the next start.".into())
+        }
+        k if crate::sessions::setting(k).is_some()
+            && now.as_i64().unwrap_or(0) > def.as_i64().unwrap_or(0) =>
+        {
+            Some("The default is shorter than now: sign-ins, keys or tokens older than it end, which may sign you out.".into())
+        }
+        _ => None,
+    })
+}
+
+/// Puts settings back to their defaults (a flag given at start still wins
+/// over them). Each one is checked and audited as a change is.
+pub fn restore(srv: &crate::Server, s: &Store, actor: &str, keys: &[String]) -> Result<Value> {
+    let mut restart = false;
+    for k in keys {
+        let f = FIELDS
+            .iter()
+            .find(|f| f.key == k)
+            .with_context(|| format!("invalid: no setting {k}"))?;
+        let def = default_of(k);
+        if current(srv, s, k)? != def {
+            let mut one = Map::new();
+            one.insert(k.clone(), def);
+            let r = set_settings(srv, s, actor, &one)?;
+            restart |= r["restart_needed"] == true;
+        }
+        // Follow the default from now on, rather than keep its value.
+        let mut saved = saved(s);
+        if saved.remove(k.as_str()).is_some() {
+            s.meta_set("admin_settings", &Value::Object(saved).to_string())?;
+            restart |= f.restart;
+        }
+        db::audit(s, actor, "setting_restored", k)?;
+    }
+    crate::sessions::load(s);
+    load_limits(s);
+    Ok(json!({"restart_needed": restart}))
 }
 
 fn as_text(v: &Value) -> Result<String> {
@@ -1087,6 +1234,22 @@ pub fn set_settings(
                     "invalid: public_url starts with https://"
                 );
             }
+            "newcomer_app_url" => {
+                let t = clean.as_str().unwrap_or("");
+                ensure!(
+                    t.is_empty()
+                        || (t.starts_with("https://") && !t.contains(['"', '<', '>', ' '])),
+                    "invalid: newcomer_app_url is an https:// address"
+                );
+                saved.insert(k.clone(), clean.clone());
+            }
+            "newcomer_app_name" => {
+                ensure!(
+                    clean.as_str().unwrap_or("").chars().count() <= 60,
+                    "invalid: newcomer_app_name is 60 characters at most"
+                );
+                saved.insert(k.clone(), clean.clone());
+            }
             "https_listen" => {
                 let t = clean.as_str().unwrap_or("");
                 ensure!(
@@ -1146,7 +1309,7 @@ pub fn set_settings(
             k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
                 saved.insert(k.to_string(), clean.clone());
             }
-            "counter_gravatar_default" | "dashboard_page" | "admin_mfa" => {
+            "counter_gravatar_default" | "dashboard_page" | "admin_mfa" | "update_check" => {
                 saved.insert(k.clone(), clean.clone());
             }
             k if crate::sessions::setting(k).is_some() => {

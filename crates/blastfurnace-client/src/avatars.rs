@@ -176,5 +176,5 @@ fn put(c: &Client, sess: &crate::Session, q: &str, raw: &[u8]) -> Result<Value> 
             .body(p.bytes)
             .timeout(Duration::from_secs(60)),
     );
-    c.on_signed_out(r)
+    c.on_signed_out(&sess.token, r)
 }

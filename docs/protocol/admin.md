@@ -14,8 +14,12 @@ item.
 | `GET /v1/admin/dashboard[?history=false]` | `dashboard` | the server's state in one document ([below](#the-dashboard-dashboard)) |
 | `POST /v1/admin/dashboard/link {embed?}` | `dashboard` | `{url, path, expires_in, read_only}`: a link that opens the page once |
 | `POST /v1/dashboard/session {code}` | `dashboard` | `{token, expires_at, read_only}`: what the page exchanges a link's code for (not signed in) |
-| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, options?, help?, restart, flag?, min?, max?, step?}]}` (min/max/step on numbers) |
+| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, default, options?, help?, restart, flag?, min?, max?, step?}]}` (min/max/step on numbers) |
 | `PUT /v1/admin/settings {values}` | `admin.settings` | `{restart_needed}` |
+| `POST /v1/admin/settings/restore {keys, confirm?}` | `admin.upkeep` | `{restart_needed, warnings}`; 409 `confirm_needed` with `warnings: [{key, why}]` until `confirm: true` ([below](#restart-defaults-and-new-versions-adminupkeep)) |
+| `GET /v1/admin/upkeep` | `admin.upkeep` | `{version, install, restart: {possible, by?, why?, by_hand?}, update: {check_on, checked_at, latest, newer, url, steps, automatic: false}}` |
+| `POST /v1/admin/update/check` | `admin.upkeep` | asks GitHub for the latest release now; answers as `GET /v1/admin/upkeep` |
+| `POST /v1/admin/restart {confirm: true}` | `admin.upkeep` | `{ok, by}`, then the server restarts; 409 where nothing would start it again |
 | `GET /v1/admin/logs?level&since&limit` | `admin.logs` | `[{at, level, target, message}]`, newest last |
 | `GET /v1/admin/logs/segments[?path=]` | `admin.logs` | encrypted (PLE1) segments, or one opened (audited) |
 | `GET`/`POST /v1/admin/keys`, `DELETE /v1/admin/keys/{id}` | `admin.keys` | admin keys |
@@ -35,9 +39,45 @@ only, can't make other keys, and stops when revoked or when that person
 stops being an admin.
 
 Client actions: `admin_health`, `admin_dashboard`, `dashboard_link`, `admin_settings`, `set_admin_settings`,
+`settings_restore`, `server_upkeep`, `server_update_check`, `server_restart`,
 `admin_logs`, `admin_log_segments`, `admin_log_read`, `admin_audit`,
 `admin_anchor`, `set_admin_anchor`, `admin_keys`, `create_admin_key`,
 `revoke_admin_key`.
+
+### Restart, defaults and new versions (`admin.upkeep`)
+
+**Defaults.** Every setting carries `default`: its value with nothing
+saved and no flag given at start. `settings/restore` puts the named
+settings back to it, as a change would be checked and audited
+(`setting_restored`), and forgets the saved value so the setting follows
+the default from then on; a flag given at start still wins. It needs a
+fresh password. Where the default may cut off how this admin reached the
+server (the address in the request's `Host` is the one `https_listen` or
+`public_url` gives, or Tailscale), or is a shorter session or key lifetime
+than now, it answers 409 `confirm_needed` with the reasons, and goes ahead
+only with `confirm: true`. An admin key can't restore session lifetimes.
+
+**Restart** is a server admin's own act: in person (not an admin key, an
+agent or a device the server signs for), with a fresh password, and
+audited (`server_restarted`). The server stops only where something
+starts it again: Homebrew's service (`keep_alive`, seen from launchd's
+`XPC_SERVICE_NAME`), or a service manager that says so with
+`BLASTFURNACE_SUPERVISOR=systemd|docker|launchd|syrup` in the server's
+environment (set it only where that manager restarts the server:
+`Restart=always` or `on-failure`, a Docker restart policy). Elsewhere it
+answers 409 with how to restart by hand (`restart.by_hand`), and nothing
+stops. Accepted, it answers, stops taking requests within a second and
+exits with status 75.
+
+**New versions.** With the `update_check` setting on (off by default),
+once a day, or whenever an admin calls `update/check`, the server asks
+`api.github.com` for this project's latest release, with the User-Agent
+`Blastfurnace` and nothing else about itself. Only a plain `vX.Y.Z` tag
+that isn't a pre-release counts, and the link is always this project's
+own release page. It never updates itself (`automatic: false`): `steps`
+says how to update this install (`install`: `homebrew`, `docker`,
+`syrup`, `systemd` or `other`); the steps for a downloaded archive check
+its signatures with `scripts/verify-release.sh`.
 
 ## The dashboard (`dashboard`)
 
