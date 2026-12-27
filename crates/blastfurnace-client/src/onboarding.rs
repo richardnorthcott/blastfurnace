@@ -265,17 +265,28 @@ fn add_furnace(c: &Client, r: &Value) -> Result<()> {
     if r["add_furnace"] != true {
         return Ok(());
     }
-    let _ = c.sync(0);
-    let bot = c
-        .with_store(|st| st.account_by_handle("furnace"))?
-        .context("this server has no @furnace")?
-        .id;
+    let bot = furnace(c)?;
     for sp in r["spaces"].as_array().into_iter().flatten() {
         if let Some(sp) = sp.as_str() {
             crate::communities::ensure_member(c, sp, &bot, Role::Admin)?;
         }
     }
     Ok(())
+}
+
+/// The server's @furnace. Synced for only when this device doesn't know it
+/// yet: a sync waits for one already running, and an app's waiting sync
+/// can hold that for half a minute.
+pub(crate) fn furnace(c: &Client) -> Result<String> {
+    let known = || c.with_store(|st| st.account_by_handle("furnace"));
+    let found = match known()? {
+        Some(a) => a,
+        None => {
+            let _ = c.sync(0);
+            known()?.context("this server has no @furnace")?
+        }
+    };
+    Ok(found.id)
 }
 
 /// The server and code of an invite, from either form of its link.

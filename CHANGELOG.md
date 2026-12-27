@@ -35,6 +35,8 @@ All notable changes are recorded here. The format follows
 - Signing out and quickly back in could leave a device signed out: a late
   "signed out" answer to a request made with the old session deleted the
   new one. Now only the session it was about is forgotten.
+- The first invite link for a space could take about half a minute while
+  an app was waiting for news: adding @furnace waited for that to end.
 - Inviting a company again after an invitation that didn't get there replaces
   the failed link instead of adding another.
 

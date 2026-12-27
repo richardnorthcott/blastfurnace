@@ -123,11 +123,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "community_enable" => {
             let space = s(r, "space")?;
             // @furnace signs people in when they join: it must be an admin.
-            let _ = c.sync(0);
-            let bot = c
-                .with_store(|st| st.account_by_handle("furnace"))?
-                .context("this server has no @furnace")?
-                .id;
+            let bot = crate::onboarding::furnace(c)?;
             ensure_member(c, space, &bot, Role::Admin)?;
             c.post(
                 &sess,

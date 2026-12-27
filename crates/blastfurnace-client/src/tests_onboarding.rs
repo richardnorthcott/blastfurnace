@@ -539,6 +539,28 @@ fn state_of<'a>(v: &'a Value, email: &str) -> &'a Value {
 }
 
 #[test]
+fn a_waiting_sync_doesnt_hold_up_an_invite_link() {
+    let sv = server();
+    let aiko = std::sync::Arc::new(sv.admin());
+    let barn = space(&aiko, "Barn", "closed");
+    ok(&aiko, json!({"action": "sync"}));
+    // An app's sync waiting for news, as apps keep one running.
+    let a2 = aiko.clone();
+    let waiting = std::thread::spawn(move || {
+        let _ = a2.sync(15);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let t = std::time::Instant::now();
+    let v = ok(
+        &aiko,
+        json!({"action": "invite_link", "spaces": [barn], "add_furnace": true}),
+    );
+    assert!(v["link"].is_string(), "{v}");
+    assert!(t.elapsed().as_secs() < 8, "took {:?}", t.elapsed());
+    waiting.join().unwrap();
+}
+
+#[test]
 fn invites_by_mail_and_link() {
     let sv = server();
     let aiko = sv.admin();
