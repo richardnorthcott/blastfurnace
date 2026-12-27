@@ -202,7 +202,7 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   a lag in days); loops are refused. `gantt` gives an app everything it
   needs to draw a Gantt chart. Goals are outcomes a space works toward,
   with a target date, owner, status (on track, at risk, off track, done)
-  and progress worked out from the tasks and posts linked to them, or set
+  and progress worked out from the tasks, posts and versions linked to them, or set
   by hand. A portfolio is a named set of projects with each one's open,
   done and overdue tasks, milestones coming, goals, heat and risk; share
   one and everyone sees the projects they're in. `task`, `task_depend`,
@@ -213,6 +213,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   each sprint's velocity counts what was planned, done and carried, with
   their estimates. Space admins manage them; members plan their tasks.
   `sprints`, `sprint_save`, `sprint_close`, `task_update` (`sprints`).
+- **Versions, and putting tasks off.** A project has versions (milestones)
+  such as 1.0, 1.0.1, 1.1 and 2.0, sorted by their numbers, for a whole
+  space or for one epic. A task put off until a later one leaves everyone's
+  lists, isn't late, and comes back by itself when that version's turn
+  comes; parts of an epic follow it. Releasing a version hands what is
+  still open to the next one, or wherever you say. A goal can gather whole
+  versions. Linear's milestones and Jira's versions come along with their
+  issues. `project_versions`, `version_save`, `version_release`,
+  `task_put_off` (`tasks.versions`).
 - **Custom fields and statuses.** Each space defines its own task fields
   (text, number, date, select, multi-select, person, link), checked on
   every replica, and its own statuses, each in a category (to do, in

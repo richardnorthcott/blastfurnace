@@ -1475,6 +1475,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::CommissionSet { .. }
         | Op::CommissionReview { .. }
         | Op::SprintSet { .. }
+        | Op::VersionSet { .. }
         | Op::SprintScheduleSet { .. }
         | Op::TaskRulesSet { .. }
         | Op::TriageSet { .. }
@@ -1522,10 +1523,19 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::RunSet { post, .. } => post_visible(s, post, from, 0)?,
         Op::Branch { from_post, .. } => post_visible(s, from_post, from, 0)?,
         Op::CommentEdit { comment, .. } => on(comment)?,
-        Op::React { target, .. }
-        | Op::Delete { target }
-        | Op::GoalLink { target, .. }
-        | Op::Attach { target, .. } => on(target)?,
+        Op::React { target, .. } | Op::Delete { target } | Op::Attach { target, .. } => on(target)?,
+        // A version is the space's, like the goal; a task or post isn't.
+        Op::GoalLink { target, .. } => {
+            let version = s
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM project_versions WHERE id = ?1",
+                    [target],
+                    |_| Ok(()),
+                )
+                .optional()?;
+            version.is_some() || on(target)?
+        }
         Op::RunReview { run, .. }
         | Op::RunArtifacts { run, .. }
         | Op::RunSandbox { run, .. }

@@ -65,7 +65,18 @@ as their names, as text) become the space's fields, select options
 gathered as they're seen. Jira's ids are linked to ours, so later syncs
 change the same sprint, field, status and task; a post that already has a
 task (from the Smelter) keeps it, and its owner and priority. Values in
-fields the space made itself stay. See [Projects](projects.md).
+fields the space made itself stay. An issue's fix version becomes a
+[version](projects.md#versions-and-putting-tasks-off-tasksversions) of the
+space, with its description, release date and whether it's released or
+archived; where Jira names several, the earliest unreleased one counts.
+Versions are read again at each sync, as Jira doesn't call an issue updated
+when its version is released. See [Projects](projects.md).
+
+Versions and milestones a tool brings (feature `tasks.versions`) arrive
+`started`, so following a tool takes no task off anyone's lists. A space
+admin who wants one's tasks put off turns `started` off here, and it stays
+off. A task put in one of the space's own versions stays there, and a
+version released here stays released until the tool's own state changes.
 
 A Linear issue becomes a task the same way:
 
@@ -75,12 +86,13 @@ A Linear issue becomes a task the same way:
 | Project | An `epic` on a post of its own (a project isn't an issue), with a `linear_project` card: Status, Assignee (the lead), Due (the target date), Link, and no buttons (`tool_action` refuses it). The body is the project's summary and overview. Its status's type is the task's status (backlog, planned and paused → `todo`, started → `doing`, completed → `done`, canceled → `cancelled`) and its name is on the card only, as project statuses aren't ones an issue can have. Deleted, or archived unfinished, it's cancelled. Finished projects are left out unless an issue that is here is in them |
 | Parent issue | The task's `parent` |
 | Project of an issue with a parent issue | A task has one parent, and the parent issue, the closer of the two, wins: its project is its top issue's epic, so the epic's roll-up still counts it. The issue's own project is kept in a text field, Project. If the parent issue isn't here (another team's, or finished before), the task goes under the project and the parent's key is in a text field, Parent issue |
+| Project milestone | A [version](projects.md#versions-and-putting-tasks-off-tasksversions) of the project's epic, with its name, description and target date; released when Linear counts it done. Made, and brought up to date, when an issue here is in it |
 | Estimate | A number field, Estimate (points). Linear's estimates are points on a scale each team picks (T-shirt sizes are stored as points too: 1, 2, 3, 5, 8, 13, 21), never a time, so `estimate_minutes` isn't set. 0 is an estimate; none isn't |
 | Workflow state | A custom status with its name; triage, backlog and unstarted → `todo`, started → `doing`, completed → `done`, canceled and duplicate → `cancelled`. `duplicate` isn't offered in `tool_statuses`: Linear sets it itself |
 | Labels, assignee, priority, due | As Jira's: labels and the due date on the task, all of them on the card; the task's owner and priority stay as people here set them |
 
 The project's name in an issue's Project field is the one it had when the
-issue last changed. Milestones, initiatives and relations aren't read.
+issue last changed. Initiatives and relations aren't read.
 Linear's ids are linked to ours, so later syncs change the same sprint,
 epic, field and task, and an item read again unchanged writes nothing.
 Connections that bring the same tool (in Jira, the same site) into one

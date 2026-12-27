@@ -734,7 +734,8 @@ list the same task twice, and MUST NOT have more than 50 dependencies.
 | `progress` | integer | omit when absent | 0 to 100 |
 | `archived` | boolean | omit when false | |
 
-**`goal_link`**: link a task or post to a goal (`on: true`) or unlink it.
+**`goal_link`**: link a task or post (or, with feature
+`tasks.versions`, a version) to a goal (`on: true`) or unlink it.
 
 | Member | Type | Presence |
 | --- | --- | --- |
@@ -1881,10 +1882,11 @@ These features are specified, for now, only in the protocol reference
 `signin.passkey`, `signin.sso`, `signup.git`, `slack`, `smelter`,
 `sms.send`, `space_export`, `spend`, `sprints`, `sprints.schedule`,
 `status`, `t3code`, `tasks.numbers`, `tasks.subtask_rules`,
-`tasks.triage`, `tasks.views`, `teams`, `terminals`, `time`, `tongs`,
-`tongs.kintone`, `tools`, `translate`, `unfurl`, `usergroups`,
-`workflows.bellows`, `workflows.forms`, `workflows.owner_check`,
-`workflows.simulate`, `workflows.standing` and `workload`.
+`tasks.triage`, `tasks.versions`, `tasks.views`, `teams`, `terminals`,
+`time`, `tongs`, `tongs.kintone`, `tools`, `translate`, `unfurl`,
+`usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.owner_check`, `workflows.simulate`, `workflows.standing` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`
@@ -1892,7 +1894,9 @@ and `time_delete` ops), `workload` (`task_set.estimate_minutes`,
 kept when absent like the task plan members) and `tasks.numbers` (the
 `task_link` op and `space_update.task_prefix`), `tasks.views` (the
 `view_set` and `view_follow` ops), `tasks.triage` (the `triage_set`
-and `task_triage` ops), `sprints.schedule` (`sprint_schedule_set`) and
+and `task_triage` ops), `tasks.versions` (the `version_set` op,
+`task_set.version` and versions as `goal_link` targets),
+`sprints.schedule` (`sprint_schedule_set`) and
 `tasks.subtask_rules` (`task_rules_set`), see
 [docs/protocol/projects.md](../protocol/projects.md)). Two touch end-to-end encrypted
 spaces ([§17](#17-end-to-end-encrypted-spaces)) and so other

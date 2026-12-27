@@ -694,7 +694,10 @@ fn budgets_count_spend_and_forecast() {
 
 /// Jira Cloud's API for a project with an epic, a story in a sprint under
 /// it, custom fields and a status of its own.
-fn mock_jira() -> String {
+fn mock_jira() -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    // Whether 1.1 is out.
+    let out = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_out = out.clone();
     let handler: std::sync::Arc<crate::tests::Handler> = std::sync::Arc::new(
         move |method, path, _h, _body| {
             let (p, _q) = path.split_once('?').unwrap_or((path, ""));
@@ -705,6 +708,15 @@ fn mock_jira() -> String {
                  "endDate": "2026-12-07T09:00:00.000Z"},
                 {"id": 4, "name": "Sprint 4", "state": "active", "goal": "Checkout",
                  "startDate": "2026-12-07T09:00:00.000Z", "endDate": "2026-12-21T09:00:00.000Z"}]);
+            let version = |id: &str, name: &str, released: bool| {
+                json!({"id": id, "name": name,
+                "released": released, "archived": false, "releaseDate": "2027-01-31"})
+            };
+            let v11 = version(
+                "301",
+                "1.1",
+                is_out.load(std::sync::atomic::Ordering::SeqCst),
+            );
             let epic = json!({"id": "20001", "key": "SHOP-1", "fields": {
                 "summary": "Checkout v2", "issuetype": {"name": "Epic", "hierarchyLevel": 1},
                 "status": {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
@@ -713,6 +725,7 @@ fn mock_jira() -> String {
                 "summary": "Card form", "issuetype": {"name": "Story", "hierarchyLevel": 0},
                 "parent": {"id": "20001", "key": "SHOP-1"},
                 "status": review, "labels": ["web"], "duedate": "2026-12-20",
+                "fixVersions": [version("302", "2.0", false), version("300", "1.0", true), v11.clone()],
                 "customfield_10020": sprint, "customfield_10016": 5,
                 "customfield_10050": {"value": "Web"},
                 "customfield_10051": [{"value": "mac"}, {"value": "linux"}],
@@ -720,6 +733,9 @@ fn mock_jira() -> String {
             let out = match (method, p) {
                 ("GET", "/rest/api/3/project/search") => {
                     json!({"values": [{"id": "10001", "key": "SHOP", "name": "Shop"}], "isLast": true})
+                }
+                ("GET", "/rest/api/3/project/10001/versions") => {
+                    json!([v11, version("303", "9.0", false)])
                 }
                 ("GET", "/rest/api/3/project/10001/statuses") => {
                     json!([{"name": "Story", "statuses": [
@@ -745,7 +761,7 @@ fn mock_jira() -> String {
             (200, vec![], out.to_string())
         },
     );
-    crate::tests::tiny_server(handler)
+    (crate::tests::tiny_server(handler), out)
 }
 
 #[test]
@@ -755,7 +771,7 @@ fn jira_sync_fills_sprints_epics_fields_and_statuses() {
         &aiko,
         json!({"action": "add_member", "space": space, "handle": "furnace", "role": "agent"}),
     );
-    let base = mock_jira();
+    let (base, is_out) = mock_jira();
     let added = ok(
         &aiko,
         json!({"action": "connect_tool", "space": space, "tool": "jira", "token": "jt-1",
@@ -789,6 +805,33 @@ fn jira_sync_fills_sprints_epics_fields_and_statuses() {
     assert_eq!(sprints[0]["name"], "Sprint 4");
     assert_eq!(sprints[0]["goal"], "Checkout");
     assert_eq!(story["sprint"], sprints[0]["id"]);
+
+    // Of the versions it names, the earliest one not out. It puts nothing
+    // off by itself, and one no issue here is in isn't brought.
+    let versions = |c: &Client| ok(c, json!({"action": "project_versions", "space": space}));
+    let v = versions(&ken);
+    assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(
+        (&v[0]["name"], &v[0]["state"], &v[0]["started"]),
+        (&json!("1.1"), &json!("current"), &json!(true))
+    );
+    assert!(v[0]["target"].as_i64().unwrap() > 0);
+    assert_eq!(story["version"], v[0]["id"]);
+    // Released there, though no issue changed.
+    is_out.store(true, std::sync::atomic::Ordering::SeqCst);
+    ok(
+        &aiko,
+        json!({"action": "tool_sync", "connection": added["id"]}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let v = versions(&ken);
+    assert!(
+        v.as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "1.1" && v["state"] == "released"),
+        "{v}"
+    );
 
     let defs = ok(&ken, json!({"action": "field_defs", "space": space}));
     let def = |n: &str| {

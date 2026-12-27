@@ -118,9 +118,9 @@ pub const ACTIONS: &[Action] = &[
     ("delete", "{target}: a post or comment", &[Cap::PublishMessages]),
     ("resolve", "{post, answer?, reopen?}", &[Cap::PublishMessages]),
     ("branch", "{post, comment, title, space?, move?}", &[Cap::PublishMessages]),
-    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?, sprint?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears", &[Cap::ModifyTasks]),
+    ("task", "{post? or space?, title, body?, comment?, task?, owner?, due?, start?, milestone?, depends_on?, status?, priority?, labels?, estimate_minutes?, sprint?, version?, fields?, kind?: task|epic, parent?, repeat?: {every: day|week|month|weekday, interval?, until?}}: with space and no post, a request post titled like the task (body its text) is made for it first and answered as post; due and start in ms (start null clears it); depends_on is [task id or {task, lag_days?}], [] clears, left out keeps; a milestone has no start and sits on its due date; estimate_minutes (1-100000) is how long it should take, left out keeps, null clears", &[Cap::ModifyTasks]),
     ("task_status", "{task, status}: a built-in status (todo, doing, done, cancelled) or a custom status's id, whose category the task takes; marking a repeating task done makes its next occurrence (answered as next)", &[Cap::ModifyTasks]),
-    ("task_update", "{task, sprint?, status?, fields?, kind?: task|epic, parent?, repeat?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog); fields replaces all its values", &[Cap::ModifyTasks]),
+    ("task_update", "{task, sprint?, version?, status?, fields?, kind?: task|epic, parent?, repeat?}: change a task's project members; each left out keeps, null clears (sprint: back to the backlog; version: meant for none, so not put off); fields replaces all its values", &[Cap::ModifyTasks]),
     ("task_fields_set", "{task, values}: set some of a task's custom field values ({field id: value}; null removes one), checked against the space's fields", &[Cap::ModifyTasks]),
     ("field_defs", "{space, archived?}: the space's custom task fields: [{id, name, type, options, archived}]", &[Cap::ReadMessages]),
     ("field_def_save", "{space, id?, name, type: text|number|date|select|multi|person|url, options?, archived?}: make or change a custom field (its type can't change); space admins", &[Cap::ModifyTasks]),
@@ -130,7 +130,11 @@ pub const ACTIONS: &[Action] = &[
     ("sprints", "{space, archived?}: the space's sprints, earliest first: [{id, name, start, end, goal, state: planned|active|closed, closed_at, velocity: {planned, done, planned_minutes, done_minutes, carried}}]", &[Cap::ReadMessages]),
     ("sprint_save", "{id?, space, name, start, end, goal?, archived?}: make a sprint (space, name, start and end in ms) or change one (id; left out keeps); space admins", &[Cap::ModifyTasks]),
     ("sprint_close", "{id, move_open_to?, reopen?}: close a sprint; its open tasks move to move_open_to (another sprint) or the backlog; reopen: true opens it again", &[Cap::ModifyTasks]),
-    ("tasks", "{space?, mine?, status?, include_closed?}: each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
+    ("project_versions", "{space, epic?, archived?}: the versions (milestones) of a space's project and of its epics (feature tasks.versions), in order (1.0, 1.0.1, 1.1, 1.10, 2.0, then others by target): [{id, space, epic, name, note, target, state: current|waiting|released, started, released_at, late, archived, progress, tasks: {total, done, doing, open, estimate_minutes, done_minutes}, moved_on, goals}]; the first not released is current, and any other marked started; tasks for a waiting one are put off until its turn. epic: only that epic's, null only the space's own", &[Cap::ReadMessages]),
+    ("version_save", "{id?, space, name, note?, target?, epic?, started?, archived?}: make a version (space and name) or change one (id; left out keeps, null clears target and epic); target in ms; started: true works on it beside the current one; space admins", &[Cap::ModifyTasks]),
+    ("version_release", "{id, open_tasks?: next|none|keep|a version's id or name, reopen?}: release a version; its open tasks go to the next one (the default; with none after it they stay), to none, stay, or go to the one named; the next version then becomes current and its tasks show again; reopen: true takes the release back -> {version, moved_on, moved_to}; space admins", &[Cap::ModifyTasks]),
+    ("task_put_off", "{task, version: its id or name}: put a task off until a version (feature tasks.versions): it leaves its sprint, goes back to to do, and stays out of tasks until that version's turn; task_update with version null undoes it -> {task, version, later}", &[Cap::ModifyTasks]),
+    ("tasks", "{space?, mine?, status?, version?, include_closed?, include_later?}: tasks put off until a later version (later: true) are left out unless include_later, or version (an id) asks for one version's; each with start, milestone, depends_on, goals, estimate_minutes and assignees, and sprint, version, version_name, later, status_id, status_name, fields, kind, parent, rollup (epics), repeat, repeat_of and occurrence", &[Cap::ReadMessages]),
     ("task_link", "{task, other, link: related|duplicate, remove?}: link two tasks of a space (ids or keys such as WEB-12; feature tasks.numbers): related shows on both; duplicate says task repeats other and closes it (cancelled). remove takes the link off", &[Cap::ModifyTasks]),
     ("plan_settings", "{space}: a space's sprint schedule, with the current and next sprints' times, and its subtask rules -> {space, schedule?: {on, length_days, cooldown_days, anchor, time_zone, ahead, current, windows: [{k, start, end}]}, close_parent, close_subtasks}", &[Cap::ReadMessages]),
     ("sprint_schedule_set", "{space, on?, length_days?, cooldown_days?, anchor?, time_zone?, ahead?}: a space admin sets the sprint schedule (feature sprints.schedule): sprints of length_days (14 unless set) with cooldown_days between, the first starting on anchor (YYYY-MM-DD, its weekday is the start day) at midnight in time_zone (IANA, UTC unless set); while on, the server keeps the current and ahead (1 to 4) next sprints made and moves open tasks on as each ends. Each left out keeps", &[Cap::ManageSpace]),
@@ -145,14 +149,14 @@ pub const ACTIONS: &[Action] = &[
     ("task_triage", "{task, decision: accept|decline|snooze|duplicate, until? (snooze, ms), of? (duplicate: the task it repeats)}: decide on a task waiting in triage (id or key)", &[Cap::ModifyTasks]),
     ("task_history", "{task}: what happened to a task, from its signed events, oldest first (feature tasks.views) -> {task, entries: [{seq, at, by, kind: created|changed|link, changes?: [{field, from, to}], link?, other?, remove?}], time_in_status: {status: ms}}; the task by id or key", &[Cap::ReadMessages]),
     ("views", "{space?}: the shared task views of your spaces (feature tasks.views) -> [{view, space, name, filter, group_by, sort, by, updated_at, followed}]", &[Cap::ReadMessages]),
-    ("view_set", "{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, due_within_days?, text?, include_closed?}, group_by?: status|owner|priority|label|sprint, sort?: number|priority|due|updated|title}: make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...}", &[Cap::ModifyTasks]),
+    ("view_set", "{space, view?, name, filter?: {status?, owners?, labels?, priority?, sprint?, version?, due_within_days?, text?, include_closed?}, group_by?: status|owner|priority|label|sprint|version, sort?: number|priority|due|updated|title}: make or change a view of a space's tasks that everyone in it shares (feature tasks.views); owners are handles, ids or me (whoever looks); changing someone else's needs a space admin -> {view, ...}", &[Cap::ModifyTasks]),
     ("view_remove", "{view}: take a shared view away (its maker or a space admin)", &[Cap::ModifyTasks]),
     ("view_follow", "{view, off?}: follow a shared view, so it shows among yours; off: true stops", &[Cap::ReadMessages]),
     ("view_tasks", "{view}: the tasks a shared view shows, sorted, with its groups -> {view, tasks: [task rows], groups: [{key, tasks: [ids]}]}", &[Cap::ReadMessages]),
     ("task_changes", "{task}: the pull requests that name a task (feature forge.tasks) -> {task, changes: [{post, title, state: open|merged|closed, closes}]}", &[Cap::ReadSourceCode]),
     ("task_find", "{key, space?}: the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found", &[Cap::ReadMessages]),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused", &[Cap::ModifyTasks]),
-    ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late and waiting, and the space's goals", &[Cap::ReadMessages]),
+    ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late, waiting, version and later (put off), and the space's goals and versions", &[Cap::ReadMessages]),
     ("time_start", "{task or post, note?}: start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped)", &[Cap::ModifyTasks]),
     ("time_stop", "Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440)", &[Cap::ModifyTasks]),
     ("time_log", "{task or post, minutes, at?, note?}: log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago", &[Cap::ModifyTasks]),
@@ -162,8 +166,8 @@ pub const ACTIONS: &[Action] = &[
     ("workload", "{space?, since, until}: per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline", &[Cap::ReadMessages]),
     ("workload_capacity_set", "{person?, minutes_per_week}: how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin", &[Cap::ModifyTasks]),
     ("goal", "{space or goal, title?, description?, target?, owner?, status?: on_track|at_risk|off_track|done, progress?, archived?}: make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks", &[Cap::ModifyTasks]),
-    ("goals", "{space?, goal?, archived?}: goals with progress, tasks done of total, owner and linked tasks and posts", &[Cap::ReadMessages]),
-    ("goal_link", "{goal, target, on?}: link a task or post in the goal's space to it (a post brings its tasks); on false unlinks", &[Cap::ModifyTasks]),
+    ("goals", "{space?, goal?, archived?}: goals with progress, tasks done of total, owner and linked tasks, posts and versions", &[Cap::ReadMessages]),
+    ("goal_link", "{goal, target, on?}: link a task, post or version in the goal's space to it (a post or version brings its tasks); on false unlinks", &[Cap::ModifyTasks]),
     ("portfolios", "Portfolios you made or that are shared with everyone, with the spaces you can see in each", &[Cap::ReadMessages]),
     ("portfolio", "{portfolio}: each project you can see in it, with open, done and overdue tasks, milestones in the next 30 days, goals by status, heat (hot|warm|cooling|cold) and risk (on_track|at_risk|off_track) with reasons, and totals", &[Cap::ReadMessages]),
     ("set_portfolio", "{portfolio?, name?, spaces?, shared?, remove?}: make a portfolio (name and spaces: space ids you're in) or change yours (fields left out keep); shared shows it to everyone; remove deletes it", &[Cap::ModifyTasks]),
@@ -753,7 +757,7 @@ pub const ACTIONS: &[Action] = &[
     ("warn", "{space, handle, reason}: a warning on the moderation log", &[Cap::ManageSpace]),
 ];
 
-fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
+pub(crate) fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|x| !x.is_empty())
         .ok_or_else(|| anyhow!("{k} is required"))
@@ -880,7 +884,7 @@ pub(crate) fn current_task(c: &Client, task: &str) -> Result<(String, Op)> {
 }
 
 /// A time in ms, as a number or a string of digits (agents send either).
-fn ms_of(v: &Value) -> Option<i64> {
+pub(crate) fn ms_of(v: &Value) -> Option<i64> {
     v.as_i64()
         .or_else(|| v.as_str().and_then(|x| x.trim().parse().ok()))
 }
@@ -935,7 +939,7 @@ fn add_furnace(c: &Client, space: &str) -> Result<()> {
     Ok(())
 }
 
-fn os(v: &Value, k: &str) -> Option<String> {
+pub(crate) fn os(v: &Value, k: &str) -> Option<String> {
     v[k].as_str().filter(|x| !x.is_empty()).map(str::to_string)
 }
 
@@ -1775,8 +1779,18 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             };
             // Tasks waiting in triage show in `triage`, not here, unless asked.
             let with_triage = r["include_triage"].as_bool().unwrap_or(false);
+            // Tasks put off until a later version too (`later`), unless that
+            // version is asked for.
+            let version = os(r, "version");
+            let with_later = version.is_some() || r["include_later"].as_bool().unwrap_or(false);
             c.with_store(|st| {
-                let rows: Vec<_> = st.tasks(&sess.account, &q, None)?.into_iter().filter(|t| with_triage || !t.work.triage).collect();
+                let rows: Vec<_> = st
+                    .tasks(&sess.account, &q, None)?
+                    .into_iter()
+                    .filter(|t| with_triage || !t.work.triage)
+                    .filter(|t| with_later || !t.work.later)
+                    .filter(|t| version.is_none() || t.work.version == version)
+                    .collect();
                 Ok(serde_json::to_value(rows)?)
             })
         }
@@ -4770,6 +4784,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "communities" | "community" | "community_enable" | "community_update" | "community_approve" | "community_link_create" | "community_links" | "community_link_revoke" | "community_join" | "community_verify" | "community_waiting" | "community_admit" | "community_moderate" | "community_moderation" | "community_report" | "community_reports" | "community_report_resolve" | "community_post_open" | "community_export" | "community_import" | "community_moved" | "community_forks" | "community_fork_link" | "community_fork_accept" | "community_fork_decline" | "community_fork_stop" | "self_serve_policy" | "apps" | "app" | "app_create" | "app_update" | "app_rotate" | "app_approve" | "app_delete" | "app_manifest_check" | "app_install" | "app_uninstall" | "space_apps" | "commands" | "command_run" | "command_cancel" | "command_invocations" | "app_action" | "credits" | "credits_grant" | "community_directory" | "app_directory" | "app_list" | "community_templates" | "community_template" | "community_from_template" | "directory_settings" => crate::communities::action(c, action, r),
         a @ ("sprint_save" | "sprints" | "sprint_close" | "task_update" | "task_fields_set" | "field_defs"
         | "field_def_save" | "field_def_delete" | "status_defs" | "status_def_save") => crate::projects::action(c, a, r),
+        a @ ("project_versions" | "version_save" | "version_release" | "task_put_off") => crate::versions::action(c, a, r),
         a if a.starts_with("federation_") => federation(c, a, r),
         a if a.starts_with("weld_") => weld(c, a, r),
         a if a.starts_with("hub_") => hub(c, a, r),

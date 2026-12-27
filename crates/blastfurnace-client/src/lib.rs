@@ -57,6 +57,7 @@ mod timework;
 pub mod tools;
 pub mod transcripts;
 pub mod uimap;
+mod versions;
 mod voice;
 pub mod worktree;
 
@@ -245,6 +246,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tasks.numbers", 1),
     ("tasks.subtask_rules", 1),
     ("tasks.triage", 1),
+    ("tasks.versions", 1),
     ("tasks.views", 1),
     ("teams", 1),
     ("terminals", 1),
@@ -840,6 +842,8 @@ mod tests_time;
 mod tests_upgrade_050;
 #[cfg(test)]
 mod tests_upkeep;
+#[cfg(test)]
+mod tests_versions;
 #[cfg(test)]
 mod tests_voice;
 #[cfg(test)]

@@ -150,6 +150,13 @@ pub(crate) fn apply_task_work(
     } else if cleared("sprint") {
         c.execute("UPDATE tasks SET sprint = NULL WHERE id = ?1", [task])?;
     }
+    crate::versions::apply_task_version(
+        c,
+        task,
+        space,
+        work.version.as_deref(),
+        cleared("version"),
+    )?;
     Ok(())
 }
 
@@ -609,6 +616,11 @@ impl Store {
             [task],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let (version, version_name): (Option<String>, Option<String>) = self.conn().query_row(
+            "SELECT t.version, v.name FROM tasks t LEFT JOIN project_versions v ON v.id = t.version WHERE t.id = ?1",
+            [task],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         Ok(TaskWorkRow {
             sprint,
             status_id,
@@ -625,6 +637,10 @@ impl Store {
             links: self.task_links(task)?,
             triage,
             triage_until,
+            version,
+            version_name,
+            // `Store::tasks` works this out, a space at a time.
+            later: false,
         })
     }
 
@@ -787,6 +803,13 @@ pub struct TaskWorkRow {
     pub triage: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub triage_until: Option<i64>,
+    /// The version it's meant for, if it names one itself
+    /// (`tasks.versions`).
+    pub version: Option<String>,
+    pub version_name: Option<String>,
+    /// Put off: it, or what it's part of, waits for a later version.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
 }
 
 /// One task linked to another (`tasks.numbers`).

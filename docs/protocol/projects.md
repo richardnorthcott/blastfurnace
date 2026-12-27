@@ -1,4 +1,4 @@
-# Projects: sprints, fields, statuses, epics, repeats and budgets
+# Projects: sprints, versions, fields, statuses, epics, repeats and budgets
 
 What an app needs to run a project the way Jira or Linear do: cycles,
 custom fields and statuses per space, epics, recurring tasks and a budget.
@@ -15,9 +15,9 @@ uses a member only when the server advertises its feature.
 
 Who may do what: space admins (`manage.space`) and agents (integrations
 such as [Tongs](integrations.md#project-tools-tongs) bringing a tool's
-sprints, fields and statuses, as with system comments) manage sprints,
-field and status definitions; members who may write in the space set a
-task's sprint, fields, status, parent and repeat. Budgets are set by space
+sprints, versions, fields and statuses, as with system comments) manage
+sprints, versions, field and status definitions; members who may write in the space set a
+task's sprint, version, fields, status, parent and repeat. Budgets are set by space
 admins. None of this is available in end-to-end encrypted spaces yet (the
 names would travel in the clear), and replicas refuse it there.
 
@@ -63,7 +63,7 @@ space gives the same one and nothing extra is stored. Client
 `task_history {task}` (id or key) answers `{task, entries, time_in_status}`:
 one entry per `task_set` that changed something (`created`, then
 `changed` with `changes: [{field, from, to}]` for title, owner, due,
-status, priority, labels, start, estimate, sprint and parent) and per
+status, priority, labels, start, estimate, sprint, version and parent) and per
 `task_link` (`link`, `other`, `remove`; a link made on the other task
 shows as `duplicated_by`). `time_in_status` adds up how long the task
 spent in each status by the events' times, the last one up to now.
@@ -75,16 +75,17 @@ Redacted events are left out.
   Anyone who can change tasks makes one; its maker or a space admin
   changes or removes it. Not in end-to-end encrypted spaces yet.
 - `filter`: `{status?, owners?, labels?, priority?, sprint?,
-  due_within_days?, text?, include_closed?}`. An empty member matches
+  version?, due_within_days?, text?, include_closed?}`. An empty member matches
   everything; within one, any value matches. `owners` are account ids,
   or `me` for whoever looks, so one view shows each person their own.
   `status` takes built-in statuses or custom status ids; without it,
   done and cancelled tasks show only with `include_closed`.
   `due_within_days` includes overdue tasks. `text` is words the title
-  has, case-blind.
+  has, case-blind. Tasks put off until a later version show only in a
+  view with that `version` ([below](#versions-and-putting-tasks-off-tasksversions)).
 - `group_by`: `status`, `owner`, `priority` (`P0` for 3, urgent; `P1`
   high; `P2` low; `no priority`), `label` (a task shows under
-  each of its labels) or `sprint`; `sort`: `number` (default),
+  each of its labels), `sprint` or `version`; `sort`: `number` (default),
   `priority` (urgent first, none last), `due`, `updated` or `title`.
 - `view_follow {view, off?}` (op): the author follows a view, or stops.
 
@@ -180,6 +181,75 @@ schedule with the current *k* and the next windows' times.
 
 Every copy applies the rules as it applies the `task_set`, so all agree;
 there are no separate events for the tasks they close.
+
+## Versions and putting tasks off (`tasks.versions`)
+
+A version is a milestone of a project: `1.0`, `1.0.1`, `2.0`, or any other
+name ("Trade show"). Tasks are meant for one, and a task meant for a later
+one is **put off**: it leaves the daily lists and comes back by itself when
+that version's turn comes. (The older `milestone` of a `task_set` is
+something else: one task shown as a point on a chart.)
+
+```json
+{ "kind": "version_set", "version": "pv_…", "name": "1.1", "note": "Dark mode",
+  "epic": "t_…", "target": 1798750000000, "started": true,
+  "released": true, "move_open_to": "pv_…" }
+```
+
+- `name` is 1 to 120 bytes and `note` up to 2000. `target` is a time in ms.
+  Members other than `version` and `name` are omitted when empty or false.
+  The op replaces the version: an app sends every member it wants kept.
+- `epic` makes it a version of that epic (an epic in the same space) rather
+  than of the whole space. A project's versions are those of one space with
+  the same `epic`, or with none; each project counts on its own.
+- `task_set` carries `version` (an id in the same space, not archived);
+  `clear: ["version"]` takes it out. A task has at most one.
+- Space admins and agents manage versions, as with sprints; whoever may
+  write in the space sets a task's version. Not in end-to-end encrypted
+  spaces yet.
+
+**Order.** Within a project, versions whose name starts with a number (a
+leading `v` or `version` is skipped) come first, compared number by number:
+`1.9`, `1.10`, `2`. Trailing zeros don't count, so `1` and `1.0` are equal.
+After the numbers, a name going on with `a`, `alpha`, `b`, `beta`, `dev`,
+`pre`, `preview`, `rc` or `tp` comes before the plain version (`1.0 beta 2`
+before `1.0`). The other names follow by `target`, those without one last.
+What is still equal is ordered by the rest of the name, digits as numbers,
+then by id.
+
+**Whose turn it is.** The first version of a project that is neither
+released nor archived is `current`, and so is any other with `started`
+true. The rest are `waiting`. Nothing is sent when a version's turn comes:
+every copy works it out from the same events.
+
+**Put off.** A task's version is its own, or without one its parent's, and
+so on up. The task is `later` when that version is waiting, its status is
+`todo`, and it is in no open sprint. Work under way or planned in a sprint
+is never hidden. A later task
+
+- is left out of `tasks` and of shared views, unless asked for;
+- isn't late in `gantt`, a portfolio or the Bellows, whatever its due date;
+- is still found by search, by its key, on its post and in its version.
+
+**Releasing.** `released` true on a version that wasn't hands its open
+tasks (`todo`, `doing`) that name it to `move_open_to`, a version of the
+same space not released or archived, or takes them out of any version with
+`unset_open` true. With neither they stay in it, and show, as a released
+version isn't waiting. How many went on is kept as `moved_on`. Sending it
+again with `released` false takes the release back, but not the moves.
+
+A `goal_link` may name a version of the goal's space: its tasks, those that
+get it from their parent too, count toward the goal, each once.
+
+| Action | Answer |
+| --- | --- |
+| `project_versions {space, epic?, archived?}` | `[{id, space, epic, name, note, target, state, started, released_at, late, archived, progress, tasks: {total, done, doing, open, estimate_minutes, done_minutes}, moved_on, goals, created_by, updated_at}]`, the space's own first, then each epic's, each in order. `state` is `current`, `waiting` or `released`; cancelled tasks aren't counted. `epic` null gives only the space's own |
+| `version_save {id?, space, name, note?, target?, epic?, started?, archived?}` | `{version}`. A new one needs space and name; changing one, fields left out keep. Two versions of one project can't share a name |
+| `version_release {id, open_tasks?, reopen?}` | `{version, moved_on, moved_to}`. `open_tasks` is `next` (the default: the next one not released, and with none they stay), `none`, `keep`, or another version's id or name |
+| `task_put_off {task, version}` | `{task, version, later}`. `version` is an id or a name, looked for in the task's epic first. When it is waiting, the task also leaves its sprint and goes back to `todo` |
+| `task {…, version?}`, `task_update {task, version}` | An id; null clears |
+| `tasks {…, version?, include_later?}` | Each task has `version`, `version_name` and, when put off, `later` true. `version` asks for one version's tasks, put off or not |
+| `gantt` | Each task also has `version` and `later`; `versions` as above |
 
 ## Custom fields and statuses (`fields`)
 

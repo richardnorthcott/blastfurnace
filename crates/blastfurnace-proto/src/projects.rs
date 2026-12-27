@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
 
 //! Project management on tasks (features `sprints`, `fields`, `epics`,
-//! `recurring`): the shapes a `task_set` carries beside its older fields,
+//! `recurring`, `tasks.versions`): the shapes a `task_set` carries beside its older fields,
 //! and the rules that need no state. The rules that need a space's state
 //! (the sprint is in the space, a value fits its field, a parent makes no
 //! loop) are in the engine, which every replica runs.
@@ -53,6 +53,11 @@ pub struct TaskWork {
     pub repeat_of: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence: Option<u32>,
+    /// The version (milestone) of the project the task is meant for
+    /// (feature `tasks.versions`). One that isn't being worked on yet puts
+    /// the task off until it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -83,6 +88,9 @@ impl TaskWork {
         if let Some(s) = &self.status_id {
             crate::check_id(s)?;
         }
+        if let Some(v) = &self.version {
+            crate::check_id(v)?;
+        }
         if let Some(p) = &self.parent {
             crate::check_id(p)?;
         }
@@ -111,7 +119,8 @@ impl TaskWork {
     }
 
     /// The members of `clear` these features add.
-    pub const CLEARABLE: &'static [&'static str] = &["parent", "repeat", "sprint", "status_id"];
+    pub const CLEARABLE: &'static [&'static str] =
+        &["parent", "repeat", "sprint", "status_id", "version"];
 
     /// Every piece of free text, for the firewall.
     pub fn texts_mut(&mut self) -> Vec<&mut String> {
@@ -416,9 +425,190 @@ pub fn check_sprint(
     Ok(())
 }
 
+/// Checks a `version_set`'s words and what goes together.
+#[allow(clippy::too_many_arguments)]
+pub fn check_version(
+    version: &str,
+    name: &str,
+    note: &str,
+    epic: Option<&str>,
+    target: Option<i64>,
+    released: bool,
+    move_open_to: Option<&str>,
+    unset_open: bool,
+) -> Result<()> {
+    crate::check_id(version)?;
+    ensure!(
+        !name.trim().is_empty() && name.len() <= 120,
+        "a version's name is 1 to 120 bytes"
+    );
+    ensure!(note.len() <= 2000, "a version's note is at most 2000 bytes");
+    ensure!(
+        target.is_none_or(|t| t > 0),
+        "a version's target is a time in ms"
+    );
+    if let Some(e) = epic {
+        crate::check_id(e)?;
+    }
+    if let Some(m) = move_open_to {
+        crate::check_id(m)?;
+        ensure!(m != version, "a version can't hand its tasks to itself");
+        ensure!(!unset_open, "move_open_to and unset_open don't go together");
+    }
+    ensure!(
+        released || (move_open_to.is_none() && !unset_open),
+        "move_open_to and unset_open go with releasing the version"
+    );
+    Ok(())
+}
+
+/// A piece of a name for sorting: digits by their number, before words.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NamePart {
+    Number(u64),
+    Word(String),
+}
+
+/// Where a version comes among its project's: versions named by number
+/// first, in the numbers' order (`1.0`, `1.0.1`, `1.1`, `1.10`, `2.0`; a
+/// leading `v` or `version` doesn't matter, and `1.0 beta 2` comes before
+/// `1.0`), then the others by target date, those without one last.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VersionOrder {
+    unnumbered: bool,
+    numbers: Vec<u64>,
+    /// 0 for a prerelease, 1 for the version itself.
+    stage: u8,
+    undated: bool,
+    target: i64,
+    rest: Vec<NamePart>,
+    id: String,
+}
+
+/// Words that make `1.0 beta` come before `1.0`.
+const PRERELEASE: [&str; 9] = [
+    "a", "alpha", "b", "beta", "dev", "pre", "preview", "rc", "tp",
+];
+
+fn name_parts(s: &str) -> Vec<NamePart> {
+    let mut out = vec![];
+    let mut word = String::new();
+    let mut digits = String::new();
+    let end_digits = |d: &mut String, out: &mut Vec<NamePart>| {
+        if !d.is_empty() {
+            out.push(NamePart::Number(d.parse().unwrap_or(u64::MAX)));
+            d.clear();
+        }
+    };
+    let end_word = |w: &mut String, out: &mut Vec<NamePart>| {
+        if !w.is_empty() {
+            out.push(NamePart::Word(std::mem::take(w)));
+        }
+    };
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_digit() {
+            end_word(&mut word, &mut out);
+            digits.push(c);
+        } else {
+            end_digits(&mut digits, &mut out);
+            if c.is_alphanumeric() {
+                word.push(c);
+            } else {
+                end_word(&mut word, &mut out);
+            }
+        }
+    }
+    end_digits(&mut digits, &mut out);
+    end_word(&mut word, &mut out);
+    out
+}
+
+/// The sort key of a version (see [`VersionOrder`]).
+pub fn version_order(name: &str, target: Option<i64>, id: &str) -> VersionOrder {
+    let low = name.trim().to_lowercase();
+    let bare = low
+        .strip_prefix("version")
+        .or_else(|| low.strip_prefix('v'))
+        .map(|r| r.trim_start_matches(['.', ' ']))
+        .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(&low);
+    let mut numbers = vec![];
+    let mut rest = bare;
+    while rest.starts_with(|c: char| c.is_ascii_digit()) {
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        numbers.push(rest[..end].parse().unwrap_or(u64::MAX));
+        rest = &rest[end..];
+        match rest.strip_prefix('.') {
+            Some(r) if r.starts_with(|c: char| c.is_ascii_digit()) => rest = r,
+            _ => break,
+        }
+    }
+    let unnumbered = numbers.is_empty();
+    // 1, 1.0 and 1.0.0 are the same version.
+    while numbers.len() > 1 && numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    let rest = name_parts(rest);
+    let pre = !unnumbered
+        && matches!(rest.first(), Some(NamePart::Word(w)) if PRERELEASE.contains(&w.as_str()));
+    VersionOrder {
+        unnumbered,
+        numbers,
+        stage: u8::from(!pre),
+        // Dates order only versions without a number.
+        undated: unnumbered && target.is_none(),
+        target: if unnumbered { target.unwrap_or(0) } else { 0 },
+        rest,
+        id: id.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_sort_by_their_numbers_then_their_dates() {
+        let want = [
+            ("0.9", None),
+            ("1.0 alpha", None),
+            ("v1.0-beta2", None),
+            ("1.0b10", None),
+            ("1.0 RC 1", None),
+            ("1.0", Some(5)),
+            ("1.0.1", Some(1)),
+            ("Version 1.1", None),
+            ("1.9", None),
+            ("1.10", None),
+            ("2", None),
+            ("2.0.1", None),
+            ("Trade show", Some(10)),
+            ("Autumn", Some(20)),
+            ("Someday", None),
+            ("Vision", None),
+        ];
+        let mut got = want;
+        got.reverse();
+        got.sort_by_key(|(n, t)| version_order(n, *t, n));
+        // "b" and "beta" are different words: b10 comes before beta 2.
+        let mut want = want;
+        want.swap(2, 3);
+        assert_eq!(got, want);
+        let key = |n: &str| version_order(n, None, "x");
+        assert_eq!(key("1"), key("v1.0.0"));
+        assert!(check_version("v_1", "1.0", "", None, None, true, Some("v_2"), false).is_ok());
+        for bad in [
+            check_version("v_1", " ", "", None, None, false, None, false),
+            check_version("v_1", "1.0", "", None, None, false, Some("v_2"), false),
+            check_version("v_1", "1.0", "", None, None, false, None, true),
+            check_version("v_1", "1.0", "", None, None, true, Some("v_1"), false),
+            check_version("v_1", "1.0", "", None, None, true, Some("v_2"), true),
+        ] {
+            assert!(bad.is_err());
+        }
+    }
 
     fn at(y: i64, m: i64, d: i64) -> i64 {
         days_from_civil(y, m, d) * DAY_MS + 9 * 3_600_000

@@ -124,7 +124,8 @@ fn schema(about: &str) -> Value {
                 // counts, a review's at; evidence is an index elsewhere).
                 "evidence" | "markers" | "counts" | "at" => "",
                 "on" | "all_day" | "no_bump" | "team" | "accepting" | "move" | "mine"
-                | "include_closed" | "exempt_dms" | "milestone" | "shared" | "remove" => "boolean",
+                | "include_closed" | "include_later" | "reopen" | "started" | "exempt_dms"
+                | "milestone" | "shared" | "remove" => "boolean",
                 _ => "string",
             };
             let mut p = if ty.is_empty() {

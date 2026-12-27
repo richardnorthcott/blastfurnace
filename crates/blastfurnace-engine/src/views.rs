@@ -79,6 +79,14 @@ pub fn view_matches(f: &TaskFilter, viewer: &str, t: &TaskRow, now: i64) -> bool
     if f.sprint.is_some() && f.sprint != t.work.sprint {
         return false;
     }
+    if f.version.is_some() && f.version != t.work.version {
+        return false;
+    }
+    // A task put off until a later version shows only in a view of that
+    // version.
+    if t.work.later && f.version.is_none() {
+        return false;
+    }
     if let Some(d) = f.due_within_days {
         if !t.due.is_some_and(|due| due <= now + i64::from(d) * DAY_MS) {
             return false;
@@ -124,6 +132,11 @@ fn group_keys(t: &TaskRow, by: &str) -> Vec<String> {
         "label" if t.labels.is_empty() => vec!["no label".into()],
         "label" => t.labels.clone(),
         "sprint" => vec![t.work.sprint.clone().unwrap_or_else(|| "no sprint".into())],
+        "version" => vec![t
+            .work
+            .version
+            .clone()
+            .unwrap_or_else(|| "no version".into())],
         _ => vec![],
     }
 }
@@ -338,7 +351,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         // Members every task_set carries whole, and those it keeps when absent.
         const WHOLE: [&str; 6] = ["title", "owner", "due", "status", "priority", "labels"];
-        const KEPT: [&str; 4] = ["start", "estimate_minutes", "sprint", "parent"];
+        const KEPT: [&str; 5] = ["start", "estimate_minutes", "sprint", "parent", "version"];
         let default_of = |k: &str| match k {
             "status" => json!("todo"),
             "priority" => json!(0),

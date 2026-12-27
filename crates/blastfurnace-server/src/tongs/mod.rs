@@ -203,6 +203,8 @@ pub struct Pm {
     /// task has one parent: the first of these that is here.
     pub parents: Vec<PmParent>,
     pub sprint: Option<PmSprint>,
+    /// The version (Jira) or milestone (Linear) it's meant for.
+    pub version: Option<PmVersion>,
     /// The tool's status id and name, and its category: todo, doing, done
     /// or cancelled. Without an id the task has the category alone.
     pub status_id: String,
@@ -233,6 +235,19 @@ pub struct PmSprint {
     pub start: Option<i64>,
     pub end: Option<i64>,
     pub goal: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PmVersion {
+    pub id: String,
+    pub name: String,
+    pub note: String,
+    pub target: Option<i64>,
+    pub released: bool,
+    pub archived: bool,
+    /// The tool's id for the project it's a version of, when that is an
+    /// epic here; none for the whole space.
+    pub epic: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1363,6 +1378,36 @@ async fn apply(
     Ok((n, trouble))
 }
 
+/// Brings the versions followed items are in up to date.
+async fn apply_versions(srv: &Shared, id: &str, c: &Conn, all: Vec<PmVersion>) -> Result<usize> {
+    if all.is_empty() {
+        return Ok(0);
+    }
+    let (srv2, id2, space, tool) = (srv.clone(), id.to_string(), c.space.clone(), c.api.tool);
+    let base = c.api.base.clone();
+    let n = blocking(move || {
+        srv2.with_store(|s| {
+            let mut cx = Ctx {
+                store: s,
+                bot: &srv2.bot,
+                hook: &id2,
+                space: &space,
+                applied: vec![],
+                woke: 0,
+            };
+            let scope = pm::Scope::of(&cx, tool, &base)?;
+            pm::versions(&mut cx, &scope, &all)?;
+            Ok(cx.applied.len())
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    if n > 0 {
+        srv.notify();
+    }
+    Ok(n)
+}
+
 /// The newest items, for a connection's first look; all of the projects
 /// they're in.
 fn newest(mut items: Vec<Item>) -> Vec<Item> {
@@ -1421,6 +1466,13 @@ pub async fn sync(srv: &Shared, id: &str) -> Result<usize> {
         since.is_none(),
     )
     .await?;
+    if c.api.tool == Tool::Jira {
+        let all = jira::versions(&c.api).await;
+        match apply_versions(srv, id, &c, all).await {
+            Ok(m) => n += m,
+            Err(e) => trouble = trouble.or(Some(format!("versions: {e:#}"))),
+        }
+    }
     if matches!(c.api.tool, Tool::Jira | Tool::Linear) {
         let full = srv.with_store(|s| pm::can_define(s, &c.space, &srv.bot.account))?;
         // Followed before tasks came along, or while they were held back:

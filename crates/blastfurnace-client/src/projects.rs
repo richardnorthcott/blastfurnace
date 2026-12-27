@@ -47,6 +47,13 @@ pub(crate) fn work_of(r: &Value, clear: &mut Vec<String>) -> Result<TaskWork> {
         Some(Value::String(x)) => w.sprint = Some(x.clone()),
         Some(x) => bail!("invalid: sprint is a sprint id or null, not {x}"),
     }
+    match r.get("version") {
+        None => {}
+        Some(Value::Null) => clear.push("version".into()),
+        Some(Value::String(x)) if x.is_empty() => clear.push("version".into()),
+        Some(Value::String(x)) => w.version = Some(x.clone()),
+        Some(x) => bail!("invalid: version is a version id or null, not {x}"),
+    }
     match r.get("kind") {
         None | Some(Value::Null) => {}
         Some(k) => {

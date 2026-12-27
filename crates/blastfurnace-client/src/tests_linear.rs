@@ -622,3 +622,84 @@ fn a_linear_file_places_tasks_and_a_connection_goes_on() {
     assert_eq!(all.len(), 6, "{all:?}");
     assert_eq!(def(&aiko, "sprints", sp, "Cycle 4")["id"], c4);
 }
+
+#[test]
+fn linear_milestones_are_versions_of_their_project() {
+    let (_url, _sd, _dir, aiko, ken, space) = setup();
+    let (base, state) = mock();
+    let beta = |status: &str| {
+        json!({"projectMilestone": {"id": "ms-1", "name": "Beta", "description": "Try it",
+        "targetDate": "2027-02-01", "status": status, "project": {"id": "pr-1"}}})
+    };
+    change(&state, "issues", "is-2", beta("next"), false);
+    let added = ok(
+        &aiko,
+        json!({"action": "connect_tool", "space": space, "tool": "linear", "token": "lin_api_x",
+               "project": "ENG", "base": base}),
+    );
+    let sync = || {
+        ok(
+            &aiko,
+            json!({"action": "tool_sync", "connection": added["id"]}),
+        );
+        for who in [&aiko, &ken] {
+            ok(who, json!({"action": "sync"}));
+        }
+    };
+    let versions = || ok(&ken, json!({"action": "project_versions", "space": space}));
+    sync();
+    let all = tasks(&ken, &space);
+    let v = versions();
+    assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+    let beta_id = v[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (&v[0]["name"], &v[0]["epic"], &v[0]["state"]),
+        (&json!("Beta"), &named(&all, "Web")["id"], &json!("current")),
+        "{v}"
+    );
+    assert_eq!(named(&all, "Checkout")["version"], json!(beta_id));
+
+    // Released here, it stays so until Linear says something new.
+    ok(
+        &aiko,
+        json!({"action": "version_release", "id": beta_id, "open_tasks": "keep"}),
+    );
+    change(&state, "issues", "is-2", json!({"title": "Pay"}), true);
+    sync();
+    assert_eq!(versions()[0]["state"], "released");
+    change(&state, "issues", "is-2", beta("done"), true);
+    sync();
+    change(&state, "issues", "is-2", beta("next"), true);
+    sync();
+    assert_eq!(versions()[0]["state"], "current");
+
+    // Put in a version of ours, it stays there; taken out of the
+    // milestone in Linear, one that is in it leaves.
+    let ours = ok(
+        &aiko,
+        json!({"action": "version_save", "space": space, "name": "2.0"}),
+    )["version"]
+        .clone();
+    ok(&ken, json!({"action": "sync"}));
+    let id = named(&tasks(&ken, &space), "Pay")["id"].clone();
+    ok(
+        &ken,
+        json!({"action": "task_put_off", "task": id, "version": ours}),
+    );
+    change(&state, "issues", "is-2", json!({"title": "Paying"}), true);
+    sync();
+    assert_eq!(named(&tasks(&ken, &space), "Paying")["version"], ours);
+    ok(
+        &ken,
+        json!({"action": "task_update", "task": id, "version": beta_id}),
+    );
+    change(
+        &state,
+        "issues",
+        "is-2",
+        json!({"projectMilestone": null, "title": "Paid"}),
+        true,
+    );
+    sync();
+    assert_eq!(named(&tasks(&ken, &space), "Paid")["version"], Value::Null);
+}

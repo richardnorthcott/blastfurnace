@@ -783,6 +783,35 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         archived: bool,
     },
+    /// Create, change, release or archive a version (a milestone) of the
+    /// space's project, or of one epic in it: what tasks are meant for, and
+    /// put off until (feature `tasks.versions`).
+    VersionSet {
+        version: String,
+        /// `1.0.1`, or any other name.
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// The epic it's a version of. Absent: the whole space.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epic: Option<String>,
+        /// When it should be out (ms).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<i64>,
+        /// Being worked on already, though earlier ones aren't released.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        started: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        released: bool,
+        /// Releasing it hands its open tasks to `move_open_to`, or takes
+        /// them out of any version (`unset_open`). With neither they stay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        move_open_to: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unset_open: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+    },
     /// Create, change, archive or remove a custom task field of the space
     /// (feature `fields`). Removing one drops its values from every task.
     FieldDefSet {
@@ -831,7 +860,8 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         archived: bool,
     },
-    /// Link a task or post to a goal, or unlink it.
+    /// Link a task, a post or a version (`tasks.versions`) to a goal, or
+    /// unlink it.
     GoalLink {
         goal: String,
         target: String,
@@ -1421,6 +1451,9 @@ pub struct TaskFilter {
     pub priority: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprint: Option<String>,
+    /// Tasks meant for this version, put off or not (`tasks.versions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// Due in at most this many days (overdue ones included).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_within_days: Option<u32>,
@@ -1433,7 +1466,7 @@ pub struct TaskFilter {
 }
 
 /// What a shared view may group by.
-pub const VIEW_GROUPS: &[&str] = &["status", "owner", "priority", "label", "sprint"];
+pub const VIEW_GROUPS: &[&str] = &["status", "owner", "priority", "label", "sprint", "version"];
 /// What a shared view may sort by.
 pub const VIEW_SORTS: &[&str] = &["number", "priority", "due", "updated", "title"];
 
@@ -1661,6 +1694,7 @@ impl Op {
                 std::iter::once(title).chain(work.texts_mut()).collect()
             }
             Op::SprintSet { name, goal, .. } => vec![name, goal],
+            Op::VersionSet { name, note, .. } => vec![name, note],
             Op::FieldDefSet { name, options, .. } => {
                 std::iter::once(name).chain(options.iter_mut()).collect()
             }
@@ -1775,6 +1809,7 @@ impl Op {
             Op::Branch { .. } => "branch",
             Op::TaskSet { .. } => "task_set",
             Op::SprintSet { .. } => "sprint_set",
+            Op::VersionSet { .. } => "version_set",
             Op::FieldDefSet { .. } => "field_def_set",
             Op::StatusDefSet { .. } => "status_def_set",
             Op::GoalSet { .. } => "goal_set",
@@ -2109,6 +2144,26 @@ impl Op {
                 goal,
                 move_open_to.as_deref(),
                 *closed,
+            ),
+            Op::VersionSet {
+                version,
+                name,
+                note,
+                epic,
+                target,
+                released,
+                move_open_to,
+                unset_open,
+                ..
+            } => projects::check_version(
+                version,
+                name,
+                note,
+                epic.as_deref(),
+                *target,
+                *released,
+                move_open_to.as_deref(),
+                *unset_open,
             ),
             Op::FieldDefSet {
                 field,
@@ -2628,6 +2683,7 @@ impl Op {
                         .chain(&f.owners)
                         .chain(&f.labels)
                         .chain(f.sprint.iter())
+                        .chain(f.version.iter())
                         .all(|v| !v.is_empty() && v.len() <= 100),
                     "each value in a view's filter is 1 to 100 bytes"
                 );

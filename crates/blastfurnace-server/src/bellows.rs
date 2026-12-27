@@ -543,9 +543,18 @@ fn cold_work(s: &Store, now: i64) -> Result<Vec<Plan>> {
             ))
         })?
         .collect::<Result<_, _>>()?;
+    let mut later: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
     for (task, space, post, title, owner, due, updated, ptitle) in rows {
         let level = post_level(s, &space, &post)?;
         if level == 0 {
+            continue;
+        }
+        // Put off until a later version: nobody is late with it.
+        if !later.contains_key(&space) {
+            later.insert(space.clone(), s.later_tasks(&space)?);
+        }
+        if later[&space].contains(&task) {
             continue;
         }
         let why = match due {

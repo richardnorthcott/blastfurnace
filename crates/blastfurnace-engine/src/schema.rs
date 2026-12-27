@@ -882,6 +882,31 @@ CREATE TABLE anchoring_switches(
 );
 CREATE INDEX anchoring_switches_space ON anchoring_switches(space, section, seq);
 "#,
+    // 31: versions (`tasks.versions`): milestones of a space, or of one
+    // epic in it. `moved_on` keeps how many open tasks releasing one
+    // handed on.
+    r#"
+CREATE TABLE project_versions(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    epic TEXT,
+    name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    target INTEGER,
+    started INTEGER NOT NULL DEFAULT 0,
+    released INTEGER NOT NULL DEFAULT 0,
+    released_at INTEGER,
+    moved_on INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX project_versions_space ON project_versions(space);
+ALTER TABLE tasks ADD COLUMN version TEXT;
+CREATE INDEX tasks_version ON tasks(version);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

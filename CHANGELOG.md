@@ -27,6 +27,16 @@ All notable changes are recorded here. The format follows
 - Workflows start on a new task (`task_new`) or on what a pull request needs
   (`pull_request`), run weekly or monthly in a time zone, merge a pull
   request on a person's yes, and can have a daily limit (`max_per_day`).
+- **Versions, and putting tasks off** (feature `tasks.versions`): a project,
+  or one epic in it, has versions (milestones) sorted by their numbers. A
+  task put off until a later one (`task_put_off`) leaves the lists, isn't
+  late, and comes back by itself when that version's turn comes. Releasing a
+  version (`version_release`) hands its open tasks to the next one, to
+  another, or to none. Goals can be linked to versions, shared views can
+  filter and group by them, and `gantt` has them. Linear's project
+  milestones and Jira's fix versions come along with followed issues; they
+  don't put any task off until a space admin says so. See
+  [docs/protocol/projects.md](docs/protocol/projects.md#versions-and-putting-tasks-off-tasksversions).
 
 ## [1.0.4] - 2026-12-28
 

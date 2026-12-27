@@ -16,7 +16,9 @@
 //! page size of every list it is in. A page of issues here costs about
 //! 4,000, so lists inside an issue are short and read on when they go on.
 
-use super::{ms_of, opt, Api, Choice, Comment, Item, Pm, PmField, PmParent, PmSprint, GROUP};
+use super::{
+    ms_of, opt, Api, Choice, Comment, Item, Pm, PmField, PmParent, PmSprint, PmVersion, GROUP,
+};
 use anyhow::{Context, Result};
 use blastfurnace_proto::projects::FieldType;
 use serde_json::{json, Value};
@@ -24,6 +26,7 @@ use std::collections::HashSet;
 
 const COMMENT: &str = "id body createdAt user { name displayName } botActor { name }";
 const CYCLE: &str = "id number name description startsAt endsAt completedAt team { name }";
+const MILESTONE: &str = "id name description targetDate status project { id }";
 const PAGE: &str = "pageInfo { hasNextPage endCursor }";
 
 /// Pages of 25 issues one sync reads, at most (10,000 issues).
@@ -34,6 +37,7 @@ fn issue_fields() -> String {
         "id identifier title description url priority priorityLabel dueDate updatedAt estimate
     state {{ id name type }} assignee {{ id name displayName }}
     cycle {{ {CYCLE} }} project {{ id name }} parent {{ id identifier }}
+    projectMilestone {{ {MILESTONE} }}
     labels(first: 50) {{ nodes {{ name }} }}
     comments(first: 25) {{ nodes {{ {COMMENT} }} {PAGE} }}"
     )
@@ -117,6 +121,21 @@ fn map_cycle(v: &Value) -> Option<PmSprint> {
     })
 }
 
+/// A project's milestone: a version of the epic the project is here.
+fn map_milestone(v: &Value) -> Option<PmVersion> {
+    Some(PmVersion {
+        id: opt(&v["id"])?,
+        name: opt(&v["name"])?,
+        note: v["description"].as_str().unwrap_or("").to_string(),
+        target: v["targetDate"]
+            .as_str()
+            .and_then(|d| super::noon_ms(d).ok()),
+        released: v["status"] == "done",
+        archived: false,
+        epic: opt(&v["project"]["id"]).map(|p| format!("{GROUP}{p}")),
+    })
+}
+
 fn pm_of(v: &Value) -> Pm {
     // The parent issue is the closer of the two, and usually in the same
     // project; the project is the parent of an issue at the top.
@@ -128,6 +147,7 @@ fn pm_of(v: &Value) -> Pm {
         epic: false,
         parents: parent.into_iter().chain(project).collect(),
         sprint: map_cycle(&v["cycle"]),
+        version: map_milestone(&v["projectMilestone"]),
         status_id: v["state"]["id"].as_str().unwrap_or("").to_string(),
         status_name: v["state"]["name"].as_str().unwrap_or("").to_string(),
         category: category(v["state"]["type"].as_str().unwrap_or("")).into(),
@@ -540,6 +560,17 @@ mod tests {
         );
         assert_eq!(c.alias.as_deref(), Some("cycle:engineering:5"));
         assert_eq!(c.end.unwrap() - c.start.unwrap(), 14 * 86_400_000);
+        assert!(pm.version.is_none());
+        let m = map_item(
+            &json!({"id": "i3", "projectMilestone": {"id": "m1", "name": "Beta",
+            "description": null, "targetDate": "2027-02-01", "status": "next", "project": {"id": "pr-1"}}}),
+        );
+        let m = m.pm.unwrap().version.unwrap();
+        assert_eq!(
+            (m.name.as_str(), m.released, m.epic.as_deref()),
+            ("Beta", false, Some("project:pr-1"))
+        );
+        assert!(m.target.is_some());
         assert_eq!(pm.fields[0].name, "Estimate (points)");
         assert_eq!(pm.fields[0].value, 5);
         // Zero is an estimate; none isn't.

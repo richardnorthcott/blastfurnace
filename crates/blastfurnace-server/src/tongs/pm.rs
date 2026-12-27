@@ -4,11 +4,12 @@
 //! A followed item's place in the project (Jira and Linear): its sprint,
 //! epic or parent, custom fields and status become the space's sprints,
 //! field and status definitions, and a task on the item's post (features
-//! `sprints`, `epics`, `fields`). Each tool's id is linked to ours, so
+//! `sprints`, `epics`, `fields`), and its version or milestone one of the
+//! space's (`tasks.versions`). Each tool's id is linked to ours, so
 //! later syncs change the same sprint, field, status and task. The Smelter
 //! places what it imports through here too.
 
-use super::{Item, Pm, PmField, PmSprint, Tool};
+use super::{Item, Pm, PmField, PmSprint, PmVersion, Tool};
 use crate::forge::{clip, Ctx};
 use anyhow::Result;
 use blastfurnace_engine::Store;
@@ -210,6 +211,145 @@ fn sprint(cx: &mut Ctx, scope: &Scope, sp: &PmSprint) -> Result<Option<String>> 
     Ok(Some(id))
 }
 
+/// Our version for the tool's, made or changed as needed; none when
+/// someone here archived it.
+///
+/// It arrives `started`, so following a tool never takes tasks off
+/// anyone's list by itself: an admin who wants a version's tasks put off
+/// turns that off here, and it stays off. A release here stays too, until
+/// the tool's own state changes.
+fn version(cx: &mut Ctx, scope: &Scope, v: &PmVersion) -> Result<Option<String>> {
+    let ours = scope.linked(cx, "tg_version", &v.id)?;
+    type Row = (
+        String,
+        String,
+        Option<i64>,
+        Option<String>,
+        bool,
+        bool,
+        bool,
+    );
+    let current: Option<Row> = match &ours {
+        Some(id) => cx
+            .store
+            .conn()
+            .query_row(
+                "SELECT name, note, target, epic, started, released, archived
+                 FROM project_versions WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()?,
+        None => None,
+    };
+    if current.as_ref().is_some_and(|c| c.6) || (current.is_none() && v.archived) {
+        return Ok(None);
+    }
+    let epic = match &v.epic {
+        Some(e) => scope.linked(cx, "tg_task", e)?,
+        None => None,
+    };
+    let state = if v.released { "released" } else { "open" };
+    let told = scope.linked(cx, "tg_version_state", &v.id)?;
+    let released = match &current {
+        Some(c) if told.as_deref() == Some(state) => c.5,
+        _ => v.released,
+    };
+    let want: Row = (
+        clip(v.name.trim(), 120),
+        clip(v.note.trim(), 2000),
+        v.target,
+        // The project may not have been read yet: keep what we have.
+        epic.or_else(|| current.as_ref().and_then(|c| c.3.clone())),
+        current.as_ref().is_none_or(|c| c.4) && !released,
+        released,
+        v.archived,
+    );
+    let id = ours.unwrap_or_else(|| new_id("pv"));
+    if current.as_ref() != Some(&want) {
+        let (name, note, target, epic, started, released, archived) = want;
+        cx.apply(Op::VersionSet {
+            version: id.clone(),
+            name,
+            note,
+            epic,
+            target,
+            started,
+            released,
+            // Open items stay in it until the tool says otherwise.
+            move_open_to: None,
+            unset_open: false,
+            archived,
+        })?;
+    }
+    cx.set_link("tg_version", &v.id, &id, None)?;
+    if told.as_deref() != Some(state) {
+        cx.set_link("tg_version_state", &v.id, state, None)?;
+    }
+    Ok((!v.archived).then_some(id))
+}
+
+/// Brings versions the tool has up to date; ones no item here has been
+/// in are left out.
+pub(super) fn versions(cx: &mut Ctx, scope: &Scope, all: &[PmVersion]) -> Result<()> {
+    if scope.full {
+        for v in all {
+            if scope.linked(cx, "tg_version", &v.id)?.is_some() {
+                version(cx, scope, v)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The version a synced task goes in: the tool's, unless someone here put
+/// it in one of our own, which stays.
+fn version_for(
+    cx: &mut Ctx,
+    scope: &Scope,
+    task: &str,
+    v: Option<&PmVersion>,
+) -> Result<Option<String>> {
+    let theirs = match v {
+        Some(v) => version(cx, scope, v)?,
+        None => None,
+    };
+    let now: Option<String> = cx
+        .store
+        .conn()
+        .query_row("SELECT version FROM tasks WHERE id = ?1", [task], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten();
+    if let Some(id) = &now {
+        let mut brought = false;
+        for h in &scope.hooks {
+            brought |= cx
+                .store
+                .conn()
+                .prepare_cached(
+                    "SELECT 1 FROM srv_forge_links WHERE hook = ?1 AND kind = 'tg_version' AND post = ?2",
+                )?
+                .exists([h, id])?;
+        }
+        if !brought {
+            return Ok(now);
+        }
+    }
+    Ok(theirs)
+}
+
 /// Brings sprints the tool changed up to date; ones no item here has been
 /// in are left out.
 pub(super) fn sprints(cx: &mut Ctx, scope: &Scope, changed: &[PmSprint]) -> Result<()> {
@@ -391,8 +531,21 @@ fn short(l: &str) -> String {
 }
 
 /// What a space that can't have sprints and fields keeps as labels.
-fn as_labels(tool: Tool, sprint: Option<&PmSprint>, fields: &[PmField]) -> Vec<String> {
+fn as_labels(
+    tool: Tool,
+    sprint: Option<&PmSprint>,
+    version: Option<&PmVersion>,
+    fields: &[PmField],
+) -> Vec<String> {
     let mut out = vec![];
+    if let Some(v) = version {
+        let kind = if tool == Tool::Linear {
+            "milestone"
+        } else {
+            "version"
+        };
+        out.push(short(&format!("{kind}:{}", v.name)));
+    }
     if let Some(sp) = sprint {
         let kind = if tool == Tool::Linear {
             "cycle"
@@ -456,12 +609,13 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
         list.extend(p.field.clone());
     }
     let mut labels: Vec<String> = it.labels.iter().map(|l| clip(l, 40)).collect();
-    let (mut status_id, mut sp, mut values) = (None, None, None);
+    let (mut status_id, mut sp, mut values, mut ver) = (None, None, None, None);
     if scope.full {
         status_id = status_def(cx, scope, pm)?;
         if let Some(s) = &pm.sprint {
             sp = sprint(cx, scope, s)?;
         }
+        ver = version_for(cx, scope, &task, pm.version.as_ref())?;
         let mut all = own_values(cx, scope, &task)?;
         for (k, v) in fields(cx, scope, &list)? {
             if all.len() < MAX_TASK_FIELDS || all.contains_key(&k) {
@@ -470,7 +624,7 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
         }
         values = Some(all);
     } else {
-        let more = as_labels(it.tool, pm.sprint.as_ref(), &list);
+        let more = as_labels(it.tool, pm.sprint.as_ref(), pm.version.as_ref(), &list);
         // Room for what the task would otherwise lose.
         labels.truncate(20usize.saturating_sub(more.len()));
         for l in more {
@@ -503,6 +657,14 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
             },
         )
         .optional()?;
+    let old_version: Option<String> = cx
+        .store
+        .conn()
+        .query_row("SELECT version FROM tasks WHERE id = ?1", [&task], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten();
     // Who it's for and how urgent stay as people here set them.
     let (owner, priority, old_due) = old.as_ref().map(|o| o.0.clone()).unwrap_or_default();
     let due = it.due.and_then(|d| super::noon_ms(d).ok());
@@ -522,7 +684,7 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
             && a.1 == title
             && Value::String(a.2.clone()) == serde_json::json!(status)
             && serde_json::from_str::<Vec<String>>(&a.3).is_ok_and(|l| l == labels)
-            && (!scope.full || (b.0 == sp && b.1 == status_id))
+            && (!scope.full || (b.0 == sp && b.1 == status_id && old_version == ver))
             && b.2 == parent
             && c.0 == kind.name()
             && values.as_ref().is_none_or(|v| {
@@ -533,6 +695,9 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
         let mut clear = vec![];
         if sp.is_none() && scope.full {
             clear.push("sprint".to_string());
+        }
+        if ver.is_none() && scope.full {
+            clear.push("version".to_string());
         }
         if parent.is_none() {
             clear.push("parent".to_string());
@@ -557,6 +722,7 @@ pub(crate) fn apply(cx: &mut Ctx, scope: &Scope, post: &str, it: &Placed, pm: &P
             estimate_minutes: None,
             work: TaskWork {
                 sprint: sp,
+                version: ver,
                 status_id,
                 fields: values,
                 kind: Some(kind),

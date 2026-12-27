@@ -26,6 +26,7 @@ mod roles;
 mod schema;
 mod signoffs;
 mod tracking;
+mod versions;
 mod views;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -48,6 +49,7 @@ pub use signoffs::{
     SignoffInfo, SignoffNews, SignoffPerson, SignoffQuery, SignoffRound, SignoffRule,
 };
 pub use tracking::*;
+pub use versions::*;
 pub use views::*;
 
 pub struct Store {

@@ -1558,6 +1558,48 @@ fn apply(
                 *archived,
             )?;
         }
+        Op::VersionSet {
+            version,
+            name,
+            note,
+            epic,
+            target,
+            started,
+            released,
+            move_open_to,
+            unset_open,
+            archived,
+        } => {
+            // As sprints: space admins, and integrations.
+            chk(
+                may("manage.space") || my_role == Some(Role::Agent),
+                "only space admins manage versions",
+            )?;
+            ensure!(
+                !e2ee,
+                "e2ee: versions aren't available in end-to-end encrypted spaces yet"
+            );
+            crate::versions::apply_version(
+                c,
+                seq,
+                me,
+                space,
+                ts,
+                &crate::versions::VersionSet {
+                    version,
+                    name,
+                    note,
+                    epic: epic.as_deref(),
+                    target: *target,
+                    started: *started,
+                    released: *released,
+                    move_open_to: move_open_to.as_deref(),
+                    unset_open: *unset_open,
+                    archived: *archived,
+                    host,
+                },
+            )?;
+        }
         Op::FieldDefSet {
             field,
             name,
@@ -1867,14 +1909,28 @@ fn apply(
                         r.get(0)
                     })
                     .optional()?;
+                let version_space: Option<String> = c
+                    .query_row(
+                        "SELECT space FROM project_versions WHERE id = ?1",
+                        [target],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
                 let kind = match task_space {
                     Some(task_sp) => {
                         ensure!(task_sp == space, "the task is in another space");
                         "task"
                     }
+                    None if version_space.is_some() => {
+                        ensure!(
+                            version_space.as_deref() == Some(space),
+                            "the version is in another space"
+                        );
+                        "version"
+                    }
                     None => {
-                        let p =
-                            post_row(c, target)?.ok_or_else(|| anyhow!("link a task or a post"))?;
+                        let p = post_row(c, target)?
+                            .ok_or_else(|| anyhow!("link a task, a post or a version"))?;
                         ensure!(
                             p.space == space && !p.deleted,
                             "the post is in another space"

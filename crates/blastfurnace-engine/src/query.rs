@@ -1458,6 +1458,12 @@ impl Store {
                 },
             )?
             .collect::<Result<_, _>>()?;
+        let mut later: HashMap<String, HashSet<String>> = HashMap::new();
+        for r in &rows {
+            if !later.contains_key(&r.1) {
+                later.insert(r.1.clone(), self.later_tasks(&r.1)?);
+            }
+        }
         rows.into_iter()
             .map(
                 |(
@@ -1478,7 +1484,8 @@ impl Store {
                 )| {
                     let plan = self.task_plan(&id)?;
                     let owner = owner.map(|o| self.person(&o)).transpose()?;
-                    let work = self.task_work(&id)?;
+                    let mut work = self.task_work(&id)?;
+                    work.later = later.get(&space).is_some_and(|l| l.contains(&id));
                     Ok(TaskRow {
                         estimate_minutes: plan.estimate_minutes,
                         assignees: owner.iter().cloned().collect(),

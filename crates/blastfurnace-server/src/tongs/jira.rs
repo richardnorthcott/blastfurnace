@@ -17,12 +17,13 @@
 
 use super::{
     day_of, ms_of, now_ms, opt, sid, Api, Choice, Comment, Item, Pm, PmField, PmParent, PmSprint,
+    PmVersion,
 };
 use anyhow::{Context, Result};
 use blastfurnace_proto::projects::FieldType;
 use serde_json::{json, Value};
 
-const FIELDS: [&str; 11] = [
+const FIELDS: [&str; 12] = [
     "issuetype",
     "parent",
     "summary",
@@ -34,6 +35,7 @@ const FIELDS: [&str; 11] = [
     "labels",
     "updated",
     "project",
+    "fixVersions",
 ];
 
 /// Plain text from an Atlassian Document Format node.
@@ -173,6 +175,54 @@ fn sprint_of(v: &Value) -> Option<PmSprint> {
     .filter(|s| !s.id.is_empty())
 }
 
+fn map_version(v: &Value) -> Option<PmVersion> {
+    Some(PmVersion {
+        id: Some(sid(&v["id"])).filter(|x| !x.is_empty())?,
+        name: opt(&v["name"])?,
+        note: v["description"].as_str().unwrap_or("").to_string(),
+        target: v["releaseDate"]
+            .as_str()
+            .and_then(|d| super::noon_ms(d).ok()),
+        released: v["released"] == true,
+        archived: v["archived"] == true,
+        epic: None,
+    })
+}
+
+/// The version an issue is for. Jira's may name several: the earliest one
+/// not out yet, else the last that is.
+fn version_of(v: &Value) -> Option<PmVersion> {
+    let mut all: Vec<PmVersion> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(map_version)
+        .filter(|v| !v.archived)
+        .collect();
+    all.sort_by_key(|v| blastfurnace_proto::projects::version_order(&v.name, v.target, &v.id));
+    match all.iter().position(|v| !v.released) {
+        Some(at) => Some(all.swap_remove(at)),
+        None => all.pop(),
+    }
+}
+
+/// The project's versions, to follow a rename or a release: Jira doesn't
+/// call a version's issues updated then. None when Jira won't say.
+pub async fn versions(a: &Api) -> Vec<PmVersion> {
+    match a
+        .get(&format!("/rest/api/3/project/{}/versions", a.project))
+        .await
+    {
+        Ok(v) => v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(map_version)
+            .collect(),
+        Err(_) => vec![],
+    }
+}
+
 fn value_of(v: &Value, ty: FieldType) -> Option<Value> {
     let s = |x: &Value| x.as_str().map(|t| Value::String(t.to_string()));
     match ty {
@@ -228,6 +278,7 @@ fn pm_of(f: &Value, meta: &Fields) -> Pm {
             .into_iter()
             .collect(),
         sprint: meta.sprint.as_ref().and_then(|k| sprint_of(&f[k])),
+        version: version_of(&f["fixVersions"]),
         status_id: sid(&st["id"]),
         status_name: st["name"].as_str().unwrap_or("").to_string(),
         category: category.into(),

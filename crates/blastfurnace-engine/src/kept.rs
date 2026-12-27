@@ -146,6 +146,7 @@ const OF_A_SPACE: &[&str] = &[
     "nodes",
     "polls",
     "posts",
+    "project_versions",
     "role_members",
     "roles",
     "run_check_files",

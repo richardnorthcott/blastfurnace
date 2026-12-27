@@ -797,6 +797,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tasks.numbers", 1),
     ("tasks.subtask_rules", 1),
     ("tasks.triage", 1),
+    ("tasks.versions", 1),
     ("tasks.views", 1),
     ("teams", 1),
     ("terminals", 1),

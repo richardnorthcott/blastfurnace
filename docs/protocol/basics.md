@@ -54,7 +54,7 @@ Part of the [protocol reference](README.md).
 | `branch` | new_post, from_post, from_comment, title, mode (copy, move) |
 | `task_set` | task, post, comment?, title, owner?, due?, status, priority, labels, start?, milestone?, depends_on?, clear?, estimate_minutes? (see [Plans](#plans-dependencies-goals-and-portfolios) and [Time tracking](#time-tracking-and-workload-time-workload)) |
 | `goal_set` | goal, title, description?, target?, owner?, status (on_track, at_risk, off_track, done), progress?, archived? |
-| `goal_link` | goal, target (a task or post), on |
+| `goal_link` | goal, target (a task, post or version), on |
 | `react` | target, emoji, on |
 | `run_set` | run, post, agent, state (queued, running, needs_approval, done, failed, stopped, paused), steps, summary?, request_comment?, result_comment?, node? |
 | `node_set` | name, runners, accepting: this device offers to run agents in the space |
@@ -153,7 +153,8 @@ doesn't wipe its plan:
 **Goals** (feature `goals`) are signed team data, like tasks. `goal_set`
 replaces the goal (an app sends every field; `progress` left out means
 worked out from linked work, else 0 to 100 set by hand). `goal_link` links
-a task or a post in the same space (a post brings all its tasks) or, with
+a task, a post or a version ([`tasks.versions`](projects.md#versions-and-putting-tasks-off-tasksversions))
+in the same space (a post or a version brings all its tasks) or, with
 `on: false`, unlinks it. Ids start `g_`. Agents and up may set goals; the
 owner must be a member of the space.
 

@@ -10,6 +10,7 @@ use crate::{Person, Store};
 use anyhow::{ensure, Result};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400_000;
 
@@ -47,10 +48,15 @@ pub struct GanttTask {
     pub priority: i64,
     pub labels: Vec<String>,
     pub goals: Vec<String>,
-    /// Open and past its due date.
+    /// Open and past its due date, unless it's put off.
     pub late: bool,
     /// Open and waiting for a task that isn't done.
     pub waiting: bool,
+    /// The version it's meant for (`tasks.versions`).
+    pub version: Option<String>,
+    /// Put off until that version's turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
 }
 
 /// What a Gantt chart of one space needs.
@@ -63,15 +69,17 @@ pub struct Gantt {
     pub tasks: Vec<GanttTask>,
     /// The space's goals that aren't archived, with their target dates.
     pub goals: Vec<GoalRow>,
+    /// The space's versions, in order, with their targets.
+    pub versions: Vec<crate::VersionRow>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GoalLinkRow {
     pub target: String,
-    /// task or post
+    /// task, post or version
     pub kind: String,
     pub title: String,
-    /// A task's status, or a post's state.
+    /// A task's status, a post's state, or a version's `released` or `open`.
     pub status: String,
 }
 
@@ -87,7 +95,7 @@ pub struct GoalRow {
     /// on_track, at_risk, off_track or done
     pub status: String,
     /// 0 to 100: set by hand, or done tasks over all linked tasks
-    /// (cancelled ones left out; a linked post brings its tasks).
+    /// (cancelled ones left out; a linked post or version brings its tasks).
     pub progress: u8,
     /// Whether progress was set by hand.
     pub progress_set: bool,
@@ -183,7 +191,8 @@ impl Store {
             })?
             .collect::<Result<_, _>>()?;
         let mut q = self.conn.prepare_cached(
-            "SELECT DISTINCT goal FROM goal_links WHERE target IN (?1, ?2) ORDER BY goal",
+            "SELECT DISTINCT goal FROM goal_links
+             WHERE target IN (?1, ?2, (SELECT version FROM tasks WHERE id = ?1)) ORDER BY goal",
         )?;
         let goals = q
             .query_map(params![task, post], |r| r.get(0))?
@@ -199,14 +208,34 @@ impl Store {
 
     /// Done and total tasks counting toward a goal.
     fn goal_tasks(&self, goal: &str) -> Result<(i64, i64)> {
-        Ok(self.conn.query_row(
-            "SELECT count(*), coalesce(sum(status = 'done'), 0) FROM tasks
-             WHERE status != 'cancelled'
-               AND (id IN (SELECT target FROM goal_links WHERE goal = ?1 AND kind = 'task')
-                    OR post IN (SELECT target FROM goal_links WHERE goal = ?1 AND kind = 'post'))",
-            [goal],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?)
+        // Each task counts once, however many links bring it.
+        let mut all: BTreeMap<String, bool> = {
+            let mut q = self.conn.prepare_cached(
+                "SELECT id, status = 'done' FROM tasks
+                 WHERE status != 'cancelled'
+                   AND (id IN (SELECT target FROM goal_links WHERE goal = ?1 AND kind = 'task')
+                        OR post IN (SELECT target FROM goal_links WHERE goal = ?1 AND kind = 'post'))",
+            )?;
+            let rows = q
+                .query_map([goal], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            rows
+        };
+        let versions: Vec<(String, String)> = {
+            let mut q = self.conn.prepare_cached(
+                "SELECT v.space, v.id FROM goal_links l JOIN project_versions v ON v.id = l.target
+                 WHERE l.goal = ?1 AND l.kind = 'version'",
+            )?;
+            let rows = q
+                .query_map([goal], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            rows
+        };
+        for (space, v) in versions {
+            all.extend(self.version_members(&space, &v)?);
+        }
+        let done = all.values().filter(|d| **d).count();
+        Ok((all.len() as i64, done as i64))
     }
 
     /// Goals the viewer can see: in one space, or one goal, or all of them.
@@ -287,10 +316,12 @@ impl Store {
             };
             let links = {
                 let mut q = self.conn.prepare_cached(
-                    "SELECT l.target, l.kind, coalesce(t.title, p.title, ''), coalesce(t.status, p.state, '')
+                    "SELECT l.target, l.kind, coalesce(t.title, p.title, v.name, ''),
+                            coalesce(t.status, p.state, CASE v.released WHEN 1 THEN 'released' WHEN 0 THEN 'open' END, '')
                      FROM goal_links l
                      LEFT JOIN tasks t ON l.kind = 'task' AND t.id = l.target
                      LEFT JOIN posts p ON l.kind = 'post' AND p.id = l.target
+                     LEFT JOIN project_versions v ON l.kind = 'version' AND v.id = l.target
                      WHERE l.goal = ?1 AND (p.id IS NULL OR p.deleted = 0)
                      ORDER BY l.seq",
                 )?;
@@ -374,6 +405,7 @@ impl Store {
                 .collect::<Result<_, _>>()?;
             rows
         };
+        let put_off = self.later_tasks(space)?;
         let mut tasks = Vec::with_capacity(rows.len());
         for (id, title, post, post_title, due, owner, status, priority, labels) in rows {
             let plan = self.task_plan(&id)?;
@@ -388,8 +420,16 @@ impl Store {
                     .optional()?;
                 waiting |= !matches!(st.as_deref(), Some("done") | Some("cancelled"));
             }
+            let later = put_off.contains(&id);
+            let version =
+                self.conn
+                    .query_row("SELECT version FROM tasks WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })?;
             tasks.push(GanttTask {
-                late: open && due.is_some_and(|d| d < now),
+                version,
+                later,
+                late: open && !later && due.is_some_and(|d| d < now),
                 waiting: open && waiting,
                 owner: owner.map(|o| self.person(&o)).transpose()?,
                 labels: serde_json::from_str(&labels).unwrap_or_default(),
@@ -412,6 +452,7 @@ impl Store {
             now,
             tasks,
             goals: self.goals(viewer, Some(space), None, false)?,
+            versions: self.project_versions(viewer, space, false, now)?,
         })
     }
 
@@ -426,24 +467,28 @@ impl Store {
             [space],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        // Tasks put off until a later version aren't late (`tasks.versions`).
+        let put_off = serde_json::to_string(&self.later_tasks(space)?)?;
         let (open, done, overdue, late_milestones): (i64, i64, i64, i64) = self.conn.query_row(
             "SELECT coalesce(sum(status IN ('todo', 'doing')), 0),
                     coalesce(sum(status = 'done'), 0),
-                    coalesce(sum(status IN ('todo', 'doing') AND due < ?2), 0),
-                    coalesce(sum(status IN ('todo', 'doing') AND due < ?2 AND milestone = 1), 0)
+                    coalesce(sum(status IN ('todo', 'doing') AND due < ?2
+                                 AND id NOT IN (SELECT value FROM json_each(?3))), 0),
+                    coalesce(sum(status IN ('todo', 'doing') AND due < ?2 AND milestone = 1
+                                 AND id NOT IN (SELECT value FROM json_each(?3))), 0)
              FROM tasks WHERE space = ?1",
-            params![space, now],
+            params![space, now, put_off],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
         let milestones = {
             let mut q = self.conn.prepare_cached(
                 "SELECT id, title, due FROM tasks
                  WHERE space = ?1 AND milestone = 1 AND status IN ('todo', 'doing')
-                   AND due >= ?2 AND due < ?3
+                   AND due >= ?2 AND due < ?3 AND id NOT IN (SELECT value FROM json_each(?4))
                  ORDER BY due LIMIT 5",
             )?;
             let m = q
-                .query_map(params![space, now, now + 30 * DAY], |r| {
+                .query_map(params![space, now, now + 30 * DAY, put_off], |r| {
                     Ok(MilestoneRow {
                         task: r.get(0)?,
                         title: r.get(1)?,
@@ -486,8 +531,8 @@ impl Store {
             "SELECT count(DISTINCT t.id) FROM tasks t
              JOIN task_deps d ON d.task = t.id JOIN tasks u ON u.id = d.depends_on
              WHERE t.space = ?1 AND t.status IN ('todo', 'doing') AND t.due < ?2
-               AND u.status IN ('todo', 'doing')",
-            params![space, now + 7 * DAY],
+               AND u.status IN ('todo', 'doing') AND t.id NOT IN (SELECT value FROM json_each(?3))",
+            params![space, now + 7 * DAY, put_off],
             |r| r.get(0),
         )?;
         let heat = heat_of(last_activity, now);
