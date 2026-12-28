@@ -178,7 +178,7 @@ fn react(c: &Client, r: &Value, emoji: &str, on: bool) {
 }
 
 fn control(c: &Client, run: &str) -> Control {
-    let _ = c.call(&json!({"action": "sync", "wait": 0}));
+    let _ = c.sync_quiet(0);
     let Ok(runs) = c.call(&json!({"action": "node_runs"})) else {
         return Control::Go(String::new());
     };

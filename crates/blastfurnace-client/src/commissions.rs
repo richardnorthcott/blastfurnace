@@ -138,7 +138,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let flagged = !flag.ops.is_empty();
             let first = c.submit_plan(flag)?;
             if flagged {
-                let _ = c.sync(0);
+                let _ = c.sync_quiet(0);
             }
             let plan = c.with_store(|st| st.plan_commission_control(&me, id, what))?;
             let mut out = c.submit_each(plan, "changed")?;

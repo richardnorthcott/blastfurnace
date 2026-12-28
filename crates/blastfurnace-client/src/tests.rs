@@ -6855,3 +6855,34 @@ fn a_mention_an_action_synced_is_still_shown() {
     let again = ok(&aiko, json!({"action": "sync"}));
     assert_eq!(mentioned(&again), 0, "{again}");
 }
+
+/// `sync` hands kept notifications over once, so code that throws its
+/// result away would lose them: such callers use `sync_quiet`.
+#[test]
+fn no_caller_throws_away_a_syncs_notifications() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut bad = vec![];
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".rs") || name.contains("test") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let l = line.trim_start();
+                let dropped = l.starts_with("let _ =") || l.starts_with("let _r =");
+                if dropped && (l.contains(".sync(") || l.contains(r#""action": "sync""#)) {
+                    bad.push(format!("{name}:{}", i + 1));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "use sync_quiet here: {bad:?}");
+}

@@ -278,7 +278,7 @@ impl At<'_> {
 
     /// What the run's owner wants now.
     fn wanted(&self) -> Option<End> {
-        let _ = self.c.call(&json!({"action": "sync", "wait": 0}));
+        let _ = self.c.sync_quiet(0);
         let runs = self
             .c
             .with_store(|st| st.runs_on_node(&self.sess.device))

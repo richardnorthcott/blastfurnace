@@ -158,13 +158,13 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 "/v1/voice/huddles",
                 &pick(r, &["space", "post", "name"]),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "huddle_end" => {
             let out = c.post(&sess, &format!("{}/end", room_path(r)?), &json!({}))?;
             let _ = forget(c, s(r, "room")?);
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "voice_join" => {
@@ -199,7 +199,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &json!({"session": session}),
             );
             forget(c, room)?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             out
         }
         "voice_state" => {
@@ -258,7 +258,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "voice_moderate" => {
             let b = pick(r, &["do", "account"]);
             let out = c.post(&sess, &format!("{}/moderate", room_path(r)?), &b)?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "voice_stage" => {

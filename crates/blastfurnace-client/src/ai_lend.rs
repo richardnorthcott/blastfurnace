@@ -48,7 +48,7 @@ fn sign_all(c: &Client, mut out: Value) -> Result<Value> {
     let ops = ops.as_array().cloned().unwrap_or_default();
     if !ops.is_empty() {
         // The ops may change runs others signed: see them first.
-        let _ = c.sync(0);
+        let _ = c.sync_quiet(0);
     }
     let mut events = Vec::new();
     let mut pending = false;

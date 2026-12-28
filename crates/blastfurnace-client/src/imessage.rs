@@ -473,7 +473,7 @@ fn send_out(c: &Client, st: &mut State, out: &mut dyn Sender) -> Result<usize> {
         .as_str()
         .context("not signed in")?
         .to_string();
-    let _ = call(c, json!({"action": "sync"}));
+    let _ = c.sync_quiet(0);
     let mut sent = 0;
     let chats: Vec<(String, String)> = st
         .posts

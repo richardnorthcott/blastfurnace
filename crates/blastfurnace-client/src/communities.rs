@@ -154,7 +154,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &format!("/v1/community/{}/verify", sp("space")?),
                 &json!({"code": s(r, "code")?}),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "community_waiting" => c.get(&sess, &format!("/v1/community/{}/waiting", sp("space")?), T),
@@ -210,7 +210,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &r["bundle"],
                 Duration::from_secs(600),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "community_moved" => c.post(
@@ -262,7 +262,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let space = s(r, "space")?;
             let app = c.get(&sess, &format!("/v1/apps/{}", sp("app")?), T)?;
             let bot = app["account"].as_str().context("no such app")?.to_string();
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             ensure_member(c, space, &bot, Role::Agent)?;
             let out = c.post(
                 &sess,
@@ -272,7 +272,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 ),
                 &body(r, &["app"]),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "app_uninstall" => {
@@ -280,14 +280,14 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &sess,
                 &format!("/v1/apps/{}/installs/{}", sp("app")?, sp("space")?),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "space_apps" => c.get(&sess, &format!("/v1/spaces/{}/apps", sp("space")?), T),
         "commands" => c.get(&sess, &format!("/v1/spaces/{}/commands", sp("space")?), T),
         "command_run" => {
             let out = c.post(&sess, "/v1/apps/invoke", &body(r, &[]))?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "command_cancel" => c.post(
@@ -309,7 +309,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 "/v1/apps/press",
                 &json!({"target": s(r, "target")?, "button": s(r, "button")?}),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "community_template" => c.get(
@@ -374,7 +374,7 @@ fn join(c: &Client, r: &Value) -> Result<Value> {
         }
     }
     let out = c.post(&sess, "/v1/community/join", &b)?;
-    let _ = c.sync(0);
+    let _ = c.sync_quiet(0);
     Ok(out)
 }
 
@@ -422,7 +422,7 @@ fn from_template(c: &Client, r: &Value) -> Result<Value> {
     )?;
     let made = crate::actions::dispatch(c, &json!({"action": "create_space", "name": name}))?;
     let space = made["space"].as_str().context("no space")?.to_string();
-    let _ = c.sync(0);
+    let _ = c.sync_quiet(0);
     let mut settings = t["settings"].clone();
     if !settings.is_object() {
         settings = json!({});

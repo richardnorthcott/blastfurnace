@@ -803,6 +803,7 @@ impl Client {
 
     /// Push the outbox, then pull new events, waiting up to `wait` seconds
     /// for some to arrive. Returns what changed and notifications to show.
+    #[must_use = "its notifications are handed over once: show them, or use sync_quiet"]
     pub fn sync(&self, wait: u64) -> Result<Value> {
         let _guard = self
             .sync_lock
