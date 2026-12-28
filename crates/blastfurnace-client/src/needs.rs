@@ -85,10 +85,7 @@ pub(crate) fn check(c: &Client, n: &Needs) -> Result<()> {
     if has(&d) {
         return Ok(());
     }
-    if d["off"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|f| f == n.feature))
-    {
+    if features::switched_off(n, &d) {
         bail!("forbidden: {} is switched off on this server", n.title);
     }
     Err(ServerTooOld {

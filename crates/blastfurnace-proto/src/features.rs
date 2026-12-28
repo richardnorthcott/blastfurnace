@@ -182,6 +182,19 @@ pub fn off(server: &Capabilities) -> Vec<&'static str> {
     out
 }
 
+/// Whether the server of `document` (its well-known document) is new enough
+/// for `n` and only its host left it switched off. Servers up to 1.0.7
+/// don't send `off`; there, the release in `software` tells.
+pub fn switched_off(n: &Needs, document: &Value) -> bool {
+    if let Some(off) = document["off"].as_array() {
+        return off.iter().any(|f| f == n.feature);
+    }
+    let runs = document["software"]
+        .as_str()
+        .and_then(|s| release(s.rsplit('/').next()?));
+    n.can_be_off && runs.is_some_and(|r| release(n.server).is_some_and(|first| r >= first))
+}
+
 /// A feature one side is too old for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Missing {
@@ -256,6 +269,9 @@ pub fn server_too_old_in(table: &[Needs], client: &Capabilities, document: &Valu
         let n = table
             .iter()
             .find(|n| n.feature == name && n.version == *version);
+        if n.is_some_and(|n| switched_off(n, document)) {
+            continue;
+        }
         out.push(Missing {
             feature: name.clone(),
             version: *version,
@@ -367,5 +383,40 @@ mod tests {
         assert_eq!(m[0].release.as_deref(), Some("1.2.0"));
         let doc = json!({"features": {"posts": 1, "search": 2}, "off": ["reports.daily"]});
         assert!(server_too_old_in(&table, &client, &doc).is_empty());
+    }
+    /// 1.0.7 has `hosting` and `access.areas`, and says nothing of `off`.
+    #[test]
+    fn a_server_from_before_off_is_told_apart_by_its_release() {
+        let client = Capabilities::new("c/1", [("access.areas", 1), ("hosting", 1), ("posts", 1)]);
+        let missing = |doc: Value| -> Vec<String> {
+            let m = server_too_old_for(&client, &doc);
+            m.into_iter().map(|m| m.feature).collect()
+        };
+        let had = json!({"posts": 1, "access.areas": 1});
+        for v in ["1.0.7", "1.0.10", "1.1.0"] {
+            let doc = json!({"software": format!("blastfurnace-server/{v}"), "features": had});
+            assert_eq!(missing(doc), [""; 0], "{v}: only switched off");
+        }
+        // One that can't be off is missing whatever the release says.
+        assert_eq!(
+            missing(json!({"software": "blastfurnace-server/1.0.7", "features": {"posts": 1}})),
+            ["access.areas"]
+        );
+        for software in [
+            json!("blastfurnace-server/1.0.5"),
+            json!("other"),
+            json!(null),
+        ] {
+            assert_eq!(
+                missing(json!({"software": software, "features": {"posts": 1}})),
+                ["access.areas", "hosting"],
+                "{software}"
+            );
+        }
+        // One that sends `off` is taken at its word.
+        assert_eq!(
+            missing(json!({"software": "blastfurnace-server/1.2.0", "features": had, "off": []})),
+            ["hosting"]
+        );
     }
 }

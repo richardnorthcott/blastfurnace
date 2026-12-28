@@ -343,8 +343,9 @@ members for that:
   feature, and offers its own way to update (its updater, or its store).
 - **`off`**: features this server has whose host left them switched off. An
   app doesn't call a server old for lacking one of these. Servers up to
-  1.0.5 don't send it; there, `open_registration`, `signin.email`,
-  `signpost` and `signup.git` may be off.
+  1.0.7 don't send it; there, `open_registration`, `signin.email`,
+  `signpost` and `signup.git` may be off, and so may `hosting` on a server
+  whose release in `software` is 1.0.7 or later.
 - Features an app has and the server lacks, less those in `off`, are what
   the **server is too old** for. The app names what's missing where a person
   meets it, and tells the server once:
