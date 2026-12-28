@@ -495,6 +495,28 @@ fn one_post_per_problem_from_several_macs() {
     send(&secret, &alert("Air", "recovered", "", false));
     let (_, x) = send(&secret, &alert("Air", "problem", "", false));
     assert_eq!(x["did"], "posted", "{x}");
+
+    // A FrontierStack from before alerts said what they are about: one post
+    // for that Mac, which asks for the update and is over after it.
+    let old = |title: &str| {
+        json!({"title": title, "body": "db2 is down.", "severity": "critical", "urgent": true,
+               "source": "FrontierStack", "host": "Mini", "timestamp": "2026-12-28T04:00:00Z"})
+    };
+    let (st, a) = send(&secret, &old("Server down"));
+    assert_eq!((st, &a["did"]), (200, &json!("posted")), "{a}");
+    let post = a["post"].clone();
+    let (_, b) = send(&secret, &old("Disk full"));
+    assert_eq!((&b["did"], &b["post"]), (&json!("updated"), &post), "{b}");
+    let seen = || {
+        ok(&aiko, json!({"action": "sync"}));
+        ok(&aiko, json!({"action": "tree", "post": post}))["card"].clone()
+    };
+    let p = seen();
+    assert_eq!(p["title"], "Update FrontierStack on Mini");
+    assert_eq!(p["state"], "open");
+    let (_, b) = send(&secret, &alert("Mini", "problem", "", false));
+    assert_eq!(b["did"], "posted", "{b}");
+    assert_eq!(seen()["state"], "resolved");
 }
 
 #[test]
